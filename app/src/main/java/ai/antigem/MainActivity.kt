@@ -988,8 +988,6 @@ class MainActivity : ComponentActivity() {
                                 val switcherNavigateBack: () -> Unit = {
                                     val target = switcherBackTarget
                                     when {
-                                        settingsWindow.open.value && currentViewMode == AppViewMode.CHAT ->
-                                            settingsWindow.requestClose()
                                         target == null || target == currentViewMode -> Unit
                                         target == AppViewMode.TERMINAL -> openTerminalFromSwitcher()
                                         else -> {
@@ -1027,13 +1025,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                     when {
                                         id == "terminal" -> openTerminalFromSwitcher()
-                                        mode == AppViewMode.CHAT -> {
-                                            settingsWindow.requestClose()
-                                            if (currentViewMode != AppViewMode.CHAT) {
-                                                previousViewMode = currentViewMode
-                                                currentViewMode = AppViewMode.CHAT
-                                            }
-                                        }
                                         mode != null && mode != currentViewMode -> {
                                             previousViewMode = currentViewMode
                                             currentViewMode = mode
@@ -1067,8 +1058,7 @@ class MainActivity : ComponentActivity() {
                                     savedPosYRatio = floatingSwitcherPosY,
                                     handleIcon = floatingSwitcherHandleIcon,
                                     scale = floatingSwitcherScale,
-                                    tapOpensOverview = switcherTapOpensOverview &&
-                                        !(currentViewMode == AppViewMode.CHAT && settingsWindow.open.value),
+                                    tapOpensOverview = switcherTapOpensOverview,
                                     onOpenOverview = togglePageOverview,
                                     positionLocked = switcherLocked,
                                     onPositionLockedChange = { locked ->
@@ -1079,11 +1069,8 @@ class MainActivity : ComponentActivity() {
                                         if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
                                     },
                                     onNavigateToChat = {
-                                        settingsWindow.requestClose()
-                                        if (currentViewMode != AppViewMode.CHAT) {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.CHAT
-                                        }
+                                        previousViewMode = currentViewMode
+                                        currentViewMode = AppViewMode.CHAT
                                     },
                                     settingsSelected = currentViewMode == AppViewMode.CHAT && settingsWindow.open.value,
                                     onNavigateToSettings = {

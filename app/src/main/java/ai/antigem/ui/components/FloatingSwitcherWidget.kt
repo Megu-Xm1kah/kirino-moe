@@ -219,9 +219,7 @@ fun FloatingSwitcherWidget(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // The pill's icon. The "arrow" choice points toward where the bar opens (away from the anchored corner).
-    val pillIcon: ImageVector = handleIconOverride ?: if (settingsSelected) {
-        Icons.Outlined.Settings
-    } else if (handleIcon == FLOATING_SWITCHER_ARROW_ICON) {
+    val pillIcon: ImageVector = handleIconOverride ?: if (handleIcon == FLOATING_SWITCHER_ARROW_ICON) {
         if (isVertical) {
             if (anchorBottom) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore
         } else {
@@ -605,11 +603,7 @@ fun FloatingSwitcherWidget(
                         ) {
                             Icon(
                                 imageVector = pillIcon,
-                                contentDescription = when {
-                                    settingsSelected -> L.common.settings
-                                    tapOpensOverview -> L.components.floatingSwitcherWidget.openPageOverview
-                                    else -> L.components.floatingSwitcherWidget.expandSwitcher
-                                },
+                                contentDescription = if (tapOpensOverview) L.components.floatingSwitcherWidget.openPageOverview else L.components.floatingSwitcherWidget.expandSwitcher,
                                 tint = ClaudeTerracotta,
                                 modifier = Modifier.size(20.dp)
                             )
