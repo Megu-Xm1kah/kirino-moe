@@ -1,32 +1,25 @@
 package ai.antigem.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,8 +38,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.daemon.ProjectItem
+import ai.antigem.data.preferences.WorkspacePins
 import ai.antigem.theme.ClaudeTerracotta
-import java.io.File
 import ai.antigem.i18n.L
 
 @Composable
@@ -60,6 +53,7 @@ fun ProjectPickerDialog(
     /** Long-press a workspace: it leaves the list, the folder itself stays on disk. */
     onHideProject: ((ProjectItem) -> Unit)? = null,
     /** Long-press → "New chats start here" (null: none, the picker asks). */
+    defaultProjectPath: String? = null,
     onSetDefaultProject: ((ProjectItem?) -> Unit)? = null,
     /** The + pill: browse a folder, then pin it to the row. */
     onAddFolder: (() -> Unit)? = null,
@@ -69,14 +63,10 @@ fun ProjectPickerDialog(
     cloudSelected: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val initialScrollIndex = remember {
-        if (activeProject == null || activeProject.path.isBlank()) 0
-        else {
-            val idx = projects.indexOfFirst { it.path == activeProject.path }
-            if (idx >= 0) maxOf(0, idx) else 0
-        }
-    }
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val parentPath = WorkspacePins.parent(context).absolutePath
+    var listVersion by remember { mutableIntStateOf(0) }
+    val pills = remember(context, listVersion, projects) { WorkspacePins.list(context) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -140,7 +130,7 @@ fun ProjectPickerDialog(
                                 modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = L.components.projectPickerBottom.availableWorkspaces(projects.size),
+                                text = L.components.projectPickerBottom.availableWorkspaces(pills.size),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
@@ -150,7 +140,10 @@ fun ProjectPickerDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (onRefresh != null) {
                             IconButton(
-                                onClick = onRefresh,
+                                onClick = {
+                                    listVersion++
+                                    onRefresh()
+                                },
                                 modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)
                             ) {
                                 Icon(
@@ -176,12 +169,10 @@ fun ProjectPickerDialog(
                     }
                 }
 
-                }
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // List of Workspaces / Projects
                 LazyColumn(
-                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -280,12 +271,6 @@ fun ProjectPickerDialog(
 
                     // Projects: ~/projects and its folders as pills; + pins another folder
                     item {
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        var pinsVersion by remember { mutableStateOf(0) }
-                        val parentPath = remember { ai.antigem.data.preferences.WorkspacePins.parent(context).absolutePath }
-                        val pills = remember(pinsVersion, activeProject?.path) {
-                            ai.antigem.data.preferences.WorkspacePins.list(context)
-                        }
                         Text(
                             text = L.components.projectPickerBottom.projects,
                             fontSize = 11.5.sp,
@@ -293,7 +278,7 @@ fun ProjectPickerDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
                         )
-                        androidx.compose.foundation.lazy.LazyRow(
+                        LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(pills, key = { it.second }) { pill ->
@@ -309,15 +294,14 @@ fun ProjectPickerDialog(
                                     ) {
                                         Row(
                                             modifier = Modifier
-                                                .pointerInput(path, onHideProject) {
-                                                    detectTapGestures(
-                                                        onTap = {
-                                                            onSelectProject(proj)
-                                                            onDismiss()
-                                                        },
-                                                        onLongPress = { menuOpen = true }
-                                                    )
-                                                }
+                                                .semantics { selected = isSelected }
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        onSelectProject(proj)
+                                                        onDismiss()
+                                                    },
+                                                    onLongClick = { menuOpen = true }
+                                                )
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -339,15 +323,23 @@ fun ProjectPickerDialog(
                                         }
                                     }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(L.components.projectPickerBottom.defaultForNewChats) },
-                                            onClick = {
-                                                menuOpen = false
-                                                onSetDefaultProject?.invoke(proj)
-                                            }
-                                        )
+                                        if (onSetDefaultProject != null) {
+                                            val isDefault = defaultProjectPath == path
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        if (isDefault) L.components.projectPickerBottom.clearDefaultForNewChats
+                                                        else L.components.projectPickerBottom.defaultForNewChats
+                                                    )
+                                                },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    onSetDefaultProject(if (isDefault) null else proj)
+                                                }
+                                            )
+                                        }
                                         if (path != parentPath) {
-                                            val pinned = ai.antigem.data.preferences.WorkspacePins.isPinned(context, path)
+                                            val pinned = WorkspacePins.isPinned(context, path)
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -357,18 +349,19 @@ fun ProjectPickerDialog(
                                                 },
                                                 onClick = {
                                                     menuOpen = false
-                                                    if (pinned) ai.antigem.data.preferences.WorkspacePins.unpin(context, path)
-                                                    else ai.antigem.data.preferences.WorkspacePins.pin(context, path)
-                                                    pinsVersion++
+                                                    if (pinned) WorkspacePins.unpin(context, path)
+                                                    else WorkspacePins.pin(context, path)
+                                                    listVersion++
                                                 }
                                             )
                                             DropdownMenuItem(
                                                 text = { Text(L.components.projectPickerBottom.removeFromTheList) },
                                                 onClick = {
                                                     menuOpen = false
-                                                    ai.antigem.data.preferences.WorkspacePins.unpin(context, path)
+                                                    WorkspacePins.hide(context, path)
+                                                    if (defaultProjectPath == path) onSetDefaultProject?.invoke(null)
                                                     onHideProject?.invoke(proj)
-                                                    pinsVersion++
+                                                    listVersion++
                                                 }
                                             )
                                         }
@@ -405,7 +398,7 @@ fun ProjectPickerDialog(
                             }
                         }
                     }
-
+                }
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Bottom Action: Clone a public git repository into home
@@ -463,8 +456,8 @@ fun ProjectPickerDialog(
                         fontWeight = FontWeight.Bold
                     )
                 }
+                }
             }
         }
     }
-}
 }

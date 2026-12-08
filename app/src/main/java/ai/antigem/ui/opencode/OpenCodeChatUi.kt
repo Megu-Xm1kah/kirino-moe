@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -31,9 +33,13 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +59,8 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 import ai.antigem.ui.claude.ControlChip
+import ai.antigem.ui.claude.UsageBar
+import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.OpenCodeAccent
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -149,10 +157,12 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     val models by backend.allModels.collectAsState()
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
+    val contextUsage by backend.contextUsage.collectAsState()
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
+    var contextDialog by remember { mutableStateOf(false) }
     // thinking levels of the chat's model: "none" (where the model has it) is the Thinking switch, the rest are Effort
     val model = models.firstOrNull { it.id == selectedModel }
     val variants = variantsByModel[selectedModel].orEmpty()
@@ -214,6 +224,14 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     }
                 )
             }
+            contextUsage?.takeIf { it.limit > 0 }?.let { usage ->
+                ControlChip(
+                    text = L.opencode.chatUi.contextPercent((usage.fraction * 100).toInt()),
+                    icon = Icons.Outlined.DataUsage,
+                    color = usageColor(usage.fraction),
+                    onClick = { contextDialog = true }
+                )
+            }
             ai.antigem.ui.chat.PromptsChip()
         }
     }
@@ -264,6 +282,78 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
             SheetNote(L.opencode.chatUi.appliesToThisChatRightAway)
         }
     }
+    if (contextDialog) OpenCodeContextDialog(backend) { contextDialog = false }
+}
+
+/** This chat's context window: how full it is and what fills it, in OpenCode's own buckets. */
+@Composable
+fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
+    val usage by backend.contextUsage.collectAsState()
+    LaunchedEffect(Unit) { backend.refreshContextUsage() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L.opencode.chatUi.contextWindow, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val u = usage
+                if (u == null) {
+                    Text(L.opencode.chatUi.contextShowsOnceStarted, fontSize = 13.sp)
+                } else {
+                    Text(
+                        L.opencode.chatUi.contextTokensOf(compactTokens(u.used), compactTokens(u.limit), (u.fraction * 100).toInt()),
+                        fontSize = 13.sp
+                    )
+                    UsageBar(L.opencode.chatUi.used, u.fraction, null)
+                    if (u.compactionTrigger in 1 until u.limit) {
+                        Text(
+                            L.opencode.chatUi.compactsAt(compactTokens(u.compactionTrigger)),
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    u.buckets.forEach { bucket ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(openCodeBucketLabel(bucket.id), fontSize = 12.5.sp)
+                            Text(
+                                compactTokens(bucket.tokens),
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { backend.refreshContextUsage() }) { Text(L.common.refresh) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.close) } }
+    )
+}
+
+private fun compactTokens(n: Long): String = when {
+    n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
+    n >= 1000 -> "${n / 1000}k"
+    else -> n.toString()
+}
+
+/** OpenCode's bucket ids as the words they stand for (an id this build does not know shows as "Other"). */
+private fun openCodeBucketLabel(id: String): String = when (id) {
+    "baseline" -> L.opencode.chatUi.bucketBaseline
+    "system" -> L.opencode.chatUi.bucketSystem
+    "tools" -> L.opencode.chatUi.bucketTools
+    "cm_catalog" -> L.opencode.chatUi.bucketCatalog
+    "skills" -> L.opencode.chatUi.bucketSkills
+    "agents_global" -> L.opencode.chatUi.bucketAgentsGlobal
+    "agents_local" -> L.opencode.chatUi.bucketAgentsLocal
+    "mcp" -> L.opencode.chatUi.bucketMcp
+    "codemode" -> L.opencode.chatUi.bucketCodemode
+    "chat" -> L.opencode.chatUi.bucketChat
+    "reasoning" -> L.opencode.chatUi.bucketReasoning
+    "shell" -> L.opencode.chatUi.bucketShell
+    "files" -> L.opencode.chatUi.bucketFiles
+    "images" -> L.opencode.chatUi.bucketImages
+    "media" -> L.opencode.chatUi.bucketMedia
+    else -> L.opencode.chatUi.bucketOther
 }
 
 @Composable

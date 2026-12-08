@@ -234,6 +234,7 @@ class MainActivity : ComponentActivity() {
             }
             // The page overview: a card per page, opened from the switcher's pill or the overview pill
             var showPageOverview by remember { mutableStateOf(false) }
+            val settingsWindow = remember { ai.antigem.ui.settings.SettingsWindow() }
             // Every page change goes through here. While the overview can be opened, the page being left is pictured for
             // its card (not while the overview covers it: it pictured that page when it opened)
             var currentViewMode by remember {
@@ -580,6 +581,7 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     ChatScreen(
                                         viewModel = chatViewModel,
+                                        settingsWindow = settingsWindow,
                                         onNavigateToIde = {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.IDE
@@ -1070,10 +1072,11 @@ class MainActivity : ComponentActivity() {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.CHAT
                                     },
-                                    // the gear: Settings as its own entry in the switcher, over the chat
+                                    settingsSelected = currentViewMode == AppViewMode.CHAT && settingsWindow.open.value,
                                     onNavigateToSettings = {
+                                        if (currentViewMode != AppViewMode.CHAT) previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.CHAT
-                                        ai.antigem.ui.settings.SettingsWindow.open = true
+                                        settingsWindow.open.value = true
                                     },
                                     onNavigateToIde = {
                                         previousViewMode = currentViewMode

@@ -12,7 +12,7 @@ import java.io.File
 object WorkspacePins {
     private const val PREFS = "workspace_pins"
     private const val KEY_PINS = "pins"
-    private const val KEY_DEFAULT = "default_path"
+    private const val KEY_HIDDEN = "hidden"
 
     fun parent(context: Context): File = File(context.filesDir, "home/projects")
 
@@ -25,20 +25,23 @@ object WorkspacePins {
         pins(context).any { it == path }
 
     fun pin(context: Context, path: String) {
-        prefs(context).edit().putStringSet(KEY_PINS, pins(context).toSet() + path).apply()
+        val prefs = prefs(context)
+        prefs.edit()
+            .putStringSet(KEY_PINS, pins(context).toSet() + path)
+            .putStringSet(KEY_HIDDEN, prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty() - path)
+            .apply()
     }
 
     fun unpin(context: Context, path: String) {
         prefs(context).edit().putStringSet(KEY_PINS, pins(context).toSet() - path).apply()
     }
 
-    fun defaultPath(context: Context): String? =
-        prefs(context).getString(KEY_DEFAULT, null)?.takeIf { it.isNotBlank() }
-
-    fun setDefault(context: Context, path: String?) {
-        prefs(context).edit().apply {
-            if (path.isNullOrBlank()) remove(KEY_DEFAULT) else putString(KEY_DEFAULT, path)
-        }.apply()
+    fun hide(context: Context, path: String) {
+        val prefs = prefs(context)
+        prefs.edit()
+            .putStringSet(KEY_PINS, pins(context).toSet() - path)
+            .putStringSet(KEY_HIDDEN, prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty() + path)
+            .apply()
     }
 
     /** `~/projects` itself, then the pinned folders, then the rest of its folders, by name. */
@@ -51,10 +54,10 @@ object WorkspacePins {
             else f.absolutePath
         }
         fun item(f: File) = short(f) to f.absolutePath
-        if (!parent.isDirectory) return emptyList()
+        val hidden = prefs(context).getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
         val pinned = pins(context)
         val children = parent.listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.filter { it.isDirectory && !it.name.startsWith(".") && it.absolutePath !in hidden }
             ?.sortedBy { it.name.lowercase() }
             .orEmpty()
         val outside = pinned.map { File(it) }
@@ -66,7 +69,7 @@ object WorkspacePins {
             }
         }
         return buildList {
-            add(item(parent))
+            if (parent.isDirectory) add(item(parent))
             outside.forEach { add(item(it)) }
             ordered.forEach { add(item(it)) }
         }

@@ -126,6 +126,7 @@ fun FloatingSwitcherWidget(
     onPositionLockedChange: ((Boolean) -> Unit)? = null, // null: no lock button in the open panel
     onOpenOverview: () -> Unit = {},
     onNavigateToChat: () -> Unit,
+    settingsSelected: Boolean = false,
     onNavigateToSettings: () -> Unit = {},
     onNavigateToIde: () -> Unit,
     onNavigateToBrowser: () -> Unit,
@@ -410,7 +411,7 @@ fun FloatingSwitcherWidget(
             items.forEach { itemId ->
                 val id = itemId.lowercase()
                 val isSelected = when (id) {
-                    "chat" -> currentViewMode == AppViewMode.CHAT
+                    "chat" -> currentViewMode == AppViewMode.CHAT && !settingsSelected
                     "ide" -> currentViewMode == AppViewMode.IDE
                     "browser" -> currentViewMode == AppViewMode.BROWSER
                     "terminal" -> currentViewMode == AppViewMode.TERMINAL
@@ -420,7 +421,7 @@ fun FloatingSwitcherWidget(
                     "private" -> currentViewMode == AppViewMode.PRIVATE_SPACE
                     "network" -> currentViewMode == AppViewMode.NETWORK
                     "teams" -> currentViewMode == AppViewMode.TEAMS
-                    "settings" -> ai.antigem.ui.settings.SettingsWindow.open
+                    "settings" -> settingsSelected
                     else -> false
                 }
                 val iconVector: ImageVector = when (id) {
@@ -448,7 +449,7 @@ fun FloatingSwitcherWidget(
                     "private" -> L.privateSpace.title
                     "network" -> L.netcap.ui.title
                     "teams" -> L.common.teams
-                    "settings" -> "Settings"
+                    "settings" -> L.common.settings
                     else -> itemId
                 }
                 FloatingSwitcherItemButton(

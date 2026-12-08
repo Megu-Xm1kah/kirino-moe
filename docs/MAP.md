@@ -57,6 +57,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/agent/codex` · `CodexChatBackend.kt` Runs Codex conversations through its bridge client.
 - `data/agent/dsh` · `DshChatBackend.kt` Runs DeepSeek Harness conversations through its bridge client.
 - `data/agent/opencode` · `OpenCodeChatBackend.kt` Runs OpenCode conversations through its bridge client.
+- `data/agent/opencode` · `OpenCodeContext.kt` Holds a chat's context-window reading and what fills it.
 - `data/agent/local` · `LocalChatBackend.kt` Handles chats with local models.
 - `data/localllm` · `LocalLlmEngine.kt` Manages local model inference.
 - `data/remote` · `RemoteServerManager.kt` Tracks remote server configuration and connection lifecycles.

@@ -1,33 +1,31 @@
 # Kirino working state
 
-- Repo `~/projects/kirino`, branch `custom`, HEAD `5adf8dde`, all work uncommitted.
+- Repo `~/projects/kirino`, branch `custom`, all work committed this session.
 - Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (DRAFT), this file (rewrite each session).
 
-## Done
+## Done (2026-12-08)
 
-- Rebrand to Kirino, updater off, crash link, Updates page removed, Kirino Beta label kept.
-- Slash commands: 13 in prefs, 8 recovered from the old app, `/school` paths fixed.
-- Workspace list: Go bridge lists only `~/projects` and its folders, `~/...` names, hide endpoint and long-press.
-- Attachment sheet: 2x2, no subtitles, Camera, Photo, Storage, In-app Files.
-- Attachment pickers: package setting per photo and file, system picker as fallback.
-- Launch toast about disabled analytics removed.
+- OpenCode context view: `Context N%` chip above the input, a dialog with used/limit, the compaction
+  point and OpenCode's buckets, and `/context` in the slash menu and typed. The backend reads
+  `GET /experimental/session/{id}/context/usage` on chat open, turn end, model switch and dialog open;
+  an OpenCode without the route hides the chip.
+- Settings as its own switcher window: the state lives in `SettingsWindow` and is passed from
+  `MainActivity`, the switcher's gear follows it, and opening the chat clears it.
+- Workspace picker: a workspace's default can be cleared for new chats.
+- Build rule unchanged: no builds on the phone; CI builds the signed arm64 release from `custom`
+  (`.github/workflows/build.yml`, artifact `kirino-arm64-release`).
 
 ## Next
 
-1. Verify the star in Select Workspace and the new-chat default on a build.
-2. Verify the file-driven slash commands (`~/.antigem/commands/`) on a build.
-3. Icon, fresh backups, remove the old `ai.antigem` app.
-4. Commit the rebrand when asked.
+1. Push `custom`; read the Actions log for compile errors in the OpenCode context changes.
+2. On a build: check the chip, the dialog buckets, `/context`, and a mid-chat model switch (the
+   window limit changes with the model).
+3. Settings window: preferred direction (gear next to the chat handle when there is room), then
+   remove the old `ai.antigem` app and refresh backups.
+4. Commit and push only when asked.
 
 ## Rules
 
 - Same keystore for updates, `applicationId` stays `kirino.moe`.
 - No builds on this phone; CI builds releases from `custom`.
-
-## Next: Settings as its own switcher window (agreed 2026-12-08)
-
-- Settings is a full-screen dialog inside the chat today, so the floating switcher cannot see it as a window.
-- Plan: give it its own `AppViewMode` entry, a gear handle in the switcher, back returns to the chat, and a
-  preferred direction setting (the gear sits next to the chat handle when there is room, else above or below).
-- Touch points: `MainActivity` (switcher items and view mode), `ChatScreen` (`showSettingsDialog`), `SettingsDialog`
-  (the dialog becomes a screen), `FloatingSwitcherWidget` (the gear item).
+- Never build release locally, never commit or push without being asked.

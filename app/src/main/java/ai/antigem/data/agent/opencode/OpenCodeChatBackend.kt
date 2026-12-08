@@ -92,6 +92,11 @@ class OpenCodeChatBackend(
     private val _isLoadingConversation = MutableStateFlow(false)
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
+    private val _contextUsage = MutableStateFlow<OpenCodeContextUsage?>(null)
+    /** How full the open chat's context window is and what fills it (null until OpenCode answers). */
+    val contextUsage: StateFlow<OpenCodeContextUsage?> = _contextUsage.asStateFlow()
+    private var contextJob: Job? = null
+
     /** A turn of the chat on screen is running (also while it waits for an approval). */
     val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
@@ -242,6 +247,45 @@ class OpenCodeChatBackend(
     // retries counted for chats that are not open (the open one counts in its transcript)
     private val retriesBySession = HashMap<String, Int>()
 
+    // ------------------------------------------------------------------ context window
+
+    /**
+     * Reads how full the open chat's context window is, with OpenCode's own bucket breakdown, for the model the chat
+     * runs on now (a model switch changes the window). An OpenCode without the route, or a chat it has not stored yet,
+     * leaves it unknown and the chip stays hidden.
+     */
+    fun refreshContextUsage() {
+        val id = attachedId ?: return
+        contextJob?.cancel()
+        contextJob = backendScope.launch(worker) {
+            val data = client.get("/experimental/session/$id/context/usage?topItems=1")
+                .getOrNull()?.obj()?.o("data") ?: return@launch
+            if (attachedId != id) return@launch
+            val window = data.o("window")
+            val limit = window.long("limit") ?: 0L
+            if (limit <= 0) {
+                _contextUsage.value = null
+                return@launch
+            }
+            _contextUsage.value = OpenCodeContextUsage(
+                used = data.long("estimatedTotal") ?: 0L,
+                limit = limit,
+                compactionTrigger = window.long("compactionTrigger") ?: 0L,
+                buckets = data.a("buckets").orEmpty()
+                    .mapNotNull { it.obj() }
+                    .map { b ->
+                        OpenCodeContextUsage.Bucket(
+                            id = b.str("id").orEmpty(),
+                            tokens = b.long("tokens") ?: 0L,
+                            count = (b.long("count") ?: 0L).toInt()
+                        )
+                    }
+                    .filter { it.tokens > 0 && it.id.isNotBlank() }
+                    .sortedByDescending { it.tokens }
+            )
+        }
+    }
+
     // ------------------------------------------------------------------ "/" menu: OpenCode's commands and skills
 
     private val _slashCommands = MutableStateFlow<List<ai.antigem.data.remote.SlashCommandItem>>(emptyList())
@@ -284,7 +328,15 @@ class OpenCodeChatBackend(
                 }
                 commandNames = cmdItems.map { it.name }.toSet()
                 skillIds = skillItems.map { it.name }.toSet()
-                _slashCommands.value = cmdItems + skillItems.sortedBy { it.name.lowercase() }
+                // the app's own /context: the context-window dialog (OpenCode has no command for it)
+                val appItems = if (cmdItems.any { it.name.equals("context", ignoreCase = true) }) emptyList() else listOf(
+                    ai.antigem.data.remote.SlashCommandItem(
+                        "context", "/context",
+                        L.remote.slashCommandsCache.contextWindowUsageWhatFills,
+                        type = "app"
+                    )
+                )
+                _slashCommands.value = cmdItems + skillItems.sortedBy { it.name.lowercase() } + appItems
                 break
             }
         }
@@ -635,6 +687,7 @@ class OpenCodeChatBackend(
         _isStreaming.value = false
         _pendingPermissions.value = emptyList()
         _notice.value = null
+        _contextUsage.value = null
         backendScope.launch(worker) {
             attachedId = id
             transcript.reset(id)
@@ -660,6 +713,7 @@ class OpenCodeChatBackend(
         _pendingPermissions.value = emptyList()
         _notice.value = null
         _messages.value = emptyList()
+        _contextUsage.value = null
         // opened again: its newest messages only, as on a first open
         charsWanted.remove(id)
         charsLoaded.remove(id)
@@ -766,6 +820,7 @@ class OpenCodeChatBackend(
             startWatchdog()
         } else running.remove(id)
         emitNow()
+        refreshContextUsage()
     }
 
     private fun permissionOf(p: JsonObject): OpenCodeTranscript.Permission? {
@@ -1056,6 +1111,7 @@ class OpenCodeChatBackend(
         val ref = modelRefJson(modelId, _variant.value) ?: return
         backendScope.launch {
             client.post("/session/${conv.id}/model", buildJsonObject { put("model", ref) })
+                .onSuccess { refreshContextUsage() }
                 .onFailure { _toasts.tryEmit("Could not switch the model: ${it.message}") }
         }
     }
@@ -1338,6 +1394,8 @@ class OpenCodeChatBackend(
             "session.model.selected" -> OpenCodeTranscript.modelRef(d.o("model"))?.let {
                 _selectedModelId.value = it
                 _variant.value = d.o("model").str("variant")
+                // another model, another window: the chip reads its own limit again
+                refreshContextUsage()
             }
             "session.agent.selected" -> d.str("agent")?.let { _agent.value = it }
         }

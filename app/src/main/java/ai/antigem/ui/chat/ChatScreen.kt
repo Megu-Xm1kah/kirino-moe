@@ -351,7 +351,8 @@ fun ChatScreen(
     // Y (root px) where the bottom input area starts, including the jump-to-top/bottom button that floats just above
     // it; the floating app switcher keeps above it while the keyboard is open. null while the text box is expanded over
     // the screen: the switcher then stays where the user put it, like on screens without an input box
-    onBottomAreaTopChanged: (Float?) -> Unit = {}
+    onBottomAreaTopChanged: (Float?) -> Unit = {},
+    settingsWindow: ai.antigem.ui.settings.SettingsWindow? = null
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -515,6 +516,7 @@ fun ChatScreen(
     val agyCompacting by viewModel.agyBackend.isCompacting.collectAsState()
     val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsState()
     var showAgyContext by remember { mutableStateOf(false) }
+    var showOpenCodeContext by remember { mutableStateOf(false) }
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val isServerOnline by viewModel.isServerOnline.collectAsState()
     val isReconnecting by viewModel.isReconnecting.collectAsState()
@@ -629,15 +631,8 @@ fun ChatScreen(
     val isLocalError = serverStatus is ai.antigem.data.local.LocalServerStatus.Error
     var showRawPayloadDialog by remember { mutableStateOf<String?>(null) }
     var showChatTelemetryDialog by remember { mutableStateOf(false) }
-    var showSettingsDialog by remember { mutableStateOf(false) }
-    // the floating switcher's gear: the same Settings, shown as its own window there
-    LaunchedEffect(ai.antigem.ui.settings.SettingsWindow.open) {
-        if (ai.antigem.ui.settings.SettingsWindow.open) showSettingsDialog = true
-    }
-    // closed by any path (back, a tap outside): the gear stops showing as active
-    LaunchedEffect(showSettingsDialog) {
-        if (!showSettingsDialog) ai.antigem.ui.settings.SettingsWindow.open = false
-    }
+    val localSettingsWindow = remember { ai.antigem.ui.settings.SettingsWindow() }
+    var showSettingsDialog by (settingsWindow ?: localSettingsWindow).open
     // an error card's "Reconnect in Settings" (an OpenCode account the provider rejected)
     LaunchedEffect(Unit) {
         ai.antigem.ui.opencode.OpenCodeUiEvents.openProviders.collect {
@@ -3226,6 +3221,7 @@ fun ChatScreen(
                                 val appCmd = if (isClaudeChat && item.type == "app") viewModel.claudeBackend.appCommand(item.command) else null
                                 val codexCmd = if (isCodexChat && item.type == "app") viewModel.codexBackend.appCommand(item.command) else null
                                 val agyContext = isAgyChat && item.type == "app" && item.name == ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT
+                                val openCodeContext = isOpenCodeChat && item.type == "app" && item.name == ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT
                                 when {
                                     item.type == "app" && ai.antigem.ui.dsh.dshChatOnScreenNow() -> {
                                         inputState.setTextAndPlaceCursorAtEnd(before)
@@ -3238,6 +3234,12 @@ fun ChatScreen(
                                         focusManager.clearFocus(force = true)
                                         keyboardController?.hide()
                                         showAgyContext = true
+                                    }
+                                    openCodeContext -> {
+                                        inputState.setTextAndPlaceCursorAtEnd(before)
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        showOpenCodeContext = true
                                     }
                                     codexCmd != null -> {
                                         inputState.setTextAndPlaceCursorAtEnd(before)
@@ -3716,6 +3718,14 @@ fun ChatScreen(
                             inputExpanded = false
                             return@ChatInputBar
                         }
+                        // OpenCode's /context is the app's dialog too (OpenCode's own lives in its TUI, not in its sessions)
+                        if (isOpenCodeChat && attachments.isEmpty() && text.trim().equals("/${ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT}", ignoreCase = true)) {
+                            showOpenCodeContext = true
+                            viewModel.clearDraft(activeConversationKey)
+                            inputState.clearText()
+                            inputExpanded = false
+                            return@ChatInputBar
+                        }
                         // Antigravity's /context is the app's dialog (the hub has no such command)
                         if (isAgyChat && attachments.isEmpty() && text.trim().equals("/${ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT}", ignoreCase = true) &&
                             !ai.antigem.data.remote.SlashCommandsCache.isHubCommand(ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT)) {
@@ -4086,6 +4096,9 @@ fun ChatScreen(
     }
     if (showAgyContext) {
         AgyContextDialog(agyContextUsage?.usage, currentModel.contextLimit, agyCompact) { showAgyContext = false }
+    }
+    if (showOpenCodeContext) {
+        ai.antigem.ui.opencode.OpenCodeContextDialog(viewModel.openCodeBackend) { showOpenCodeContext = false }
     }
     if (showClaudeContext) {
         ai.antigem.ui.claude.ClaudeContextDialog(viewModel.claudeBackend) { showClaudeContext = false }
@@ -4642,6 +4655,7 @@ fun ChatScreen(
                     IdeDaemonManager.loadProjects(conversations)
                 }
             },
+            defaultProjectPath = defaultWorkspace?.path,
             onSetDefaultProject = { proj ->
                 IdeDaemonManager.setDefaultProject(proj)
                 defaultWorkspace = proj
