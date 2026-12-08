@@ -634,6 +634,10 @@ fun ChatScreen(
     LaunchedEffect(ai.antigem.ui.settings.SettingsWindow.open) {
         if (ai.antigem.ui.settings.SettingsWindow.open) showSettingsDialog = true
     }
+    // closed by any path (back, a tap outside): the gear stops showing as active
+    LaunchedEffect(showSettingsDialog) {
+        if (!showSettingsDialog) ai.antigem.ui.settings.SettingsWindow.open = false
+    }
     // an error card's "Reconnect in Settings" (an OpenCode account the provider rejected)
     LaunchedEffect(Unit) {
         ai.antigem.ui.opencode.OpenCodeUiEvents.openProviders.collect {
