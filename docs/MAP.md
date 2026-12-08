@@ -37,6 +37,8 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui` · `main/MainScreen.kt` Groups Compose screens and shared components.
 - `ui/main` · `MainScreen.kt` Contains the sample list screen and its state model.
 - `ui/settings` · `SettingsDialog.kt` Routes settings pages and owns the main menu.
+- `ui/settings` · `KirinoMcpPicker.kt` Lets OpenCode and Codex share a picker for existing Kirino tool groups.
+- `ui/settings` · `SettingsWindow.kt` Holds whether the floating switcher's gear has Settings open.
 - `ui/settings/search` · `SettingsSearchIndex.kt` Combines generated row metadata with settings pages.
 - `ui/components` · `ChatInputBar.kt` Holds the composer and other reusable chat and app UI.
 - `ui/components/feedselect` · `FeedSelectionLayer.kt` Handles selection across feed items.
@@ -44,6 +46,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/debug` · `Troubleshoot.kt` Collects diagnostics and common repair actions.
 - `data/preferences` · `AuthPreferences.kt` Stores app and account preferences.
 - `data/preferences` · `AttachmentPickerPrefs.kt` Stores the app the chat's + menu opens for photos and files.
+- `data/preferences` · `WorkspacePins.kt` Stores the Select Workspace pins, the default workspace and the `~/projects` listing.
 - `data/updater` · `AppUpdateManager.kt` Owns app version checks and APK downloads.
 - `ui/updater` · `AppUpdateDialog.kt` Presents app update details and install actions.
 - `data/changelog` · `Changelog.kt` Exposes generated release history.
