@@ -1,5 +1,11 @@
 # ProGuard & R8 optimization rules for AntiGem
 
+# The 2.0.8 build (2026-12-08) crashed at startup with a VerifyError: R8 had merged a Kotlin lambda into a class
+# whose invoke() takes no arguments, and ART rejected the class ("expected 0 argument registers"). Shrinking and
+# obfuscation stay on, the optimizer that produced those classes is off. Turning it back on means testing a full
+# release build on a phone first.
+-dontoptimize
+
 # Kotlin Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
