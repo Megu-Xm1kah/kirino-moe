@@ -5,6 +5,7 @@ Kirino is an Android app that runs AI agent CLIs in its own Linux environment, w
 ## Modules and folders
 
 - `:app` in `app/` contains the Android manifest, Kotlin and Compose code, resources, assets, and protobuf definitions.
+- `app/src/main/res/drawable-xxxhdpi/kirino_launcher_art.png` is the pink artwork shared by the adaptive launcher and in-app icon.
 - `:termux-am` uses `termux-am-build/build.gradle.kts` to package the Android activity manager helper.
 - `termux-am/` is the TermuxAm Git submodule and holds the helper source.
 - `agy_ide_bridge/` holds the Linux Go daemon for agent bridges, terminals, files, Git, and project tooling. Start at `main.go`.

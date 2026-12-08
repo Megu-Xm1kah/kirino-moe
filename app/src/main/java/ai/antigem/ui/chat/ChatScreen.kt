@@ -1128,17 +1128,11 @@ fun ChatScreen(
             ai.antigem.data.run.RunPanel.chatHandoff.value = null
         }
     }
-    // The `/` and `@` popups depend only on the command / mention being typed, so ordinary typing doesn't redraw this screen
-    val slashTrigger by remember {
-        derivedStateOf {
-            val text = inputState.text
-            val index = text.lastIndexOf('/')
-            val isCommand = index == 0 || (index > 0 && text[index - 1].isWhitespace())
-            if (isCommand && !text.subSequence(index, text.length).contains(' ')) {
-                SlashTrigger(index, text.subSequence(index + 1, text.length).toString(), text.subSequence(0, index).isBlank())
-            } else null
-        }
+    val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val slashPicker = remember(inputState, currentConv?.id, currentConv?.agent) {
+        SlashPickerState(inputState, chatInputFocusRequester)
     }
+    // The popups depend only on the command or mention being typed, so ordinary typing doesn't redraw this screen
     val mentionTrigger by remember {
         derivedStateOf {
             val text = inputState.text
@@ -1435,7 +1429,6 @@ fun ChatScreen(
     var isKeyboardAnimating by remember { mutableStateOf(false) }
 
     val focusCoordinator = ai.antigem.ui.components.LocalAppFocusCoordinator.current
-    val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
 
     DisposableEffect(focusCoordinator) {
         focusCoordinator.registerScreen(
@@ -1754,9 +1747,12 @@ fun ChatScreen(
         navigateBackConversation()
     }
 
-    // Back shrinks the expanded text box first (registered last, so it comes before the handlers above)
+    // Back closes the command picker, then shrinks the expanded text box before leaving the chat.
     BackHandler(enabled = inputExpanded && !drawerState.isOpen && !showArtifactsDrawer) {
         inputExpanded = false
+    }
+    BackHandler(enabled = slashPicker.search != null && !drawerState.isOpen && !showArtifactsDrawer) {
+        slashPicker.search = null
     }
 
     val currentUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
@@ -3160,10 +3156,18 @@ fun ChatScreen(
                     )
 
                     // Floating Slash Commands & Skills Autocomplete Suggestions
-                    val slash = slashTrigger
-                    val slashIndex = slash?.index ?: -1
-                    val isSlashActive = slash != null
-                    val slashQuery = slash?.query ?: ""
+                    val slash = slashPicker.typed
+                    val panelOpen = slashPicker.search != null
+                    val isSlashActive = slash != null || panelOpen
+                    val slashQuery = slashPicker.search?.trim()?.removePrefix("/") ?: slash?.query.orEmpty()
+                    val slashAgent = when {
+                        isCodexChat -> ai.antigem.domain.model.AgentKind.CODEX
+                        isOpenCodeChat -> ai.antigem.domain.model.AgentKind.OPENCODE
+                        isClaudeChat -> ai.antigem.domain.model.AgentKind.CLAUDE
+                        ai.antigem.ui.local.isLocalChatOnScreen() -> ai.antigem.domain.model.AgentKind.LOCAL
+                        ai.antigem.ui.dsh.dshChatOnScreenNow() -> ai.antigem.domain.model.AgentKind.DSH
+                        else -> ai.antigem.domain.model.AgentKind.AGY
+                    }
 
                     // opening the "/" menu reads the agent's skills again (at most every 10 s), so ones added meanwhile show
                     var lastSlashRefresh by remember { mutableStateOf(0L) }
@@ -3187,16 +3191,26 @@ fun ChatScreen(
                     val customCommands = ai.antigem.data.remote.CustomSlashCommands.commands.toList() +
                         ai.antigem.data.remote.FileSlashCommands.commands.toList()
                     val installedPlugins = ai.antigem.ui.browser.BrowserExtensionManager.instance.extensions.toList()
-                    val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins) {
+                    val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins, slashAgent) {
                         if (!isSlashActive) emptyList()
-                        else if (slashQuery.startsWith("plu:", ignoreCase = true)) ai.antigem.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4))
+                        else if (slashQuery.startsWith("plu:", ignoreCase = true)) {
+                            ai.antigem.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4)).map { SlashMenuEntry(it, null) }
+                        }
                         else {
-                            (ai.antigem.data.remote.PromptExpansion.baseSlashItems() + effectiveSlashCommands).filter { item ->
-                                slashQuery.isBlank() ||
-                                item.name.contains(slashQuery, ignoreCase = true) ||
-                                item.command.removePrefix("/").contains(slashQuery, ignoreCase = true) ||
-                                item.description.contains(slashQuery, ignoreCase = true)
-                            }
+                            val globals = ai.antigem.data.remote.PromptExpansion.baseSlashItems().map { SlashMenuEntry(it, null) }
+                            val commands = effectiveSlashCommands.map { SlashMenuEntry(it, slashAgent) }
+                            (globals + commands).mapNotNull { entry ->
+                                val item = entry.item
+                                val name = item.command.removePrefix("/")
+                                val rank = when {
+                                    slashQuery.isBlank() || name.equals(slashQuery, ignoreCase = true) -> 0
+                                    name.startsWith(slashQuery, ignoreCase = true) -> 1
+                                    name.contains(slashQuery, ignoreCase = true) || item.name.contains(slashQuery, ignoreCase = true) -> 2
+                                    item.description.contains(slashQuery, ignoreCase = true) -> 3
+                                    else -> return@mapNotNull null
+                                }
+                                rank to entry
+                            }.sortedWith(compareBy({ it.first }, { it.second.item.command.lowercase() })).map { it.second }
                         }
                     }
 
@@ -3206,10 +3220,10 @@ fun ChatScreen(
                         (isClaudeChat || ((isCodexChat || ai.antigem.ui.dsh.dshChatOnScreenNow()) && item.type == "command") ||
                             (isAgyChat && item.type == "command" && item.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true))) &&
                             item.type != "app" && item.type != "plugin" && item.type != "custom" && item.argumentHint.isBlank() &&
-                            (slash == null || slash.nothingBefore) && !isActivelyRunning && attachments.isEmpty()
+                            !panelOpen && slash?.nothingBefore == true && !isActivelyRunning && attachments.isEmpty()
                     }
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = slashSuggestions.isNotEmpty(),
+                        visible = isSlashActive,
                         enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
                         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
                         modifier = Modifier
@@ -3218,10 +3232,16 @@ fun ChatScreen(
                     ) {
                         SlashCommandOverlay(
                             items = slashSuggestions,
+                            agent = slashAgent,
                             query = slashQuery,
                             runsOnTap = slashRunsOnTap,
+                            searchText = slashPicker.search,
+                            onQueryChange = if (panelOpen) ({ value -> slashPicker.search = value }) else null,
+                            onClose = if (panelOpen) ({ slashPicker.search = null }) else null,
                             onPick = { item ->
-                                val before = inputState.text.substring(0, slashIndex)
+                                val before = if (panelOpen) inputState.text.toString()
+                                    else inputState.text.substring(0, slash?.index ?: return@SlashCommandOverlay)
+                                slashPicker.search = null
                                 val appCmd = if (isClaudeChat && item.type == "app") viewModel.claudeBackend.appCommand(item.command) else null
                                 val codexCmd = if (isCodexChat && item.type == "app") viewModel.codexBackend.appCommand(item.command) else null
                                 val agyContext = isAgyChat && item.type == "app" && item.name == ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT
@@ -3274,8 +3294,13 @@ fun ChatScreen(
                                     }
                                     else -> {
                                         // "/plu:" and "/plu:<plugin>:" keep the picker open for the next level
-                                        val newText = if (item.command.endsWith(":")) "$before${item.command}" else "$before${item.command} "
+                                        val prefix = if (before.isNotEmpty() && !before.last().isWhitespace()) "$before " else before
+                                        val newText = if (item.command.endsWith(":")) "$prefix${item.command}" else "$prefix${item.command} "
                                         inputState.setTextAndPlaceCursorAtEnd(newText)
+                                        if (panelOpen) {
+                                            slashPicker.focusComposer()
+                                            keyboardController?.show()
+                                        }
                                     }
                                 }
                             }
@@ -3286,7 +3311,7 @@ fun ChatScreen(
                     val mention = mentionTrigger
                     val atIndex = mention?.index ?: -1
                     val atEnd = mention?.end ?: -1
-                    val isAtMentioning = mention != null
+                    val isAtMentioning = mention != null && !isSlashActive
                     val atQuery = mention?.query ?: ""
 
                     // Nothing is loaded before an @mention: the bridge searches the project's files and folders by name
@@ -3708,6 +3733,10 @@ fun ChatScreen(
                         keyboardController?.hide()
                         showModelSelector = true
                     },
+                    onToggleSlashCommands = if (isAgyChat || isCodexChat || isOpenCodeChat) ({
+                        slashPicker.search = if (slashPicker.search == null) "" else null
+                    }) else null,
+                    slashCommandsOpen = slashPicker.search != null,
                     onOpenThinkingSelector = {
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
@@ -3716,6 +3745,7 @@ fun ChatScreen(
                     isStreaming = isActivelyRunning,
                     isBackgroundActive = isBackgroundActive,
                     onSendMessage = { text ->
+                        slashPicker.search = null
                         // dsh's "/model", "/settings"…: the app's screens
                         if (attachments.isEmpty() && ai.antigem.ui.dsh.runDshAppCommand(text) { showModelSelector = true }) {
                             viewModel.clearDraft(activeConversationKey)
@@ -4976,6 +5006,21 @@ data class PendingMessageAction(val type: MessageActionType, val message: ChatMe
 
 /** A `/command` being typed (no space after it yet): where its `/` is, the text after it, and whether only blanks precede it. */
 private data class SlashTrigger(val index: Int, val query: String, val nothingBefore: Boolean)
+
+private class SlashPickerState(input: TextFieldState, private val composer: androidx.compose.ui.focus.FocusRequester) {
+    var search by mutableStateOf<String?>(null)
+    fun focusComposer() {
+        composer.requestFocus()
+    }
+    val typed by derivedStateOf {
+        val text = input.text
+        val index = text.lastIndexOf('/')
+        val isCommand = index == 0 || (index > 0 && text[index - 1].isWhitespace())
+        if (isCommand && text.subSequence(index + 1, text.length).none { it.isWhitespace() }) {
+            SlashTrigger(index, text.subSequence(index + 1, text.length).toString(), text.subSequence(0, index).isBlank())
+        } else null
+    }
+}
 
 /** An `@file` mention being typed at the cursor (no space in it yet): where its `@` is, where it ends (the cursor) and
  * the text between. */

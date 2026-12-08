@@ -11,8 +11,8 @@ import androidx.compose.ui.res.painterResource
 import ai.antigem.R
 
 /**
- * The real launcher icon (Prism), drawn from its adaptive-icon layers: the graphite background and the gem foreground.
- * Both layers are 108 units with the visible part in the middle 72, so they are scaled 1.5x and clipped to this box.
+ * The launcher artwork uses a 108-unit adaptive canvas with the image in the middle 72 units.
+ * Scale it 1.5x and clip it to show the same area as the launcher.
  * Clip the caller's modifier to the shape you want (rounded square, circle).
  */
 @Composable
@@ -20,13 +20,7 @@ fun AppIconImage(contentDescription: String?, modifier: Modifier = Modifier) {
     Box(modifier.clipToBounds()) {
         val layer = Modifier.matchParentSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }
         Image(
-            painter = painterResource(id = R.drawable.ic_launcher_background),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = layer
-        )
-        Image(
-            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            painter = painterResource(id = R.drawable.kirino_launcher_art),
             contentDescription = contentDescription,
             contentScale = ContentScale.FillBounds,
             modifier = layer

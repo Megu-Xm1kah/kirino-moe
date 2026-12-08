@@ -239,7 +239,9 @@ fun ChatInputBar(
      */
     expanded: Boolean = false,
     onExpandedChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onToggleSlashCommands: (() -> Unit)? = null,
+    slashCommandsOpen: Boolean = false
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -1286,14 +1288,15 @@ fun ChatInputBar(
                             }
                         }
 
-                        // Middle Area: Model Selector Pill (takes up to 100% of the available space between [+] and right actions)
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.CenterStart
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
+                                modifier = Modifier.weight(1f, fill = false),
                                 onClick = {
                                     focusManager.clearFocus(force = true)
                                     keyboardController?.hide()
@@ -1360,6 +1363,35 @@ fun ChatInputBar(
                                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                         modifier = Modifier.size(14.dp)
                                     )
+                                }
+                            }
+                            if (onToggleSlashCommands != null) {
+                                val commandLabel = if (slashCommandsOpen) L.chat.slashCommandOverlay.closeCommands
+                                    else L.chat.slashCommandOverlay.openCommands
+                                Surface(
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        onToggleSlashCommands()
+                                    },
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .size(width = 34.dp, height = 32.dp)
+                                        .semantics { contentDescription = commandLabel },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (slashCommandsOpen) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            "/",
+                                            modifier = Modifier.clearAndSetSemantics {},
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
+                                                else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
