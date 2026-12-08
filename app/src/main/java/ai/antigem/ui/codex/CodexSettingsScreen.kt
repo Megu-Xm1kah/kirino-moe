@@ -444,7 +444,7 @@ private fun CodexDiagnosticsPanel(backend: CodexChatBackend) {
 }
 
 @Composable
-private fun LimitRow(w: CodexLimitWindow) {
+internal fun LimitRow(w: CodexLimitWindow, showRemaining: Boolean = false) {
     val used = (w.usedPercent / 100.0).coerceIn(0.0, 1.0).toFloat()
     val window = w.windowMinutes?.let { m ->
         when {
@@ -463,11 +463,15 @@ private fun LimitRow(w: CodexLimitWindow) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(window, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text("${w.usedPercent.toInt()}% used", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text(
+            if (showRemaining) L.codex.chatUi.percentRemaining(((100.0 - w.usedPercent).coerceIn(0.0, 100.0)).toInt())
+            else "${w.usedPercent.toInt()}% used",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+        )
     }
     Spacer(Modifier.height(4.dp))
     LinearProgressIndicator(
-        progress = { used },
+        progress = { if (showRemaining) 1f - used else used },
         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
         color = if (used >= 0.9f) MaterialTheme.colorScheme.error else CodexAccent,
         trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)

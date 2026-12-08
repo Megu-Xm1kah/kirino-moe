@@ -248,8 +248,12 @@ class AndroidLocalBridgeServer private constructor() {
 
             // Every non-OPTIONS request needs the local server key (LocalServerAuth) in X-Device-Id
             val ctx = appContext
-            if (ctx == null || !LocalServerAuth.matches(ctx, headers["x-device-id"])) {
-                Log.w(TAG, "Blocked unauthorized request to $path (missing or invalid X-Device-Id header)")
+            val kirinoProfile = KirinoMcpAccess.profileFor(path)
+            val authenticated = ctx != null && if (kirinoProfile != null) {
+                KirinoMcpAccess.authenticates(ctx, kirinoProfile, headers[KirinoMcpAccess.TOKEN_HEADER.lowercase()])
+            } else LocalServerAuth.matches(ctx, headers["x-device-id"])
+            if (ctx == null || !authenticated) {
+                Log.w(TAG, "Blocked unauthorized request to $path (missing or invalid bridge credential)")
                 // every caller is 127.0.0.1, so the limit is for all of them together: after many wrong keys in a
                 // minute each further one waits, which makes guessing the key slow (right keys are never delayed)
                 val now = System.currentTimeMillis()
@@ -259,13 +263,15 @@ class AndroidLocalBridgeServer private constructor() {
                     authFailures.size
                 }
                 if (recent > AUTH_FAILURES_PER_MINUTE) runCatching { Thread.sleep(1_000) }
-                sendResponse(out, 401, "application/json", "{\"error\": \"Unauthorized: Invalid or missing X-Device-Id header\"}")
+                val credential = if (kirinoProfile == null) "X-Device-Id header" else "Kirino MCP key"
+                sendResponse(out, 401, "application/json", JSONObject().put("error", "Unauthorized: Invalid or missing $credential").toString())
                 return
             }
 
             // Route request
             runBlocking {
                 when {
+                    kirinoProfile != null -> handleMcpHttp(null, method, body, out, headers["mcp-session-id"], kirinoProfile)
                     path == "/browser" -> handleMcpHttp(McpEndpoint.BROWSER, method, body, out)
                     path == "/terminal" -> handleMcpHttp(McpEndpoint.TERMINAL, method, body, out)
                     path == "/extension_developer" -> handleMcpHttp(McpEndpoint.EXTENSION_DEVELOPER, method, body, out)
@@ -318,7 +324,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/theme" || path == "/mini_app_developer" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
+                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/theme" || path == "/mini_app_developer" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
                         val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -353,11 +359,17 @@ class AndroidLocalBridgeServer private constructor() {
         return req
     }
 
-    private suspend fun handleMcpHttp(endpoint: McpEndpoint, method: String, body: String, out: OutputStream, session: String? = null) {
+    private suspend fun handleMcpHttp(
+        endpoint: McpEndpoint?, method: String, body: String, out: OutputStream, session: String? = null,
+        kirinoProfile: KirinoMcpAccess.Profile? = null
+    ) {
         if (method != "POST") {
             sendResponse(out, 405, "application/json", jsonRpcError(null, -32600, "Use POST for MCP requests").toString(), allow = "POST, OPTIONS")
             return
         }
+        suspend fun dispatch(request: JSONObject): JSONObject =
+            if (kirinoProfile != null) handleKirinoMcp(request, kirinoProfile, session)
+            else checkNotNull(endpoint).let { runMcpRequest(withJarvisSession(request, it, session), it) }
         val trimmed = body.trim()
         if (trimmed.startsWith("[")) {
             val batch = runCatching { JSONArray(trimmed) }.getOrNull()
@@ -373,7 +385,7 @@ class AndroidLocalBridgeServer private constructor() {
                     continue
                 }
                 if (!item.has("id")) continue
-                responses.put(runMcpRequest(withJarvisSession(item, endpoint, session), endpoint))
+                responses.put(dispatch(item))
             }
             if (responses.length() == 0) sendResponse(out, 202, "application/json", "")
             else sendResponse(out, 200, "application/json", responses.toString())
@@ -386,10 +398,84 @@ class AndroidLocalBridgeServer private constructor() {
             !req.has("id") -> sendResponse(out, 202, "application/json", "")
             else -> {
                 // a new connection of Jarvis' endpoint gets its session id with the initialize answer
-                val newSession = if (endpoint == McpEndpoint.JARVIS && req.optString("method") == "initialize") java.util.UUID.randomUUID().toString() else null
-                val result = runMcpRequest(withJarvisSession(req, endpoint, session), endpoint).toString()
+                val newSession = if ((endpoint == McpEndpoint.JARVIS || kirinoProfile != null) &&
+                    req.optString("method") == "initialize") java.util.UUID.randomUUID().toString() else null
+                val result = dispatch(req).toString()
                 sendResponse(out, 200, "application/json", result, extraHeaders = newSession?.let { mapOf("Mcp-Session-Id" to it) }.orEmpty())
             }
+        }
+    }
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+
+    private suspend fun networkMcpRequest(context: Context, request: JSONObject): JSONObject {
+        val (_, _, response) = ai.antigem.data.netcap.NetcapManager.proxyMcp(context, "POST", request.toString())
+        return runCatching { JSONObject(response) }.getOrElse {
+            jsonRpcError(request.opt("id"), -32001, "Network Interceptor is unavailable")
+        }
+    }
+
+    private suspend fun networkMcpTools(context: Context): List<JSONObject> {
+        if (!ai.antigem.data.netcap.NetcapFeature.active.value) return emptyList()
+        return networkMcpRequest(context, JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/list"))
+            .optJSONObject("result")?.optJSONArray("tools")?.objects().orEmpty()
+    }
+
+    internal suspend fun kirinoMcpCatalog(): List<KirinoMcpAccess.Tool> {
+        val context = checkNotNull(appContext) { "Kirino tool bridge is unavailable" }
+        return buildList {
+            for (endpoint in McpEndpoint.entries) {
+                for (tool in getMcpToolsList(endpoint).objects()) add(describeKirinoTool(endpoint.serverName, tool))
+            }
+            for (tool in networkMcpTools(context)) add(describeKirinoTool(NETWORK_MCP_NAME, tool))
+        }
+    }
+
+    private fun describeKirinoTool(server: String, tool: JSONObject) = KirinoMcpAccess.Tool(
+        server, tool.getString("name"), tool.optString("description"),
+        ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool)
+    )
+
+    private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?): JSONObject {
+        val context = checkNotNull(appContext)
+        val id = request.opt("id")
+        fun response(result: JSONObject) = JSONObject().put("jsonrpc", "2.0").put("id", id ?: JSONObject.NULL).put("result", result)
+        val method = request.optString("method")
+        val allowed = KirinoMcpAccess.allowed(context, profile)
+        return when (method) {
+            "initialize" -> response(JSONObject()
+                .put("protocolVersion", "2024-11-05")
+                .put("serverInfo", JSONObject().put("name", KirinoMcpAccess.SERVER_NAME).put("version", "1.0.0"))
+                .put("capabilities", JSONObject().put("tools", JSONObject())))
+            "ping" -> response(JSONObject())
+            "tools/list" -> {
+                val tools = JSONArray()
+                val names = mutableSetOf<String>()
+                fun append(server: String, entries: List<JSONObject>) {
+                    for (entry in entries) {
+                        val name = entry.optString("name")
+                        if ("$server/$name" in allowed && names.add(name)) tools.put(entry)
+                    }
+                }
+                for (endpoint in McpEndpoint.entries) {
+                    if (allowed.any { it.startsWith("${endpoint.serverName}/") }) {
+                        append(endpoint.serverName, getMcpToolsList(endpoint).objects())
+                    }
+                }
+                if (allowed.any { it.startsWith("$NETWORK_MCP_NAME/") }) append(NETWORK_MCP_NAME, networkMcpTools(context))
+                response(JSONObject().put("tools", tools))
+            }
+            "tools/call" -> {
+                val name = request.optJSONObject("params")?.optString("name").orEmpty()
+                val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$name" in allowed }
+                when {
+                    endpoint != null -> runMcpRequest(withJarvisSession(request, endpoint, session), endpoint)
+                    "$NETWORK_MCP_NAME/$name" in allowed && ai.antigem.data.netcap.NetcapFeature.active.value ->
+                        networkMcpRequest(context, request)
+                    else -> jsonRpcError(id, -32601, "Tool '$name' is not enabled in Kirino MCP")
+                }
+            }
+            else -> jsonRpcError(id, -32601, "Method not found: $method")
         }
     }
 

@@ -96,6 +96,7 @@ import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.OpenCodeAccent
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -122,51 +123,96 @@ private fun toast(msg: String, ok: Boolean = true) =
 
 @Composable
 private fun OpenCodeUsagePanel(backend: OpenCodeChatBackend) {
+    val labels = L.opencode.usage
     var days by remember { mutableStateOf(7) }
     var thisProject by remember { mutableStateOf(false) }
-    var data by remember { mutableStateOf<JsonObject?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var section by remember { mutableStateOf("Models") }
-    LaunchedEffect(days, thisProject) {
-        loading = true
-        data = null
-        error = null
-        backend.sessionStats(days, thisProject).onSuccess { data = it }
-            .onFailure { error = it.message ?: "Could not load usage" }
-        loading = false
+    var report by remember { mutableStateOf<Result<JsonObject>?>(null) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(days, thisProject, retry) {
+        report = null
+        val result = backend.sessionStats(days, thisProject)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        report = result
     }
-    Row {
-        for ((period, label) in listOf(7 to "7 days", 30 to "30 days", 0 to "All time")) {
-            TextButton(onClick = { days = period }) { Text(if (days == period) "✓ $label" else label) }
-        }
-    }
-    Row {
-        TextButton(onClick = { thisProject = false }) { Text(if (!thisProject) "✓ All projects" else "All projects") }
-        TextButton(onClick = { thisProject = true }) { Text(if (thisProject) "✓ This project" else "This project") }
-    }
-    if (loading) Text(L.common.loading)
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    data?.let { stats ->
-        val tokens = stats.o("tokens")
-        Text("${stats.str("sessions") ?: "0"} chats · ${stats.str("prompts") ?: "0"} prompts")
-        Text("${tokens.str("input") ?: "0"} input tokens · ${tokens.str("output") ?: "0"} output tokens")
-        stats.str("cost")?.let { Text("Reported cost: $it USD") }
-        Row {
-            for (name in listOf("Models", "Tools")) {
-                TextButton(onClick = { section = name }) { Text(if (section == name) "✓ $name" else name) }
+    ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.usage.title, page = "USAGE")) {
+        Text(labels.title, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((period, label) in listOf(7 to labels.sevenDays, 30 to labels.thirtyDays, 0 to labels.allTime)) {
+                FilterChip(selected = days == period, onClick = { days = period }, label = { Text(label) })
             }
         }
-        val entries = if (section == "Models") stats.a("models") else stats.o("tools").a("usage")
-        if (entries.isNullOrEmpty()) Text("No usage in this range")
-        entries.orEmpty().mapNotNull { it.obj() }.forEach { row ->
-            if (section == "Models") {
-                val model = row.o("model")
-                Text("${model.str("providerID").orEmpty()}/${model.str("id").orEmpty()} · ${row.str("steps").orEmpty()} steps")
-            } else {
-                Text("${row.str("name").orEmpty()} · ${row.str("succeeded") ?: "0"}/${row.str("calls") ?: "0"} succeeded")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected = !thisProject, onClick = { thisProject = false }, label = { Text(labels.allProjects) })
+            FilterChip(selected = thisProject, onClick = { thisProject = true }, label = { Text(labels.thisProject) })
+        }
+    }
+    val result = report
+    when {
+        result == null -> ClaudeCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = OpenCodeAccent, strokeWidth = 2.dp)
+                Text(L.common.loading)
             }
         }
+        result.isFailure -> ClaudeCard {
+            Text(result.exceptionOrNull()?.message ?: labels.unavailable, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { retry++ }) { Text(L.common.retry) }
+        }
+        else -> result.getOrNull()?.let { OpenCodeUsageReport(it) }
+    }
+}
+
+@Composable
+private fun OpenCodeUsageReport(stats: JsonObject) {
+    val labels = L.opencode.usage
+    val counts = java.text.NumberFormat.getIntegerInstance()
+    fun number(data: JsonObject?, key: String) = data.str(key)?.toLongOrNull()?.let { counts.format(it) } ?: "—"
+    val tokens = stats.o("tokens")
+    val cost = stats.str("cost")?.toBigDecimalOrNull()?.let {
+        java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).apply { maximumFractionDigits = 6 }.format(it)
+    }
+    ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.usage.overview, page = "USAGE")) {
+        Text(labels.overview, style = MaterialTheme.typography.titleMedium)
+        UsageValueRow(labels.chats, number(stats, "sessions"))
+        UsageValueRow(labels.prompts, number(stats, "prompts"))
+        HorizontalDivider(Modifier.padding(vertical = 5.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        UsageValueRow(labels.inputTokens, number(tokens, "input"))
+        UsageValueRow(labels.outputTokens, number(tokens, "output"))
+        UsageValueRow(labels.reportedCost, cost ?: "—")
+    }
+    ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.common.models, page = "USAGE")) {
+        Text(L.common.models, style = MaterialTheme.typography.titleMedium)
+        val models = stats.a("models").orEmpty().mapNotNull { it.obj() }
+        if (models.isEmpty()) Text(labels.noActivity, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        models.forEachIndexed { index, entry ->
+            val model = entry.o("model")
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            UsageValueRow(
+                listOfNotNull(model.str("providerID"), model.str("id")).joinToString(" / "),
+                labels.stepsCount(number(entry, "steps"))
+            )
+        }
+    }
+    ClaudeCard(Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.usage.tools, page = "USAGE")) {
+        Text(labels.tools, style = MaterialTheme.typography.titleMedium)
+        val tools = stats.o("tools").a("usage").orEmpty().mapNotNull { it.obj() }
+        if (tools.isEmpty()) Text(labels.noActivity, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        tools.forEachIndexed { index, entry ->
+            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            UsageValueRow(entry.str("name").orEmpty(), labels.successCount(number(entry, "succeeded"), number(entry, "calls")))
+        }
+    }
+}
+
+@Composable
+private fun UsageValueRow(label: String, value: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -174,19 +220,43 @@ private fun OpenCodeUsagePanel(backend: OpenCodeChatBackend) {
 private fun OpenCodeDiagnosticsPanel(backend: OpenCodeChatBackend) {
     var sources by remember { mutableStateOf<List<String>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(backend) {
-        backend.client.get("/config").onSuccess { result ->
-            sources = (result as? JsonArray).orEmpty().mapNotNull { it.obj().str("path") }.distinct()
-        }.onFailure { error = it.message ?: "Could not load OpenCode configuration sources" }
+    var refresh by remember { mutableStateOf(0) }
+    val status by backend.status.collectAsState()
+    val state by backend.state.collectAsState()
+    LaunchedEffect(backend, refresh) {
+        sources = null
+        error = null
+        backend.refreshStatus()
+        val result = backend.client.get("/config").mapCatching {
+            (it as? JsonArray ?: kotlin.error(L.opencode.settings.configurationUnavailable))
+                .mapNotNull { entry -> entry.obj().str("path") }.distinct()
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        result.onSuccess { sources = it }.onFailure { error = it.message ?: L.opencode.settings.configurationUnavailable }
     }
-    Text("Configuration sources", style = MaterialTheme.typography.titleMedium)
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (error == null) {
+    ClaudeCard {
+        UsageValueRow(L.opencode.settings.opencodeCli, status?.version ?: state.label)
+    }
+    ClaudeCard(Modifier.searchableSetting(
+        SettingsSection.OPENCODE_PAGE, L.opencode.settings.configurationSources, page = "DIAGNOSTICS"
+    )) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(L.opencode.settings.configurationSources, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { refresh++ }, enabled = sources != null || error != null) {
+                Icon(Icons.Outlined.Refresh, L.common.refresh)
+            }
+        }
         val paths = sources
-        if (paths == null) Text(L.common.loading)
-        else if (paths.isEmpty()) Text("OpenCode reported no configuration file paths")
-        else androidx.compose.foundation.text.selection.SelectionContainer {
-            Column { paths.forEach { Text(it) } }
+        val failure = error
+        when {
+            failure != null -> Text(failure, color = MaterialTheme.colorScheme.error)
+            paths == null -> Text(L.common.loading)
+            paths.isEmpty() -> Text(L.opencode.settings.noConfigurationPaths, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> androidx.compose.foundation.text.selection.SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    paths.forEach { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
         }
     }
 }
@@ -219,6 +289,7 @@ private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
     }
     val pickImportFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
+            busy = true
             try {
                 pendingImport = withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openInputStream(uri) ?: error("Could not open the chat file")
@@ -241,11 +312,14 @@ private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 toast(e.message ?: "Could not read the chat file", false)
+            } finally {
+                busy = false
             }
         }
     }
-    TextButton(
-        modifier = Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.exportCurrentChat, page = "TRANSFER"),
+    ChatFileAction(
+        L.opencode.settings.exportCurrentChat, L.opencode.settings.exportOpenCodeDescription,
+        Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.exportCurrentChat, page = "TRANSFER"),
         enabled = !busy, onClick = {
             busy = true
             scope.launch {
@@ -258,13 +332,13 @@ private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
                 }
             }
         }
-    ) { Text(L.opencode.settings.exportCurrentChat) }
-    TextButton(
-        modifier = Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.importOpenCodeChat, page = "TRANSFER"),
+    )
+    ChatFileAction(
+        L.opencode.settings.importOpenCodeChat, L.opencode.settings.importOpenCodeDescription,
+        Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.importOpenCodeChat, page = "TRANSFER"),
         enabled = !busy, onClick = { pickImportFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-    ) {
-        Text(L.opencode.settings.importOpenCodeChat)
-    }
+    )
+    if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = OpenCodeAccent, strokeWidth = 2.dp)
     pendingImport?.let { chat ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingImport = null },
@@ -289,15 +363,23 @@ private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
     }
 }
 
+@Composable
+private fun ChatFileAction(title: String, description: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    ClaudeCard(modifier) {
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(enabled = enabled, onClick = onClick) { Text(title) }
+    }
+}
+
 /** The pages of Settings → OpenCode (each opens from the OpenCode row list). */
 enum class OpenCodeSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
     SERVER({ L.opencode.settings.opencodeCli }, { L.opencode.settings.installUpdateAndRestartOpencode }),
     DEFAULTS({ L.common.permissions }, { L.opencode.settings.whatOpencodeAsksBeforeActingAnd }),
     PROVIDERS({ L.opencode.settings.customProviders }, { L.opencode.settings.signInOrAddAnApi }),
     MCP({ L.common.mcpServers }, { L.opencode.settings.toolsOpencodeCanCallPresetsAnd }),
-    USAGE({ "Usage" }, { "Activity, tokens, and tool reliability" }),
-    TRANSFER({ "Chat files" }, { "Import or export an OpenCode chat" }),
-    DIAGNOSTICS({ "Diagnostics" }, { "See where OpenCode reads settings" }),
+    USAGE({ L.opencode.usage.title }, { L.opencode.usage.subtitle }),
+    TRANSFER({ L.opencode.settings.chatFiles }, { L.opencode.settings.chatFilesSubtitle }),
+    DIAGNOSTICS({ L.opencode.settings.diagnostics }, { L.opencode.settings.diagnosticsSubtitle }),
     SKILLS({ L.common.skills }, { L.opencode.settings.addSkillsFromGithubUpdateOr })
 ;
     val title: String get() = titleText()

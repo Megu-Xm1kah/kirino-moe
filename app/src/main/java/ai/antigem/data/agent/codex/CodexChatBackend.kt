@@ -71,6 +71,11 @@ data class CodexLimitWindow(val usedPercent: Double, val windowMinutes: Long?, v
 
 data class CodexRateLimits(val primary: CodexLimitWindow?, val secondary: CodexLimitWindow?, val plan: String?)
 
+/** Codex's last request in the chat, rather than the cumulative token counter for the whole session. */
+data class CodexContextReading(val input: Long, val cached: Long, val output: Long, val used: Long, val limit: Long?) {
+    val fraction: Double? get() = limit?.let { (used.toDouble() / it).coerceIn(0.0, 1.0) }
+}
+
 /** A sign-in in progress: open [url] (and type [code], for a device code sign-in). */
 data class CodexLogin(val loginId: String, val url: String, val code: String?)
 
@@ -158,6 +163,10 @@ class CodexChatBackend(
     val account: StateFlow<CodexAccount?> = _account.asStateFlow()
     private val _rateLimits = MutableStateFlow<CodexRateLimits?>(null)
     val rateLimits: StateFlow<CodexRateLimits?> = _rateLimits.asStateFlow()
+    private val contextByThread = MutableStateFlow<Map<String, CodexContextReading>>(emptyMap())
+    val contextReading: StateFlow<CodexContextReading?> = combine(contextByThread, currentConversation) { readings, chat ->
+        chat?.takeIf { it.agent == AgentKind.CODEX }?.let { readings[it.id] }
+    }.stateIn(backendScope, SharingStarted.Eagerly, null)
     private val _login = MutableStateFlow<CodexLogin?>(null)
     /** The sign-in in progress, if any. */
     val login: StateFlow<CodexLogin?> = _login.asStateFlow()
@@ -1815,6 +1824,23 @@ class CodexChatBackend(
                 } else p.str("error")?.takeIf { it != "Login was not completed" }?.let { _toasts.tryEmit("Codex sign-in failed: $it") }
             }
             "thread/queue/changed" -> if (tid != null && tid == attachedId) refreshQueue(tid)
+            "thread/tokenUsage/updated" -> if (tid != null) {
+                val usage = p.o("tokenUsage")
+                val last = usage.o("last")
+                val input = last.long("inputTokens")
+                val output = last.long("outputTokens")
+                if (input != null && output != null) {
+                    val reading = CodexContextReading(input, last.long("cachedInputTokens") ?: 0L, output,
+                        last.long("totalTokens") ?: (input + output), usage.long("modelContextWindow")?.takeIf { it > 0 })
+                    val readings = contextByThread.value - tid + (tid to reading)
+                    if (readings != contextByThread.value) {
+                        contextByThread.value = if (readings.size <= 32) readings else readings - readings.keys.first()
+                    }
+                }
+            }
+            "item/completed" -> if (tid != null && p.o("item").str("type") == "contextCompaction") {
+                contextByThread.value = contextByThread.value - tid
+            }
             "configWarning" -> {
                 val fields = listOfNotNull(p.str("summary"), p.str("details"), p.str("path"))
                 val warning = fields.joinToString("\n")

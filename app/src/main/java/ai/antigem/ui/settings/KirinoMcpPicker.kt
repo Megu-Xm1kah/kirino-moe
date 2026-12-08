@@ -1,0 +1,161 @@
+package ai.antigem.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.remote.AndroidLocalBridgeServer
+import ai.antigem.data.remote.KirinoMcpAccess
+import ai.antigem.i18n.L
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal fun canConfigureKirinoMcp(): Boolean = with(AuthPreferences) {
+    !currentRemoteMode && isLoopbackHost(hostOf(currentBridgeHttpUrl))
+}
+
+@Composable
+internal fun KirinoMcpPicker(
+    profile: KirinoMcpAccess.Profile,
+    sectionTitles: Map<String, String>,
+    connect: suspend (url: String, key: String) -> Result<Unit>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val labels = L.settings.kirinoMcp
+    var catalog by remember(profile) { mutableStateOf<List<KirinoMcpAccess.Tool>?>(null) }
+    var selected by remember(profile) { mutableStateOf(KirinoMcpAccess.allowed(context, profile)) }
+    var expanded by remember(profile) { mutableStateOf<Set<String>>(emptySet()) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var retry by remember { mutableStateOf(0) }
+
+    LaunchedEffect(profile, retry) {
+        failure = null
+        try {
+            val tools = withContext(Dispatchers.IO) { AndroidLocalBridgeServer.instance.kirinoMcpCatalog() }
+            catalog = tools
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            failure = e.message ?: labels.loading
+        }
+    }
+    val groups = remember(catalog) { catalog.orEmpty().groupBy { it.server } }
+    val visibleIds = remember(catalog) { catalog.orEmpty().map { it.id }.toSet() }
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(labels.title) },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(labels.coverage((selected intersect visibleIds).size, visibleIds.size))
+                Text(labels.coverageDescription, style = MaterialTheme.typography.bodySmall)
+                failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if ((catalog == null && failure == null) || saving) Text(L.common.loading)
+                if (catalog != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(enabled = !saving, onClick = { selected = visibleIds }) { Text(labels.selectAll) }
+                        TextButton(enabled = !saving, onClick = { selected = emptySet() }) { Text(labels.clearAll) }
+                    }
+                    groups.forEach { (server, tools) ->
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val ids = tools.map { it.id }.toSet()
+                        val readOnlyIds = tools.filter { it.readOnly }.map { it.id }.toSet()
+                        val isExpanded = server in expanded
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
+                                Text(labels.coverage((selected intersect ids).size, ids.size), style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { expanded = if (isExpanded) expanded - server else expanded + server }) {
+                                Text(if (isExpanded) labels.hideTools else labels.showTools)
+                            }
+                        }
+                        if (isExpanded) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(enabled = !saving, onClick = {
+                                    selected = if (selected.containsAll(ids)) selected - ids else selected + ids
+                                }) { Text(if (selected.containsAll(ids)) labels.clearSection else labels.selectSection) }
+                                if (readOnlyIds.isNotEmpty()) TextButton(enabled = !saving, onClick = {
+                                    selected = (selected - ids) + readOnlyIds
+                                }) { Text(labels.readOnly) }
+                            }
+                            tools.forEach { tool ->
+                                val checked = tool.id in selected
+                                Row(
+                                    Modifier.fillMaxWidth().toggleable(checked, enabled = !saving, role = Role.Checkbox) { on ->
+                                        selected = if (on) selected + tool.id else selected - tool.id
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(checked, onCheckedChange = null, enabled = !saving)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tool.name, style = MaterialTheme.typography.bodyMedium)
+                                        if (tool.description.isNotBlank()) Text(
+                                            tool.description, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (catalog == null && failure != null) TextButton(onClick = { retry++ }) { Text(L.common.retry) }
+            else TextButton(enabled = catalog != null && !saving, onClick = {
+                saving = true
+                scope.launch {
+                    val previous = KirinoMcpAccess.allowed(context, profile)
+                    val grants = selected intersect visibleIds
+                    var connected = false
+                    var applied = false
+                    try {
+                        if (!canConfigureKirinoMcp()) {
+                            failure = labels.localOnly
+                            return@launch
+                        }
+                        KirinoMcpAccess.save(context, profile, grants)
+                        applied = true
+                        connect(KirinoMcpAccess.url(profile), KirinoMcpAccess.credential(context, profile))
+                            .onSuccess { connected = true; onDismiss() }
+                            .onFailure {
+                                failure = it.message ?: labels.loading
+                            }
+                    } finally {
+                        if (applied && !connected) KirinoMcpAccess.save(context, profile, previous intersect grants)
+                        saving = false
+                    }
+                }
+            }) { Text(L.common.save) }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text(L.common.close) } }
+    )
+}

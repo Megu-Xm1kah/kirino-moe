@@ -20,11 +20,13 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -165,7 +167,9 @@ fun AgyControlsStrip(
     var presetSheet by remember { mutableStateOf(false) }
     var levelSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
+    var compactFromMenu by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
 
     val model = models.firstOrNull { it.id == selectedId }
     val levels = remember(models, model?.groupKey) {
@@ -179,7 +183,6 @@ fun AgyControlsStrip(
     ai.antigem.ui.agents.AgyUpdateDialog(hubOnline) { viewModel.requestSettingsSection("AGY_CLI") }
     // Browser chip: agy's own web page for local chats (a cloud chat runs in Google's cloud)
     val browserChip = !isCloud
-    if (preset == null && (model == null || levels.size < 2) && usage == null && !browserChip && !PromptNav.available) return
 
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
@@ -204,24 +207,28 @@ fun AgyControlsStrip(
                 onClick = { levelSheet = true }
             )
         }
-        usage?.let { u ->
-            val fraction = u.estimated_tokens_used.toDouble() / maxTokens
-            ControlChip(
-                text = L.chat.agyChatControls.contextPercent((fraction * 100).toInt()),
-                icon = Icons.Outlined.DataUsage,
-                color = usageColor(fraction),
-                onClick = { contextDialog = true }
-            )
-        }
-        if (browserChip) {
-            ControlChip(
-                text = L.chat.agyChatControls.browser,
-                icon = Icons.Outlined.Language,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                onClick = { browserDialog = true }
-            )
-        }
+        val fraction = usage?.let { it.estimated_tokens_used.toDouble() / maxTokens }
+        ControlChip(
+            text = fraction?.let { L.chat.agyChatControls.contextPercent((it * 100).toInt()) }
+                ?: L.common.context,
+            icon = Icons.Outlined.DataUsage,
+            color = fraction?.let(::usageColor) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+            onClick = { compactFromMenu = false; contextDialog = true }
+        )
         PromptsChip()
+        if (browserChip || onCompact != null) Box {
+            ControlChip(text = L.common.more, icon = Icons.Outlined.MoreHoriz, onClick = { showMore = true })
+            DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                if (browserChip) DropdownMenuItem(
+                    text = { Text(L.chat.agyChatControls.browser) },
+                    onClick = { showMore = false; browserDialog = true }
+                )
+                if (onCompact != null) DropdownMenuItem(
+                    text = { Text(L.chat.agyChatControls.compactNow) },
+                    onClick = { showMore = false; compactFromMenu = true; contextDialog = true }
+                )
+            }
+        }
     }
 
     if (presetSheet) {
@@ -269,7 +276,7 @@ fun AgyControlsStrip(
         }
     }
 
-    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact) { contextDialog = false }
+    if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact, compactFromMenu) { contextDialog = false }
 
     if (browserDialog) {
         // a chat the hub knows (one with messages) opens at /c/<id>; a new one at the web page's home
@@ -298,8 +305,11 @@ private fun LevelBars(filled: Int, total: Int, color: Color) {
  * (an accidental tap would summarize the chat).
  */
 @Composable
-fun AgyContextDialog(usage: ContextWindowUsage?, modelLimit: Int, onCompact: (() -> Unit)?, onDismiss: () -> Unit) {
-    var confirmCompact by remember { mutableStateOf(false) }
+fun AgyContextDialog(
+    usage: ContextWindowUsage?, modelLimit: Int, onCompact: (() -> Unit)?,
+    startInCompactConfirmation: Boolean = false, onDismiss: () -> Unit
+) {
+    var confirmCompact by remember { mutableStateOf(startInCompactConfirmation) }
     if (confirmCompact && onCompact != null) {
         AlertDialog(
             onDismissRequest = { confirmCompact = false },

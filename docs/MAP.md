@@ -37,7 +37,8 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui` · `main/MainScreen.kt` Groups Compose screens and shared components.
 - `ui/main` · `MainScreen.kt` Contains the sample list screen and its state model.
 - `ui/settings` · `SettingsDialog.kt` Routes settings pages and owns the main menu.
-- `ui/settings` · `KirinoMcpPicker.kt` Lets OpenCode and Codex share a picker for existing Kirino tool groups.
+- `ui/settings` · `KirinoMcpPicker.kt` Shows tool coverage and per-tool access for the unified Kirino connection.
+- `data/remote` · `KirinoMcpAccess.kt` Stores separate connection keys and tool grants for OpenCode and Codex.
 - `ui/settings` · `SettingsWindow.kt` Holds whether the floating switcher's gear has Settings open.
 - `ui/settings/search` · `SettingsSearchIndex.kt` Combines generated row metadata with settings pages.
 - `ui/components` · `ChatInputBar.kt` Holds the composer and other reusable chat and app UI.

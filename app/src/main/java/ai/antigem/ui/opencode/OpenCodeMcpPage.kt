@@ -137,6 +137,7 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
     var draft by remember { mutableStateOf<McpDraft?>(null) }
     var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
     var choosePlugin by remember { mutableStateOf(false) }
+    var chooseKirinoTools by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
 
     suspend fun reload() {
@@ -171,6 +172,39 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
         OpenCodeMcpPreset("REA", L.opencode.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, ai.antigem.theme.AppColors.accentPink, null),
         OpenCodeMcpPreset(L.opencode.mcp.customServer, L.opencode.mcp.anyRemoteHttpOrLocalCommand, Icons.Outlined.Add, OpenCodeAccent, McpDraft())
     ).filterNotNull()
+    val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
+    if (chooseKirinoTools && kirinoToolsAvailable) {
+        ai.antigem.ui.settings.KirinoMcpPicker(
+            profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE,
+            sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
+                ("google_flow_mcp" to "Google Flow"),
+            connect = { url, key ->
+                backend.client.mcpList().fold(
+                    onSuccess = { configured ->
+                        val name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME
+                        val existing = configured.firstOrNull { it.name == name }
+                        when {
+                            !ai.antigem.ui.settings.canConfigureKirinoMcp() ->
+                                Result.failure(IllegalStateException(L.settings.kirinoMcp.localOnly))
+                            existing != null && !ai.antigem.data.remote.KirinoMcpAccess.ownsUrl(
+                                ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE, existing.config.str("url")
+                            ) ->
+                                Result.failure(IllegalStateException(L.settings.kirinoMcp.existingOtherServer))
+                            existing?.config.str("url") == url &&
+                                existing?.config.o("headers").str(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER) == key ->
+                                backend.client.setMcpEnabled(name, true)
+                            else -> backend.client.addRemoteMcp(name, url, mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key))
+                        }
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+            },
+            onDismiss = {
+                chooseKirinoTools = false
+                scope.launch { reload() }
+            }
+        )
+    }
     // REA servers: local servers running the rea-mcp launcher (name → env)
     val reaServers = servers.mapNotNull { srv ->
         val c = srv.config ?: return@mapNotNull null
@@ -222,6 +256,17 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
         )
         Spacer(Modifier.height(6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ai.antigem.ui.settings.McpPresetTile(
+                name = L.settings.kirinoMcp.title,
+                subtitle = if (kirinoToolsAvailable) L.settings.kirinoMcp.subtitle else L.settings.kirinoMcp.localOnly,
+                icon = Icons.Outlined.Apps,
+                accent = OpenCodeAccent,
+                added = false,
+                enabled = kirinoToolsAvailable,
+                modifier = Modifier.fillMaxWidth().searchableSetting(
+                    SettingsSection.OPENCODE_PAGE, L.settings.kirinoMcp.title, keywords = "mcp app tools", page = "MCP"
+                )
+            ) { chooseKirinoTools = true }
             presets.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { p ->
