@@ -940,13 +940,13 @@ object Troubleshoot {
         }
 
         val sb = StringBuilder()
-        sb.append("# AntiGem troubleshoot report\n\n")
+        sb.append("# Kirino troubleshoot report\n\n")
         val bad = r.findings.count { it.level == Level.BAD }
         val warn = r.findings.count { it.level == Level.WARN }
         val summary = if (bad == 0 && warn == 0) "✅ ${T.noProblems}" else "${if (bad > 0) "❌" else "⚠️"} ${T.summary(bad.toString(), warn.toString())}"
         sb.append("**").append(inline(summary)).append("**  \n")
         sb.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date(r.startedMs)))
-            .append(" · ${r.tookMs} ms · AntiGem ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            .append(" · ${r.tookMs} ms · Kirino ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             .append(if (BuildConfig.DEBUG) " debug" else "").append(BuildConfig.APK_SUFFIX).append("\n\n")
 
         sb.append("## ").append(inline(T.findings)).append("\n\n")
@@ -1027,7 +1027,7 @@ object Troubleshoot {
             // text/plain: every chat and mail app takes it; the .md name lets viewers show it as Markdown
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "AntiGem troubleshoot report")
+            putExtra(Intent.EXTRA_SUBJECT, "Kirino troubleshoot report")
             putExtra(Intent.EXTRA_TEXT, scrubForShare(context, summary).take(3000))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

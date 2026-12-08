@@ -1460,7 +1460,7 @@ class MainActivity : ComponentActivity() {
                 chatViewModel.loadSharedConversationFromUri(this, item.uri!!, item.name)
                 return
             }
-            // a mini app package opened with / shared to "AntiGem" instead of "Mini app installer": install it
+            // a mini app package opened with / shared to "Kirino" instead of "Mini app installer": install it
             if (lower.endsWith(".agapp") || intent.type == ai.antigem.data.miniapps.MiniAppSigning.MIME) {
                 val install = Intent(this, ai.antigem.ui.miniapps.MiniAppInstallActivity::class.java).setAction(Intent.ACTION_VIEW)
                     .setDataAndType(item.uri, ai.antigem.data.miniapps.MiniAppSigning.MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

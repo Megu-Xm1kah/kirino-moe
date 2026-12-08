@@ -173,7 +173,7 @@ fun TermuxRuntimeCard(cardBg: Color, cardBorder: BorderStroke, onInstall: () -> 
     LaunchedEffect(installerState) {
         if (installerState is ai.antigem.data.local.LocalInstallerState.Success) onInstalled()
     }
-    ChrootSection("AntiGem", if (installed) L.settings.chrootSettingsScreens.antigemsBuiltInLinuxEnvironmentIn
+    ChrootSection("Kirino", if (installed) L.settings.chrootSettingsScreens.antigemsBuiltInLinuxEnvironmentIn
         else L.settings.chrootSettingsScreens.notInstalledAntigemsBuiltInLinux,
         Icons.Outlined.Terminal, AppColors.accentIndigo, cardBg, cardBorder) {
         if (!installed) {
@@ -769,7 +769,7 @@ private fun ChrootPackagesSection(install: ChrootInstall, cardBg: Color, cardBor
 private fun ChrootUserSection(install: ChrootInstall, cardBg: Color, cardBorder: BorderStroke) {
     val context = LocalContext.current
     var password by remember { mutableStateOf("") }
-    ChrootSection(L.settings.chrootSettingsScreens.userUser(install.user), "Its uid is AntiGem's own (${android.os.Process.myUid()}), so files it shares with the app belong to both",
+    ChrootSection(L.settings.chrootSettingsScreens.userUser(install.user), "Its uid is Kirino's own (${android.os.Process.myUid()}), so files it shares with the app belong to both",
         Icons.Outlined.Person, AppColors.accentPink, cardBg, cardBorder) {
         OutlinedTextField(password, { password = it.replace("\n", "") }, label = { Text(L.settings.chrootSettingsScreens.newPassword) }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())

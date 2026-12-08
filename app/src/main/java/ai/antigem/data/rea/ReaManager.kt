@@ -743,13 +743,13 @@ object ReaManager {
 
     /** What agents read about the group (rea_tools {group: "web"}): the endpoint and how to work with the browser. */
     private val WEB_DESCRIPTION =
-        "Websites open in AntiGem's browser, through its private DevTools endpoint (the cdp_endpoint argument): get it " +
-            "from AntiGem's browser tool browser_rea_connect (a ws://127.0.0.1:${ReaWebBridge.DEFAULT_PORT}/devtools/browser/… URL; " +
+        "Websites open in Kirino's browser, through its private DevTools endpoint (the cdp_endpoint argument): get it " +
+            "from Kirino's browser tool browser_rea_connect (a ws://127.0.0.1:${ReaWebBridge.DEFAULT_PORT}/devtools/browser/… URL; " +
             "pass it exactly as given and never show it to the user, it is a secret). Do the analysis with these tools first, screenshots included " +
             "(capture_web_screenshot works for background tabs too): list_browser_targets finds the tab's target id, then " +
             "inspect_web_page (DOM, accessibility, scripts, resources, network, console, storage), analyze_web_bundle " +
             "(routes, API endpoints, libraries), observe_web_session while the page is used. Open pages, click and type with " +
-            "AntiGem's browser MCP tools (REA only observes), and use them for anything these tools could not do. If REA " +
+            "Kirino's browser MCP tools (REA only observes), and use them for anything these tools could not do. If REA " +
             "cannot connect, call browser_rea_connect again: the endpoint changes each time the connection is switched on."
 
     private fun webGroup(catalog: List<Tool>): Group {

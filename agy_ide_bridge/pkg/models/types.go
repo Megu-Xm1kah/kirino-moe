@@ -191,6 +191,8 @@ type FileCopyReq struct {
 type ProjectOpReq struct {
 	Path string `json:"path"`
 	Name string `json:"name,omitempty"`
+	// Hide: long-press a workspace in Select Workspace. nil or true hides it, false puts it back.
+	Hidden *bool `json:"hidden,omitempty"`
 }
 
 // SkillInfo holds parsed skill frontmatter.

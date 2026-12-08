@@ -589,6 +589,7 @@ func main() {
 	mux.HandleFunc("/api/projects", h.ProjectsHandler)
 	mux.HandleFunc("/api/projects/add", h.ProjectsAddHandler)
 	mux.HandleFunc("/api/projects/remove", h.ProjectsRemoveHandler)
+	mux.HandleFunc("/api/projects/hide", h.ProjectsHideHandler)
 	mux.HandleFunc("/api/projects/create", h.CreateProjectHandler)
 	mux.HandleFunc("/api/fs/browse", h.FsBrowseHandler)
 	mux.HandleFunc("/api/fs/mkdir", h.FsMkdirHandler)

@@ -1,0 +1,35 @@
+# Kirino behavior spec
+
+Status: DRAFT
+
+## Purpose
+
+Kirino is the Android fork of AntiGem after the rebrand to `kirino.moe`. It lets users run AI agent CLIs on a phone and work with their chats, projects, and local tools.
+
+## Stack and UI
+
+The app uses Kotlin and Jetpack Compose. Its main surfaces are chat, settings, the project editor, a terminal, a WebView browser with DevTools automation, a Termux:X11 desktop, and a second virtual screen. Gradle includes `:app` and `:termux-am`. Go provides the IDE bridge and network capture engine.
+
+## Architecture
+
+`AntiGemApplication` initializes app services. `MainActivity` hosts onboarding and the main chat UI. `ChatViewModel` routes requests to agent backends. Those backends connect to agent runtimes through the relevant local, bridge, or remote transport. `LocalEnvironmentManager` manages the embedded Linux environment. MCP servers expose app tools to agents.
+
+## Domain rules
+
+- The Android application ID is `kirino.moe`. Kotlin source and the Gradle namespace use `ai.antigem`.
+- Android updates must use the same signing key as the installed Kirino app.
+- `version.json` supplies release version data. English strings come from `app/src/main/assets/i18n/en.json`. New searchable settings rows need the tags described in `AGENTS.md`.
+
+## Boundaries
+
+- The in-app updater check is off, and the Updates settings page has been removed. In-app chroot APK lookup is also off.
+- Community language packs point to `Megu-Xm1kah/kirino-moe_languages`, which does not exist yet.
+- The crash report link opens the fork's GitHub issue form.
+
+## In progress (2026-12-08)
+
+- The workspace picker lists only `~/projects` and its folders, shows `~/...` names, and a long-press hides a folder without deleting it.
+- The chat's + menu has four tiles without descriptions: Camera, Photo, Storage, In-app Files.
+- Settings → Files in other apps → Attachment pickers names the app the + menu opens, by package, with the system picker as fallback.
+- The launch toast about disabled analytics is gone.
+- Planned: a default workspace for new chats, and slash commands as files in `~/.antigem/commands/` with hot reload.

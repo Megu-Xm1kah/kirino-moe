@@ -20,7 +20,7 @@ import ai.antigem.i18n.L
  * Each link's intent carries the app's signature of exactly that link ([AppIntentKey], purpose = the link's URI): the
  * launcher screen is exported (launchers of Android 7 start shortcuts as themselves), and no other app may run the
  * user's scripts, start Jarvis or the voice call, or open web pages through it. Links only ever go to Android's
- * shortcut service and to trusted launchers ([HomeLaunchers]: pinning on Android 7, the "AntiGem script" picker); a
+ * shortcut service and to trusted launchers ([HomeLaunchers]: pinning on Android 7, the "Kirino script" picker); a
  * leaked shortcut would still unlock only its own link.
  */
 object HomeLinks {

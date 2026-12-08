@@ -563,7 +563,7 @@ object EgmManager {
     /** The facts every EGM run needs, from the settings: where EGM is, which reviewers, the limits. */
     private fun setupBlock(s: Settings): String = buildString {
         val version = _state.value.label?.let { " $it" }.orEmpty()
-        appendLine("EGM (Elephant-Goldfish Model$version, $HOMEPAGE) is installed by AntiGem. It makes you plan and defend a design before any code: the Elephant (the main agent, with the whole context) writes a design document, and fresh Goldfish reviewers that know nothing of the conversation try to break it.")
+        appendLine("EGM (Elephant-Goldfish Model$version, $HOMEPAGE) is installed by Kirino. It makes you plan and defend a design before any code: the Elephant (the main agent, with the whole context) writes a design document, and fresh Goldfish reviewers that know nothing of the conversation try to break it.")
         appendLine("- EGM root: $root (skills/<name>/SKILL.md = the workflows, agents/<file>.md = the Goldfish reviewer personas, resources/document_standards/ = the review standards, docs/ = notes per agent).")
         appendLine("- EGM is not installed as a plugin of your agent here: its skills are not in your skill list and its personas are not registered subagent types. Read the files and follow them; never call a Skill tool for them. Where an EGM file says \${CLAUDE_PLUGIN_ROOT}, \"the plugin root\" or a path like agents/…, resources/… or docs/…, use the EGM root. A skill's references/ folder is next to its SKILL.md.")
         appendLine("- If the EGM root does not exist where you run (an agent on a PC or a server), stop and tell the user that EGM is installed on the phone only.")

@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
  * came with the phone (an OEM launcher, or its separate shortcut receiver). Any installed app can declare itself a home
  * app, so "has a home screen" alone doesn't count.
  *
- * Used where the link would otherwise leave Android's control: the launcher's "AntiGem script" picker (its result) and
+ * Used where the link would otherwise leave Android's control: the launcher's "Kirino script" picker (its result) and
  * pinning on Android 7 (a broadcast). The app sees every package (QUERY_ALL_PACKAGES), on every Android version.
  */
 object HomeLaunchers {

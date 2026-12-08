@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.theme.ClaudeTerracotta
@@ -45,92 +46,91 @@ fun AttachmentSelectorBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 24.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(bottom = 20.dp)
         ) {
             Text(
                 text = L.components.attachmentSelectorBottom.addToChat,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .semantics { heading() }
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            AttachmentOptionRow(
-                icon = Icons.Outlined.PhotoCamera,
-                iconColor = ClaudeTerracotta,
-                title = L.components.attachmentSelectorBottom.cameraPhoto,
-                subtitle = L.components.attachmentSelectorBottom.takeAPhotoWithYourCamera,
-                onClick = {
-                    onDismiss()
-                    onTakePhoto()
-                }
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AttachmentOptionTile(
+                    icon = Icons.Outlined.PhotoCamera,
+                    iconColor = ClaudeTerracotta,
+                    title = L.components.attachmentSelectorBottom.cameraPhoto,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onTakePhoto()
+                    }
+                )
+                AttachmentOptionTile(
+                    icon = Icons.Outlined.Image,
+                    iconColor = ClaudeTerracotta,
+                    title = L.components.attachmentSelectorBottom.photoImage,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onPickImage()
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            AttachmentOptionRow(
-                icon = Icons.Outlined.Image,
-                iconColor = ClaudeTerracotta,
-                title = L.components.attachmentSelectorBottom.photoImage,
-                subtitle = L.components.attachmentSelectorBottom.theModelSeesTheImageDirectly,
-                onClick = {
-                    onDismiss()
-                    onPickImage()
-                }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            AttachmentOptionRow(
-                icon = Icons.Outlined.Description,
-                iconColor = GeminiBlue,
-                title = L.components.attachmentSelectorBottom.documentFile,
-                subtitle = L.components.attachmentSelectorBottom.copiedFromYourPhoneToThe,
-                onClick = {
-                    onDismiss()
-                    onPickFile()
-                }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            AttachmentOptionRow(
-                icon = Icons.Outlined.Folder,
-                iconColor = ClaudeTerracotta,
-                title = L.components.attachmentSelectorBottom.fromFiles,
-                subtitle = L.components.attachmentSelectorBottom.attachAnyFileAnySizeNothing,
-                onClick = {
-                    onDismiss()
-                    onPickFromFiles()
-                }
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AttachmentOptionTile(
+                    icon = Icons.Outlined.Description,
+                    iconColor = GeminiBlue,
+                    title = L.components.attachmentSelectorBottom.documentFile,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onPickFile()
+                    }
+                )
+                AttachmentOptionTile(
+                    icon = Icons.Outlined.Folder,
+                    iconColor = ClaudeTerracotta,
+                    title = L.components.attachmentSelectorBottom.fromFiles,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onPickFromFiles()
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AttachmentOptionRow(
+private fun AttachmentOptionTile(
     icon: ImageVector,
     iconColor: Color,
     title: String,
-    subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
@@ -146,23 +146,15 @@ private fun AttachmentOptionRow(
                     modifier = Modifier.size(22.dp)
                 )
             }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

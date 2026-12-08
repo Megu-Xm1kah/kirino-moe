@@ -18,8 +18,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,6 +69,11 @@ fun FilePickerSettingsCard(modifier: Modifier = Modifier) {
     }
     val homeDir = remember { LocalEnvironmentManager.getHomeDir(context) }
     val homeReady = remember { homeDir.isDirectory }
+
+    // Settings → Files in other apps → Attachment pickers: which app the chat's + menu opens
+    var pickerPhoto by remember { mutableStateOf(ai.antigem.data.preferences.AttachmentPickerPrefs.photoPackage(context)) }
+    var pickerFile by remember { mutableStateOf(ai.antigem.data.preferences.AttachmentPickerPrefs.filePackage(context)) }
+    var editingPicker by remember { mutableStateOf<String?>(null) }
 
     fun open(rootId: String, documentId: String) {
         if (!AntiGemDocumentsProvider.openInFilesApp(context, rootId, documentId)) {
@@ -123,7 +132,7 @@ fun FilePickerSettingsCard(modifier: Modifier = Modifier) {
             Section(Icons.Outlined.Terminal, L.common.ubuntuChroot) {
                 Hint(
                     "Ubuntu's home folder, read and written through the chroot's IDE bridge as your Ubuntu user. " +
-                        "It works while the chroot runs (with \"Keep running\", also when AntiGem is closed); otherwise the " +
+                        "It works while the chroot runs (with \"Keep running\", also when Kirino is closed); otherwise the " +
                         "picker says that Ubuntu is not running."
                 )
                 Spacer(Modifier.height(6.dp))
@@ -145,6 +154,80 @@ fun FilePickerSettingsCard(modifier: Modifier = Modifier) {
                     Text(L.files.filePickerSettings.openInFiles)
                 }
             }
+        }
+
+        Section(Icons.Outlined.Image, L.files.filePickerSettings.attachmentPickers) {
+            Hint(L.files.filePickerSettings.theAppTheChatsPlusMenu)
+            Spacer(Modifier.height(6.dp))
+            SearchableSetting(SettingsSection.FILE_PICKER, L.files.filePickerSettings.photoPicker, keywords = "gallery image photo picker package") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(L.files.filePickerSettings.photoPicker, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (pickerPhoto.isBlank()) L.files.filePickerSettings.systemPicker else pickerPhoto,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                    OutlinedButton(onClick = { editingPicker = "photo" }) { Text(L.files.filePickerSettings.change) }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            SearchableSetting(SettingsSection.FILE_PICKER, L.files.filePickerSettings.filePicker, keywords = "document file picker package") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(L.files.filePickerSettings.filePicker, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (pickerFile.isBlank()) L.files.filePickerSettings.systemPicker else pickerFile,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                    OutlinedButton(onClick = { editingPicker = "file" }) { Text(L.files.filePickerSettings.change) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Hint(L.files.filePickerSettings.ifItDoesNotAnswer)
+        }
+
+        val editing = editingPicker
+        if (editing != null) {
+            var text by remember(editing) { mutableStateOf(if (editing == "photo") pickerPhoto else pickerFile) }
+            AlertDialog(
+                onDismissRequest = { editingPicker = null },
+                title = {
+                    Text(if (editing == "photo") L.files.filePickerSettings.photoPicker else L.files.filePickerSettings.filePicker)
+                },
+                text = {
+                    Column {
+                        Text(L.files.filePickerSettings.leaveEmptyForTheSystemPicker, fontSize = 12.5.sp)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            singleLine = true,
+                            label = { Text(L.files.filePickerSettings.packageName) },
+                            placeholder = { Text("com.example.gallery") }
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val pkg = text.trim()
+                        if (editing == "photo") {
+                            ai.antigem.data.preferences.AttachmentPickerPrefs.setPhotoPackage(context, pkg)
+                            pickerPhoto = pkg
+                        } else {
+                            ai.antigem.data.preferences.AttachmentPickerPrefs.setFilePackage(context, pkg)
+                            pickerFile = pkg
+                        }
+                        editingPicker = null
+                    }) { Text(L.common.save) }
+                },
+                dismissButton = { TextButton(onClick = { editingPicker = null }) { Text(L.common.cancel) } }
+            )
         }
 
         Section(Icons.Outlined.Info, L.files.filePickerSettings.whereToFindIt) {

@@ -962,9 +962,9 @@ private fun WorkAnimBlock(s: PetSettings, update: ((PetSettings) -> PetSettings)
 
 /** The prompt for an agent with pet_mcp: what the user wants, and how to make it well. Sent to the AI: English on purpose. */
 private fun petPrompt(idea: String): String =
-    "Make me a floating pet for AntiGem with the pet_mcp tools: ${idea.trim().ifEmpty { "a cute original little animal" }}.\n" +
+    "Make me a floating pet for Kirino with the pet_mcp tools: ${idea.trim().ifEmpty { "a cute original little animal" }}.\n" +
         "Read pet_format first. Draw it yourself (pixel-art text grids or SVG are fine), with at least idle, thinking, working, " +
-        "notification (waiting for me), attention (done), error, sleeping and tapLeft/tapRight/tickle animations, plus a few AntiGem " +
+        "notification (waiting for me), attention (done), error, sleeping and tapLeft/tapRight/tickle animations, plus a few Kirino " +
         "lines and moves. Use pet_create, look at the preview picture it returns, fix anything that looks wrong with pet_update, " +
         "then show me a few states with pet_play. Keep it original (no existing characters)."
 
@@ -1018,7 +1018,7 @@ private fun MakePetWithAiDialog(onDismiss: () -> Unit, onStarted: () -> Unit) {
         },
         dismissButton = {
             TextButton(onClick = {
-                copied = ai.antigem.data.clipboard.SafeClipboard.copy(context, "AntiGem pet prompt", petPrompt(idea))
+                copied = ai.antigem.data.clipboard.SafeClipboard.copy(context, "Kirino pet prompt", petPrompt(idea))
             }) { Text(if (copied) L.common.copied else L.pets.packs.aiCopy) }
         }
     )

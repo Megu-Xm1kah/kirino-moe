@@ -100,7 +100,7 @@ object Routines {
             if (r.nextRunAt < runningSince) {
                 // missed while AntiGem was closed: skipped unless the user asked for catch-up (only the newest, ≤ 12 h late)
                 if (!c.company.value.catchUpMissed || now - r.nextRunAt > CATCH_UP_MS) {
-                    save(r.copy(nextRunAt = next)) { it.put("skipped", it.optInt("skipped") + 1).put("last", "missed while AntiGem was closed") }
+                    save(r.copy(nextRunAt = next)) { it.put("skipped", it.optInt("skipped") + 1).put("last", "missed while Kirino was closed") }
                     continue
                 }
             }

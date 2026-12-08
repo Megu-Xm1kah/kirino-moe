@@ -366,7 +366,7 @@ object PrivateSpace {
      * the terminal) replaced it. Fingerprint and PIN both turn off, so only the master password opens the space.
      */
     private fun keysTampered() {
-        Log.w(TAG, "A Private Space key was replaced outside AntiGem: fingerprint and PIN turned off")
+        Log.w(TAG, "A Private Space key was replaced outside Kirino: fingerprint and PIN turned off")
         SpaceHardwareKeys.deleteAll()
         synchronized(lock) {
             device.remove("pin")
@@ -874,7 +874,7 @@ object PrivateSpace {
     // ---------------- backups ----------------
 
     fun suggestedBackupName(): String =
-        "AntiGem-Private-Space-" + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".$BACKUP_EXTENSION"
+        "Kirino-Private-Space-" + java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date()) + ".$BACKUP_EXTENSION"
 
     /**
      * Writes an encrypted backup to [out]: the space as it is now, protected by the master password and the recovery
@@ -994,7 +994,7 @@ object PrivateSpace {
 
     // ---------------- clipboard ----------------
 
-    private const val CLIP_LABEL = "AntiGem Private Space"
+    private const val CLIP_LABEL = "Kirino Private Space"
     /** In the copied clip's extras: a Private Space secret (see [isPrivateClip]). */
     private const val CLIP_MARK = "ai.antigem.privatespace.SECRET"
     // ClipDescription.EXTRA_IS_SENSITIVE (API 33); older Android versions ignore it

@@ -450,7 +450,7 @@ object PcConnect {
             if (code !in 200..299) {
                 val msg = json?.optString("error")?.takeIf { it.isNotBlank() }
                 throw PairingException(msg ?: when (code) {
-                    404 -> "This PC is not pairing right now. Open \"Connect phone\" in AntiGem on the PC."
+                    404 -> "This PC is not pairing right now. Open \"Connect phone\" in Kirino on the PC."
                     410 -> "The code expired. Use the new code shown on the PC."
                     423 -> "Too many wrong codes. Use the new code shown on the PC."
                     else -> "The PC refused the pairing (HTTP $code)."
@@ -462,7 +462,7 @@ object PcConnect {
         } catch (e: java.net.SocketTimeoutException) {
             throw PairingException("The PC did not answer. Are both on the same Wi-Fi?")
         } catch (e: java.io.IOException) {
-            throw PairingException("Cannot reach the PC (${e.message ?: "network error"}). Is \"Connect phone\" open in AntiGem on the PC?")
+            throw PairingException("Cannot reach the PC (${e.message ?: "network error"}). Is \"Connect phone\" open in Kirino on the PC?")
         } finally {
             c.disconnect()
         }

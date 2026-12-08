@@ -55,7 +55,7 @@ internal object PackSource {
             s.startsWith("/") || s.startsWith("file://") -> {
                 val f = File(s.removePrefix("file://"))
                 if (!f.isFile) throw PackError("source", "no file at $s")
-                if (!f.canRead()) throw PackError("source", "the app can't read $s: put it in AntiGem's home folder")
+                if (!f.canRead()) throw PackError("source", "the app can't read $s: put it in Kirino's home folder")
                 if (f.length() > max) throw PackError("source", "$s is too big")
                 f.readBytes()
             }
@@ -68,7 +68,7 @@ internal object PackSource {
         if (s.startsWith("/") || s.startsWith("file://")) {
             val f = File(s.removePrefix("file://"))
             if (!f.isFile) throw PackError("source", "no file at $s")
-            if (!f.canRead()) throw PackError("source", "the app can't read $s: put it in AntiGem's home folder")
+            if (!f.canRead()) throw PackError("source", "the app can't read $s: put it in Kirino's home folder")
             return f to false
         }
         val b = bytes(context, s, max)

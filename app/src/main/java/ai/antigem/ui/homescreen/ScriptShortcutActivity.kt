@@ -59,7 +59,7 @@ import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 
 /**
- * "AntiGem script" in the launcher's list of widgets and shortcuts, like Termux:Widget's shortcut: pick a script of
+ * "Kirino script" in the launcher's list of widgets and shortcuts, like Termux:Widget's shortcut: pick a script of
  * ~/.shortcuts and the launcher places its icon (with ~/.shortcuts/icons/<name>.png when there is one). The launcher
  * starts this screen (ACTION_CREATE_SHORTCUT) and gets the shortcut back as the result; it works on launchers that
  * can't take a shortcut the app asks for, Android 7 ones too.

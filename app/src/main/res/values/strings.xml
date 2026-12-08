@@ -3,8 +3,8 @@
     <string name="anti_term_name">AntiTerm</string>
     <string name="interceptor_name">Interceptor</string>
     <string name="termux_name">Termux</string>
-    <string name="accessibility_service_name">AntiGem Android Automation</string>
-    <string name="accessibility_service_description">Lets the AI agents you connect to AntiGem\'s Android Automation MCP read the screen, take screenshots, tap, swipe, type and open apps on this phone. It only acts when an agent calls one of those tools.</string>
+    <string name="accessibility_service_name">Kirino Android Automation</string>
+    <string name="accessibility_service_description">Lets the AI agents you connect to Kirino\'s Android Automation MCP read the screen, take screenshots, tap, swipe, type and open apps on this phone. It only acts when an agent calls one of those tools.</string>
     <string name="copy_text">Copy</string>
     <string name="paste_text">Paste</string>
     <string name="text_selection_more">More</string>
@@ -21,6 +21,6 @@
     <string name="widget_actions_description">One-tap buttons: new chats, Terminal, Browser, Code, Files and more</string>
     <string name="widget_scripts_label">Scripts</string>
     <string name="widget_scripts_description">Run your ~/.shortcuts scripts, like Termux:Widget</string>
-    <string name="shortcut_script_label">AntiGem script</string>
-    <string name="controls_scripts_label">AntiGem scripts</string>
+    <string name="shortcut_script_label">Kirino script</string>
+    <string name="controls_scripts_label">Kirino scripts</string>
 </resources>

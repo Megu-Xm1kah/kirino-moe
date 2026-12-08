@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
-import android.widget.Toast
 import ai.antigem.data.adb.AdbConnectManager
 import ai.antigem.data.updater.PluginUpdateCheckWorker
 import ai.antigem.data.updater.UpdateCheckWorker
@@ -20,7 +19,6 @@ import java.util.UUID
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import ai.antigem.i18n.L
 
 class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work.Configuration.Provider {
     /**
@@ -147,14 +145,7 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         // the cloud project new Antigravity chats start in (Remote Agents), before the first chat is created
         ai.antigem.data.agent.agy.AgyCloud.init(this)
         // Forks build with their own key, so only official release APKs report real usage.
-        if (!BuildConfig.DEBUG && !isOfficialRelease()) {
-            Toast.makeText(
-                this,
-                L.app.antiGemApplication.unofficialBuildAnalyticsDisabled,
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
+        if (!BuildConfig.DEBUG && !isOfficialRelease()) return
         TelemetryDeck.start(
             this,
             TelemetryDeck.Builder()

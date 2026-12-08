@@ -169,7 +169,7 @@ fun LiveAudioWaveform(
  */
 /**
  * Lets the keyboard insert images into the box (Gboard asks the box which content it takes; without this it says
- * "AntiGem doesn't support image insertion here") and lets Paste take a copied image. The files go to [onUris]; any text
+ * "Kirino doesn't support image insertion here") and lets Paste take a copied image. The files go to [onUris]; any text
  * is left for the box to insert as usual.
  */
 @OptIn(ExperimentalFoundationApi::class)

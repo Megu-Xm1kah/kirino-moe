@@ -150,7 +150,7 @@ private fun measure(context: Context): RuntimeSnapshot {
 
     return RuntimeSnapshot(
         app = listOf(
-            "AntiGem" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}",
+            "Kirino" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}",
             T.packageName to context.packageName,
             "Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             T.device to "${Build.MANUFACTURER} ${Build.MODEL}",

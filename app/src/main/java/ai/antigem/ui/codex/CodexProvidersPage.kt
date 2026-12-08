@@ -616,7 +616,7 @@ private fun ProviderEditor(
                         )
                         OutlinedTextField(
                             headers, { headers = it }, label = { Text(L.codex.providers.headersOnePerLine) }, minLines = 2, maxLines = 6,
-                            placeholder = { Text("HTTP-Referer: https://example.com\nX-Title: AntiGem") },
+                            placeholder = { Text("HTTP-Referer: https://example.com\nX-Title: Kirino") },
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.fillMaxWidth()
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.toggleRowSemantics(officialClient, { officialClient = it })) {

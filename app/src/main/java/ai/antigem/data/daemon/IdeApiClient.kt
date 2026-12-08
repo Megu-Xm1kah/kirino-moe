@@ -37,19 +37,8 @@ fun mergeProjects(
     val bridgePaths = daemonProjects.filter { it.path.isNotBlank() }
         .associate { ai.antigem.data.remote.HostFileUri.folderKey(it.path) to it.path }
 
-    // 1. Add conversations workspace paths (from AGY)
-    conversations.forEach { conv ->
-        if (conv.workspaceUri.isNotBlank()) {
-            val chatPath = ai.antigem.data.remote.HostFileUri.toPath(conv.workspaceUri).trimEnd('/')
-            val key = ai.antigem.data.remote.HostFileUri.folderKey(chatPath)
-            if (chatPath.isNotBlank() && seenPaths.add(key)) {
-                // the bridge's own spelling when it lists the folder too: that is what it gets sent back
-                val path = bridgePaths[key] ?: chatPath
-                val name = ai.antigem.data.remote.HostFileUri.name(path).ifBlank { L.daemon.ideApiClient.workspace }
-                list.add(ProjectItem(name = name, path = path, isCustom = false))
-            }
-        }
-    }
+    // 1. Only the folders the bridge lists (~/projects and its folders on this phone): a chat's old workspace
+    //    does not keep a folder in the picker after it is renamed or deleted.
 
     // 2. Add daemon & saved projects
     daemonProjects.forEach { proj ->
@@ -266,6 +255,24 @@ object IdeApiClient {
             client.newCall(request).execute().use { it.isSuccessful }
         } catch (e: Exception) {
             Log.e(TAG, "removeSavedProject failed: ${e.message}")
+            false
+        }
+    }
+
+    /** Long-press a workspace in Select Workspace: it leaves the list, the folder itself stays on disk. */
+    suspend fun hideProject(path: String, hidden: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("path", path)
+                put("hidden", hidden)
+            }.toString()
+            val request = Request.Builder()
+                .url("$baseUrl/api/projects/hide")
+                .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            client.newCall(request).execute().use { it.isSuccessful }
+        } catch (e: Exception) {
+            Log.e(TAG, "hideProject failed: ${e.message}")
             false
         }
     }

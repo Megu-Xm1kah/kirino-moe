@@ -188,7 +188,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     TERMUX_SUPPORT({ L.settings.dialog.termuxSupport }, { L.settings.dialog.termuxApiAndTheX11Desktop }),
     TERMUX_API({ "Termux:API" }, { L.settings.dialog.howTermuxApiCommandsAreHandled }),
     X11_DESKTOP({ L.settings.dialog.x11Desktop }, { L.settings.dialog.linuxDesktopAppsWithTermuxX11 }),
-    UPDATES({ L.settings.dialog.updates }, { L.settings.dialog.betaUpdatesAndHowOftenAntigem }),
     /** Unlocked by tapping the version in About 7 times (ai.antigem.data.debug.DeveloperOptions). */
     DEVELOPER({ L.settings.developer.title }, { L.settings.developer.subtitle }),
     DEV_LOGS({ L.settings.developer.logsTitle }, { L.settings.developer.logsSubtitle }),
@@ -1178,10 +1177,6 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
-                    SettingsSection.UPDATES -> UpdateSettingsScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder
-                    )
                     SettingsSection.DEVELOPER -> DeveloperOptionsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -1351,7 +1346,7 @@ private fun MainSettingsMenu(
                     when {
                         ai.antigem.data.preferences.AuthPreferences.currentRemoteMode -> L.common.server
                         ai.antigem.data.local.chroot.ChrootManager.isActiveNow() -> L.common.ubuntuChroot
-                        else -> "AntiGem"
+                        else -> "Kirino"
                     } + if (serverColor == QuotaGreen) "" else " · $serverValue", serverColor),
                 pcRow
             ),
@@ -1418,7 +1413,6 @@ private fun MainSettingsMenu(
                 row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success)
             ),
             listOfNotNull(
-                row(SettingsSection.UPDATES, Icons.Outlined.SystemUpdateAlt, c.info),
                 row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
                 row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
                 // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
@@ -9560,7 +9554,7 @@ private fun AboutSubScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ai.antigem.ui.components.AppIconImage(
-                    contentDescription = "AntiGem",
+                    contentDescription = "Kirino",
                     modifier = Modifier
                         .size(64.dp)
                         .graphicsLayer { rotationZ = iconSpin.value }
@@ -9585,7 +9579,7 @@ private fun AboutSubScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "AntiGem",
+                    text = "Kirino",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface

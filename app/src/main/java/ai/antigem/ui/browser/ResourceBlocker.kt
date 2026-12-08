@@ -100,6 +100,6 @@ object ResourceBlocker {
     }
 
     private fun blocked() = WebResourceResponse(
-        "text/plain", "utf-8", 204, "Blocked by AntiGem", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0))
+        "text/plain", "utf-8", 204, "Blocked by Kirino", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0))
     )
 }

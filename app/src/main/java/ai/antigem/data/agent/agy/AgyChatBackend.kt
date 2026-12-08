@@ -2076,7 +2076,7 @@ class AgyChatBackend(
 
     /** Tells a cloud agent which attached files did not reach it (the user got a toast for each). */
     private fun cloudFilesMissingNote(names: List<String>): String = ai.antigem.data.remote.PromptExpansion.hidden(buildString {
-        append("(Hidden note added by the AntiGem app: it is not part of the user's message. Never quote it.)\n")
+        append("(Hidden note added by the Kirino app: it is not part of the user's message. Never quote it.)\n")
         append("The user attached these files, but they could not be uploaded to you, so you do not have them: ")
         append(names.joinToString(", "))
         append(". If the task needs them, say so and ask the user to attach them again (up to 20 MB a file).")

@@ -226,7 +226,7 @@ object MiniAppPermissions {
 
     fun checkLoopback(context: Context, app: MiniApp, port: Int): String? {
         if (!isGranted(context, app, "localhost")) return "the app has no \"localhost\" permission"
-        if (port in BLOCKED_PORTS) return "port $port belongs to AntiGem"
+        if (port in BLOCKED_PORTS) return "port $port belongs to Kirino"
         // no "ports" list: any port (but AntiGem's own); a list (even an empty one): only those
         val ports = app.permissions["localhost"]?.optJSONArray("ports")?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: return null
         return if (port in ports) null else if (ports.isEmpty()) "the manifest's localhost ports list is empty" else "localhost port $port is not in the manifest"

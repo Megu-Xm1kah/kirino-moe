@@ -970,65 +970,123 @@ func (h *Handler) saveProjectsToDisk(list []models.ProjectSummary) error {
 	return os.WriteFile(filePath, data, 0644)
 }
 
-func (h *Handler) ProjectsHandler(w http.ResponseWriter, r *http.Request) {
-	seenPaths := make(map[string]bool)
-	var projects []models.ProjectSummary
+func (h *Handler) getHiddenProjectsPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = h.Cfg.HomeDir
+	}
+	return filepath.Join(home, ".antigem", "hidden-projects.json")
+}
 
-	// 1. Saved projects from ~/.antigem/projects.json
-	saved := h.loadSavedProjects()
-	for _, p := range saved {
-		clean := filepath.Clean(expandHome(p.Path))
-		if info, err := os.Stat(clean); err == nil && info.IsDir() {
-			if !seenPaths[clean] {
-				seenPaths[clean] = true
-				name := p.Name
-				if name == "" {
-					name = filepath.Base(clean)
-				}
-				projects = append(projects, models.ProjectSummary{
-					Name:     name,
-					Path:     clean,
-					IsCustom: true,
-				})
+// markedHidden: the folders taken out of the workspace list (long-press in Select Workspace). They stay on disk.
+func (h *Handler) markedHidden() map[string]bool {
+	out := map[string]bool{}
+	data, err := os.ReadFile(h.getHiddenProjectsPath())
+	if err != nil {
+		return out
+	}
+	var list []string
+	if json.Unmarshal(data, &list) != nil {
+		return out
+	}
+	for _, p := range list {
+		out[filepath.Clean(expandHome(p))] = true
+	}
+	return out
+}
+
+func (h *Handler) saveMarkedHidden(list map[string]bool) error {
+	path := h.getHiddenProjectsPath()
+	_ = os.MkdirAll(filepath.Dir(path), 0755)
+	paths := make([]string, 0, len(list))
+	for p := range list {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	data, err := json.MarshalIndent(paths, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
+}
+
+// isWithin: base itself or a folder below it.
+func isWithin(base, path string) bool {
+	if base == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
+}
+
+// ProjectsHandler: the workspace list. Only ~/projects itself and its folders, so the list follows the disk and
+// cannot fill up with a machine's other folders. A long-press hides a folder until it is unhidden.
+func (h *Handler) ProjectsHandler(w http.ResponseWriter, r *http.Request) {
+	base := filepath.Clean(h.Cfg.ProjectsBaseDir)
+	hidden := h.markedHidden()
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		home = h.Cfg.HomeDir
+	}
+	home = filepath.Clean(home)
+	short := func(p string) string {
+		if home != "" && isWithin(home, p) {
+			rel, err := filepath.Rel(home, p)
+			if err == nil && rel != "." {
+				return "~/" + filepath.ToSlash(rel)
 			}
 		}
+		return filepath.ToSlash(p)
 	}
 
-	// 2. Discover ~/projects subdirectories
-	entries, err := os.ReadDir(h.Cfg.ProjectsBaseDir)
-	if err == nil {
+	projects := make([]models.ProjectSummary, 0, 8)
+	if info, err := os.Stat(base); err == nil && info.IsDir() && !hidden[base] {
+		projects = append(projects, models.ProjectSummary{Name: short(base), Path: base, IsCustom: true})
+	}
+	if entries, err := os.ReadDir(base); err == nil {
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".") {
 				continue
 			}
-			p := filepath.Join(h.Cfg.ProjectsBaseDir, e.Name())
-			clean := filepath.Clean(p)
-			if info, err := os.Stat(clean); err == nil && info.IsDir() {
-				if !seenPaths[clean] {
-					seenPaths[clean] = true
-					projects = append(projects, models.ProjectSummary{
-						Name:     e.Name(),
-						Path:     clean,
-						IsCustom: false,
-					})
-				}
+			p := filepath.Clean(filepath.Join(base, e.Name()))
+			if hidden[p] {
+				continue
+			}
+			if info, err := os.Stat(p); err == nil && info.IsDir() {
+				projects = append(projects, models.ProjectSummary{Name: short(p), Path: p, IsCustom: false})
 			}
 		}
 	}
 
-	// 3. Fallback workspace
-	if len(projects) == 0 && h.Cfg.WorkspaceDir != "" {
-		clean := filepath.Clean(expandHome(h.Cfg.WorkspaceDir))
-		if info, err := os.Stat(clean); err == nil && info.IsDir() {
-			projects = append(projects, models.ProjectSummary{
-				Name:     filepath.Base(clean),
-				Path:     clean,
-				IsCustom: false,
-			})
-		}
-	}
-
 	writeJSON(w, http.StatusOK, projects)
+}
+
+// ProjectsHideHandler: long-press a workspace in Select Workspace; the folder stays on disk.
+func (h *Handler) ProjectsHideHandler(w http.ResponseWriter, r *http.Request) {
+	var req models.ProjectOpReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid path required"})
+		return
+	}
+	clean := filepath.Clean(expandHome(strings.TrimSpace(req.Path)))
+	if clean == filepath.Clean(h.Cfg.ProjectsBaseDir) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the projects folder stays in the list"})
+		return
+	}
+	hidden := h.markedHidden()
+	if req.Hidden != nil && !*req.Hidden {
+		delete(hidden, clean)
+	} else {
+		hidden[clean] = true
+	}
+	if err := h.saveMarkedHidden(hidden); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "hidden": req.Hidden == nil || *req.Hidden})
 }
 
 func (h *Handler) ProjectsAddHandler(w http.ResponseWriter, r *http.Request) {

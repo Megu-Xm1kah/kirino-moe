@@ -318,17 +318,17 @@ done | head -n $MAX_SCRIPTS
 
     /** Runs a script of ~/.shortcuts (`$1`) after checking it again inside the chroot: the app can't see the rootfs. */
     private const val SH_RUN = """f=${'$'}1; shift
-case "${'$'}f" in "${'$'}HOME"/.shortcuts/*) ;; *) echo "AntiGem: only scripts in ~/.shortcuts can run: ${'$'}f" >&2; exit 126;; esac
-case "${'$'}f/" in */../*|*/./*) echo "AntiGem: not a plain path: ${'$'}f" >&2; exit 126;; esac
+case "${'$'}f" in "${'$'}HOME"/.shortcuts/*) ;; *) echo "Kirino: only scripts in ~/.shortcuts can run: ${'$'}f" >&2; exit 126;; esac
+case "${'$'}f/" in */../*|*/./*) echo "Kirino: not a plain path: ${'$'}f" >&2; exit 126;; esac
 """ + SH_OK + """if ! ok "${'$'}f" "${'$'}@"; then
-  if [ ! -e "${'$'}f" ]; then echo "AntiGem: ${'$'}f is gone (renamed or deleted?)" >&2; exit 127; fi
-  echo "AntiGem: not running ${'$'}f: its real file (${'$'}(realpath -- "${'$'}f" 2>/dev/null)) must be in your home, /usr or /opt, and not in a shared Android folder" >&2
+  if [ ! -e "${'$'}f" ]; then echo "Kirino: ${'$'}f is gone (renamed or deleted?)" >&2; exit 127; fi
+  echo "Kirino: not running ${'$'}f: its real file (${'$'}(realpath -- "${'$'}f" 2>/dev/null)) must be in your home, /usr or /opt, and not in a shared Android folder" >&2
   exit 126
 fi
 cd "${'$'}HOME" 2>/dev/null || cd /
 m=${'$'}(head -c 4 -- "${'$'}r" 2>/dev/null | od -An -tx1 | tr -d ' \n')
 if [ "${'$'}m" = 7f454c46 ]; then
-  [ -x "${'$'}r" ] || { echo "AntiGem: ${'$'}r is a program without the execute bit (chmod +x it)" >&2; exit 126; }
+  [ -x "${'$'}r" ] || { echo "Kirino: ${'$'}r is a program without the execute bit (chmod +x it)" >&2; exit 126; }
   exec "${'$'}r"
 fi
 l=${'$'}(head -n 1 -- "${'$'}r" 2>/dev/null | tr -d '\r')

@@ -94,7 +94,7 @@ object TeamShare {
         appendLine()
         appendLine("# $title")
         appendLine()
-        appendLine("An AntiGem team. Open AntiGem → Teams → ⋮ → Import a team to add it; you pick each member's agent and model before anything is made.")
+        appendLine("A Kirino team. Open Kirino → Teams → ⋮ → Import a team to add it; you pick each member's agent and model before anything is made.")
         for (t in plan.teams) {
             appendLine()
             appendLine("## Team ${t.name}")
@@ -129,11 +129,11 @@ object TeamShare {
         val json = when {
             t.contains(BLOCK) -> t.substringAfter(BLOCK).substringBefore("\n```").trim()
             t.trimStart().startsWith("{") -> t.trim()
-            else -> error("This is not an AntiGem team file (no antigem-team data in it).")
+            else -> error("This is not a Kirino team file (no antigem-team data in it).")
         }
         val front = t.substringAfter("antigem-team:", "").substringBefore('\n').trim().toIntOrNull()
         val plan = TeamJson.decodeFromString(TeamPlan.serializer(), json)
-        check((front ?: plan.version) <= 1) { "This team file is from a newer AntiGem. Update the app first." }
+        check((front ?: plan.version) <= 1) { "This team file is from a newer Kirino. Update the app first." }
         require(plan.members.isNotEmpty()) { "The file has no members." }
         plan
     }

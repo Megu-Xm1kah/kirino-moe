@@ -85,10 +85,49 @@ object IdeDaemonManager {
         }
         val merged = mergeProjects(conversations, daemonList, _activeProject.value)
         _projects.value = merged
+        // the saved workspace may be gone (or outside ~/projects): fall back to the default, then to the first folder
+        val active = _activeProject.value
+        if (active != null && merged.none { it.path == active.path }) {
+            _activeProject.value = null
+        }
         if (_activeProject.value == null && merged.isNotEmpty()) {
-            _activeProject.value = merged.first()
+            _activeProject.value = defaultProject() ?: merged.first()
         }
         merged
+    }
+
+    /** Long-press in Select Workspace: the folder leaves the list (it stays on disk) and the list reloads. */
+    suspend fun hideProject(project: ProjectItem): Boolean = withContext(Dispatchers.IO) {
+        val ok = IdeApiClient.hideProject(project.path)
+        if (ok) {
+            if (_activeProject.value?.path == project.path) _activeProject.value = null
+            loadProjects()
+        }
+        ok
+    }
+
+    /** Settings: the workspace new chats start in (null: the picker asks, or the first folder). */
+    fun defaultProject(): ProjectItem? {
+        val name = prefs?.getString("default_proj_name", null) ?: return null
+        val path = prefs?.getString("default_proj_path", null) ?: return null
+        return if (name.isBlank() || path.isBlank()) null else ProjectItem(name, path)
+    }
+
+    fun setDefaultProject(project: ProjectItem?) {
+        prefs?.edit()?.apply {
+            if (project == null) {
+                remove("default_proj_name")
+                remove("default_proj_path")
+            } else {
+                putString("default_proj_name", project.name)
+                putString("default_proj_path", project.path)
+            }
+        }?.apply()
+    }
+
+    /** A new chat starts where the user said it should (the star in Select Workspace), not where the last one was. */
+    fun applyDefaultProject() {
+        defaultProject()?.let { _activeProject.value = it }
     }
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

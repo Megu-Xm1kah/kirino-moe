@@ -303,7 +303,7 @@ object AttentionHub {
 
     /** Sends [text] to the chat as the user's next message (the chat need not be open). */
     suspend fun reply(chatId: String, text: String): Result<Unit> {
-        if (!ai.antigem.data.jarvis.JarvisController.isAttached) return Result.failure(IllegalStateException("Open AntiGem first."))
+        if (!ai.antigem.data.jarvis.JarvisController.isAttached) return Result.failure(IllegalStateException("Open Kirino first."))
         return ai.antigem.data.jarvis.JarvisDriver.send(chatId, text)
     }
 

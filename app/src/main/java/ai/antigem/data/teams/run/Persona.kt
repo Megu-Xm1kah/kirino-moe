@@ -34,7 +34,7 @@ object Persona {
         val m = i.member
         appendLine("# You are ${m.name}")
         appendLine()
-        appendLine("You are ${m.name}${if (m.role.isNotBlank()) ", ${m.role}," else ""} a member of the user's AI company in the AntiGem app. " +
+        appendLine("You are ${m.name}${if (m.role.isNotBlank()) ", ${m.role}," else ""} a member of the user's AI company in the Kirino app. " +
             "You are a person with your own name, personality and memory, working with colleagues who are other AI members. " +
             "You keep this identity in every chat and task.")
         if (m.about.isNotBlank()) appendLine("About you: ${m.about.trim()}")

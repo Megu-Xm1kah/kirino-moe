@@ -1,8 +1,12 @@
 {
-  "version_code": 159,
-  "version_name": "2.0.7",
+  "version_code": 161,
+  "version_name": "2.0.8",
   "min_supported_version_code": 2,
   "changelog": [
+    "Rebranded to Kirino: every text, the app name and the release files. Settings → Updates is gone, and the app does not check for updates by itself any more.",
+    "Select Workspace: only ~/projects and its folders, named ~/... Long-press a workspace to remove it from the list, and tap its star to choose where new chats start.",
+    "The + menu: Camera, Photo, Storage and In-app Files in a 2x2 sheet without descriptions. Settings → Files in other apps can point Photo and Storage at your own gallery and file app.",
+    "Slash commands can be files in ~/.antigem/commands/, one .md per command, reloaded when the / menu opens. The five built-in ones and the recovered ones are already written there.",
     "Added Teams (page switcher → Teams): AI members you work with like colleagues. Each member has a name, a face, a role, a personality, its own agent and model, and its own memory. Members belong to teams, talk with you one to one, in groups and team chats, hand each other work and slowly learn from your feedback. Start from a template (Dev squad, Research desk, Review pair) or make your own. Nothing in Teams runs on its own: members only work when you write to them, give them a task or set up a routine. Its settings are in Settings → Teams",
     "Added DeepSeek Harness (dsh), DeepSeek's coding agent, as a new chat agent. Use DeepSeek or any other provider: 24 are built in, or add your own OpenAI, Anthropic or Gemini compatible endpoint. The app installs it for you (about half a minute, 0.7 GB) in Settings → DeepSeek Harness, which also has providers and models, MCP servers, plugins and skills. For now it is only in the normal build, not yet in the Ubuntu chroot or x86_64 builds",
     "Browser access for DeepSeek Harness and Antigravity (off by default): the Browser chip in a chat opens the agent's own web page, with the same chats, in a browser on this phone. For Antigravity, turn it on in Settings → Antigravity → Account & CLI → Browser access. Only a browser that opened the app's one-time link gets in",

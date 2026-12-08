@@ -377,7 +377,7 @@ fun LocalToolsInstallDialog(
                                             }
                                         }
                                         Text(
-                                            text = "Auto-downloads verified AntiGem rootfs (${LocalEnvironmentManager.ROOTFS_SIZE_LABEL}) with preconfigured tools and environment",
+                                            text = "Auto-downloads verified Kirino rootfs (${LocalEnvironmentManager.ROOTFS_SIZE_LABEL}) with preconfigured tools and environment",
                                             fontSize = 11.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

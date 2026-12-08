@@ -11,16 +11,16 @@ class AntiGemDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
-        Log.d(TAG, "AntiGem Device Admin Protection ENABLED")
+        Log.d(TAG, "Kirino Device Admin Protection ENABLED")
     }
 
     override fun onDisabled(context: Context, intent: Intent) {
         super.onDisabled(context, intent)
-        Log.d(TAG, "AntiGem Device Admin Protection DISABLED")
+        Log.d(TAG, "Kirino Device Admin Protection DISABLED")
     }
 
     companion object {
-        private const val TAG = "AntiGemDeviceAdmin"
+        private const val TAG = "KirinoDeviceAdmin"
 
         fun getComponentName(context: Context): ComponentName {
             return ComponentName(context, AntiGemDeviceAdminReceiver::class.java)
@@ -36,7 +36,7 @@ class AntiGemDeviceAdminReceiver : DeviceAdminReceiver() {
                 putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, getComponentName(context))
                 putExtra(
                     DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "Enabling Device Admin protects AntiGem from accidental uninstallation so your Linux environment and coding projects are not lost."
+                    "Enabling Device Admin protects Kirino from accidental uninstallation so your Linux environment and coding projects are not lost."
                 )
             }
         }
@@ -51,7 +51,7 @@ class AntiGemDeviceAdminReceiver : DeviceAdminReceiver() {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return
             try {
                 dpm.removeActiveAdmin(getComponentName(context))
-                Log.d(TAG, "Removed AntiGem active Device Admin")
+                Log.d(TAG, "Removed Kirino active Device Admin")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to remove Device Admin: ${e.message}", e)
             }

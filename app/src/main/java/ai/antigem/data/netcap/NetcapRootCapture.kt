@@ -84,7 +84,7 @@ object NetcapRootCapture {
         val byUid = LinkedHashMap<Int, MutableList<String>>()
         for (pkg in apps) {
             val uid = runCatching { pm.getApplicationInfo(pkg, 0).uid }.getOrElse { throw IOException("not installed: $pkg") }
-            if (uid == self) throw IOException("AntiGem can't capture its own traffic")
+            if (uid == self) throw IOException("Kirino can't capture its own traffic")
             if (uid % 100_000 < android.os.Process.FIRST_APPLICATION_UID) {
                 throw IOException("$pkg runs as one of Android's system users (uid $uid): root mode doesn't redirect " +
                     "system traffic. Use VPN mode for it (Settings → Network Interceptor → Capture method).")
@@ -309,7 +309,7 @@ object NetcapRootCapture {
             SELF=$self
             START=§(sed 's/^.*) //' /proc/§PID/stat 2>/dev/null | cut -d' ' -f20)
             [ -n "§START" ] || fail "the engine (pid §PID) is not running"
-            [ "§(stat -c %u /proc/§PID)" = "§SELF" ] || fail "pid §PID is not AntiGem's engine"
+            [ "§(stat -c %u /proc/§PID)" = "§SELF" ] || fail "pid §PID is not Kirino's engine"
             if ip6tables -w -t nat -S OUTPUT >/dev/null 2>&1; then V6NAT=1; else V6NAT=0; fi
             echo "Adding the rules (chain §CH)"
             # loopback and the engine itself (AntiGem's uid) are never redirected: no loops

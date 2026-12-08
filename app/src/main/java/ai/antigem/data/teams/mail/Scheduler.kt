@@ -83,11 +83,11 @@ object Scheduler {
     /** The user: Continue the work that waited from before AntiGem closed (each turn is told it may have been cut). */
     fun continueHeld() {
         c.db.pendingLetters().filter { isHeld(it) }.forEach { l ->
-            c.db.updateLetterText(l.id, "(AntiGem was closed while this waited or ran: check what is already done before redoing anything.) " + l.text)
+            c.db.updateLetterText(l.id, "(Kirino was closed while this waited or ran: check what is already done before redoing anything.) " + l.text)
         }
         released = true
         _held.value = Held(0, emptyList())
-        c.db.addActivity("resume", "You continued the work that waited from before AntiGem closed")
+        c.db.addActivity("resume", "You continued the work that waited from before Kirino closed")
         c.bump()
         kick()
     }
@@ -97,10 +97,10 @@ object Scheduler {
         val list = c.db.pendingLetters().filter { isHeld(it) }
         c.db.markDelivered(list.map { it.id })
         list.mapNotNull { l -> l.taskId?.let { c.db.task(it)?.rootId } }.distinct()
-            .forEach { ai.antigem.data.teams.tasks.TaskEngine.dropTreeQuietly(it, "dropped: AntiGem closed while it waited") }
+            .forEach { ai.antigem.data.teams.tasks.TaskEngine.dropTreeQuietly(it, "dropped: Kirino closed while it waited") }
         released = true
         _held.value = Held(0, emptyList())
-        c.db.addActivity("resume", "You dropped ${list.size} things that waited from before AntiGem closed")
+        c.db.addActivity("resume", "You dropped ${list.size} things that waited from before Kirino closed")
         c.bump()
     }
 

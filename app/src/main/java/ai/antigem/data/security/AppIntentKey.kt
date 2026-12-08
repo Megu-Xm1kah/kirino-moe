@@ -8,7 +8,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Tells "AntiGem itself sent this intent" from "another app sent it" on exported screens. `getReferrer()` can be faked
+ * Tells "Kirino itself sent this intent" from "another app sent it" on exported screens. `getReferrer()` can be faked
  * and `getCallingPackage()` is empty for a plain startActivity, so the app signs its own intents with a secret other
  * apps can't know: [EXTRA_SIG] = HMAC-SHA256(key, purpose).
  *

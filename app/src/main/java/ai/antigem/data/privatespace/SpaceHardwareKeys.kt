@@ -120,7 +120,7 @@ internal object SpaceHardwareKeys {
     }
 
     /** The key under a Private Space name isn't one Private Space made: something else running as the app replaced it. */
-    class KeyTamperedException : Exception("Private Space key replaced outside AntiGem")
+    class KeyTamperedException : Exception("Private Space key replaced outside Kirino")
 
     private fun keyInfo(key: SecretKey): KeyInfo? = try {
         SecretKeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java) as? KeyInfo

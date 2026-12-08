@@ -32,11 +32,11 @@ import kotlin.math.roundToInt
  */
 object PetMcp {
 
-    const val INSTRUCTIONS = "Controls AntiGem's floating pet and makes picture pets (pet packs). Call pet_format once before making a pet: it " +
+    const val INSTRUCTIONS = "Controls Kirino's floating pet and makes picture pets (pet packs). Call pet_format once before making a pet: it " +
         "explains the states, reactions, moves and the ways to give pictures. pet_create builds a pack from pixel-art text grids, SVG, " +
         "PNG frames, a sprite sheet, a GIF or an APNG; read its coverage and warnings, look at the picture it returns (or pet_preview), fix " +
         "with pet_update, and show states live with pet_play. pet_import takes dsh-Go pet zips and Codex pets. Paths are absolute paths on this " +
-        "phone (AntiGem's home folder is readable), https links or data: URIs. Ask the user before pet_delete."
+        "phone (Kirino's home folder is readable), https links or data: URIs. Ask the user before pet_delete."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -79,7 +79,7 @@ object PetMcp {
         "hitBoxes" to prop("object", "body boxes for touches (art px): {default, wide, sleeping, byAnim: {anim: box}}"),
         "contentBox" to prop("object", "the idle body box {x,y,w,h} in art px (default: measured from the idle picture)"),
         "anchor" to prop("object", "{x, baseline}: body centre and feet line (default: measured)"),
-        "antigem" to prop("object", "AntiGem extras: moves {dance, special, eat, wave, hop, spin, yawn, look, love, happy, surprised, dizzy, angry → anim}, " +
+        "antigem" to prop("object", "Kirino extras: moves {dance, special, eat, wave, hop, spin, yawn, look, love, happy, surprised, dizzy, angry → anim}, " +
             "lines {hello, tap, work, done, waiting ({chat}), error, wake, grab, dance, eat, special, nap, bye, name → [texts]}, motion {bob, breathe, squash, tilt, spin, shadow, size}, " +
             "events {anim: [{frame, fx: hearts|sparkles|z, count, haptic: light|strong, say}]}, looks [{name, hue, sat, bright, contrast}], " +
             "emoji, tag, about, treat (emoji), special {name, emoji, anim, line}"),
@@ -88,7 +88,7 @@ object PetMcp {
     )
 
     fun tools(): JSONArray = JSONArray().apply {
-        put(tool("pet_format", "How picture pets work: the pack format, states, reactions, AntiGem's moves, the ways to give pictures, sizes and tips. Read it once before pet_create."))
+        put(tool("pet_format", "How picture pets work: the pack format, states, reactions, Kirino's moves, the ways to give pictures, sizes and tips. Read it once before pet_create."))
         put(tool("pet_list", "The pets: the drawn ones and every picture pet pack (with memory, states it has, warnings), and which one is in use."))
         put(tool("pet_get", "One pack: its pack.json, what each state shows (own animation or which one it borrows), memory and warnings.", listOf("id"), idProp))
         put(tool("pet_create", "Make a picture pet from frames (pixel text, SVG, PNG, sheet, GIF, APNG). Checks it, prepares it for the phone, returns coverage, warnings and a picture of every animation.",
@@ -114,7 +114,7 @@ object PetMcp {
         put(tool("pet_import", "Import a pet zip: a dsh-Go pack (pack.json + sheets) or a Codex pet (pet.json + spritesheet).", listOf("src"),
             "src" to prop("string", "Absolute path on this phone, https link, or data: URI of the zip"), "apply" to prop("boolean", "Use it now (default false)")))
         put(tool("pet_export", "Save a pack as a zip (works here and in dsh-Go).", listOf("id"), idProp,
-            "path" to prop("string", "Where to save (default: ~/pets/<id>.zip in AntiGem's home folder)")))
+            "path" to prop("string", "Where to save (default: ~/pets/<id>.zip in Kirino's home folder)")))
         put(tool("pet_delete", "Delete a pack. Ask the user first.", listOf("id"), idProp))
         put(tool("pet_store_list", "The Pet Store: pets published on GitHub (AntiGem Pets and any repositories the user added), with whether each is installed or has an update.",
             emptyList(), "refresh" to prop("boolean", "Fetch the lists again (default true)"), "source" to prop("string", "Only this source (its key from the list)")))
@@ -152,7 +152,7 @@ object PetMcp {
                 val what = args.optString("what").trim()
                 if (what.isEmpty()) return error("what to show?")
                 PackRemote.play(what, (args.optDouble("seconds", 5.0) * 1000).toLong())
-                json(JSONObject().put("ok", true).put("shown_on", if (PackRemote.hasListeners) "the pet on screen" else "nothing: no pet is on screen now (open AntiGem or turn on Show over other apps)"))
+                json(JSONObject().put("ok", true).put("shown_on", if (PackRemote.hasListeners) "the pet on screen" else "nothing: no pet is on screen now (open Kirino or turn on Show over other apps)"))
             }
             "pet_apply" -> apply(context, args.optString("id"))
             "pet_settings" -> settings(context, args)

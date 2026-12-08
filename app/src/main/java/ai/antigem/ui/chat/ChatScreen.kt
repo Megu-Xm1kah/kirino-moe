@@ -981,6 +981,8 @@ fun ChatScreen(
         }
     }
 
+    // the star in Select Workspace: the workspace new chats start in
+    var defaultWorkspace by remember { mutableStateOf(IdeDaemonManager.defaultProject()) }
     val attachments by viewModel.attachments.collectAsState()
     val isUploadingAttachment by viewModel.isUploadingAttachment.collectAsState()
     val attachmentProgress by viewModel.attachmentProgress.collectAsState()
@@ -988,6 +990,24 @@ fun ChatScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = PickImagesContract()
     ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            viewModel.addAttachmentsFromUris(uris, context)
+        }
+    }
+
+    // Settings → Files in other apps → Attachment pickers: an app chosen for photos or files, else Android's picker
+    val explicitPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = ai.antigem.data.preferences.AttachmentPickerPrefs.urisFrom(result.data)
+        if (uris.isNotEmpty()) {
+            viewModel.addAttachmentsFromUris(uris, context)
+        }
+    }
+    val explicitFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = ai.antigem.data.preferences.AttachmentPickerPrefs.urisFrom(result.data)
         if (uris.isNotEmpty()) {
             viewModel.addAttachmentsFromUris(uris, context)
         }
@@ -1900,6 +1920,7 @@ fun ChatScreen(
                 },
                 onNewChat = {
                     conversationBackStack.clear()
+                    IdeDaemonManager.applyDefaultProject()
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
                 },
@@ -3139,6 +3160,8 @@ fun ChatScreen(
                     var lastSlashRefresh by remember { mutableStateOf(0L) }
                     LaunchedEffect(isSlashActive) {
                         if (!isSlashActive) return@LaunchedEffect
+                        // ~/.antigem/commands: a command file written a second ago shows now, no restart
+                        ai.antigem.data.remote.FileSlashCommands.reload()
                         val now = System.currentTimeMillis()
                         if (now - lastSlashRefresh < 10_000) return@LaunchedEffect
                         lastSlashRefresh = now
@@ -3152,7 +3175,8 @@ fun ChatScreen(
                     }
 
                     // `/plu:` browses custom AntiGem plugins and their skills; custom commands join the normal list
-                    val customCommands = ai.antigem.data.remote.CustomSlashCommands.commands.toList()
+                    val customCommands = ai.antigem.data.remote.CustomSlashCommands.commands.toList() +
+                        ai.antigem.data.remote.FileSlashCommands.commands.toList()
                     val installedPlugins = ai.antigem.ui.browser.BrowserExtensionManager.instance.extensions.toList()
                     val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins) {
                         if (!isSlashActive) emptyList()
@@ -4440,9 +4464,17 @@ fun ChatScreen(
     // Attachment Selector Bottom Sheet
     if (showAttachmentSelector) {
         AttachmentSelectorBottomSheet(
-            onPickImage = { photoPickerLauncher.launch("image/*") },
+            onPickImage = {
+                val pkg = ai.antigem.data.preferences.AttachmentPickerPrefs.photoPackage(context)
+                val intent = ai.antigem.data.preferences.AttachmentPickerPrefs.intent(context, pkg, "image/*", true)
+                if (intent != null) explicitPhotoLauncher.launch(intent) else photoPickerLauncher.launch("image/*")
+            },
             onTakePhoto = onTakePhotoClick,
-            onPickFile = { filePickerLauncher.launch("*/*") },
+            onPickFile = {
+                val pkg = ai.antigem.data.preferences.AttachmentPickerPrefs.filePackage(context)
+                val intent = ai.antigem.data.preferences.AttachmentPickerPrefs.intent(context, pkg, "*/*", true)
+                if (intent != null) explicitFileLauncher.launch(intent) else filePickerLauncher.launch("*/*")
+            },
             onPickFromFiles = { showAttachFromFiles = true },
             onDismiss = { showAttachmentSelector = false }
         )
@@ -4592,6 +4624,18 @@ fun ChatScreen(
             onRefresh = {
                 scope.launch {
                     IdeDaemonManager.loadProjects(conversations)
+                }
+            },
+            defaultProjectPath = defaultWorkspace?.path,
+            onSetDefaultProject = { proj ->
+                IdeDaemonManager.setDefaultProject(proj)
+                defaultWorkspace = proj
+            },
+            onHideProject = { proj ->
+                scope.launch {
+                    if (IdeDaemonManager.hideProject(proj)) {
+                        android.widget.Toast.makeText(context, L.components.projectPickerBottom.removedFromTheList, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
             onDismiss = { showProjectPickerDialog = false }

@@ -319,7 +319,7 @@ object MiniAppNotify {
             }
         }
 
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) throw MiniAppError("NotAllowedError", "Notifications are turned off for AntiGem in Android settings")
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) throw MiniAppError("NotAllowedError", "Notifications are turned off for Kirino in Android settings")
         nm.notify(tagOf(app.id, tag), req, b.build())
         lastShown["${app.id}\u0000$tag"] = JSONObject(p.toString()).put("id", tag)
         return JSONObject().put("id", tag)

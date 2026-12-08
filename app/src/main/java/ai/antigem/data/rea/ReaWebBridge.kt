@@ -247,7 +247,7 @@ object ReaWebBridge {
             val kind = when {
                 given == null -> {
                     respond(out, 401, JSONObject().put("error", "This endpoint needs a token. Playwright, Puppeteer: copy the endpoint URL from " +
-                        "AntiGem's browser ⋮ menu → Automation endpoint. REA: agents get its endpoint from the browser tool browser_rea_connect."))
+                        "Kirino's browser ⋮ menu → Automation endpoint. REA: agents get its endpoint from the browser tool browser_rea_connect."))
                     return
                 }
                 CdpEndpoint.tokenMatches(given) -> CdpEndpoint.HOLDER
@@ -341,7 +341,7 @@ object ReaWebBridge {
         val upgrade = request.headers["upgrade"]?.equals("websocket", ignoreCase = true) == true
         val prefix = "/$token"
         if (!ensureDevTools()) {
-            respond(out, 503, JSONObject().put("error", "AntiGem's browser DevTools did not start. Open the browser once and try again."))
+            respond(out, 503, JSONObject().put("error", "Kirino's browser DevTools did not start. Open the browser once and try again."))
             return@tokenUse
         }
         when {
@@ -393,7 +393,7 @@ object ReaWebBridge {
                     respondText(out, "Target activated")
                 }
             }
-            else -> respond(out, 404, JSONObject().put("error", "Not available on AntiGem's DevTools endpoint: $path"))
+            else -> respond(out, 404, JSONObject().put("error", "Not available on Kirino's DevTools endpoint: $path"))
         }
     }
 
@@ -590,7 +590,7 @@ object ReaWebBridge {
         val tab = runBlocking { browserTargets() }[targetId]
         val out = client.getOutputStream()
         if (tab == null) {
-            respond(out, 403, JSONObject().put("error", "Not a browser tab: only AntiGem's browser tabs are shown."))
+            respond(out, 403, JSONObject().put("error", "Not a browser tab: only Kirino's browser tabs are shown."))
             return
         }
         // The WebView's own path (a token client's has the token in front); no permessage-deflate, as the bridge reads

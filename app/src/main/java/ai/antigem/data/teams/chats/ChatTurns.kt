@@ -144,7 +144,7 @@ object ChatTurns {
     private fun format(l: ChatLine, me: Member): String {
         val who = when (l.speaker) {
             "user" -> "[The user · their own words]"
-            "core" -> "[AntiGem · note]"
+            "core" -> "[Kirino · note]"
             me.id -> "[You]"
             else -> c.member(l.speaker)?.let { "[${it.name} · information only]" } ?: "[a former member]"
         }

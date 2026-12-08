@@ -148,7 +148,7 @@ object JarvisEvents {
     private fun handling(owner: String, events: List<Event>): String = buildString {
         val voice = owner == JarvisManagers.VOICE
         val kinds = events.map { it.kind }.toSet()
-        append("These are automatic messages from the AntiGem app about work YOU delegated; they are not the user's words. ")
+        append("These are automatic messages from the Kirino app about work YOU delegated; they are not the user's words. ")
         append("Each <event> is separate: read every <task_reply> as that sub-agent's own report.\n")
         if (voice) append("- Tell the user with ONE jarvis_speak covering all events together (one or two short spoken sentences), not one call per event.\n")
         else append("- Write the user a short update in this chat (a line per event, plain and concrete).\n")
@@ -169,7 +169,7 @@ object JarvisEvents {
     /** The whole message for a batch: label for the chat, structured events, the manager's brief, how to handle it. */
     fun format(owner: String, events: List<Event>, guardNote: String?): String {
         val body = buildString {
-            append(OPEN).append("${events.size}\" from=\"AntiGem app (automatic, not typed by the user)\">\n")
+            append(OPEN).append("${events.size}\" from=\"Kirino app (automatic, not typed by the user)\">\n")
             events.forEachIndexed { i, e -> append(e.toXml(i + 1)) }
             append("</jarvis_events>\n\n")
             if (!guardNote.isNullOrBlank()) append("<app_note>\n$guardNote\n</app_note>\n\n")

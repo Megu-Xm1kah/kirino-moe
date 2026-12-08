@@ -183,7 +183,6 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.REA -> Icons.Outlined.BugReport to c.accentPink
         SettingsSection.ANDROID_DEV -> Icons.Outlined.Android to c.success
         SettingsSection.ADB_CONNECT, SettingsSection.ANDROID_AUTOMATION -> Icons.Outlined.PhoneAndroid to c.accentTeal
-        SettingsSection.UPDATES -> Icons.Outlined.SystemUpdateAlt to c.info
         SettingsSection.TROUBLESHOOT -> Icons.Outlined.HealthAndSafety to c.warning
         SettingsSection.ABOUT -> Icons.Outlined.Info to c.accentAlt
         SettingsSection.DEVELOPER -> Icons.Outlined.DeveloperMode to c.accentIndigo

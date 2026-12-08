@@ -58,9 +58,9 @@ import ai.antigem.i18n.L
 /**
  * Shows AntiGem's folders in Android's file picker and Files app (the Storage Access Framework), like Termux does:
  *
- * - "AntiGem": the built-in environment's home (files/home), read and written directly. Its `storage` folder (links
+ * - "Kirino": the built-in environment's home (files/home), read and written directly. Its `storage` folder (links
  *   to the shared storage, which the picker lists already) is left out.
- * - "AntiGem Ubuntu": the rooted Ubuntu chroot's home (/home/<user>). The app cannot read the rootfs (root-owned
+ * - "Kirino Ubuntu": the rooted Ubuntu chroot's home (/home/<user>). The app cannot read the rootfs (root-owned
  *   folders under /data/local, SELinux), so everything goes through the chroot's IDE bridge on this phone, which runs
  *   inside Ubuntu as its user: Linux paths, links and owners stay right. It works while that bridge runs; otherwise
  *   the picker shows a message instead of the files.
@@ -74,7 +74,7 @@ import ai.antigem.i18n.L
 class AntiGemDocumentsProvider : DocumentsProvider() {
 
     companion object {
-        private const val TAG = "AntiGemDocs"
+        private const val TAG = "KirinoDocs"
 
         const val ROOT_HOME = "antigem"
         const val ROOT_CHROOT = "ubuntu"
@@ -254,7 +254,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
 
     override fun onCreate(): Boolean = true
 
-    private fun ctx(): Context = context ?: throw FileNotFoundException("AntiGem is starting")
+    private fun ctx(): Context = context ?: throw FileNotFoundException("Kirino is starting")
 
     /**
      * Runs a provider call and turns any failure into an exception a client understands (and that never takes the
@@ -291,7 +291,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
                 c.newRow()
                     .add(Root.COLUMN_ROOT_ID, ROOT_HOME)
                     .add(Root.COLUMN_DOCUMENT_ID, "$ROOT_HOME:")
-                    .add(Root.COLUMN_TITLE, "AntiGem")
+                    .add(Root.COLUMN_TITLE, "Kirino")
                     .add(Root.COLUMN_SUMMARY, L.files.antiGemDocumentsProvider.homeFolder)
                     .add(Root.COLUMN_FLAGS, flags)
                     .add(Root.COLUMN_ICON, icon)
@@ -302,7 +302,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
                 c.newRow()
                     .add(Root.COLUMN_ROOT_ID, ROOT_CHROOT)
                     .add(Root.COLUMN_DOCUMENT_ID, "$ROOT_CHROOT:${ch.home}")
-                    .add(Root.COLUMN_TITLE, "AntiGem Ubuntu")
+                    .add(Root.COLUMN_TITLE, "Kirino Ubuntu")
                     .add(Root.COLUMN_SUMMARY, ch.home)
                     .add(Root.COLUMN_FLAGS, flags)
                     .add(Root.COLUMN_ICON, icon)
@@ -671,7 +671,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
     /** A new name (create / rename) that is a dot file while those are switched off. */
     private fun requireVisibleName(name: String) {
         if (name.startsWith(".") && !isHiddenShown(ctx())) {
-            throw SecurityException("Dot files are off in AntiGem (Settings → Files in other apps → Show hidden folders)")
+            throw SecurityException("Dot files are off in Kirino (Settings → Files in other apps → Show hidden folders)")
         }
     }
 
@@ -684,7 +684,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
 
     private fun localFile(rel: String): File {
         val home = homeDir(ctx())
-        if (!home.isDirectory) throw FileNotFoundException("AntiGem's environment is not set up")
+        if (!home.isDirectory) throw FileNotFoundException("Kirino's environment is not set up")
         return if (rel.isEmpty()) home else File(home, rel)
     }
 
@@ -824,7 +824,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
     }
 
     private fun chroot(): Chroot =
-        chrootOrNull(ctx()) ?: throw FileNotFoundException("The Ubuntu chroot is not set up in AntiGem (or hidden in its settings)")
+        chrootOrNull(ctx()) ?: throw FileNotFoundException("The Ubuntu chroot is not set up in Kirino (or hidden in its settings)")
 
     /** The Linux path of a chroot document; only the home folder and what is below it. */
     private fun chrootPath(documentId: String, ch: Chroot): String {
@@ -843,7 +843,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
         Request.Builder().url(ch.baseUrl + path).header(AuthPreferences.buildFramedHeader(ch.token), "true")
 
     private fun notRunning() = FileNotFoundException(
-        "Ubuntu is not running. Open AntiGem and start the Ubuntu chroot, then come back here."
+        "Ubuntu is not running. Open Kirino and start the Ubuntu chroot, then come back here."
     )
 
     private fun execute(ch: Chroot, req: Request, client: OkHttpClient = http): JSONObject {
@@ -856,7 +856,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
             val raw = r.body?.string().orEmpty()
             val o = runCatching { JSONObject(raw) }.getOrNull()
             when {
-                r.code == 401 || r.code == 403 -> throw FileNotFoundException("Ubuntu's IDE bridge refused AntiGem (security token). Restart it from AntiGem.")
+                r.code == 401 || r.code == 403 -> throw FileNotFoundException("Ubuntu's IDE bridge refused Kirino (security token). Restart it from Kirino.")
                 r.code != 200 -> throw FileNotFoundException(o?.optString("error")?.ifBlank { null } ?: "Ubuntu's IDE bridge answered ${r.code}")
                 o == null -> throw FileNotFoundException("Ubuntu's IDE bridge sent an unexpected answer")
                 else -> o
@@ -896,7 +896,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
         val o = bridgeGet(ch, "/api/fs/browse?dir=${enc(dir)}")
         // a bridge whose home is under /data is AntiGem's own (Termux), not Ubuntu's
         if (o.optString("homePath").startsWith("/data/")) {
-            throw FileNotFoundException("Ubuntu is not running (AntiGem's own bridge answered). Start the Ubuntu chroot in AntiGem.")
+            throw FileNotFoundException("Ubuntu is not running (Kirino's own bridge answered). Start the Ubuntu chroot in Kirino.")
         }
         val arr = o.optJSONArray("items") ?: JSONArray()
         val list = (0 until arr.length()).map { parseRemote(arr.getJSONObject(it)) }.filter { it.name.isNotEmpty() }

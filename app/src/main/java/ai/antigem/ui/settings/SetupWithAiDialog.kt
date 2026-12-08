@@ -132,7 +132,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         )
         AgentKind.LOCAL -> listOf("Skip plugins: the on-device chat has none.")
         AgentKind.DSH -> listOf(
-            "DeepSeek Harness plugins are npm packages installed in AntiGem (Settings → DeepSeek Harness → Plugins); it can't load Claude Code, Codex or Antigravity plugin bundles: install their skills and MCP servers separately instead."
+            "DeepSeek Harness plugins are npm packages installed in Kirino (Settings → DeepSeek Harness → Plugins); it can't load Claude Code, Codex or Antigravity plugin bundles: install their skills and MCP servers separately instead."
         )
     }
     val mcp = when (agent) {
@@ -141,7 +141,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.AGY -> "`agy mcp add <name> <command> [args]` (flags go before the name), or `agy mcp add <name> <url>`; check with `agy mcp list`"
         AgentKind.OPENCODE -> "`opencode mcp add --global <name> -- <command> [args]`, or `opencode mcp add --global <name> --url <url>`; check with `opencode mcp list`"
         AgentKind.LOCAL -> "skip MCP servers: the on-device chat has no tools"
-        AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in AntiGem (Settings → DeepSeek Harness → MCP servers), with the command or URL to use"
+        AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Kirino (Settings → DeepSeek Harness → MCP servers), with the command or URL to use"
     }
     return buildString {
         appendLine("Set up this GitHub repository for ${name}: ${url}")
@@ -267,7 +267,7 @@ fun SetupWithAiDialog(source: String, agent: AgentKind, reason: String?, onDismi
     }
 }
 
-private fun copyText(context: Context, text: String): Boolean = SafeClipboard.copy(context, "AntiGem setup prompt", text)
+private fun copyText(context: Context, text: String): Boolean = SafeClipboard.copy(context, "Kirino setup prompt", text)
 
 /** A small "Set up with AI" link under an error, to open [SetupWithAiDialog] again. */
 @Composable

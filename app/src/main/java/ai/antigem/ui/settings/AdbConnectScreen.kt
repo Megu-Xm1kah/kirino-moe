@@ -84,7 +84,7 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
             }
             Hint(
                 when (mode) {
-                    DeviceAccess.Mode.ADB -> "adb over Wireless debugging: pair once, then AntiGem connects by itself. Runs as the shell user."
+                    DeviceAccess.Mode.ADB -> "adb over Wireless debugging: pair once, then Kirino connects by itself. Runs as the shell user."
                     DeviceAccess.Mode.SHIZUKU -> L.settings.adbConnect.throughTheShizukuAppAsThe
                     DeviceAccess.Mode.ROOT -> L.settings.adbConnect.throughThePhonesSuMagiskKernelsu
                 }
@@ -384,7 +384,7 @@ private fun ShizukuSection(cardBg: Color, cardBorder: BorderStroke) {
     if (status.ready) TestCard(DeviceAccess.Mode.SHIZUKU, cardBg, cardBorder)
     TerminalCard(
         "rish -c 'pm list packages'\nrish dumpsys battery\nrish            # interactive",
-        "rish runs commands on the phone as ${if (status.uid == 0) "root" else "the shell user"}, through AntiGem (it must be running). " +
+        "rish runs commands on the phone as ${if (status.uid == 0) "root" else "the shell user"}, through Kirino (it must be running). " +
             if (AdbConnectManager.inChroot) L.settings.adbConnect.itWorksTheSameInThe else L.settings.adbConnect.itsAlsoInstalledInTheUbuntu,
         cardBg, cardBorder
     )

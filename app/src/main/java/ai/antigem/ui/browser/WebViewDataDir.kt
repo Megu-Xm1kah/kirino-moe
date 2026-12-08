@@ -71,7 +71,7 @@ object WebViewDataDir {
                 Log.e(TAG, "app_webview and every spare folder are locked")
                 return
             }
-            Log.w(TAG, "app_webview is locked by an old AntiGem process that is stuck closing: using app_webview_$spare")
+            Log.w(TAG, "app_webview is locked by an old Kirino process that is stuck closing: using app_webview_$spare")
             use(spare)
             noticePending = true
         } catch (t: Throwable) {

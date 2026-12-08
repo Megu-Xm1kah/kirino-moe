@@ -328,7 +328,7 @@ object TaskEngine {
     fun nameOf(id: String?) = when (id) {
         null -> "nobody"
         "user" -> "the user"
-        "core" -> "AntiGem"
+        "core" -> "Kirino"
         else -> c.member(id)?.name ?: "a former member"
     }
 

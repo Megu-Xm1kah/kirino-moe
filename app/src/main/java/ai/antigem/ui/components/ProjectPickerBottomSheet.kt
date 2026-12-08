@@ -17,12 +17,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,6 +55,11 @@ fun ProjectPickerDialog(
     onBrowseFolder: () -> Unit,
     onCloneRepo: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
+    /** Long-press a workspace: it leaves the list, the folder itself stays on disk. */
+    onHideProject: ((ProjectItem) -> Unit)? = null,
+    /** The star: the workspace new chats start in (null: none, the picker asks). */
+    defaultProjectPath: String? = null,
+    onSetDefaultProject: ((ProjectItem?) -> Unit)? = null,
     /** Extra items at the top of the list (the Antigravity cloud projects). */
     cloudSection: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     /** A cloud project is picked: no local choice shows as selected. */
@@ -283,6 +290,9 @@ fun ProjectPickerDialog(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .semantics { this.selected = isSelected }
+                                .pointerInput(proj.path, onHideProject) {
+                                    detectTapGestures(onLongPress = { onHideProject?.invoke(proj) })
+                                }
                                 .clickable {
                                     onSelectProject(proj)
                                     onDismiss()
@@ -340,6 +350,20 @@ fun ProjectPickerDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                if (onSetDefaultProject != null) {
+                                    val isDefault = defaultProjectPath == proj.path
+                                    IconButton(
+                                        onClick = { onSetDefaultProject(if (isDefault) null else proj) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isDefault) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                            contentDescription = L.components.projectPickerBottom.defaultForNewChats,
+                                            tint = if (isDefault) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                                 if (isSelected) {
                                     Box(
