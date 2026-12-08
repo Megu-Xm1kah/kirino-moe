@@ -180,13 +180,14 @@ private fun AgentBadge(
                         .clip(CircleShape)
                         .background(if (isSelected) accent else accent.copy(alpha = 0.14f))
                 ) {
-                    val letters = agent.badgeLetters()
+                    // one dot per harness, in its color: no letters to read, nothing that looks like a logo
                     val tint = if (isSelected) Color.White else accent
-                    if (letters != null) {
-                        Text(text = letters, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = tint, maxLines = 1)
-                    } else {
-                        Icon(imageVector = Icons.Outlined.PhoneAndroid, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(tint)
+                    )
                 }
                 statusColor?.let { dot ->
                     // the dot sits on the circle's edge, cut out of it by a ring of the page's color
