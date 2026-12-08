@@ -561,6 +561,7 @@ class MainActivity : ComponentActivity() {
                         val talkBackOn = ai.antigem.ui.components.LocalTalkBackOn.current
                         CompositionLocalProvider(
                             ai.antigem.ui.components.LocalAppFocusCoordinator provides focusCoordinator,
+                            ai.antigem.ui.settings.LocalSettingsWindow provides settingsWindow,
                             // the page overview covers the pages: their native views (terminal, editor, WebView) leave TalkBack too
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {
@@ -581,7 +582,6 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     ChatScreen(
                                         viewModel = chatViewModel,
-                                        settingsWindow = settingsWindow,
                                         onNavigateToIde = {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.IDE

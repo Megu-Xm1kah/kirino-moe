@@ -351,8 +351,7 @@ fun ChatScreen(
     // Y (root px) where the bottom input area starts, including the jump-to-top/bottom button that floats just above
     // it; the floating app switcher keeps above it while the keyboard is open. null while the text box is expanded over
     // the screen: the switcher then stays where the user put it, like on screens without an input box
-    onBottomAreaTopChanged: (Float?) -> Unit = {},
-    settingsWindow: ai.antigem.ui.settings.SettingsWindow? = null
+    onBottomAreaTopChanged: (Float?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -423,7 +422,7 @@ fun ChatScreen(
     val openCodeModelsError by openCodeBackend.modelsError.collectAsState()
     var openOpenCodeSettings by remember { mutableStateOf(false) }
     // the OpenCode page Settings opens on (OpenCode CLI for the Install button, Providers from the model picker)
-    var openCodeSettingsPage by remember { mutableStateOf<ai.antigem.ui.opencode.OpenCodeSettingsPage?>(null) }
+    val settingsPages = remember { ChatSettingsPages() }
     LaunchedEffect(Unit) {
         openCodeBackend.toasts.collect {
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
@@ -437,7 +436,6 @@ fun ChatScreen(
     val codexModelsError by codexBackend.modelsError.collectAsState()
     var openCodexSettings by remember { mutableStateOf(false) }
     // the Codex page Settings opens on (Account & CLI for the Install button and Sign in, MCP for /mcp)
-    var codexSettingsPage by remember { mutableStateOf<ai.antigem.ui.codex.CodexSettingsPage?>(null) }
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
@@ -473,7 +471,6 @@ fun ChatScreen(
     val claudeStatus by viewModel.claudeAccount.status.collectAsState()
     val claudeSlashCommands by claudeBackend.slashCommands.collectAsState()
     var showClaudeLogin by remember { mutableStateOf(false) }
-    var claudeSettingsPage by remember { mutableStateOf<ai.antigem.ui.claude.ClaudeSettingsPage?>(null) }
     val claudeSettingsDeps = remember(viewModel) {
         ai.antigem.ui.claude.ClaudeSettingsDeps(viewModel.claudeAccount, viewModel.claudeConfig, viewModel.claudeBackend, viewModel.claudePrefs)
     }
@@ -632,12 +629,11 @@ fun ChatScreen(
     val isLocalError = serverStatus is ai.antigem.data.local.LocalServerStatus.Error
     var showRawPayloadDialog by remember { mutableStateOf<String?>(null) }
     var showChatTelemetryDialog by remember { mutableStateOf(false) }
-    val localSettingsWindow = remember { ai.antigem.ui.settings.SettingsWindow() }
-    var showSettingsDialog by (settingsWindow ?: localSettingsWindow).open
+    var showSettingsDialog by ai.antigem.ui.settings.rememberSettingsWindow().open
     // an error card's "Reconnect in Settings" (an OpenCode account the provider rejected)
     LaunchedEffect(Unit) {
         ai.antigem.ui.opencode.OpenCodeUiEvents.openProviders.collect {
-            openCodeSettingsPage = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS
+            settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS
             showSettingsDialog = true
         }
     }
@@ -839,7 +835,7 @@ fun ChatScreen(
         if (claudeNeedsLogin && isClaudeChat && claudeChatState == ai.antigem.data.agent.claude.ClaudeStatus.SIGNED_OUT) showClaudeLogin = true
     }
     val openClaudeSetup = {
-        claudeSettingsPage = ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT
+        settingsPages.claude = ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT
         showSettingsDialog = true
     }
     val serverRestarting = serverStatus is ai.antigem.data.local.LocalServerStatus.Starting ||
@@ -899,7 +895,7 @@ fun ChatScreen(
             // installs right away; Settings → OpenCode shows the progress
             onSetup = {
                 viewModel.openCodeBackend.startCliJob("install")
-                openCodeSettingsPage = ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER
+                settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER
                 showSettingsDialog = true
             },
             onRestartServer = restartLocalServer,
@@ -915,13 +911,13 @@ fun ChatScreen(
             // installs right away; Settings → Codex shows the progress
             onSetup = {
                 codexBackend.startCliJob("install")
-                codexSettingsPage = ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT
+                settingsPages.codex = ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT
                 showSettingsDialog = true
             },
             // starts the sign-in; Settings → Codex shows the code or the browser link
             onSignIn = {
                 codexBackend.startLogin(deviceCode = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
-                codexSettingsPage = ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT
+                settingsPages.codex = ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT
                 showSettingsDialog = true
             },
             onRestartServer = restartLocalServer,
@@ -947,7 +943,7 @@ fun ChatScreen(
             ai.antigem.data.agent.codex.CodexChatBackend.AppCommand.MODEL_PICKER -> showModelSelector = true
             ai.antigem.data.agent.codex.CodexChatBackend.AppCommand.SETTINGS -> { openCodexSettings = true; showSettingsDialog = true }
             ai.antigem.data.agent.codex.CodexChatBackend.AppCommand.MCP -> {
-                codexSettingsPage = ai.antigem.ui.codex.CodexSettingsPage.MCP
+                settingsPages.codex = ai.antigem.ui.codex.CodexSettingsPage.MCP
                 showSettingsDialog = true
             }
             ai.antigem.data.agent.codex.CodexChatBackend.AppCommand.NEW_CHAT -> viewModel.startNewChat(ai.antigem.domain.model.AgentKind.CODEX)
@@ -961,11 +957,11 @@ fun ChatScreen(
             ai.antigem.data.agent.claude.ClaudeAppCommand.Context -> showClaudeContext = true
             ai.antigem.data.agent.claude.ClaudeAppCommand.ModelPicker -> showModelSelector = true
             ai.antigem.data.agent.claude.ClaudeAppCommand.Mcp -> {
-                claudeSettingsPage = ai.antigem.ui.claude.ClaudeSettingsPage.MCP
+                settingsPages.claude = ai.antigem.ui.claude.ClaudeSettingsPage.MCP
                 showSettingsDialog = true
             }
             ai.antigem.data.agent.claude.ClaudeAppCommand.Settings -> {
-                claudeSettingsPage = ai.antigem.ui.claude.ClaudeSettingsPage.DEFAULTS
+                settingsPages.claude = ai.antigem.ui.claude.ClaudeSettingsPage.DEFAULTS
                 showSettingsDialog = true
             }
             ai.antigem.data.agent.claude.ClaudeAppCommand.NewChat -> viewModel.startNewChat(ai.antigem.domain.model.AgentKind.CLAUDE)
@@ -3919,7 +3915,7 @@ fun ChatScreen(
     } else if (showModelSelector && isOpenCodeChat) {
         ai.antigem.ui.opencode.OpenCodeModelSheet(
             viewModel.openCodeBackend,
-            onOpenSettings = { openCodeSettingsPage = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
+            onOpenSettings = { settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
     } else if (showModelSelector) {
         ModelSelectorBottomSheet(
@@ -4105,11 +4101,11 @@ fun ChatScreen(
             onToggleFloatingNetworkInspector = { viewModel.setFloatingNetworkInspectorEnabled(it) },
             onOpenNetworkInspector = { showNetworkInspectorDialog = true },
             claude = claudeSettingsDeps,
-            initialClaudePage = claudeSettingsPage,
+            initialClaudePage = settingsPages.claude,
             openCode = viewModel.openCodeBackend,
-            initialOpenCodePage = openCodeSettingsPage,
+            initialOpenCodePage = settingsPages.openCode,
             codex = viewModel.codexBackend,
-            initialCodexPage = codexSettingsPage,
+            initialCodexPage = settingsPages.codex,
             dsh = viewModel.dshBackend,
             initialDshPage = ai.antigem.ui.dsh.DshScreen.settingsPage,
             initialSection = requestedSettingsSection
@@ -4122,15 +4118,14 @@ fun ChatScreen(
                 IdeDaemonManager.setActiveProject(project)
                 viewModel.onProjectChanged(project.path)
             },
-            settingsWindow = settingsWindow,
             onDismiss = {
                 showSettingsDialog = false
-                claudeSettingsPage = null
+                settingsPages.claude = null
                 requestedSettingsSection = null
                 openOpenCodeSettings = false
-                openCodeSettingsPage = null
+                settingsPages.openCode = null
                 openCodexSettings = false
-                codexSettingsPage = null
+                settingsPages.codex = null
                 ai.antigem.ui.dsh.DshScreen.settingsPage = null
             }
         )
@@ -5004,6 +4999,13 @@ fun ChatToastBanner(
 
 enum class MessageActionType { EDIT, RETRY }
 data class PendingMessageAction(val type: MessageActionType, val message: ChatMessage)
+
+// Keep agent page choices together so the chat content captures them as one value.
+private class ChatSettingsPages {
+    var openCode by mutableStateOf<ai.antigem.ui.opencode.OpenCodeSettingsPage?>(null)
+    var codex by mutableStateOf<ai.antigem.ui.codex.CodexSettingsPage?>(null)
+    var claude by mutableStateOf<ai.antigem.ui.claude.ClaudeSettingsPage?>(null)
+}
 
 /** A `/command` being typed (no space after it yet): where its `/` is, the text after it, and whether only blanks precede it. */
 private data class SlashTrigger(val index: Int, val query: String, val nothingBefore: Boolean)
