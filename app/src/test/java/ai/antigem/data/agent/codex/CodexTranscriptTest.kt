@@ -37,6 +37,32 @@ class CodexTranscriptTest {
     private fun replies(messages: List<ChatMessage>) = messages.filter { it.role == MessageRole.ASSISTANT }
 
     @Test
+    fun dynamicAndStructuredToolResultsSurviveHistoryAndExpansion() {
+        val transcript = CodexTranscript("thread")
+        fun event(method: String, json: String) = transcript.apply(method, CodexJson.parseToJsonElement(json).obj()!!)
+        event("turn/started", """{"turn":{"id":"turn"}}""")
+        event("item/completed", """
+            {"turnId":"turn","item":{"id":"dynamic","type":"dynamicToolCall","tool":"picker",
+            "status":"completed","success":true,"contentItems":[{"type":"inputText","text":"Selected a file"}],
+            "antigem_full_size":20000}}
+        """)
+        event("item/completed", """
+            {"turnId":"turn","item":{"id":"mcp","type":"mcpToolCall","server":"test","tool":"lookup",
+            "status":"completed","result":{"structuredContent":{"count":3},"content":[]}}}
+        """)
+        fun cards() = replies(transcript.toChatMessages("thread", emptySet(), null)).flatMap { it.toolCalls }
+        assertEquals("Selected a file", cards().first { it.id == "dynamic" }.output)
+        assertTrue(cards().first { it.id == "dynamic" }.detailPending)
+        assertEquals("""{"count":3}""", cards().first { it.id == "mcp" }.output)
+        assertTrue(transcript.applyFullItem("turn", CodexJson.parseToJsonElement("""
+            {"id":"dynamic","type":"dynamicToolCall","tool":"picker","status":"completed","success":true,
+            "contentItems":[{"type":"inputText","text":"Selected README.md"}]}
+        """).obj()!!))
+        assertEquals("Selected README.md", cards().first { it.id == "dynamic" }.output)
+        assertFalse(cards().first { it.id == "dynamic" }.detailPending)
+    }
+
+    @Test
     fun liveTurnsShowTheModelTheyRanOnAfterASwitch() {
         val tid = threadOf("live_model_switch.jsonl")
         val t = CodexTranscript(tid)

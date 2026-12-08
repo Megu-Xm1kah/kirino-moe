@@ -6,6 +6,7 @@ import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
 import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChoiceOption
 import ai.antigem.domain.model.ChoiceQuestion
 import ai.antigem.domain.model.ChoiceQuestionnaire
@@ -61,6 +62,7 @@ class CodexTranscript(var threadId: String = "") {
         var durationMs: Long? = null
         /** Codex's todo list for this turn (`turn/plan/updated`). */
         var plan: List<Pair<String, String>>? = null
+        var diff: String? = null
         /** Token use of this turn (live turns only: history has none). */
         var usage: TokenUsage? = null
         /** Thread total before this turn's first model request. */
@@ -138,7 +140,11 @@ class CodexTranscript(var threadId: String = "") {
         }
         for (t in stored) {
             val turn = turnOf(t)
-            previous[turn.id]?.let { p -> turn.usage = p.usage; turn.model = p.model }
+            previous[turn.id]?.let { p ->
+                turn.usage = p.usage
+                turn.model = p.model
+                turn.diff = p.diff
+            }
             turns[turn.id] = turn
         }
         if (active) {
@@ -380,6 +386,10 @@ class CodexTranscript(var threadId: String = "") {
                     t.items[planKey(t.id)] = Item(planKey(t.id), PLAN_TYPE, JsonObject(emptyMap()))
                 }
             }
+            "turn/diff/updated" -> {
+                val t = turns[turnId ?: return false] ?: return false
+                t.diff = p.str("diff")
+            }
             "thread/tokenUsage/updated" -> {
                 // only a turn already known: on resume Codex repeats the last usage of an old turn
                 val t = turns[turnId ?: return false] ?: return false
@@ -483,7 +493,7 @@ class CodexTranscript(var threadId: String = "") {
         }
         fun flush(turnEnd: Boolean) {
             val t = groupTurn
-            if (t != null && (group.isNotEmpty() || (turnEnd && (t.error != null || (question != null && question.turnId == t.id))))) {
+            if (t != null && (group.isNotEmpty() || (turnEnd && (t.diff != null || t.error != null || (question != null && question.turnId == t.id))))) {
                 val items = group.toList()
                 // a running turn, or one waiting for an approval or an answer, depends on more than its items: made anew
                 val settled = t.status != "inProgress" && items.none { it.id in awaiting } && !(question != null && question.turnId == t.id)
@@ -557,6 +567,7 @@ class CodexTranscript(var threadId: String = "") {
         fun mixStr(v: String?) = mixLong((v?.hashCode() ?: 0).toLong())
         mixRef(t); mixStr(t.id); mixStr(t.status); mixRef(t.error); mixRef(t.usage); mixStr(t.model); mixStr(model)
         mixLong(t.durationMs ?: -1L); mixLong(t.startedAt ?: -1L); mixLong(t.completedAt ?: -1L); mixRef(t.plan)
+        if (turnEnd) mixRef(t.diff)
         mixInt(if (turnEnd) 1 else 0)
         mixInt(items.size)
         for (item in items) {
@@ -635,13 +646,28 @@ class CodexTranscript(var threadId: String = "") {
                 }
                 "enteredReviewMode" -> content.add("*Reviewing: ${item.json.str("review").orEmpty()}*")
                 "exitedReviewMode" -> item.json.str("review")?.takeIf { it.isNotBlank() }?.let { content.add(it) }
-                "userMessage", "contextCompaction", "hookPrompt", "functionCallOutput", "sleep" -> Unit
+                "userMessage", "contextCompaction", "hookPrompt", "sleep" -> Unit
                 else -> toolCall(item, t, awaiting, running)?.let { call ->
                     if (tools.none { it.id == call.id }) {
                         tools.add(call)
                         content.add("<!-- tool_call:${call.id} -->")
                     }
                 }
+            }
+        }
+        if (turnEnd) {
+            val changes = t.items.values.filter { it.type == "fileChange" && it.json.str("status") == "completed" }
+                .flatMap { it.json.a("changes").orEmpty().mapNotNull { change -> change.obj() } }
+            val paths = changes.mapNotNull { it.str("path") }.distinct()
+            val diff = t.diff?.takeIf { it.isNotBlank() } ?: if (paths.size > 1) {
+                changes.joinToString("\n") { "▸ ${it.str("path").orEmpty()}\n${diffOf(it)}" }
+            } else ""
+            if (diff.isNotBlank() && (paths.size > 1 || diff.lineSequence().count { it.startsWith("diff --git ") } > 1)) {
+                val id = safeId("turn_diff_${t.id}")
+                tools.add(ToolCall(id = id, name = "files_changed", toolType = ToolType.EDIT_FILE,
+                    command = "Files changed", status = if (running) "RUNNING" else "SUCCESS",
+                    output = diff, interactionType = "codex"))
+                content.add("<!-- tool_call:$id -->")
             }
         }
         if (turnEnd && question != null && question.turnId == t.id) {
@@ -706,32 +732,63 @@ class CodexTranscript(var threadId: String = "") {
                 val changes = j.a("changes").orEmpty().mapNotNull { it.obj() }
                 ToolCall(id = id, name = "apply_patch", toolType = ToolType.EDIT_FILE,
                     command = changes.mapNotNull { it.str("path")?.substringAfterLast('/') }.distinct().joinToString(", ").ifBlank { L.agent.codexTranscript.editFiles },
-                    status = status(j.str("status")), output = changes.joinToString("\n") { diffOf(it) },
+                    status = status(j.str("status")), output = changes.joinToString("\n") { change ->
+                        if (changes.size == 1) diffOf(change) else "▸ ${change.str("path").orEmpty()}\n${diffOf(change)}"
+                    }, filePath = changes.singleOrNull().str("path"),
                     durationMs = duration, interactionType = "codex", detailPending = item.detailPending)
             }
             "mcpToolCall" -> {
                 val result = j.o("result")
                 val err = j.o("error").str("message")
-                val text = result.a("content").orEmpty().mapNotNull { c -> c.obj()?.takeIf { it.str("type") == "text" }?.str("text") }.joinToString("\n")
+                val content = result.a("content")
+                val text = toolResultText(content)
+                val structured = result?.get("structuredContent")?.takeUnless { it == kotlinx.serialization.json.JsonNull }
                 ToolCall(id = id, name = "${j.str("server").orEmpty()}_${j.str("tool").orEmpty()}", toolType = ToolType.MCP,
                     command = "${j.str("server").orEmpty()} · ${j.str("tool").orEmpty()}",
-                    status = status(j.str("status"), ok = err == null), output = listOfNotNull(text.ifBlank { null }, err).joinToString("\n"),
+                    status = status(j.str("status"), ok = err == null && result?.get("isError")?.toString() != "true"),
+                    output = listOfNotNull(text.ifBlank { structured?.toString().orEmpty() }.ifBlank { null }, err).joinToString("\n"),
+                    images = if (item.detailPending) emptyList() else toolResultImages(content, id),
                     durationMs = duration, interactionType = "codex", detailPending = item.detailPending)
             }
             "dynamicToolCall" -> ToolCall(id = id, name = j.str("tool") ?: "tool", toolType = ToolType.UNKNOWN,
                 command = j.str("tool").orEmpty(), status = status(j.str("status"), ok = j["success"]?.toString() != "false"),
-                durationMs = duration, interactionType = "codex")
+                output = toolResultText(j.a("contentItems")),
+                images = if (item.detailPending) emptyList() else toolResultImages(j.a("contentItems"), id),
+                durationMs = duration, interactionType = "codex", detailPending = item.detailPending)
+            "functionCallOutput" -> ToolCall(id = id, name = j.str("name") ?: "tool", toolType = ToolType.UNKNOWN,
+                command = j.str("name").orEmpty(), status = "SUCCESS", output = j.str("output") ?: j["output"]?.toString().orEmpty(),
+                interactionType = "codex", detailPending = item.detailPending)
             "webSearch" -> ToolCall(id = id, name = "web_search", toolType = ToolType.SEARCH_WEB,
                 command = j.str("query")?.ifBlank { null } ?: j.o("action").str("query") ?: j.o("action").str("url") ?: "Web search",
-                status = if (turnRunning && item.streaming) "RUNNING" else "SUCCESS", interactionType = "codex")
-            "imageView" -> ToolCall(id = id, name = "view_image", toolType = ToolType.VIEW_FILE,
-                command = j.str("path")?.substringAfterLast('/') ?: "Image", status = "SUCCESS", interactionType = "codex")
+                status = if (turnRunning && item.streaming) "RUNNING" else "SUCCESS",
+                output = j.o("action").let { action ->
+                    when (action.str("type")) {
+                        "openPage" -> action.str("url")?.let { "Opened page: $it" }.orEmpty()
+                        "findInPage" -> listOfNotNull(action.str("pattern")?.let { "Find in page: $it" }, action.str("url")).joinToString("\n")
+                        else -> (action.a("queries").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull } +
+                            listOfNotNull(action.str("query") ?: j.str("query"))).filter { it.isNotBlank() }.distinct().joinToString("\n")
+                    }
+                }, interactionType = "codex")
+            "imageView" -> {
+                val path = j.str("path")
+                val name = path?.substringAfterLast('/') ?: "Image"
+                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+                val image = if (path?.startsWith("/") == true && mime?.startsWith("image/") == true) {
+                    ChatAttachment(id = "${id}_image", name = name, path = path, isImage = true,
+                        mimeType = mime, localUri = android.net.Uri.fromFile(java.io.File(path)).toString())
+                } else null
+                ToolCall(id = id, name = "view_image", toolType = ToolType.VIEW_FILE, command = name, status = "SUCCESS",
+                    images = listOfNotNull(image), filePath = path, interactionType = "codex")
+            }
             "imageGeneration" -> ToolCall(id = id, name = "image_generation", toolType = ToolType.GENERATE_IMAGE,
                 command = j.str("revisedPrompt") ?: "Generate an image",
                 status = if (j.o("failure") != null) "FAILED" else status(j.str("status")),
                 output = j.str("savedPath").orEmpty(), interactionType = "codex")
-            "collabAgentToolCall", "subAgentActivity" -> ToolCall(id = id, name = "subagent", toolType = ToolType.UNKNOWN,
-                command = j.str("prompt")?.take(80) ?: j.str("agentPath") ?: "Sub-agent", status = status(j.str("status")),
+            "collabToolCall", "collabAgentToolCall", "subAgentActivity" -> ToolCall(
+                id = id, name = j.str("tool") ?: "subagent", toolType = ToolType.UNKNOWN,
+                command = j.str("prompt")?.take(80) ?: j.str("agentPath") ?: j.str("tool") ?: "Sub-agent",
+                status = status(j.str("status")), output = j.str("agentStatus") ?: j.o("agentStatus")?.str("message").orEmpty(),
+                linkedConversationId = j.str("newThreadId") ?: j.str("receiverThreadId"),
                 interactionType = "codex")
             PLAN_TYPE -> {
                 val plan = t.plan ?: return null
@@ -744,6 +801,35 @@ class CodexTranscript(var threadId: String = "") {
             else -> null
         }
     }
+
+    private fun toolResultText(content: JsonArray?): String = content.orEmpty().mapNotNull { value ->
+        val part = value.obj() ?: return@mapNotNull null
+        when (part.str("type")) {
+            "text", "inputText", "outputText", "input_text", "output_text" -> part.str("text")
+            "resource", "resource_link" -> part.o("resource").str("text")
+                ?: part.o("resource").str("uri") ?: part.str("uri")
+            else -> null
+        }
+    }.joinToString("\n")
+
+    private fun toolResultImages(content: JsonArray?, id: String): List<ChatAttachment> =
+        content.orEmpty().mapIndexedNotNull { index, value ->
+            val part = value.obj() ?: return@mapIndexedNotNull null
+            val url = when (part.str("type")) {
+                "image" -> {
+                    val mime = part.str("mimeType")?.takeIf { it.startsWith("image/") } ?: return@mapIndexedNotNull null
+                    val data = part.str("data") ?: return@mapIndexedNotNull null
+                    "data:$mime;base64,$data"
+                }
+                "inputImage", "outputImage", "input_image", "output_image" -> part.str("imageUrl") ?: part.str("image_url")
+                else -> null
+            } ?: return@mapIndexedNotNull null
+            if (!url.startsWith("data:image/") || !url.contains(";base64,")) return@mapIndexedNotNull null
+            ai.antigem.data.media.InlineMediaStore.stored(ChatAttachment(
+                id = "${id}_image_$index", name = "Image ${index + 1}", path = "", isImage = true,
+                mimeType = url.substringAfter("data:").substringBefore(';'), base64 = url.substringAfter(";base64,")
+            ))
+        }
 
     private fun questionnaireOf(q: Question): ChoiceQuestionnaire? {
         val questions = q.questions.mapNotNull { o ->

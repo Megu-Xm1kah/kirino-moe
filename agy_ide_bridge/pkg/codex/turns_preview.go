@@ -11,9 +11,9 @@ import (
 // item gets "antigem_full_size". An opened card reads the turn's items whole (thread/items/list). Replies, reasoning
 // and prompts are never cut; neither is what a closed card shows (the command, the paths).
 
-var previewItemTypes = map[string]bool{"commandExecution": true, "fileChange": true, "mcpToolCall": true, "dynamicToolCall": true}
+var previewItemTypes = map[string]bool{"commandExecution": true, "fileChange": true, "mcpToolCall": true, "dynamicToolCall": true, "functionCallOutput": true}
 
-var previewSkip = map[string]bool{"id": true, "type": true, "status": true, "command": true, "commandActions": true,
+var previewSkip = map[string]bool{"id": true, "type": true, "status": true, "command": true, "commandActions": true, "name": true,
 	"path": true, "cwd": true, "server": true, "tool": true}
 
 func previewTurns(res json.RawMessage) json.RawMessage {

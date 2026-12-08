@@ -1,5 +1,7 @@
 package ai.antigem.data.agent.opencode
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
@@ -336,7 +338,11 @@ class OpenCodeChatBackend(
                         type = "app"
                     )
                 )
-                _slashCommands.value = cmdItems + skillItems.sortedBy { it.name.lowercase() } + appItems
+                val sideQuestion = ai.antigem.data.remote.SlashCommandItem(
+                    "btw", "/btw", "Ask a question without adding it to the chat", type = "app"
+                )
+                _slashCommands.value = cmdItems.filterNot { it.name == "btw" } +
+                    skillItems.filterNot { it.name == "btw" }.sortedBy { it.name.lowercase() } + appItems + sideQuestion
                 break
             }
         }
@@ -793,6 +799,14 @@ class OpenCodeChatBackend(
         // a turn started while this was loading (a message sent right after the last reply): the snapshot is older than
         // what is on screen, and the turn's end loads it again
         if (!active && transcript.isTurnActive && turnStartedAt > reloadStartedAt) return
+        if (sessionInfo != null) {
+            val boundary = sessionInfo.o("revert").str("messageID")
+            _stagedUndo.value = if (boundary == null) _stagedUndo.value - id else _stagedUndo.value + (id to boundary)
+        }
+        _stagedUndo.value[id]?.let { boundary ->
+            val index = items.indexOfFirst { it.str("id") == boundary }
+            if (index >= 0) items.subList(0, index + 1).clear()
+        }
         if (merge) transcript.mergeHistory(items, active) else {
             transcript.loadHistory(items, active)
             if (olderLeft) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
@@ -843,6 +857,56 @@ class OpenCodeChatBackend(
         attachedId?.takeIf { it in createdSnapshot() }?.let { reload(it, latestOnly = true) }
     }
 
+    suspend fun askSideQuestion(question: String): Result<String> {
+        val id = store.currentConversation.value?.id ?: return Result.failure(IllegalStateException("Open a chat first"))
+        if (id !in createdSnapshot()) return Result.failure(IllegalStateException("Send a message in this chat first"))
+        return client.post("/session/$id/generate", buildJsonObject {
+            put("prompt", question.trim())
+        }).mapCatching { response ->
+            val data = response.obj().o("data")
+            data.str("text")?.takeIf { it.isNotBlank() }
+                ?: error("OpenCode returned no answer")
+        }
+    }
+
+    suspend fun sessionStats(days: Int, thisProject: Boolean): Result<JsonObject> {
+        val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id
+        val project = if (thisProject) {
+            id?.let { client.get("/session/$it").getOrNull().obj().o("data").str("projectID") }
+                ?: return Result.failure(IllegalStateException("Open a saved OpenCode chat to filter by project"))
+        } else null
+        val query = buildString {
+            append("?tools=detail")
+            if (days > 0) append("&from=${System.currentTimeMillis() - days * 86_400_000L}")
+            project?.let { append("&project=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+        }
+        return client.get("/experimental/session/stats$query").mapCatching {
+            it.obj().o("data") ?: error("OpenCode returned no statistics")
+        }
+    }
+
+    suspend fun exportCurrentSession(): Result<JsonObject> {
+        val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }?.id
+            ?: return Result.failure(IllegalStateException("Open an OpenCode chat to export it"))
+        return client.get("/experimental/session/$id/export").mapCatching {
+            it.obj().o("data") ?: error("OpenCode returned no chat data")
+        }
+    }
+
+    suspend fun importSession(data: JsonObject): Result<Unit> {
+        val info = data.o("info") ?: return Result.failure(IllegalArgumentException("Missing OpenCode chat information"))
+        val messages = data.a("messages") ?: return Result.failure(IllegalArgumentException("Missing OpenCode messages"))
+        val conv = store.currentConversation.value
+        val directory = conv?.let(::workspacePath) ?: defaultWorkspaceUri().removePrefix("file://").takeIf { it.startsWith("/") }
+        return client.post("/experimental/session/import", buildJsonObject {
+            put("info", JsonObject(info - setOf("permissions", "revert")))
+            put("messages", JsonArray(messages))
+            directory?.let { put("location", buildJsonObject { put("directory", it) }) }
+        }).map {
+            scheduleRefresh()
+        }
+    }
+
     override fun sendMessage(content: String) {
         val atts = store.attachments.value
         if (content.isBlank() && atts.isEmpty()) return
@@ -877,6 +941,16 @@ class OpenCodeChatBackend(
             lastActivityAt = System.currentTimeMillis()
             startWatchdog()
             emitNow()
+            val committedUndo = undoLock.withLock {
+                if (conv.id !in _stagedUndo.value) Result.success(Unit)
+                else client.post("/session/${conv.id}/revert/commit").map {
+                    _stagedUndo.value = _stagedUndo.value - conv.id
+                }
+            }
+            if (committedUndo.isFailure) {
+                fail(msgId, "Could not continue from the undo point", committedUndo.exceptionOrNull())
+                return@launch
+            }
             if (conv.id !in createdSnapshot()) {
                 localConversations[conv.id] = updated
                 running.add(conv.id)
@@ -1291,6 +1365,55 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ retry & edit (OpenCode's revert)
 
+    private val _stagedUndo = MutableStateFlow<Map<String, String>>(emptyMap())
+    val stagedUndo: StateFlow<Map<String, String>> = _stagedUndo.asStateFlow()
+    private val undoLock = Mutex()
+
+    suspend fun undoFiles(userMessageId: String, latestUserMessageId: String?): Result<List<String>> {
+        val id = store.currentConversation.value?.id ?: return Result.failure(IllegalStateException("Open a chat first"))
+        val from = java.net.URLEncoder.encode(userMessageId, "UTF-8")
+        val to = latestUserMessageId?.takeIf { it != userMessageId }?.let {
+            "&to=${java.net.URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        return client.get("/session/$id/diff?from=$from${to}&context=0").mapCatching {
+            val data = it.obj().a("data") ?: error("OpenCode did not return the changed files")
+            data.mapNotNull { entry -> entry.obj().str("file") }.distinct()
+        }
+    }
+
+    fun stageUndo(userMessageId: String, restoreFiles: Boolean, onRestored: (String) -> Unit) {
+        backendScope.launch(worker) {
+            val id = attachedId ?: return@launch
+            val prompt = transcript.userMessage(userMessageId)?.takeUnless { it.local } ?: return@launch
+            undoLock.withLock {
+                if (attachedId != id || transcript.isTurnActive) return@withLock
+                client.post("/session/$id/revert/stage", buildJsonObject {
+                    put("messageID", prompt.id)
+                    put("files", restoreFiles)
+                }).onSuccess {
+                    _stagedUndo.value = _stagedUndo.value + (id to prompt.id)
+                    if (attachedId == id) {
+                        reload(id)
+                        withContextMain { if (attachedId == id && !transcript.isTurnActive) onRestored(prompt.text) }
+                    }
+                }.onFailure { _toasts.tryEmit("Could not undo: ${it.message}") }
+            }
+        }
+    }
+
+    fun redoUndo() {
+        backendScope.launch(worker) {
+            val id = attachedId ?: return@launch
+            undoLock.withLock {
+                if (attachedId != id || transcript.isTurnActive || id !in _stagedUndo.value) return@withLock
+                client.api("DELETE", "/session/$id/revert").onSuccess {
+                    _stagedUndo.value = _stagedUndo.value - id
+                    if (attachedId == id) reload(id)
+                }.onFailure { _toasts.tryEmit("Could not redo: ${it.message}") }
+            }
+        }
+    }
+
     /** Asks again: the chat goes back to right before the prompt of reply [assistantMessageId] and sends it again. */
     fun regenerate(assistantMessageId: String) {
         backendScope.launch(worker) {
@@ -1317,17 +1440,19 @@ class OpenCodeChatBackend(
         }
     }
 
-    private suspend fun revertTo(sid: String, messageId: String, restoreFiles: Boolean): Boolean {
+    private suspend fun revertTo(sid: String, messageId: String, restoreFiles: Boolean): Boolean = undoLock.withLock {
+        if (attachedId != sid || transcript.isTurnActive) return@withLock false
         val staged = client.post("/session/$sid/revert/stage", buildJsonObject {
             put("messageID", messageId)
             put("files", restoreFiles)
         })
         val committed = if (staged.isSuccess) client.post("/session/$sid/revert/commit") else staged
         committed.onFailure {
-            client.api("DELETE", "/session/$sid/revert")
+            if (staged.isSuccess) client.api("DELETE", "/session/$sid/revert")
             _toasts.tryEmit("Could not go back in the chat: ${it.message}")
         }
-        return committed.isSuccess
+        if (committed.isSuccess) _stagedUndo.value = _stagedUndo.value - sid
+        committed.isSuccess
     }
 
     private suspend fun withContextMain(block: () -> Unit) = kotlinx.coroutines.withContext(Dispatchers.Main) { block() }

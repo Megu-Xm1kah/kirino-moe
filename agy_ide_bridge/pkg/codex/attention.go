@@ -133,7 +133,7 @@ func (m *Manager) attnNotificationLocked(method, tid string, params json.RawMess
 			kind, text = "tool", str(p.Item, "tool")
 		case "webSearch":
 			kind, text = "web", str(p.Item, "query")
-		case "collabAgentToolCall":
+		case "collabToolCall", "collabAgentToolCall", "subAgentActivity":
 			kind, text = "agent", str(p.Item, "prompt")
 		}
 		if kind != "" {

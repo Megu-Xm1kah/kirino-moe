@@ -1,5 +1,7 @@
 package ai.antigem.ui.opencode
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +88,7 @@ import ai.antigem.data.agent.opencode.OpenCodeCustomProvider
 import ai.antigem.data.agent.opencode.OpenCodePreferences
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.opencode.a
+import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
 import ai.antigem.ui.claude.ClaudeCard
@@ -93,6 +96,11 @@ import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.OpenCodeAccent
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ai.antigem.i18n.L
@@ -112,12 +120,184 @@ private data class Integration(val id: String, val name: String, val keyLogin: B
 private fun toast(msg: String, ok: Boolean = true) =
     AppToastHelper.showToast(msg, if (ok) ChatToastType.SUCCESS else ChatToastType.ERROR)
 
+@Composable
+private fun OpenCodeUsagePanel(backend: OpenCodeChatBackend) {
+    var days by remember { mutableStateOf(7) }
+    var thisProject by remember { mutableStateOf(false) }
+    var data by remember { mutableStateOf<JsonObject?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var section by remember { mutableStateOf("Models") }
+    LaunchedEffect(days, thisProject) {
+        loading = true
+        data = null
+        error = null
+        backend.sessionStats(days, thisProject).onSuccess { data = it }
+            .onFailure { error = it.message ?: "Could not load usage" }
+        loading = false
+    }
+    Row {
+        for ((period, label) in listOf(7 to "7 days", 30 to "30 days", 0 to "All time")) {
+            TextButton(onClick = { days = period }) { Text(if (days == period) "✓ $label" else label) }
+        }
+    }
+    Row {
+        TextButton(onClick = { thisProject = false }) { Text(if (!thisProject) "✓ All projects" else "All projects") }
+        TextButton(onClick = { thisProject = true }) { Text(if (thisProject) "✓ This project" else "This project") }
+    }
+    if (loading) Text(L.common.loading)
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    data?.let { stats ->
+        val tokens = stats.o("tokens")
+        Text("${stats.str("sessions") ?: "0"} chats · ${stats.str("prompts") ?: "0"} prompts")
+        Text("${tokens.str("input") ?: "0"} input tokens · ${tokens.str("output") ?: "0"} output tokens")
+        stats.str("cost")?.let { Text("Reported cost: $it USD") }
+        Row {
+            for (name in listOf("Models", "Tools")) {
+                TextButton(onClick = { section = name }) { Text(if (section == name) "✓ $name" else name) }
+            }
+        }
+        val entries = if (section == "Models") stats.a("models") else stats.o("tools").a("usage")
+        if (entries.isNullOrEmpty()) Text("No usage in this range")
+        entries.orEmpty().mapNotNull { it.obj() }.forEach { row ->
+            if (section == "Models") {
+                val model = row.o("model")
+                Text("${model.str("providerID").orEmpty()}/${model.str("id").orEmpty()} · ${row.str("steps").orEmpty()} steps")
+            } else {
+                Text("${row.str("name").orEmpty()} · ${row.str("succeeded") ?: "0"}/${row.str("calls") ?: "0"} succeeded")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenCodeDiagnosticsPanel(backend: OpenCodeChatBackend) {
+    var sources by remember { mutableStateOf<List<String>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(backend) {
+        backend.client.get("/config").onSuccess { result ->
+            sources = (result as? JsonArray).orEmpty().mapNotNull { it.obj().str("path") }.distinct()
+        }.onFailure { error = it.message ?: "Could not load OpenCode configuration sources" }
+    }
+    Text("Configuration sources", style = MaterialTheme.typography.titleMedium)
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (error == null) {
+        val paths = sources
+        if (paths == null) Text(L.common.loading)
+        else if (paths.isEmpty()) Text("OpenCode reported no configuration file paths")
+        else androidx.compose.foundation.text.selection.SelectionContainer {
+            Column { paths.forEach { Text(it) } }
+        }
+    }
+}
+
+@Composable
+private fun OpenCodeTransferPanel(backend: OpenCodeChatBackend) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingImport by remember { mutableStateOf<JsonObject?>(null) }
+    var preparedExport by remember { mutableStateOf<JsonObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val data = preparedExport
+        preparedExport = null
+        if (uri == null || data == null) busy = false
+        else scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri) ?: error("Could not open the destination")
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(data.toString()) }
+                }
+                toast("OpenCode chat exported")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast(e.message ?: "Could not export the chat", false)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val pickImportFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                pendingImport = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openInputStream(uri) ?: error("Could not open the chat file")
+                    val raw = stream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        val content = StringBuilder()
+                        val buffer = CharArray(8192)
+                        while (true) {
+                            val count = reader.read(buffer)
+                            if (count < 0) break
+                            if (content.length + count > 32 * 1024 * 1024) error("Chat file is larger than 32 MB")
+                            content.append(buffer, 0, count)
+                        }
+                        content.toString()
+                    }
+                    val parsed = Json.parseToJsonElement(raw).obj() ?: error("Invalid OpenCode chat file")
+                    val chat = parsed.o("data") ?: parsed
+                    if (chat.o("info") == null || chat.a("messages") == null) error("This file is missing OpenCode chat data")
+                    chat
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                toast(e.message ?: "Could not read the chat file", false)
+            }
+        }
+    }
+    TextButton(
+        modifier = Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.exportCurrentChat, page = "TRANSFER"),
+        enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                backend.exportCurrentSession().onSuccess { data ->
+                    preparedExport = data
+                    save.launch("opencode-chat.json")
+                }.onFailure {
+                    busy = false
+                    toast(it.message ?: "Could not export the chat", false)
+                }
+            }
+        }
+    ) { Text(L.opencode.settings.exportCurrentChat) }
+    TextButton(
+        modifier = Modifier.searchableSetting(SettingsSection.OPENCODE_PAGE, L.opencode.settings.importOpenCodeChat, page = "TRANSFER"),
+        enabled = !busy, onClick = { pickImportFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+    ) {
+        Text(L.opencode.settings.importOpenCodeChat)
+    }
+    pendingImport?.let { chat ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Import OpenCode chat") },
+            text = { Text(chat.o("info").str("title").orEmpty().ifBlank { "Untitled chat" }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch {
+                        busy = true
+                        try {
+                            backend.importSession(chat).onSuccess { toast("OpenCode chat imported") }
+                                .onFailure { toast(it.message ?: "Could not import the chat", false) }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text(L.common.cancel) } }
+        )
+    }
+}
+
 /** The pages of Settings → OpenCode (each opens from the OpenCode row list). */
 enum class OpenCodeSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
     SERVER({ L.opencode.settings.opencodeCli }, { L.opencode.settings.installUpdateAndRestartOpencode }),
     DEFAULTS({ L.common.permissions }, { L.opencode.settings.whatOpencodeAsksBeforeActingAnd }),
     PROVIDERS({ L.opencode.settings.customProviders }, { L.opencode.settings.signInOrAddAnApi }),
     MCP({ L.common.mcpServers }, { L.opencode.settings.toolsOpencodeCanCallPresetsAnd }),
+    USAGE({ "Usage" }, { "Activity, tokens, and tool reliability" }),
+    TRANSFER({ "Chat files" }, { "Import or export an OpenCode chat" }),
+    DIAGNOSTICS({ "Diagnostics" }, { "See where OpenCode reads settings" }),
     SKILLS({ L.common.skills }, { L.opencode.settings.addSkillsFromGithubUpdateOr })
 ;
     val title: String get() = titleText()
@@ -153,7 +333,10 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
                 row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
                     (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) L.opencode.settings.freeModels else null),
                 row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
-                row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology)
+                row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology),
+                row(OpenCodeSettingsPage.USAGE, Icons.Outlined.Tune),
+                row(OpenCodeSettingsPage.TRANSFER, Icons.Outlined.Dns),
+                row(OpenCodeSettingsPage.DIAGNOSTICS, Icons.Outlined.Dns)
             )
         )
     )
@@ -167,6 +350,19 @@ fun OpenCodeSettingsScreen(
     onOpenRea: () -> Unit = {},
     onOpenReaGroups: () -> Unit = {}
 ) {
+    if (page == OpenCodeSettingsPage.USAGE || page == OpenCodeSettingsPage.TRANSFER || page == OpenCodeSettingsPage.DIAGNOSTICS) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (page) {
+                OpenCodeSettingsPage.USAGE -> OpenCodeUsagePanel(backend)
+                OpenCodeSettingsPage.TRANSFER -> OpenCodeTransferPanel(backend)
+                else -> OpenCodeDiagnosticsPanel(backend)
+            }
+        }
+        return
+    }
     if (page == OpenCodeSettingsPage.SKILLS) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

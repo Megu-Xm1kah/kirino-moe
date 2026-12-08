@@ -55,8 +55,10 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/agent/agy` · `AgyChatBackend.kt` Runs AGY chat and handles local, hub, and cloud state.
 - `data/agent/claude` · `ClaudeChatBackend.kt` Runs Claude Code conversations and approval handling.
 - `data/agent/codex` · `CodexChatBackend.kt` Runs Codex conversations through its bridge client.
+- `data/agent/codex` · `CodexTranscript.kt` Maps Codex events and stored turns to chat messages and tool cards.
 - `data/agent/dsh` · `DshChatBackend.kt` Runs DeepSeek Harness conversations through its bridge client.
 - `data/agent/opencode` · `OpenCodeChatBackend.kt` Runs OpenCode conversations through its bridge client.
+- `data/agent/opencode` · `OpenCodeTranscript.kt` Maps OpenCode messages and tool results to the shared chat cards.
 - `data/agent/opencode` · `OpenCodeContext.kt` Holds a chat's context-window reading and what fills it.
 - `data/agent/local` · `LocalChatBackend.kt` Handles chats with local models.
 - `data/localllm` · `LocalLlmEngine.kt` Manages local model inference.
@@ -84,9 +86,9 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/attention` · `AttentionBanner.kt` Shows pending chat attention.
 - `ui/cloud` · `AgyCloudUi.kt` Presents AGY cloud controls and status.
 - `ui/claude` · `ClaudeSettingsScreen.kt` Hosts Claude Code settings pages.
-- `ui/codex` · `CodexSettingsScreen.kt` Hosts Codex settings pages.
+- `ui/codex` · `CodexSettingsScreen.kt` Hosts Codex settings, including the CLI diagnostics report and warnings.
 - `ui/dsh` · `DshSettingsScreen.kt` Hosts DeepSeek Harness settings pages.
-- `ui/opencode` · `OpenCodeSettingsScreen.kt` Hosts OpenCode settings pages.
+- `ui/opencode` · `OpenCodeSettingsScreen.kt` Hosts OpenCode settings, including usage, chat transfer, and configuration sources.
 - `ui/local` · `LocalModelsPage.kt` Presents installed and available local models.
 - `ui/voice` · `AgyVoiceCallUi.kt` Presents the AGY voice call interface.
 

@@ -208,6 +208,8 @@ class CodexChatBackend(
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
+    private val _configWarnings = MutableStateFlow<List<String>>(emptyList())
+    val configWarnings: StateFlow<List<String>> = _configWarnings.asStateFlow()
 
     /** Called after each finished turn of the chat on screen. */
     var onTurnFinished: () -> Unit = {}
@@ -1400,7 +1402,24 @@ class CodexChatBackend(
      * Codex's code review (/review) in this chat: [instructions] what to review, or null for the uncommitted changes of
      * the project.
      */
-    fun startReview(instructions: String?) {
+    fun startReview(instructions: String?) = startReview(buildJsonObject {
+        put("type", if (instructions == null) "uncommittedChanges" else "custom")
+        instructions?.let { put("instructions", it) }
+    })
+
+    fun reviewBranch(branch: String) = startReview(buildJsonObject {
+        put("type", "baseBranch")
+        put("branch", branch)
+    })
+
+    fun reviewCommit(sha: String) = startReview(buildJsonObject {
+        put("type", "commit")
+        put("sha", sha)
+    })
+
+    fun reviewWorkspace(): String? = store.currentConversation.value?.let(::workspacePath)
+
+    private fun startReview(target: JsonObject) {
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX } ?: return
         backendScope.launch(worker) {
             if (transcript.isTurnActive) { _toasts.tryEmit("Wait for the reply to finish first"); return@launch }
@@ -1408,8 +1427,7 @@ class CodexChatBackend(
             _isStreaming.value = true
             client.rpc("review/start", buildJsonObject {
                 put("threadId", id)
-                put("target", if (instructions == null) buildJsonObject { put("type", "uncommittedChanges") }
-                else buildJsonObject { put("type", "custom"); put("instructions", instructions) })
+                put("target", target)
             }).onFailure { _isStreaming.value = false; _toasts.tryEmit("Could not start the review: ${it.message}") }
         }
     }
@@ -1797,6 +1815,14 @@ class CodexChatBackend(
                 } else p.str("error")?.takeIf { it != "Login was not completed" }?.let { _toasts.tryEmit("Codex sign-in failed: $it") }
             }
             "thread/queue/changed" -> if (tid != null && tid == attachedId) refreshQueue(tid)
+            "configWarning" -> {
+                val fields = listOfNotNull(p.str("summary"), p.str("details"), p.str("path"))
+                val warning = fields.joinToString("\n")
+                if (warning.isNotBlank() && warning !in _configWarnings.value) {
+                    _configWarnings.value = (_configWarnings.value + warning).takeLast(20)
+                    fields.firstOrNull()?.let { _toasts.tryEmit(it) }
+                }
+            }
             "model/rerouted" -> if (tid == attachedId) _toasts.tryEmit("Codex switched from ${p.str("fromModel")} to ${p.str("toModel")}")
         }
         if (tid != null && tid != attachedId) {

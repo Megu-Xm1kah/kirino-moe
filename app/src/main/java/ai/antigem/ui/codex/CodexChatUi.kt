@@ -3,6 +3,7 @@ package ai.antigem.ui.codex
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -217,6 +218,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     val running by backend.isStreaming.collectAsState()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
+    var reviewSheet by remember { mutableStateOf(false) }
     // 4dp like the Claude and Antigravity rows: the input area keeps its height when switching agents
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
         notice?.let {
@@ -255,9 +257,17 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { modeSheet = true }
             )
+            if (!running) ControlChip(
+                text = "Review",
+                icon = Icons.Outlined.Search,
+                color = CodexAccent,
+                highlighted = false,
+                onClick = { reviewSheet = true }
+            )
             ai.antigem.ui.chat.PromptsChip()
         }
     }
+    if (reviewSheet) CodexReviewDialog(backend, onClose = { reviewSheet = false })
     if (effortSheet) {
         ai.antigem.ui.claude.ClaudePickerSheet(L.common.reasoning, L.codex.chatUi.howLongCodexThinksBeforeAnswering, { effortSheet = false }, agent = AgentKind.CODEX) {
             efforts.forEach { e ->
@@ -371,6 +381,77 @@ fun codexQuotaWindows(limits: ai.antigem.data.agent.codex.CodexRateLimits?): Lis
             }
         )
     }
+
+private enum class ReviewTarget(val title: String, val hint: String? = null) {
+    CHANGES("Uncommitted changes"),
+    BRANCH("Compare with branch", "Branch name"),
+    COMMIT("Specific commit", "Commit ID"),
+    CUSTOM("Custom instructions", "What should Codex review?")
+}
+
+@Composable
+private fun CodexReviewDialog(backend: CodexChatBackend, onClose: () -> Unit) {
+    var target by remember { mutableStateOf(ReviewTarget.CHANGES) }
+    var input by remember(target) { mutableStateOf("") }
+    var refs by remember(target) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(target) {
+        val path = backend.reviewWorkspace() ?: return@LaunchedEffect
+        val git = ai.antigem.data.daemon.GitApiClient
+        refs = when (target) {
+            ReviewTarget.BRANCH -> git.getBranches(path).filterNot { it.isCurrent }.map { it.name to it.name }
+            ReviewTarget.COMMIT -> git.getLog(path, limit = 20).map { it.hash to "${it.shortHash}  ${it.message}" }
+            else -> emptyList()
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Review changes") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                ReviewTarget.entries.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(
+                            selected = target == option, role = Role.RadioButton, onClick = { target = option }
+                        ).padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = target == option, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(option.title)
+                    }
+                }
+                target.hint?.let { hint ->
+                    androidx.compose.material3.OutlinedTextField(
+                        value = input, onValueChange = { input = it }, label = { Text(hint) },
+                        singleLine = target != ReviewTarget.CUSTOM, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (refs.isNotEmpty()) Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                    refs.forEach { (value, label) ->
+                        TextButton(onClick = { input = value }) {
+                            Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = target.hint == null || input.isNotBlank(),
+                onClick = {
+                    when (target) {
+                        ReviewTarget.CHANGES -> backend.startReview(null)
+                        ReviewTarget.BRANCH -> backend.reviewBranch(input.trim())
+                        ReviewTarget.COMMIT -> backend.reviewCommit(input.trim())
+                        ReviewTarget.CUSTOM -> backend.startReview(input.trim())
+                    }
+                    onClose()
+                }
+            ) { Text("Start review") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(L.common.cancel) } }
+    )
+}
 
 /** Codex's model picker: the models the signed-in account can use, under the plan's usage limits. */
 @OptIn(ExperimentalMaterial3Api::class)

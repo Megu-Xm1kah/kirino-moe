@@ -26,10 +26,13 @@ The app uses Kotlin and Jetpack Compose. Its main surfaces are chat, settings, t
 - Community language packs point to `Megu-Xm1kah/kirino-moe_languages`, which does not exist yet.
 - The crash report link opens the fork's GitHub issue form.
 
-## In progress (2026-12-08)
+## Workspace and chat
 
 - The workspace picker lists only `~/projects` and its folders, shows `~/...` names, and a long-press hides a folder without deleting it.
 - The chat's + menu has four tiles without descriptions: Camera, Photo, Storage, In-app Files.
 - Settings → Files in other apps → Attachment pickers names the app the + menu opens, by package, with the system picker as fallback.
 - The launch toast about disabled analytics is gone.
-- Planned: a default workspace for new chats, and slash commands as files in `~/.antigem/commands/` with hot reload.
+- A workspace can be set or cleared as the default for new chats. Kirino reads file-based slash commands from `~/.antigem/commands/` when opening the slash menu.
+- Codex cards show supported text, image and structured tool results. Large history results load when their cards open. Review supports uncommitted changes, branch comparison, a specific commit and custom instructions. Multi-file turns show a combined change card when the server sends a diff, or a list of saved edits when reopening history.
+- OpenCode can stage undo from a sent prompt, optionally restore files after showing a file list, and redo while the undo is staged. Sending a new prompt accepts the undo. A side question uses the current session and shows its answer outside the transcript.
+- OpenCode settings include usage, portable chat files, and configuration sources. Codex settings include the CLI diagnostics report and configuration warnings received by the app.

@@ -71,6 +71,7 @@ import ai.antigem.ui.settings.search.searchableSetting
 enum class CodexSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
     ACCOUNT({ L.common.accountCli }, { L.codex.settings.signInWithChatgptInstallUpdate }),
     USAGE({ L.codex.settings.usageLimits }, { L.codex.settings.howMuchOfYourPlansLimits }),
+    DIAGNOSTICS({ "Diagnostics" }, { "Check Codex setup and configuration warnings" }),
     PROVIDERS({ L.codex.providers.customProviders }, { L.codex.providers.customProvidersSubtitle }),
     PERMISSIONS({ L.common.permissions }, { L.codex.settings.whatCodexAsksBeforeActingIn }),
     MCP({ L.common.mcpServers }, { L.codex.settings.toolsCodexCanCallPresetsAnd }),
@@ -105,7 +106,8 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                     if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: L.common.signedIn else state.label,
                     if (ready) CodexAccent else MaterialTheme.colorScheme.error),
                 row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
-                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { L.codex.providers.countProviders(it) })
+                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { L.codex.providers.countProviders(it) }),
+                row(CodexSettingsPage.DIAGNOSTICS, Icons.Outlined.Tune)
             ),
             listOf(
                 row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
@@ -125,6 +127,10 @@ fun CodexSettingsScreen(
     onOpenRea: () -> Unit = {},
     onOpenReaGroups: () -> Unit = {}
 ) {
+    if (page == CodexSettingsPage.DIAGNOSTICS) {
+        CodexDiagnosticsPanel(backend)
+        return
+    }
     if (page == CodexSettingsPage.MCP) {
         CodexMcpPage(backend, onOpenRea, onOpenReaGroups)
         return
@@ -393,6 +399,46 @@ fun CodexSettingsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun CodexDiagnosticsPanel(backend: CodexChatBackend) {
+    val scope = rememberCoroutineScope()
+    val warnings by backend.configWarnings.collectAsState()
+    var running by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        TextButton(
+            modifier = Modifier.searchableSetting(SettingsSection.CODEX_PAGE, L.codex.settings.runDiagnostics, page = "DIAGNOSTICS"),
+            enabled = !running,
+            onClick = {
+                running = true
+                scope.launch {
+                    report = null
+                    error = null
+                    try {
+                        backend.client.doctor().onSuccess { result ->
+                            report = kotlinx.serialization.json.Json { prettyPrint = true }
+                                .encodeToString(kotlinx.serialization.json.JsonElement.serializer(), result)
+                        }.onFailure { error = it.message ?: "Could not check Codex" }
+                    } finally {
+                        running = false
+                    }
+                }
+            }
+        ) { Text(L.codex.settings.runDiagnostics) }
+        if (running) Text(L.common.loading)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        report?.let { SelectionContainer { Text(it) } }
+        if (warnings.isNotEmpty()) {
+            Text("Configuration warnings", style = MaterialTheme.typography.titleMedium)
+            warnings.asReversed().forEach { SelectionContainer { Text(it) } }
         }
     }
 }

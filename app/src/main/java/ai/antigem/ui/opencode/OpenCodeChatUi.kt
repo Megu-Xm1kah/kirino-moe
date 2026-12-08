@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.OpenCodeAccent
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import ai.antigem.i18n.L
@@ -163,6 +166,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
     var modeSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
+    var sideQuestion by remember { mutableStateOf(false) }
     // thinking levels of the chat's model: "none" (where the model has it) is the Thinking switch, the rest are Effort
     val model = models.firstOrNull { it.id == selectedModel }
     val variants = variantsByModel[selectedModel].orEmpty()
@@ -232,6 +236,10 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                     onClick = { contextDialog = true }
                 )
             }
+            ControlChip(
+                text = "Side question", icon = Icons.Outlined.Info, color = OpenCodeAccent,
+                onClick = { sideQuestion = true }
+            )
             ai.antigem.ui.chat.PromptsChip()
         }
     }
@@ -283,6 +291,58 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
         }
     }
     if (contextDialog) OpenCodeContextDialog(backend) { contextDialog = false }
+    if (sideQuestion) OpenCodeSideQuestionDialog(backend) { sideQuestion = false }
+}
+
+@Composable
+fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: String = "", onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var question by remember(initialQuestion) { mutableStateOf(initialQuestion) }
+    var answer by remember { mutableStateOf("") }
+    var failure by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ask a side question") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = question, onValueChange = { question = it }, label = { Text("Question") },
+                    enabled = !running, modifier = Modifier.fillMaxWidth()
+                )
+                if (running) CircularProgressIndicator(Modifier.size(20.dp))
+                if (answer.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer { Text(answer) }
+                if (failure.isNotBlank()) Text(failure, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !running && question.isNotBlank(), onClick = {
+                running = true
+                answer = ""
+                failure = ""
+                scope.launch {
+                    try {
+                        backend.askSideQuestion(question).onSuccess { answer = it }
+                            .onFailure { failure = it.message ?: "Could not ask OpenCode" }
+                    } finally {
+                        running = false
+                    }
+                }
+            }) { Text("Ask") }
+        },
+        dismissButton = {
+            Row {
+                if (answer.isNotBlank()) TextButton(onClick = {
+                    ai.antigem.data.clipboard.SafeClipboard.copy(context, "OpenCode answer", answer)
+                }) { Text("Copy") }
+                TextButton(onClick = onDismiss) { Text(L.common.close) }
+            }
+        }
+    )
 }
 
 /** This chat's context window: how full it is and what fills it, in OpenCode's own buckets. */

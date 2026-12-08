@@ -517,6 +517,7 @@ fun ChatScreen(
     val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsState()
     var showAgyContext by remember { mutableStateOf(false) }
     var showOpenCodeContext by remember { mutableStateOf(false) }
+    var openCodeSideQuestion by remember { mutableStateOf<String?>(null) }
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val isServerOnline by viewModel.isServerOnline.collectAsState()
     val isReconnecting by viewModel.isReconnecting.collectAsState()
@@ -1834,6 +1835,9 @@ fun ChatScreen(
                     val kind = when {
                         cleanId.startsWith("agent-") -> ai.antigem.domain.model.AgentKind.CLAUDE
                         cleanId.startsWith("ses_") -> ai.antigem.domain.model.AgentKind.OPENCODE
+                        currentConv?.agent == ai.antigem.domain.model.AgentKind.CODEX &&
+                            (cleanId.startsWith("thr_") || cleanId.matches(Regex("[0-9a-fA-F-]{36}"))) ->
+                            ai.antigem.domain.model.AgentKind.CODEX
                         // a dsh subagent's chat (its id is a bare uuid): opened from a card in a dsh chat
                         currentConv?.agent == ai.antigem.domain.model.AgentKind.DSH -> ai.antigem.domain.model.AgentKind.DSH
                         currentConv?.agent == ai.antigem.domain.model.AgentKind.AGY && cleanId.matches(Regex("[0-9a-fA-F-]{16,}")) ->
@@ -3241,6 +3245,12 @@ fun ChatScreen(
                                         keyboardController?.hide()
                                         showOpenCodeContext = true
                                     }
+                                    isOpenCodeChat && item.type == "app" && item.name == "btw" -> {
+                                        inputState.setTextAndPlaceCursorAtEnd(before)
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        openCodeSideQuestion = ""
+                                    }
                                     codexCmd != null -> {
                                         inputState.setTextAndPlaceCursorAtEnd(before)
                                         focusManager.clearFocus(force = true)
@@ -3590,6 +3600,10 @@ fun ChatScreen(
                     }
                     if (isOpenCodeChat) {
                         ai.antigem.ui.opencode.OpenCodeControlsStrip(viewModel.openCodeBackend)
+                        val stagedUndo by viewModel.openCodeBackend.stagedUndo.collectAsState()
+                        if (!isActivelyRunning && currentConv?.id?.let(stagedUndo::containsKey) == true) {
+                            TextButton(onClick = { viewModel.openCodeBackend.redoUndo() }) { Text("Redo") }
+                        }
                     }
                     if (isCodexChat) {
                         ai.antigem.ui.codex.CodexControlsStrip(viewModel.codexBackend)
@@ -3713,6 +3727,14 @@ fun ChatScreen(
                         val codexCmd = if (isCodexChat && attachments.isEmpty()) viewModel.codexBackend.appCommand(text) else null
                         if (codexCmd != null) {
                             handleCodexCommand(codexCmd)
+                            viewModel.clearDraft(activeConversationKey)
+                            inputState.clearText()
+                            inputExpanded = false
+                            return@ChatInputBar
+                        }
+                        val trimmed = text.trim()
+                        if (isOpenCodeChat && attachments.isEmpty() && (trimmed == "/btw" || trimmed.startsWith("/btw "))) {
+                            openCodeSideQuestion = trimmed.removePrefix("/btw").trim()
                             viewModel.clearDraft(activeConversationKey)
                             inputState.clearText()
                             inputExpanded = false
@@ -4100,6 +4122,11 @@ fun ChatScreen(
     if (showOpenCodeContext) {
         ai.antigem.ui.opencode.OpenCodeContextDialog(viewModel.openCodeBackend) { showOpenCodeContext = false }
     }
+    openCodeSideQuestion?.let { question ->
+        ai.antigem.ui.opencode.OpenCodeSideQuestionDialog(viewModel.openCodeBackend, question) {
+            openCodeSideQuestion = null
+        }
+    }
     if (showClaudeContext) {
         ai.antigem.ui.claude.ClaudeContextDialog(viewModel.claudeBackend) { showClaudeContext = false }
     }
@@ -4190,6 +4217,16 @@ fun ChatScreen(
 
     // Confirmation Dialog for Edit / Retry when deleting subsequent output
     pendingMessageAction?.let { action ->
+        val openCodeUndo = isOpenCodeChat && action.type == MessageActionType.EDIT
+        var undoFiles by remember(action.message.id) { mutableStateOf<List<String>?>(null) }
+        var undoFileError by remember(action.message.id) { mutableStateOf(false) }
+        var restoreOpenCodeFiles by remember(action.message.id) { mutableStateOf(false) }
+        if (openCodeUndo) LaunchedEffect(action.message.id) {
+            val lastUser = messages.lastOrNull { it.role == MessageRole.USER }?.id
+            viewModel.openCodeBackend.undoFiles(action.message.id, lastUser)
+                .onSuccess { undoFiles = it }
+                .onFailure { undoFileError = true }
+        }
         AlertDialog(
             onDismissRequest = { pendingMessageAction = null },
             shape = RoundedCornerShape(16.dp),
@@ -4220,7 +4257,24 @@ fun ChatScreen(
                         lineHeight = 21.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                     )
-                    // files go back only through the message's restore point (Settings → Project checkpoints)
+                    if (openCodeUndo) {
+                        val files = undoFiles
+                        when {
+                            undoFileError -> Text("Could not preview file changes. You can still undo the chat.")
+                            files == null -> Text("Checking changed files…")
+                            files.isNotEmpty() -> {
+                                Text(files.take(5).joinToString("\n"), modifier = Modifier.padding(top = 8.dp))
+                                if (files.size > 5) Text("And ${files.size - 5} more")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = restoreOpenCodeFiles,
+                                        onCheckedChange = { restoreOpenCodeFiles = it }
+                                    )
+                                    Text("Restore these files too")
+                                }
+                            }
+                        }
+                    }
                     val cp = messageCheckpoints[action.message.id]
                     if (action.type == MessageActionType.EDIT && cp != null) {
                         Row(
@@ -4246,7 +4300,11 @@ fun ChatScreen(
                 TextButton(
                     onClick = {
                         val target = action.message
-                        if ((isClaudeChat || isOpenCodeChat || isCodexChat) && action.type == MessageActionType.EDIT) {
+                        if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
+                            viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
+                                inputState.setTextAndPlaceCursorAtEnd(restoredText)
+                            }
+                        } else if ((isClaudeChat || isCodexChat) && action.type == MessageActionType.EDIT) {
                             viewModel.editClaudeMessage(target, restoreCode = false) { restoredText ->
                                 inputState.setTextAndPlaceCursorAtEnd(restoredText)
                             }
@@ -4263,7 +4321,8 @@ fun ChatScreen(
                 ) {
                     Text(
                         text = when {
-                            (isClaudeChat || isOpenCodeChat || isCodexChat) && action.type == MessageActionType.EDIT -> L.common.edit
+                            openCodeUndo -> "Undo to here"
+                            action.type == MessageActionType.EDIT && (isClaudeChat || isCodexChat) -> L.common.edit
                             action.type == MessageActionType.EDIT -> L.chat.screen.editDelete
                             else -> L.chat.screen.regenerate
                         },

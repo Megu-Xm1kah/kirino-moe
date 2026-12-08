@@ -223,6 +223,11 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
 
     // ---- bridge endpoints
 
+    suspend fun doctor(): Result<JsonElement> = runCatching {
+        val response = CodexJson.parseToJsonElement(execute(Request.Builder().url(url("/doctor")).get().build())).obj()
+        response?.get("report") ?: error(response.str("error") ?: "Codex returned no diagnostics report")
+    }
+
     suspend fun status(): Result<CodexStatus> = runCatching {
         CodexJson.decodeFromString<CodexStatus>(execute(Request.Builder().url(url("/status")).get().build()))
     }

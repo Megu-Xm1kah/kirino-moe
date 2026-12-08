@@ -22,6 +22,7 @@ var upgrader = websocket.Upgrader{
 // ServeHTTP routes /api/codex/.
 //
 //	GET  /api/codex/status                  installed? version, binary, app-server running, recent log lines
+//	GET  /api/codex/doctor                  run Codex's redacted CLI diagnostics
 //	POST /api/codex/start                   start app-server (no-op when running)
 //	POST /api/codex/restart                 restart app-server (running turns end)
 //	POST /api/codex/rpc {"method","params","timeout_ms"?}   one app-server request → {"success","result"|"error"}
@@ -44,6 +45,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleReply(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/requests/"), "/reply"))
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w, r)
+	case path == "/doctor" && r.Method == http.MethodGet:
+		m.handleDoctor(w, r)
 	case path == "/turns-meta" && r.Method == http.MethodGet:
 		m.handleTurnsMeta(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
@@ -66,6 +69,30 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown codex endpoint"})
 	}
+}
+
+func (m *Manager) handleDoctor(w http.ResponseWriter, r *http.Request) {
+	bin, err := m.ResolveBinary()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	cmd := m.command(ctx, bin, "doctor", "--json")
+	cmd.Dir = m.WorkspaceDir
+	output, err := cmd.Output()
+	if !json.Valid(output) {
+		message := "Codex did not return a diagnostics report"
+		if ctx.Err() != nil {
+			message = "Codex diagnostics timed out"
+		} else if err != nil {
+			message += ": " + err.Error()
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": message})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "report": json.RawMessage(output)})
 }
 
 func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
