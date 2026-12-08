@@ -23,3 +23,11 @@
 
 - Same keystore for updates, `applicationId` stays `kirino.moe`.
 - No builds on this phone; CI builds releases from `custom`.
+
+## Next: Settings as its own switcher window (agreed 2026-12-08)
+
+- Settings is a full-screen dialog inside the chat today, so the floating switcher cannot see it as a window.
+- Plan: give it its own `AppViewMode` entry, a gear handle in the switcher, back returns to the chat, and a
+  preferred direction setting (the gear sits next to the chat handle when there is room, else above or below).
+- Touch points: `MainActivity` (switcher items and view mode), `ChatScreen` (`showSettingsDialog`), `SettingsDialog`
+  (the dialog becomes a screen), `FloatingSwitcherWidget` (the gear item).
