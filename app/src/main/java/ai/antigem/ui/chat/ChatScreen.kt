@@ -3161,7 +3161,7 @@ fun ChatScreen(
                     LaunchedEffect(isSlashActive) {
                         if (!isSlashActive) return@LaunchedEffect
                         // ~/.antigem/commands: a command file written a second ago shows now, no restart
-                        ai.antigem.data.remote.FileSlashCommands.reload()
+                        ai.antigem.data.remote.FileSlashCommands.init(context)
                         val now = System.currentTimeMillis()
                         if (now - lastSlashRefresh < 10_000) return@LaunchedEffect
                         lastSlashRefresh = now

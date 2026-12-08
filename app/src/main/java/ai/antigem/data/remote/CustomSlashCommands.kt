@@ -135,11 +135,14 @@ object CustomSlashCommands {
         }
         val seeded = prefs.getStringSet(SEEDED, emptySet()).orEmpty()
         val fresh = DEFAULTS.filter { it.name !in seeded }
-        if (fresh.isEmpty()) return
-        fresh.filter { d -> commands.none { it.name.equals(d.name, ignoreCase = true) } }.forEach { commands.add(it) }
-        prefs.edit().putStringSet(SEEDED, seeded + fresh.map { it.name }).apply()
-        persist()
-        // the same commands as files, so they can be changed from the terminal and reload without a restart
+        if (fresh.isNotEmpty()) {
+            fresh.filter { d -> commands.none { it.name.equals(d.name, ignoreCase = true) } }.forEach { commands.add(it) }
+            prefs.edit().putStringSet(SEEDED, seeded + fresh.map { it.name }).apply()
+            persist()
+        }
+        // the same commands as files, so they can be changed from the terminal and reload without a restart.
+        // Both run on every start, not only when the defaults were seeded: a fresh install that already has the
+        // preferences still needs the folder.
         FileSlashCommands.init(context)
         FileSlashCommands.syncFromPrefs(commands.toList())
     }
