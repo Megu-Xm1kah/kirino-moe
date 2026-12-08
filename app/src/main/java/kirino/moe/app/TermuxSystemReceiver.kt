@@ -1,8 +1,8 @@
-package ai.antigem.app
+package kirino.moe.app
 
 import ai.antigem.data.receiver.TermuxSystemReceiver as CoreSystemReceiver
 
 /**
- * Direct ai.antigem.app.TermuxSystemReceiver implementation for storage and style reloads.
+ * Direct kirino.moe.app.TermuxSystemReceiver implementation for storage and style reloads.
  */
 class TermuxSystemReceiver : CoreSystemReceiver()
