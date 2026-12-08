@@ -1023,18 +1023,6 @@ fun IdeScreen(
                             }
                         }
 
-                        // AI Chat Drawer Toggle Button
-                        IconButton(
-                            onClick = onNavigateToChat,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AutoAwesome,
-                                contentDescription = L.ide.screen.aiChat,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background

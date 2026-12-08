@@ -642,6 +642,8 @@ fun ChatScreen(
     var showProjectPickerDialog by remember { mutableStateOf(false) }
     var showGitCloneDialog by remember { mutableStateOf(false) }
     var showWorkspaceFolderBrowserDialog by remember { mutableStateOf(false) }
+    // the + pill in Select Workspace pins the folder picked next; "Browse" only uses it
+    var pinPickedFolder by remember { mutableStateOf(false) }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
     var isInitialGracePeriod by remember { mutableStateOf(true) }
 
@@ -4615,6 +4617,12 @@ fun ChatScreen(
             cloudSelected = chatCloudId != null,
             onBrowseFolder = {
                 showProjectPickerDialog = false
+                pinPickedFolder = false
+                showWorkspaceFolderBrowserDialog = true
+            },
+            onAddFolder = {
+                showProjectPickerDialog = false
+                pinPickedFolder = true
                 showWorkspaceFolderBrowserDialog = true
             },
             onCloneRepo = {
@@ -4626,7 +4634,6 @@ fun ChatScreen(
                     IdeDaemonManager.loadProjects(conversations)
                 }
             },
-            defaultProjectPath = defaultWorkspace?.path,
             onSetDefaultProject = { proj ->
                 IdeDaemonManager.setDefaultProject(proj)
                 defaultWorkspace = proj
@@ -4660,6 +4667,7 @@ fun ChatScreen(
             confirmLabel = L.chat.screen.useThisFolder,
             onConfirmFolder = { folder ->
                 showWorkspaceFolderBrowserDialog = false
+                if (pinPickedFolder) ai.antigem.data.preferences.WorkspacePins.pin(context, folder)
                 val selectedProj = ProjectItem(File(folder).name.ifBlank { folder }, folder)
                 IdeDaemonManager.setActiveProject(selectedProj)
                 viewModel.onProjectChanged(selectedProj.path)

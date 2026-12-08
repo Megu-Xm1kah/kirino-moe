@@ -685,8 +685,6 @@ fun ChatHistoryDrawer(
                     )
                 }
 
-                // New chat (the same as the chat's own new-chat button; closes the sidebar)
-                HeaderIcon(Icons.Outlined.AddComment, L.chat.screen.newChat, active = false, onClick = onNewChat)
 
                 // ⋮: search, workspace grouping, archive. Tinted while grouping or the archive is on (both hidden in it)
                 Box {

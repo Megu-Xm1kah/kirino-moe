@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,9 +59,10 @@ fun ProjectPickerDialog(
     onRefresh: (() -> Unit)? = null,
     /** Long-press a workspace: it leaves the list, the folder itself stays on disk. */
     onHideProject: ((ProjectItem) -> Unit)? = null,
-    /** The star: the workspace new chats start in (null: none, the picker asks). */
-    defaultProjectPath: String? = null,
+    /** Long-press → "New chats start here" (null: none, the picker asks). */
     onSetDefaultProject: ((ProjectItem?) -> Unit)? = null,
+    /** The + pill: browse a folder, then pin it to the row. */
+    onAddFolder: (() -> Unit)? = null,
     /** Extra items at the top of the list (the Antigravity cloud projects). */
     cloudSection: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     /** A cloud project is picked: no local choice shows as selected. */
@@ -173,6 +176,7 @@ fun ProjectPickerDialog(
                     }
                 }
 
+                }
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // List of Workspaces / Projects
@@ -274,118 +278,133 @@ fun ProjectPickerDialog(
                         }
                     }
 
-                    // Existing Workspaces / Projects
-                    itemsIndexed(projects, key = { _, it -> it.path }) { _, proj ->
-                        val isSelected = activeProject?.path == proj.path
-                        val folderName = proj.name.ifBlank { File(proj.path).name.ifBlank { L.common.workspace } }
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                            border = BorderStroke(
-                                1.5.dp,
-                                if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .semantics { this.selected = isSelected }
-                                .pointerInput(proj.path, onHideProject) {
-                                    detectTapGestures(onLongPress = { onHideProject?.invoke(proj) })
-                                }
-                                .clickable {
-                                    onSelectProject(proj)
-                                    onDismiss()
-                                }
+                    // Projects: ~/projects and its folders as pills; + pins another folder
+                    item {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        var pinsVersion by remember { mutableStateOf(0) }
+                        val parentPath = remember { ai.antigem.data.preferences.WorkspacePins.parent(context).absolutePath }
+                        val pills = remember(pinsVersion, activeProject?.path) {
+                            ai.antigem.data.preferences.WorkspacePins.list(context)
+                        }
+                        Text(
+                            text = L.components.projectPickerBottom.projects,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+                        )
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSelected) ClaudeTerracotta.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = folderName,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (isSelected) {
+                            items(pills, key = { it.second }) { pill ->
+                                val (name, path) = pill
+                                val isSelected = activeProject?.path == path
+                                var menuOpen by remember { mutableStateOf(false) }
+                                val proj = ProjectItem(name = name, path = path, isCustom = false)
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                        border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .pointerInput(path, onHideProject) {
+                                                    detectTapGestures(
+                                                        onTap = {
+                                                            onSelectProject(proj)
+                                                            onDismiss()
+                                                        },
+                                                        onLongPress = { menuOpen = true }
+                                                    )
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Folder,
+                                                contentDescription = null,
+                                                tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = ClaudeTerracotta.copy(alpha = 0.2f)
-                                            ) {
-                                                Text(
-                                                    text = L.common.active,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = ClaudeTerracotta,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                            Text(
+                                                text = name.substringAfterLast('/').ifEmpty { "~" },
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = proj.path,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (onSetDefaultProject != null) {
-                                    val isDefault = defaultProjectPath == proj.path
-                                    IconButton(
-                                        onClick = { onSetDefaultProject(if (isDefault) null else proj) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isDefault) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                            contentDescription = L.components.projectPickerBottom.defaultForNewChats,
-                                            tint = if (isDefault) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(18.dp)
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(L.components.projectPickerBottom.defaultForNewChats) },
+                                            onClick = {
+                                                menuOpen = false
+                                                onSetDefaultProject?.invoke(proj)
+                                            }
                                         )
+                                        if (path != parentPath) {
+                                            val pinned = ai.antigem.data.preferences.WorkspacePins.isPinned(context, path)
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        if (pinned) L.components.projectPickerBottom.unpinFromProjects
+                                                        else L.components.projectPickerBottom.pinToProjects
+                                                    )
+                                                },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    if (pinned) ai.antigem.data.preferences.WorkspacePins.unpin(context, path)
+                                                    else ai.antigem.data.preferences.WorkspacePins.pin(context, path)
+                                                    pinsVersion++
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(L.components.projectPickerBottom.removeFromTheList) },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    ai.antigem.data.preferences.WorkspacePins.unpin(context, path)
+                                                    onHideProject?.invoke(proj)
+                                                    pinsVersion++
+                                                }
+                                            )
+                                        }
                                     }
                                 }
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(ClaudeTerracotta),
-                                        contentAlignment = Alignment.Center
+                            }
+                            if (onAddFolder != null) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            // the row already says "Selected"
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable { onAddFolder() }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = null,
+                                                tint = ClaudeTerracotta,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = L.components.projectPickerBottom.addFolder,
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 

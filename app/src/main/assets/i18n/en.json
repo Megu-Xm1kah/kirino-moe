@@ -2640,6 +2640,11 @@
       "other": "{count} available workspaces"
     },
     "components.projectPickerBottom.removedFromTheList": "Removed from the list. The folder itself stays on disk.",
+    "components.projectPickerBottom.projects": "Projects",
+    "components.projectPickerBottom.pinToProjects": "Pin to Projects",
+    "components.projectPickerBottom.unpinFromProjects": "Unpin from Projects",
+    "components.projectPickerBottom.removeFromTheList": "Remove from list",
+    "components.projectPickerBottom.addFolder": "Add folder",
     "components.projectPickerBottom.defaultForNewChats": "New chats start here",
     "components.queuedMessagesCard.n1QueuedMessage": "1 queued message",
     "components.queuedMessagesCard.messagescountQueuedMessages": "{messagesCount} queued messages",
