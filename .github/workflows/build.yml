@@ -46,6 +46,12 @@ jobs:
           fi
           echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
 
+      - name: Pin the Network Interceptor engine
+        env:
+          NETCAP_REPO: antigem/antigem
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/netcap_release/netcap_release.sh pin
+
       - name: Build arm64 Release APK
         run: |
           chmod +x gradlew
