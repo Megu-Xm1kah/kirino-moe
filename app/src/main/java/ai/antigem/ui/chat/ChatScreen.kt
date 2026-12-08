@@ -13,7 +13,6 @@ import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -629,7 +628,7 @@ fun ChatScreen(
     val isLocalError = serverStatus is ai.antigem.data.local.LocalServerStatus.Error
     var showRawPayloadDialog by remember { mutableStateOf<String?>(null) }
     var showChatTelemetryDialog by remember { mutableStateOf(false) }
-    var showSettingsDialog by ai.antigem.ui.settings.rememberSettingsWindow().open
+    var showSettingsDialog by ai.antigem.ui.settings.rememberSettingsWindow()
     // an error card's "Reconnect in Settings" (an OpenCode account the provider rejected)
     LaunchedEffect(Unit) {
         ai.antigem.ui.opencode.OpenCodeUiEvents.openProviders.collect {
@@ -660,6 +659,19 @@ fun ChatScreen(
 
     // Jarvis (voice or its panel) asked to show a settings page
     var requestedSettingsSection by remember { mutableStateOf<ai.antigem.ui.settings.SettingsSection?>(null) }
+    if (showSettingsDialog) {
+        DisposableEffect(Unit) {
+            onDispose {
+                settingsPages.claude = null
+                requestedSettingsSection = null
+                openOpenCodeSettings = false
+                settingsPages.openCode = null
+                openCodexSettings = false
+                settingsPages.codex = null
+                ai.antigem.ui.dsh.DshScreen.settingsPage = null
+            }
+        }
+    }
     val jarvisSettingsRequest by ai.antigem.data.jarvis.JarvisController.settingsRequest.collectAsState()
     LaunchedEffect(jarvisSettingsRequest) {
         val name = jarvisSettingsRequest ?: return@LaunchedEffect
@@ -1886,8 +1898,10 @@ fun ChatScreen(
         Box(modifier = Modifier.fillMaxSize().themeWallpaper()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                // while the artifacts panel or fullscreen floating terminal is open over it, keep TalkBack & D-pad focus out of the chat behind it
-                modifier = Modifier.hiddenWhileOffscreen(!showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow)),
+                // Keep TalkBack and D-pad focus on the visible page.
+                modifier = Modifier.hiddenWhileOffscreen(
+                    !showSettingsDialog && !showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow)
+                ),
         drawerContent = {
             ChatHistoryDrawer(
                 conversations = conversations,
@@ -3939,19 +3953,7 @@ fun ChatScreen(
         )
     }
 
-    // Settings Full-Screen Animated Overlay
-    AnimatedVisibility(
-        visible = showSettingsDialog,
-        enter = slideInHorizontally(
-            initialOffsetX = { it },
-            animationSpec = tween(320, easing = FastOutSlowInEasing)
-        ) + fadeIn(animationSpec = tween(250)),
-        exit = slideOutHorizontally(
-            targetOffsetX = { it },
-            animationSpec = tween(280, easing = FastOutLinearInEasing)
-        ) + fadeOut(animationSpec = tween(200)),
-        modifier = Modifier.fillMaxSize()
-    ) {
+    ai.antigem.ui.settings.SettingsPageHost(showSettingsDialog) {
         SettingsDialog(
             userEmail = userEmail,
             projectId = projectId,
@@ -4120,13 +4122,6 @@ fun ChatScreen(
             },
             onDismiss = {
                 showSettingsDialog = false
-                settingsPages.claude = null
-                requestedSettingsSection = null
-                openOpenCodeSettings = false
-                settingsPages.openCode = null
-                openCodexSettings = false
-                settingsPages.codex = null
-                ai.antigem.ui.dsh.DshScreen.settingsPage = null
             }
         )
     }

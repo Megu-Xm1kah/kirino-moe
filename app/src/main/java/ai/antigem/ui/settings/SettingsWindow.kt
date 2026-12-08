@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 
 internal val LocalSettingsWindow = staticCompositionLocalOf<SettingsWindow?> { null }
 
@@ -17,27 +18,42 @@ internal fun rememberSettingsWindow(): SettingsWindow {
 }
 
 @Composable
-internal fun SettingsCloseRequestHandler(onClose: () -> Unit) {
+internal fun SettingsLeaveGuard(onLeave: (() -> Unit) -> Unit) {
     val window = LocalSettingsWindow.current ?: return
-    val latestClose by rememberUpdatedState(onClose)
+    val latestLeave by rememberUpdatedState(onLeave)
     DisposableEffect(window) {
-        window.onCloseRequested = { latestClose() }
-        onDispose { window.onCloseRequested = null }
+        window.confirmLeave = { latestLeave(it) }
+        onDispose { window.confirmLeave = null }
     }
 }
 
-/** Visibility shared by the main chat and its floating switcher. */
-class SettingsWindow {
-    val open = mutableStateOf(false)
-    var onCloseRequested: (() -> Unit)? = null
+/** The main activity selects a page. Floating chat keeps its own visibility. */
+internal class SettingsWindow(
+    private val readPage: (() -> Boolean)? = null,
+    private val selectPage: ((Boolean) -> Unit)? = null,
+) {
+    private val floatingOpen = mutableStateOf(false)
+    var confirmLeave: ((() -> Unit) -> Unit)? = null
 
-    fun requestClose() {
-        if (!open.value) return
-        val close = onCloseRequested
-        if (close != null) {
-            close()
-            return
+    var open: Boolean
+        get() = readPage?.invoke() ?: floatingOpen.value
+        set(value) {
+            val select = selectPage
+            if (select != null) select(value) else floatingOpen.value = value
         }
-        this.open.value = false
+
+    operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>): Boolean = open
+
+    operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) {
+        open = value
+    }
+}
+
+/** Save page navigation and scroll position while the page is out of the switcher foreground. */
+@Composable
+internal fun SettingsPageHost(open: Boolean, content: @Composable () -> Unit) {
+    val state = rememberSaveableStateHolder()
+    if (open) {
+        state.SaveableStateProvider("settings", content)
     }
 }

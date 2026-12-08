@@ -39,7 +39,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/settings` · `SettingsDialog.kt` Routes settings pages and owns the main menu.
 - `ui/settings` · `KirinoMcpPicker.kt` Shows tool coverage and per-tool access for the unified Kirino connection.
 - `data/remote` · `KirinoMcpAccess.kt` Stores separate connection keys and tool grants for OpenCode and Codex.
-- `ui/settings` · `SettingsWindow.kt` Holds whether the floating switcher's gear has Settings open.
+- `ui/settings` · `SettingsWindow.kt` Connects Settings to the activity page selection and saves navigation while away.
 - `ui/settings/search` · `SettingsSearchIndex.kt` Combines generated row metadata with settings pages.
 - `ui/components` · `ChatInputBar.kt` Holds the composer and other reusable chat and app UI.
 - `ui/components/feedselect` · `FeedSelectionLayer.kt` Handles selection across feed items.

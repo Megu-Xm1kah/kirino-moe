@@ -260,7 +260,7 @@ private data class SearchReturn(
     val codexPage: ai.antigem.ui.codex.CodexSettingsPage,
     val dshPage: ai.antigem.ui.dsh.DshSettingsPage,
     val petEditId: String,
-)
+) : java.io.Serializable
 
 /** This page is [page], or Back leads from it to [page] (a page opened from it, or from one of those). */
 private fun SettingsSection.leadsBackTo(page: SettingsSection): Boolean {
@@ -431,37 +431,18 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var currentSection by remember { mutableStateOf(initialSection ?: if (initialClaudePage != null && claude != null) SettingsSection.CLAUDE_PAGE else SettingsSection.MAIN) }
+    var currentSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsSection.MAIN) }
     // the Ubuntu chroot shown on its page (null: the one in use)
-    var chrootManagePath by remember { mutableStateOf<String?>(null) }
-    var claudePage by remember { mutableStateOf(initialClaudePage ?: ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT) }
+    var chrootManagePath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var claudePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT) }
     // Settings → Language → the texts of this language
     var languageTextsId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.i18n.LanguageManager.currentId) }
     var petEditId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.components.pet.PetKind.GEMMY.id) }
     // Settings → Pets keeps its place while a pet's page or the store is open (back returns to where it was)
     val petsList = androidx.compose.foundation.lazy.rememberLazyListState()
-    var openCodePage by remember { mutableStateOf(initialOpenCodePage ?: ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER) }
-    LaunchedEffect(initialOpenCodePage) {
-        if (initialOpenCodePage != null && openCode != null) {
-            openCodePage = initialOpenCodePage
-            currentSection = SettingsSection.OPENCODE_PAGE
-        }
-    }
-    var codexPage by remember { mutableStateOf(initialCodexPage ?: ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT) }
-    LaunchedEffect(initialCodexPage) {
-        if (initialCodexPage != null && codex != null) {
-            codexPage = initialCodexPage
-            currentSection = SettingsSection.CODEX_PAGE
-        }
-    }
-    var dshPage by remember { mutableStateOf(initialDshPage ?: ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
-    LaunchedEffect(initialDshPage) {
-        if (initialDshPage != null && dsh != null) {
-            dshPage = initialDshPage
-            currentSection = SettingsSection.DSH_PAGE
-        }
-    }
-    LaunchedEffect(initialSection) { if (initialSection != null) currentSection = initialSection }
+    var openCodePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER) }
+    var codexPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT) }
+    var dshPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
 
@@ -470,7 +451,7 @@ fun SettingsDialog(
     // the field (text and cursor) and the results' scroll: kept here, as the search screen goes away while a result is open
     val searchState = ai.antigem.ui.settings.search.rememberSettingsSearchState()
     // a result opened from search: its page, and the page search was opened from (see SearchReturn)
-    var searchReturn by remember { mutableStateOf<SearchReturn?>(null) }
+    var searchReturn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SearchReturn?>(null) }
     // Developer options (read once): their pages only while they are on
     remember(context) { ai.antigem.data.debug.DeveloperOptions.init(context) }
     val developerOn = ai.antigem.data.debug.DeveloperOptions.enabled
@@ -487,6 +468,40 @@ fun SettingsDialog(
             // Developer options and the pages in it only while they are on
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
             else -> true
+        }
+    }
+    LaunchedEffect(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage) {
+        val destination = when {
+            initialOpenCodePage != null && openCode != null -> {
+                openCodePage = initialOpenCodePage
+                SettingsSection.OPENCODE_PAGE
+            }
+            initialCodexPage != null && codex != null -> {
+                codexPage = initialCodexPage
+                SettingsSection.CODEX_PAGE
+            }
+            initialDshPage != null && dsh != null -> {
+                dshPage = initialDshPage
+                SettingsSection.DSH_PAGE
+            }
+            initialSection != null -> initialSection
+            initialClaudePage != null && claude != null -> {
+                claudePage = initialClaudePage
+                SettingsSection.CLAUDE_PAGE
+            }
+            else -> return@LaunchedEffect
+        }
+        if (searchAvailable(destination)) {
+            searchOpen = false
+            searchReturn = null
+            currentSection = destination
+        }
+    }
+    LaunchedEffect(enabledAgents, developerOn, currentSection) {
+        if (!searchAvailable(currentSection)) {
+            searchOpen = false
+            searchReturn = null
+            currentSection = SettingsSection.MAIN
         }
     }
     // built off the main thread when Settings opens (a few ms), again for another language or other agents
@@ -508,7 +523,7 @@ fun SettingsDialog(
     fun leave(go: () -> Unit) {
         if (serversUnsaved && currentSection == SettingsSection.SERVERS) pendingLeave = go else go()
     }
-    SettingsCloseRequestHandler { leave(onDismiss) }
+    SettingsLeaveGuard { leave(it) }
     pendingLeave?.let { go ->
         AlertDialog(
             onDismissRequest = { pendingLeave = null },
@@ -2634,13 +2649,15 @@ private fun AppearanceSubScreen(
                 val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
                 val allAvailable = listOf("chat", "ide", "terminal", "browser", "notes", "files", "run", "private", "teams", "network")
                     .filter { it != "network" || netcapOn }
-                val currentItems = floatingSwitcherItems.filter { it != "network" || netcapOn }.toMutableList()
+                val visibleItems = floatingSwitcherItems.filter { it != "network" || netcapOn }
+                val currentItems = if ("settings" in visibleItems) visibleItems else visibleItems + "settings"
                 val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
 
                 displayedList.forEach { itemId ->
                     val isEnabled = currentItems.contains(itemId)
                     val itemLabel = when (itemId) {
                         "chat" -> L.common.chat
+                        "settings" -> L.common.settings
                         "ide" -> L.settings.dialog.ideCodeEditor
                         "terminal" -> L.common.terminal
                         "browser" -> L.settings.dialog.webBrowser
@@ -2654,6 +2671,7 @@ private fun AppearanceSubScreen(
                     }
                     val itemIcon = when (itemId) {
                         "chat" -> Icons.Outlined.ChatBubbleOutline
+                        "settings" -> Icons.Outlined.Settings
                         "ide" -> Icons.Outlined.Code
                         "terminal" -> Icons.Outlined.Terminal
                         "browser" -> Icons.Outlined.Language
@@ -2689,9 +2707,14 @@ private fun AppearanceSubScreen(
                                 }
                                 onSetFloatingSwitcherItems(updated)
                             }
-                            Row(Modifier.toggleRowSemantics(isEnabled, onToggleSwitcherItem, role = Role.Checkbox), verticalAlignment = Alignment.CenterVertically) {
+                            val canToggle = itemId != "settings"
+                            val toggleModifier = if (canToggle) {
+                                Modifier.toggleRowSemantics(isEnabled, onToggleSwitcherItem, role = Role.Checkbox)
+                            } else Modifier
+                            Row(toggleModifier, verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(
                                     checked = isEnabled,
+                                    enabled = canToggle,
                                     onCheckedChange = onToggleSwitcherItem,
                                     colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
                                     modifier = Modifier.size(24.dp).mergedIntoRow()
