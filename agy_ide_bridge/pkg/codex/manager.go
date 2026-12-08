@@ -413,7 +413,10 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://")
+	// The chat already handles requestUserInput in both modes. Codex only exposes it
+	// in Default mode when this feature is enabled.
+	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://",
+		"-c", "features.default_mode_request_user_input=true")
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
 		dir = m.HomeDir
