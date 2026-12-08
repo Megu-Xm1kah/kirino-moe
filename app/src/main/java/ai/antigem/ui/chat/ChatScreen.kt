@@ -630,6 +630,10 @@ fun ChatScreen(
     var showRawPayloadDialog by remember { mutableStateOf<String?>(null) }
     var showChatTelemetryDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    // the floating switcher's gear: the same Settings, shown as its own window there
+    LaunchedEffect(ai.antigem.ui.settings.SettingsWindow.open) {
+        if (ai.antigem.ui.settings.SettingsWindow.open) showSettingsDialog = true
+    }
     // an error card's "Reconnect in Settings" (an OpenCode account the provider rejected)
     LaunchedEffect(Unit) {
         ai.antigem.ui.opencode.OpenCodeUiEvents.openProviders.collect {
