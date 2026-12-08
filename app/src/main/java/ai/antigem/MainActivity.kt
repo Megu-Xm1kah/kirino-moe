@@ -1050,7 +1050,7 @@ class MainActivity : ComponentActivity() {
                                 ai.antigem.ui.components.FloatingSwitcherWidget(
                                     currentViewMode = currentViewMode,
                                     orientation = floatingSwitcherOrientation,
-                                    items = floatingSwitcherItems,
+                                    items = floatingSwitcherItems + "settings",
                                     autoCollapseTimeoutSec = floatingSwitcherAutoCollapseSec,
                                     savedPosXRatio = floatingSwitcherPosX,
                                     savedPosYRatio = floatingSwitcherPosY,
@@ -1069,6 +1069,11 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToChat = {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.CHAT
+                                    },
+                                    // the gear: Settings as its own entry in the switcher, over the chat
+                                    onNavigateToSettings = {
+                                        currentViewMode = AppViewMode.CHAT
+                                        ai.antigem.ui.settings.SettingsWindow.open = true
                                     },
                                     onNavigateToIde = {
                                         previousViewMode = currentViewMode

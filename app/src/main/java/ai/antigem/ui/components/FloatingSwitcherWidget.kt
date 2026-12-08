@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -125,6 +126,7 @@ fun FloatingSwitcherWidget(
     onPositionLockedChange: ((Boolean) -> Unit)? = null, // null: no lock button in the open panel
     onOpenOverview: () -> Unit = {},
     onNavigateToChat: () -> Unit,
+    onNavigateToSettings: () -> Unit = {},
     onNavigateToIde: () -> Unit,
     onNavigateToBrowser: () -> Unit,
     onNavigateToTerminal: () -> Unit,
@@ -205,6 +207,7 @@ fun FloatingSwitcherWidget(
             "private" -> onNavigateToPrivateSpace()
             "network" -> onNavigateToNetwork()
             "teams" -> onNavigateToTeams()
+            "settings" -> onNavigateToSettings()
         }
     }
     // The gesture handler lives in a long-running pointerInput(Unit); always call the latest callback.
@@ -417,6 +420,7 @@ fun FloatingSwitcherWidget(
                     "private" -> currentViewMode == AppViewMode.PRIVATE_SPACE
                     "network" -> currentViewMode == AppViewMode.NETWORK
                     "teams" -> currentViewMode == AppViewMode.TEAMS
+                    "settings" -> ai.antigem.ui.settings.SettingsWindow.open
                     else -> false
                 }
                 val iconVector: ImageVector = when (id) {
@@ -430,6 +434,7 @@ fun FloatingSwitcherWidget(
                     "private" -> Icons.Outlined.Shield
                     "network" -> Icons.Outlined.SwapVert
                     "teams" -> Icons.Outlined.Groups
+                    "settings" -> Icons.Outlined.Settings
                     else -> Icons.Outlined.ChatBubbleOutline
                 }
                 val contentDesc = when (id) {
@@ -443,6 +448,7 @@ fun FloatingSwitcherWidget(
                     "private" -> L.privateSpace.title
                     "network" -> L.netcap.ui.title
                     "teams" -> L.common.teams
+                    "settings" -> "Settings"
                     else -> itemId
                 }
                 FloatingSwitcherItemButton(
