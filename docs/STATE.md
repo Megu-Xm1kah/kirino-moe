@@ -12,15 +12,14 @@
 - Codex diagnostics runs the CLI's redacted report. Configuration warnings also appear on that page.
 - OpenCode context view: `Context N%` chip above the input, a dialog with used/limit, the compaction
   point, OpenCode's buckets, and `/context`.
-- Settings as its own switcher window: the state lives in `SettingsWindow` and is passed from
-  `MainActivity`, the switcher's gear follows it, and opening the chat clears it.
-- Workspace picker: a workspace's default can be cleared for new chats.
+- Settings shows a gear on the collapsed switcher. The Chat icon closes Settings through its normal unsaved-changes check.
+- Workspace picker: the default leads the shortcut row with a label and divider. The list below starts at `~/projects`, followed by its direct subfolders.
 - Build rule unchanged: no builds on the phone; CI builds the signed arm64 release from `custom`
   (`.github/workflows/build.yml`, artifact `kirino-arm64-release`).
 
 ## Next
 
-1. Check the Build APK workflow on `custom`. Install the signed artifact when available.
+1. The previous signed build passed. The switcher and workspace fixes need a new build when push is authorized.
 2. On a build: check the slash picker with both entry points, then test Codex cards and review, and OpenCode undo/redo, side questions, transfer, usage and `/context`.
 3. Settings window: preferred direction (gear next to the chat handle when there is room), then
    remove the old `ai.antigem` app and refresh backups.

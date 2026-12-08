@@ -29,7 +29,8 @@ The app uses Kotlin and Jetpack Compose. Its main surfaces are chat, settings, t
 
 ## Workspace and chat
 
-- The workspace picker lists only `~/projects` and its folders, shows `~/...` names, and a long-press hides a folder without deleting it.
+- The workspace picker lists `~/projects` first and its direct subfolders below the shortcut row. The default leads the shortcut row with a label and divider. Long-press can hide a folder without deleting it.
+- The floating switcher shows a gear while Settings is open. Its Chat icon closes Settings using the existing unsaved-changes check.
 - The chat's + menu has four tiles without descriptions: Camera, Photo, Storage, In-app Files.
 - Settings → Files in other apps → Attachment pickers names the app the + menu opens, by package, with the system picker as fallback.
 - The launch toast about disabled analytics is gone.

@@ -4122,6 +4122,7 @@ fun ChatScreen(
                 IdeDaemonManager.setActiveProject(project)
                 viewModel.onProjectChanged(project.path)
             },
+            settingsWindow = settingsWindow,
             onDismiss = {
                 showSettingsDialog = false
                 claudeSettingsPage = null

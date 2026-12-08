@@ -427,6 +427,7 @@ fun SettingsDialog(
     onApplyAgents: (Set<ai.antigem.domain.model.AgentKind>) -> Unit = {},
     /** Opens a project cloned from Settings → GitHub (the dialog closes itself). */
     onOpenProject: (ProjectItem) -> Unit = {},
+    settingsWindow: SettingsWindow? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -507,6 +508,11 @@ fun SettingsDialog(
     var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun leave(go: () -> Unit) {
         if (serversUnsaved && currentSection == SettingsSection.SERVERS) pendingLeave = go else go()
+    }
+    val closeFromSwitcher by rememberUpdatedState<() -> Unit>({ leave(onDismiss) })
+    DisposableEffect(settingsWindow) {
+        settingsWindow?.onCloseRequested = { closeFromSwitcher() }
+        onDispose { settingsWindow?.onCloseRequested = null }
     }
     pendingLeave?.let { go ->
         AlertDialog(
