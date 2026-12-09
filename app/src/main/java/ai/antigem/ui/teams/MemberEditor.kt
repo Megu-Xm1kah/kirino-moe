@@ -36,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,6 +110,8 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) { pickedPhoto = uri; look = look.copy(kind = "photo") }
     }
+    // the chosen agent's model list, even when no chat was opened yet
+    LaunchedEffect(agent) { MemberHealth.ensureModels(vm, agent) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = if (old == null) L.teams.memberEditor.newMember else L.teams.memberEditor.editName(old.name), onBack = { onDone(null) }) {

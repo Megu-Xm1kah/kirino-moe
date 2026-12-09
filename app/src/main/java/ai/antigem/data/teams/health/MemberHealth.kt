@@ -63,6 +63,17 @@ object MemberHealth {
         AgentKind.LOCAL -> emptyList()
     }
 
+    /** Asks the agent for its model list when it has none yet: an editor can open before any chat did. */
+    fun ensureModels(vm: ChatViewModel, agent: AgentKind) {
+        if (modelsOf(vm, agent).isNotEmpty()) return
+        when (agent) {
+            AgentKind.OPENCODE -> vm.openCodeBackend.refreshModels()
+            AgentKind.CODEX -> vm.codexBackend.refreshModels()
+            AgentKind.DSH -> vm.dshBackend.refreshModels()
+            else -> {}
+        }
+    }
+
     /** The thinking levels the agent offers for [model] (empty: none to choose, e.g. Antigravity and OpenCode). */
     fun effortLevels(vm: ChatViewModel, agent: AgentKind, model: String): List<String> = when (agent) {
         AgentKind.CLAUDE -> vm.claudeBackend.modelInfos.value.find { it.value == model }?.supportedEffortLevels.orEmpty()
