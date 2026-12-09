@@ -20,6 +20,10 @@ class OpenCodePreferences(context: Context) {
     /** [MODE_DEFAULT], [MODE_ASK] or [MODE_AUTO]. */
     val permissionMode: StateFlow<String> = _permissionMode.asStateFlow()
 
+    private val _stallTimeoutMs = MutableStateFlow(prefs.getLong(KEY_STALL_TIMEOUT, DEFAULT_STALL_TIMEOUT_MS))
+    /** How long a turn may wait on the model without any answer before the app stops it. */
+    val stallTimeoutMs: StateFlow<Long> = _stallTimeoutMs.asStateFlow()
+
     private val _hiddenModels = MutableStateFlow(prefs.getStringSet(KEY_HIDDEN_MODELS, null)?.toSet().orEmpty())
     /** "provider/model" ids turned off in Settings → OpenCode → Providers: left out of the model picker. */
     val hiddenModels: StateFlow<Set<String>> = _hiddenModels.asStateFlow()
@@ -53,6 +57,11 @@ class OpenCodePreferences(context: Context) {
         _permissionMode.value = mode
     }
 
+    fun setStallTimeout(ms: Long) {
+        prefs.edit().putLong(KEY_STALL_TIMEOUT, ms).apply()
+        _stallTimeoutMs.value = ms
+    }
+
     /** The provider chip last picked in the model picker (a provider id); blank = All. */
     fun pickerProvider(): String = prefs.getString(KEY_PICKER_PROVIDER, "").orEmpty()
 
@@ -78,6 +87,13 @@ class OpenCodePreferences(context: Context) {
         private const val KEY_HIDDEN_MODELS = "hidden_models"
         private const val KEY_HIDDEN_PROVIDERS = "hidden_providers"
         private const val KEY_PICKER_PROVIDER = "picker_provider"
+        private const val KEY_STALL_TIMEOUT = "stall_timeout_ms"
+
+        /** Silence while waiting for the model before the turn is stopped, the old fixed value. */
+        const val DEFAULT_STALL_TIMEOUT_MS = 90_000L
+
+        /** The choices offered in Settings: 90 s up to 1 h. */
+        val STALL_TIMEOUT_CHOICES = listOf(90_000L, 300_000L, 900_000L, 1_800_000L, 3_600_000L)
 
         /** OpenCode's own rules (its config and the agent's; most tools run without asking). */
         const val MODE_DEFAULT = "default"

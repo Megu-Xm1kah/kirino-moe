@@ -658,6 +658,26 @@ fun OpenCodeSettingsScreen(
                 fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 6.dp)
             )
         }
+        SectionTitle(L.opencode.settings.modelTimeout)
+        ClaudeCard(Modifier.searchableSetting(
+            SettingsSection.OPENCODE_PAGE, L.opencode.settings.modelTimeout, hint = L.opencode.settings.modelTimeoutDescription,
+            keywords = "stall timeout stuck no answer seconds minutes", page = "DEFAULTS"
+        )) {
+            val stall by backend.prefs.stallTimeoutMs.collectAsState()
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OpenCodePreferences.STALL_TIMEOUT_CHOICES.forEach { ms ->
+                    FilterChip(
+                        selected = stall == ms,
+                        onClick = { backend.prefs.setStallTimeout(ms) },
+                        label = { Text(if (ms < 60_000) "${ms / 1000} s" else "${ms / 60_000} min") }
+                    )
+                }
+            }
+            Text(
+                L.opencode.settings.modelTimeoutDescription,
+                fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 6.dp)
+            )
+        }
 
         }
 

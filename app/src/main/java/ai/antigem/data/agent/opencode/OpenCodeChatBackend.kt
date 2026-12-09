@@ -1325,8 +1325,9 @@ class OpenCodeChatBackend(
 
     /**
      * Watches the open chat's turn while it waits for the model: some providers (e.g. a busy NVIDIA NIM model) never
-     * answer and OpenCode waits forever. After [STALL_NOTICE_MS] of silence the notice says so; after [STALL_MS] the
-     * turn is stopped with an error card. Running commands and requests waiting for the user do not count.
+     * answer and OpenCode waits forever. After [STALL_NOTICE_MS] of silence the notice says so; after the saved
+     * `stallTimeoutMs` (90 s by default) the turn is stopped with an error card. Running commands and requests waiting
+     * for the user do not count.
      */
     private fun startWatchdog() {
         if (watchdogJob?.isActive == true) return
@@ -1341,12 +1342,14 @@ class OpenCodeChatBackend(
                     if (noticeShown) { transcript.setNotice(null); noticeShown = false; emitNow() }
                     continue
                 }
+                // read every pass: a change in Settings applies to the running turn too
+                val stallMs = prefs.stallTimeoutMs.value
                 when {
-                    quiet >= STALL_MS -> {
+                    quiet >= stallMs -> {
                         val model = _selectedModelId.value.substringAfter('/').ifBlank { L.agent.openCodeChatBackend.theModel }
                         transcript.addError(
                             L.agent.openCodeChatBackend.noAnswerFromTheModel,
-                            L.agent.openCodeChatBackend.modelDidNotAnswerForSeconds(model, STALL_MS / 1000)
+                            L.agent.openCodeChatBackend.modelDidNotAnswerForSeconds(model, stallMs / 1000)
                         )
                         transcript.setNotice(null)
                         emitNow()
@@ -1592,9 +1595,8 @@ class OpenCodeChatBackend(
         /** Messages of the open chat (as shown) above which [trimToNewest] goes back to its newest ones. */
         private const val TRIM_MESSAGES = 80
         private const val TAG = "OpenCodeBackend"
-        /** Silence while waiting for the model before the notice shows, and before the turn is stopped. */
+        /** Silence while waiting for the model before the notice shows (the stop limit is a setting). */
         private const val STALL_NOTICE_MS = 20_000L
-        private const val STALL_MS = 90_000L
         private val random = SecureRandom()
         private const val BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
         private var lastMs = 0L

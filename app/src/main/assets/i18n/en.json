@@ -4942,6 +4942,8 @@
     "opencode.settings.runningRepliesStopWhenOpencodeRestarts": "Running replies stop when OpenCode restarts.",
     "opencode.settings.appliesToNewChatsAndTo": "Applies to new chats and to the chat on screen.",
     "opencode.settings.agentForNewChats": "Agent for new chats",
+    "opencode.settings.modelTimeout": "Model answer timeout",
+    "opencode.settings.modelTimeoutDescription": "How long a reply may stay silent before the app stops it. Keep it long for slow or reasoning-heavy models.",
     "opencode.settings.anyOpenaiCompatibleApiOllamaLm": "Any OpenAI-compatible API (Ollama, LM Studio, vLLM, LiteLLM, a company gateway…) or an Anthropic-compatible one, added by its address. It must be reachable from the server.",
     "opencode.settings.valueWithImages": " · {value} with images",
     "opencode.settings.keySet": " · key set",
