@@ -826,7 +826,8 @@ class OpenCodeChatBackend(
                 _selectedModelId.value = it
                 _variant.value = s.o("model").str("variant")
             }
-            s.str("agent")?.let { _agent.value = it }
+            // a Teams member's hidden crew agent is internal: never what the visible agent chip shows
+            s.str("agent")?.takeIf { !it.startsWith("crew-") }?.let { _agent.value = it }
         }
         if (active) {
             running.add(id)
@@ -1525,7 +1526,7 @@ class OpenCodeChatBackend(
                 // another model, another window: the chip reads its own limit again
                 refreshContextUsage()
             }
-            "session.agent.selected" -> d.str("agent")?.let { _agent.value = it }
+            "session.agent.selected" -> d.str("agent")?.takeIf { !it.startsWith("crew-") }?.let { _agent.value = it }
         }
         if (changed) emitSoon()
     }

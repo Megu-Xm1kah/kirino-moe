@@ -183,14 +183,17 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val name = agents.firstOrNull { it.id == agent }?.name ?: agent
-            ControlChip(
-                text = name.replaceFirstChar { it.uppercase() },
-                icon = openCodeAgentIcon(agent),
-                color = OpenCodeAccent,
-                highlighted = agent == "plan",
-                onClick = { agentSheet = true }
-            )
+            // a Teams member chat runs a hidden crew agent: no agent chip to change
+            if (!agent.startsWith("crew-")) {
+                val name = agents.firstOrNull { it.id == agent }?.name ?: agent
+                ControlChip(
+                    text = name.replaceFirstChar { it.uppercase() },
+                    icon = openCodeAgentIcon(agent),
+                    color = OpenCodeAccent,
+                    highlighted = agent == "plan",
+                    onClick = { agentSheet = true }
+                )
+            }
             ControlChip(
                 text = openCodeModeLabel(mode),
                 icon = openCodeModeIcon(mode),
