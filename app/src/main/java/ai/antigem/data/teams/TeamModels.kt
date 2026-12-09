@@ -259,6 +259,28 @@ data class ChatLine(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+/**
+ * One item of a member's turn as its harness returned it: thinking, text, a tool call, a result or media.
+ * The line keeps the routing; these items are what the user's feed shows (docs/teams/03-conversations.md).
+ */
+data class ChatItem(
+    val id: Long = 0,
+    val lineSeq: Long,
+    val chatId: String,
+    /** "user", "core" or a member id. */
+    val author: String,
+    /** user | assistant | tool | system */
+    val role: String,
+    val text: String = "",
+    val reasoning: String? = null,
+    /** Tool calls as JSON, in the app's shared message model. */
+    val toolCalls: String? = null,
+    /** File, image and other refs as JSON. */
+    val media: String? = null,
+    val model: String? = null,
+    val at: Long = System.currentTimeMillis()
+)
+
 /** Everything that makes a member act (docs/teams/02-runtime.md § Letters and mailboxes). */
 data class Letter(
     val id: String,

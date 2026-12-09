@@ -1,6 +1,6 @@
 # Kirino behavior spec
 
-Status: DRAFT
+Status: LOCKED
 
 ## Purpose
 
@@ -41,3 +41,9 @@ The app uses Kotlin and Jetpack Compose. Its main surfaces are chat, settings, t
 - OpenCode can stage undo from a sent prompt, optionally restore files after showing a file list, and redo while the undo is staged. Sending a new prompt accepts the undo. A side question uses the current session and shows its answer outside the transcript.
 - OpenCode settings include usage, portable chat files, and configuration sources. Codex settings include the CLI diagnostics report and configuration warnings received by the app.
 - OpenCode and Codex MCP settings offer one Kirino connection per harness when it runs on the phone. The picker shows the live tool catalog, can select a section or individual tools, and offers read-only selections where the app identifies those tools. Kirino enforces the selected list both when publishing and calling tools. Separately configured servers retain their own settings.
+
+## Teams
+
+- A Teams chat is one merged feed over the members' native agent sessions. The shared transcript still routes work (mentions, rounds, replies), and each line keeps the full items of the turn (thinking, text, tool calls, results, media) captured from the session.
+- Group, team and side chats render with the app's normal chat components under a member header; DMs remain the normal chat screen. Approvals and questions appear inline and in Needs you.
+- Members share context only through the transcript and MCP tools. No agent reads another harness's database, and an agent cannot change its own model or thinking level; it can ask, and the request goes to Needs you.

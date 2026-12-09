@@ -31,7 +31,8 @@ Markdown go through one helper (temp file + rename) and are journaled in `growth
 | Table | Key columns |
 |---|---|
 | `chats` | id, kind (dm/group/team/side), title, memberIds, hostId, teamId, mutedUntil, notifyMode, createdAt |
-| `lines` | seq, chatId, speaker, text, replyTo, mentions, digest, taskRef, reactions, level, createdAt |
+| `lines` | seq, chatId, speaker, text, replyTo, mentions, digest, taskRef, reactions, level, round, createdAt |
+| `messages` | id, lineSeq, chatId, author, role, text, reasoning, toolCalls (json), media (json), model, at |
 | `letters` | id, to, kind, chatId, taskId, from, text, refs, priority, rootId, createdAt, deliveredAt, settledAt |
 | `sessions` | id, memberId, agent, nativeChatId, place, chatId, taskId, lastLineSeq, lastLifeSeq, setupHash, contextTokens, freshFrom, freshCount, archived, createdAt, lastTurnAt |
 | `turns` | id, sessionId, memberId, startedAt, endedAt, outcome, finalText, evidence (json), usage (json) |

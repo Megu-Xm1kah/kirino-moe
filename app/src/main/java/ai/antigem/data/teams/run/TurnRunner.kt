@@ -1,6 +1,7 @@
 package ai.antigem.data.teams.run
 
 import ai.antigem.data.teams.engine.EngineSession
+import ai.antigem.domain.model.ChatMessage
 import kotlinx.coroutines.delay
 
 /**
@@ -16,7 +17,9 @@ object TurnRunner {
         val error: String?,
         val needsApproval: Boolean,
         val startedAt: Long,
-        val endedAt: Long
+        val endedAt: Long,
+        /** The messages this turn added (after the prompt it sent), for the chat's feed. */
+        val newMessages: List<ChatMessage> = emptyList()
     )
 
     data class Timing(
@@ -28,12 +31,15 @@ object TurnRunner {
         /** No visible progress for this long = stopped as timed out. */
         val noProgressMs: Long = 20 * 60_000L,
         /** Hard cap for one turn. */
-        val maxMs: Long = 60 * 60_000L
+        val maxMs: Long = 60 * 60_000L,
+        /** Shortest gap between two live reads of the chat's messages (the feed while it works). */
+        val liveMs: Long = 1_000
     )
 
     suspend fun run(
         s: EngineSession, text: String, timing: Timing = Timing(),
-        onSent: () -> Unit = {}, onProgress: (EngineSession.Snapshot) -> Unit = {}
+        onSent: () -> Unit = {}, onProgress: (EngineSession.Snapshot) -> Unit = {},
+        onNewMessages: (List<ChatMessage>) -> Unit = {}
     ): Outcome {
         val startedAt = System.currentTimeMillis()
         val before = runCatching { s.messages().size }.getOrDefault(s.snapshot().messageCount)
@@ -42,6 +48,7 @@ object TurnRunner {
         var seenRunning = false
         var lastSig = ""
         var progressAt = startedAt
+        var liveAt = 0L
         var idleSince = 0L
         var needsApproval = false
         while (true) {
@@ -49,7 +56,16 @@ object TurnRunner {
             val now = System.currentTimeMillis()
             val snap = s.snapshot()
             onProgress(snap)
-            if (snap.sig != lastSig) { lastSig = snap.sig; progressAt = now }
+            if (snap.sig != lastSig) {
+                lastSig = snap.sig; progressAt = now
+                // the feed follows the work: read the messages only when the chat visibly moved, and not too often
+                if (now - liveAt >= timing.liveMs) {
+                    liveAt = now
+                    runCatching { s.messages() }.getOrNull()?.let { msgs ->
+                        onNewMessages(msgs.drop(before.coerceAtMost(msgs.size)))
+                    }
+                }
+            }
             needsApproval = snap.needsApproval
             // the member's own team tools never wait for the user
             if (snap.needsApproval && s.approveTeamTools()) continue
@@ -80,6 +96,7 @@ object TurnRunner {
         val ft = FinalText.of(msgs, before)
         val err = error ?: ft.error
         val st = if (status == "done" && err != null && ft.text.isBlank()) "failed" else status
-        return Outcome(st, ft.text, err, needsApproval, startedAt, System.currentTimeMillis())
+        return Outcome(st, ft.text, err, needsApproval, startedAt, System.currentTimeMillis(),
+            newMessages = msgs.drop(before.coerceAtMost(msgs.size)))
     }
 }

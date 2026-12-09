@@ -1,5 +1,6 @@
 package ai.antigem.data.teams.chats
 
+import ai.antigem.data.teams.ChatItem
 import ai.antigem.data.teams.ChatKind
 import ai.antigem.data.teams.ChatLine
 import ai.antigem.data.teams.Letter
@@ -141,7 +142,8 @@ object ChatEngine {
      * @mentions, and moves the round on; a side-chat answer goes back to whoever asked.
      */
     @Synchronized
-    fun onMemberSpoke(chatId: String, m: Member, text: String?, digest: String?, letters: List<Letter>, error: String?) {
+    fun onMemberSpoke(chatId: String, m: Member, text: String?, digest: String?, letters: List<Letter>, error: String?,
+                      items: List<ChatItem> = emptyList()) {
         val chat = c.db.chat(chatId) ?: return
         val round = rounds[chatId]
         val pass = text != null && ChatRouter.isPass(text)
@@ -158,6 +160,7 @@ object ChatEngine {
             val mentions = ChatRouter.mentions(text, c.members.value, c.teams.value).members
             val seq = c.db.addLine(ChatLine(chatId = chatId, speaker = m.id, text = text, mentions = mentions, digest = digest,
                 level = level, round = round?.userSeq))
+            items.forEach { c.db.addItem(it.copy(lineSeq = seq, chatId = chatId)) }
             c.db.putChat(chat.copy(updatedAt = System.currentTimeMillis()))
             ai.antigem.data.teams.attention.TeamNotifier.onLine(chat, m, text, level, seq)
             if (round != null) {

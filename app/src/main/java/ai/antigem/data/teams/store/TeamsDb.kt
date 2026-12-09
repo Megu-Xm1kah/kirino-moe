@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import ai.antigem.data.teams.ChatItem
 import ai.antigem.data.teams.TeamSession
 import ai.antigem.domain.model.AgentKind
 import java.io.File
@@ -55,6 +56,14 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
             db.execSQL("ALTER TABLE tasks ADD COLUMN routineId TEXT")
             db.execSQL("ALTER TABLE routines ADD COLUMN title TEXT")
             db.execSQL("ALTER TABLE routines ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+        }
+        // v7: a line keeps the full items of its turn (thinking, tool calls, media), not only the final words
+        if (oldVersion < 7) {
+            db.execSQL("""CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, lineSeq INTEGER NOT NULL, chatId TEXT NOT NULL,
+                author TEXT NOT NULL, role TEXT NOT NULL, text TEXT, reasoning TEXT, toolCalls TEXT, media TEXT, model TEXT,
+                at INTEGER NOT NULL)""")
+            db.execSQL("CREATE INDEX messages_line ON messages(lineSeq, id)")
+            db.execSQL("CREATE INDEX messages_chat ON messages(chatId, id)")
         }
     }
 
@@ -136,6 +145,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
         readableDatabase.query("chats", null, "id = ?", arrayOf(id), null, null, null).use { c -> if (c.moveToNext()) chatOf(c) else null }
 
     fun deleteChat(id: String) {
+        writableDatabase.delete("messages", "chatId = ?", arrayOf(id))
         writableDatabase.delete("lines", "chatId = ?", arrayOf(id))
         writableDatabase.delete("chats", "id = ?", arrayOf(id))
     }
@@ -188,6 +198,34 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     fun updateLineText(seq: Long, text: String, level: Int? = null) {
         writableDatabase.update("lines", ContentValues().apply { put("text", text); level?.let { put("level", it) } }, "seq = ?", arrayOf(seq.toString()))
     }
+
+    // ------------------------------------------------------------------ the items of a line (docs/teams/03-conversations.md)
+
+    /** Appends one item of a turn's feed under its line; returns its id. */
+    fun addItem(m: ChatItem): Long = writableDatabase.insert("messages", null, ContentValues().apply {
+        put("lineSeq", m.lineSeq); put("chatId", m.chatId); put("author", m.author); put("role", m.role)
+        put("text", m.text); put("reasoning", m.reasoning); put("toolCalls", m.toolCalls); put("media", m.media)
+        put("model", m.model); put("at", m.at)
+    })
+
+    /** Items of [chatId] after [afterId], oldest first (at most [limit] of the newest). */
+    fun items(chatId: String, afterId: Long = 0, limit: Int = 500): List<ChatItem> =
+        readableDatabase.rawQuery("SELECT * FROM messages WHERE chatId = ? AND id > ? ORDER BY id DESC LIMIT ?",
+            arrayOf(chatId, afterId.toString(), limit.toString())).use { c ->
+            generateSequence { if (c.moveToNext()) itemOf(c) else null }.toList()
+        }.reversed()
+
+    /** The items of one line, oldest first. */
+    fun itemsOfLine(lineSeq: Long): List<ChatItem> =
+        readableDatabase.rawQuery("SELECT * FROM messages WHERE lineSeq = ? ORDER BY id", arrayOf(lineSeq.toString())).use { c ->
+            generateSequence { if (c.moveToNext()) itemOf(c) else null }.toList()
+        }
+
+    private fun itemOf(c: Cursor) = ChatItem(
+        id = c.long("id"), lineSeq = c.long("lineSeq"), chatId = c.str("chatId"), author = c.str("author"), role = c.str("role"),
+        text = c.strOrNull("text") ?: "", reasoning = c.strOrNull("reasoning"), toolCalls = c.strOrNull("toolCalls"),
+        media = c.strOrNull("media"), model = c.strOrNull("model"), at = c.long("at")
+    )
 
     // ------------------------------------------------------------------ tasks (docs/teams/04-tasks.md)
 
@@ -455,7 +493,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     private fun Cursor.long(col: String): Long = getLong(getColumnIndexOrThrow(col))
 
     companion object {
-        const val VERSION = 6
+        const val VERSION = 7
 
         val SCHEMA_V1 = listOf(
             """CREATE TABLE chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT, memberIds TEXT NOT NULL, hostId TEXT,

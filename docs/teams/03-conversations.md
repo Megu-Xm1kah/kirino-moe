@@ -5,13 +5,29 @@
 | Kind | Who | Shown as | Who answers by default |
 |---|---|---|---|
 | **DM** | the user + one member | a normal chat screen with the member's header (tool cards, approvals, files all work like today) | the member, always |
-| **Group** | the user + any members (any teams) | the team chat screen (many speakers, final words only) | the group's **host** (chosen at creation, default: the first member) |
+| **Group** | the user + any members (any teams) | the team chat screen (many speakers, the full feed) | the group's **host** (chosen at creation, default: the first member) |
 | **Team chat** | the user + a team's members | the team chat screen, one per team, created with the team | the team **lead** |
 | **Side chat** | two or more members, without the user | the team chat screen, read-only until the user taps **Join** | — (created by a member's `message`) |
 
-Every chat has an append-only transcript in `teams.db` (`lines`): `seq, chatId, speaker (user | member | core), text,
-replyTo?, mentions[], digest?, taskRef?, reactions, createdAt`. Members' sessions get the lines they haven't seen
-(02-runtime.md § What a member gets).
+Every chat has an append-only transcript in `teams.db`: `lines` keeps the order and routing (`seq, chatId, speaker
+(user | member | core), text, replyTo?, mentions[], digest?, taskRef?, reactions, round?, createdAt`), and `messages`
+keeps what each line actually contains, one row per item of the member's turn: author, role, text, reasoning, tool calls
+and results, media refs, timestamps. Members' sessions get the lines they haven't seen (02-runtime.md § What a member
+gets); the user's feed reads the items.
+
+## The feed and the transcript
+
+- A member's turn runs in a native session of its agent (02-runtime.md § Sessions). While it runs, the app records its
+  messages from the session and stores them under the member's line: thinking, text, tool cards, diffs, files and images,
+  exactly what that harness returns.
+- The team chat screen renders those items with the app's normal chat components, with the member's face and name as the
+  author of each group of items. A harness that returns no reasoning simply shows none: the app never invents it.
+- Members still read final words and digests of each other's lines, so the routing stays cheap and predictable. The full
+  items are for the user (and for a member that is handed the transcript on purpose).
+- The app reads native sessions only through the agents' own backends. It never opens another harness's database or
+  files.
+- Model and thinking level are the user's or the lead's choice in the member's profile. An agent can ask for a change,
+  and the request goes to Needs you; it cannot switch itself.
 
 ## DMs
 
@@ -66,6 +82,7 @@ the edge cases?"), exactly like a person in a meeting. That costs nothing extra 
 ### What each speaker gets
 New lines since its last turn in this chat (final words + digests), the rolling summary if it was away > 40 lines, its
 life log since then, and the reason ("You were mentioned by the user", "Maya asked you", "The user asked everyone").
+The full items of a turn are not replayed to other members; they stay in the feed.
 
 ## Side chats (members talking to each other)
 

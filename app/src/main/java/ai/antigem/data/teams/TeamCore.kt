@@ -70,6 +70,9 @@ object TeamCore {
     internal val forceFresh: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _pending = MutableStateFlow<Map<String, String>>(emptyMap())
     val pending: StateFlow<Map<String, String>> = _pending.asStateFlow()
+    private val _liveItems = MutableStateFlow<Map<String, List<ChatItem>>>(emptyMap())
+    /** Chat id → the items of the turn running now (the feed shows them before the line is stored). */
+    val liveItems: StateFlow<Map<String, List<ChatItem>>> = _liveItems.asStateFlow()
 
     fun attach(application: Application, viewModel: ChatViewModel) {
         if (attached) return
@@ -403,6 +406,17 @@ object TeamCore {
     fun chat(id: String): TeamChat? = if (attached) db.chat(id) else null
 
     fun lines(chatId: String, limit: Int = 300): List<ChatLine> = db.lines(chatId, 0, limit)
+
+    fun items(chatId: String, limit: Int = 300): List<ChatItem> = db.items(chatId, 0, limit)
+
+    /** Shows a running turn's items in the chat's feed (replaced on every read, cleared when the turn ends). */
+    fun setLiveItems(chatId: String, items: List<ChatItem>) {
+        _liveItems.value = _liveItems.value + (chatId to items.takeLast(200))
+    }
+
+    fun clearLiveItems(chatId: String) {
+        if (chatId in _liveItems.value) _liveItems.value = _liveItems.value - chatId
+    }
 
     fun unread(chat: TeamChat): Int = db.unreadFor(chat.id, chat.lastReadSeq)
 

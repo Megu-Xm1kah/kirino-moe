@@ -48,6 +48,16 @@ object TeamNeeds {
         ai.antigem.data.attention.AgentNotifier.setTeamWaiting(_items.value.size)
     }
 
+    /** The open approvals and questions raised in [chatId] (a Teams chat id): shown inline in that chat. */
+    fun forChat(chatId: String): List<Item> {
+        if (!c.attached) return emptyList()
+        return _items.value.filter { item ->
+            val native = item.chatId
+            (item.kind == "approval" || item.kind == "question") && native != null &&
+                c.db.sessionByNative(native)?.chatId == chatId
+        }
+    }
+
     /** [quiet]: a level-1 item (team rule suggestions, lessons to approve): in the list, never a notification. */
     fun add(id: String, kind: String, memberId: String?, taskId: String?, chatId: String?, itemId: String, text: String, tool: String,
             why: String, options: List<String> = emptyList(), quiet: Boolean = false) {

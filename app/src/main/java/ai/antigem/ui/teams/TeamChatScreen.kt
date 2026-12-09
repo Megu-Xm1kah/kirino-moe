@@ -55,13 +55,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ai.antigem.data.teams.ChatItem
 import ai.antigem.data.teams.ChatKind
 import ai.antigem.data.teams.ChatLine
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.chats.ChatEngine
+import ai.antigem.data.teams.safety.TeamNeeds
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.MessageBubble
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 
 /** A group, team chat or side chat on its own page (docs/teams/08-ui.md § Team chat screen). */
 @Composable
@@ -137,8 +146,13 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
     val queuedMap by ChatEngine.queued.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
     val lines = remember(chatId, version) { TeamCore.lines(chatId) }
+    val itemsByLine = remember(chatId, version) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
     val speaking = speakingMap[chatId]?.let { TeamCore.member(it) }
     val queued = queuedMap[chatId].orEmpty()
+    val liveMap by TeamCore.liveItems.collectAsState()
+    val live = liveMap[chatId].orEmpty()
+    val needs by TeamNeeds.items.collectAsState()
+    val chatNeeds = remember(needs, chatId) { TeamNeeds.forChat(chatId) }
     val listState = rememberLazyListState()
     var text by remember(chatId) { mutableStateOf("") }
     var replyTo by remember(chatId) { mutableStateOf<ChatLine?>(null) }
@@ -148,8 +162,11 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
         if (isVisible) TeamsNav.viewing(chatId)
         onDispose { TeamsNav.notViewing(chatId) }
     }
-    LaunchedEffect(lines.size, isVisible) {
-        if (lines.isNotEmpty()) listState.animateScrollToItem(lines.size - 1)
+    LaunchedEffect(lines.size, live.size, chatNeeds.size, isVisible) {
+        val extra = (if (live.isNotEmpty()) 1 else 0) + (if (chatNeeds.isNotEmpty()) 1 else 0)
+        val last = lines.size - 1 + extra
+        // live items arrive every second: follow them only while the user is at the bottom
+        if (last >= 0 && (extra == 0 || !listState.canScrollForward)) listState.animateScrollToItem(last)
         if (isVisible) {
             TeamCore.markRead(chatId)
             ai.antigem.data.teams.attention.TeamNotifier.clear(chatId)
@@ -173,7 +190,29 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
                 )
             }
             items(lines, key = { it.seq }) { l ->
-                LineRow(l, lines) { replyTo = l }
+                LineRow(l, lines, itemsByLine[l.seq].orEmpty()) { replyTo = l }
+            }
+            if (live.isNotEmpty()) item(key = "live") {
+                val m = speaking ?: live.firstOrNull()?.let { TeamCore.member(it.author) }
+                Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (m != null) MemberFace(m, 30.dp) else Spacer(Modifier.size(30.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    live.forEach { item -> MessageBubble(message = item.toChatMessage(), showStats = false) }
+                }
+            }
+            if (chatNeeds.isNotEmpty()) item(key = "needs") {
+                Column(Modifier.fillMaxWidth()) {
+                    for (need in chatNeeds) Surface(
+                        color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) { NeedRow(need) }
+                    }
+                }
             }
         }
         if (speaking != null) {
@@ -231,7 +270,7 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LineRow(l: ChatLine, all: List<ChatLine>, onReply: () -> Unit) {
+private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -263,8 +302,13 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, onReply: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary)
-                    ai.antigem.ui.components.MarkdownContent(content = l.text)
-                    l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (items.isEmpty()) {
+                        ai.antigem.ui.components.MarkdownContent(content = l.text)
+                        l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    } else {
+                        // the full turn: thinking, replies, tool cards, media, drawn by the app's normal bubble
+                        items.forEach { item -> MessageBubble(message = item.toChatMessage(), showStats = false) }
+                    }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -313,3 +357,16 @@ private fun LineMenu(open: Boolean, l: ChatLine, onDismiss: () -> Unit, onReply:
         DropdownMenuItem(text = { Text(L.teams.teamChat.copy) }, onClick = { onDismiss(); ai.antigem.data.clipboard.SafeClipboard.copy(context, L.teams.teamChat.teamChat, l.text) })
     }
 }
+
+/** A stored feed item as the app's shared message type, so the normal bubble can draw it. */
+private fun ChatItem.toChatMessage() = ChatMessage(
+    id = "team-$id",
+    conversationId = chatId,
+    role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
+    content = text,
+    thoughtText = reasoning,
+    toolCalls = toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
+    attachments = media?.let { runCatching { Json.decodeFromString<List<ChatAttachment>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
+    modelId = model,
+    createdAt = at
+)
