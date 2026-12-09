@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The new Kirino logo's own backdrop, so the adaptive icon's background matches the artwork. -->
-    <color name="launcher_background">#FF0B0B2F</color>
+    <!-- The Kirino logo's own backdrop, so the adaptive icon's background matches the artwork. -->
+    <color name="launcher_background">#FF06051E</color>
 </resources>

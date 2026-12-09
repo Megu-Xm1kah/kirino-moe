@@ -7,7 +7,7 @@
 ## Recent changes
 
 - Kirino MCP fix merged into `custom`: a disabled or missing Flow extension no longer hides every tool in the picker (`c327589e`).
-- New launcher logo (cat terminal, navy backdrop): the adaptive icon is padded for masks, and the splash uses it on both Android 12+ and the window background. Source in `docs/resources/kirino-logo-source.jpg`.
+- New launcher logo (cat outline, navy backdrop) on the adaptive icon, the legacy mipmaps, the splash and the notification. Source in `docs/resources/kirino-logo.png`.
 - Member faces are the harness mark, or a photo picked through the chat's photo app. The new-chat agent picker and the account avatars use `AgentMark` too.
 - Members now live in Settings → Members, a plain page over the existing editor (full-screen dialog). The drawer's filter row has a Teams chip that opens the Teams page.
 - Teams rich feed (Phases 1 to 5): items stored per line, live turns, inline approvals, drawn with the normal chat components.
