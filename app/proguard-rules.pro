@@ -1,5 +1,10 @@
 # ProGuard & R8 optimization rules for AntiGem
 
+# 2026-12-09: the optimized build crashed at startup with a VerifyError (h32.invoke on the Chat page, "expected 0
+# argument registers"). Same R8 lambda-merging bug as 2.0.8 on 2026-12-08. Shrinking and obfuscation stay; the
+# optimizer is off until an optimized release is tested on a phone.
+-dontoptimize
+
 # Kotlin Coroutines
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
