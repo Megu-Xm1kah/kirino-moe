@@ -39,7 +39,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/settings` · `SettingsDialog.kt` Routes settings pages and owns the main menu.
 - `ui/settings` · `KirinoMcpPicker.kt` Shows tool coverage and per-tool access for the unified Kirino connection.
 - `data/remote` · `KirinoMcpAccess.kt` Stores separate connection keys and tool grants for OpenCode and Codex.
-- `ui/settings` · `SettingsWindow.kt` Holds whether the floating switcher's gear has Settings open.
+- `ui/settings` · `SettingsWindow.kt` Connects Settings to the activity page selection and saves navigation while away.
 - `ui/settings/search` · `SettingsSearchIndex.kt` Combines generated row metadata with settings pages.
 - `ui/components` · `ChatInputBar.kt` Holds the composer and other reusable chat and app UI.
 - `ui/components/feedselect` · `FeedSelectionLayer.kt` Handles selection across feed items.
@@ -47,7 +47,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/debug` · `Troubleshoot.kt` Collects diagnostics and common repair actions.
 - `data/preferences` · `AuthPreferences.kt` Stores app and account preferences.
 - `data/preferences` · `AttachmentPickerPrefs.kt` Stores the app the chat's + menu opens for photos and files.
-- `data/preferences` · `WorkspacePins.kt` Stores the Select Workspace pins, the default workspace and the `~/projects` listing.
+- `data/preferences` · `WorkspacePins.kt` Stores Select Workspace pins and hidden folders, and lists the selected root and its direct subfolders.
 - `data/updater` · `AppUpdateManager.kt` Owns app version checks and APK downloads.
 - `ui/updater` · `AppUpdateDialog.kt` Presents app update details and install actions.
 - `data/changelog` · `Changelog.kt` Exposes generated release history.

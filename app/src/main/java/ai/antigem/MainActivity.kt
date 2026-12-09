@@ -32,6 +32,7 @@ import ai.antigem.i18n.L
 
 enum class AppViewMode {
     CHAT,
+    SETTINGS,
     IDE,
     TERMINAL,
     BROWSER,
@@ -234,17 +235,35 @@ class MainActivity : ComponentActivity() {
             }
             // The page overview: a card per page, opened from the switcher's pill or the overview pill
             var showPageOverview by remember { mutableStateOf(false) }
-            val settingsWindow = remember { ai.antigem.ui.settings.SettingsWindow() }
             // Every page change goes through here. While the overview can be opened, the page being left is pictured for
             // its card (not while the overview covers it: it pictured that page when it opened)
-            var currentViewMode by remember {
+            val pageState = remember {
                 ai.antigem.ui.components.PageChangeState(initialViewMode) { left ->
                     if (!showPageOverview && chatViewModel.authPreferences.isPageOverviewInUseSync()) {
                         ai.antigem.ui.components.PageSnapshots.capture(this@MainActivity, left)
                     }
                 }
             }
+            var currentViewMode by pageState
             var previousViewMode by remember { mutableStateOf(AppViewMode.CHAT) }
+            val settingsWindow = remember {
+                ai.antigem.ui.settings.SettingsWindow(
+                    readPage = { currentViewMode == AppViewMode.SETTINGS },
+                    selectPage = { open ->
+                        if (open && currentViewMode != AppViewMode.SETTINGS) {
+                            previousViewMode = currentViewMode
+                            currentViewMode = AppViewMode.SETTINGS
+                        } else if (!open && currentViewMode == AppViewMode.SETTINGS) {
+                            currentViewMode = AppViewMode.CHAT
+                        }
+                    },
+                ).also { window ->
+                    pageState.confirmChange = { old, change ->
+                        val confirm = window.confirmLeave
+                        if (old == AppViewMode.SETTINGS && confirm != null) confirm(change) else change()
+                    }
+                }
+            }
 
             LaunchedEffect(requestedMode) {
                 requestedMode?.let { mode ->
@@ -304,7 +323,8 @@ class MainActivity : ComponentActivity() {
             // (Settings → Network Interceptor) and its engine is on the phone
             val networkActive by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
             val floatingSwitcherItems = remember(savedSwitcherItems, networkActive) {
-                if (networkActive) savedSwitcherItems else savedSwitcherItems.filter { it != "network" }
+                val visibleItems = if (networkActive) savedSwitcherItems else savedSwitcherItems.filter { it != "network" }
+                if ("settings" in visibleItems) visibleItems else visibleItems + "settings"
             }
             LaunchedEffect(networkActive) {
                 // just turned on (and downloaded): the page joins the switcher once (the user can take it out again)
@@ -531,7 +551,7 @@ class MainActivity : ComponentActivity() {
                             onLater = { hasSkippedInstaller = true }
                         )
                     } else {
-                        BackHandler(enabled = currentViewMode != AppViewMode.CHAT && currentViewMode != AppViewMode.BROWSER) {
+                        BackHandler(enabled = currentViewMode != AppViewMode.CHAT && currentViewMode != AppViewMode.SETTINGS && currentViewMode != AppViewMode.BROWSER) {
                             currentViewMode =
                                 if (previousViewMode != currentViewMode && previousViewMode != AppViewMode.BROWSER) previousViewMode else AppViewMode.CHAT
                         }
@@ -561,6 +581,7 @@ class MainActivity : ComponentActivity() {
                         val talkBackOn = ai.antigem.ui.components.LocalTalkBackOn.current
                         CompositionLocalProvider(
                             ai.antigem.ui.components.LocalAppFocusCoordinator provides focusCoordinator,
+                            ai.antigem.ui.settings.LocalSettingsWindow provides settingsWindow,
                             // the page overview covers the pages: their native views (terminal, editor, WebView) leave TalkBack too
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {
@@ -570,18 +591,22 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
-                                            val isVisible = currentViewMode == AppViewMode.CHAT
+                                            val isVisible = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else -20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.CHAT, pageOverviewInUse)
+                                        .pageSnapshotSource(
+                                            if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
+                                            pageOverviewInUse
+                                        )
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
-                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.CHAT && !showPageOverview)
+                                        .hiddenWhileOffscreen(
+                                            (currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS) && !showPageOverview
+                                        )
                                 ) {
                                     ChatScreen(
                                         viewModel = chatViewModel,
-                                        settingsWindow = settingsWindow,
                                         onNavigateToIde = {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.IDE
@@ -850,11 +875,8 @@ class MainActivity : ComponentActivity() {
                                     previousViewMode = currentViewMode
                                     currentViewMode = AppViewMode.CHAT
                                 }
-                                // Settings lives on the chat screen: show the chat first (else it opens behind this page)
                                 val openNetworkSettings: (Boolean) -> Unit = { cert ->
                                     if (cert) ai.antigem.ui.netcap.NetSettingsJump.toCert()
-                                    previousViewMode = currentViewMode
-                                    currentViewMode = AppViewMode.CHAT
                                     chatViewModel.requestSettingsSection("NETWORK_INTERCEPTOR")
                                 }
                                 // the separate Interceptor window asks for the IDE, the chat or Settings here
@@ -988,8 +1010,6 @@ class MainActivity : ComponentActivity() {
                                 val switcherNavigateBack: () -> Unit = {
                                     val target = switcherBackTarget
                                     when {
-                                        settingsWindow.open.value && currentViewMode == AppViewMode.CHAT ->
-                                            settingsWindow.requestClose()
                                         target == null || target == currentViewMode -> Unit
                                         target == AppViewMode.TERMINAL -> openTerminalFromSwitcher()
                                         else -> {
@@ -1015,6 +1035,7 @@ class MainActivity : ComponentActivity() {
                                 val openPageFromOverview: (String) -> Unit = { id ->
                                     val mode = when (id) {
                                         "chat" -> AppViewMode.CHAT
+                                        "settings" -> AppViewMode.SETTINGS
                                         "ide" -> AppViewMode.IDE
                                         "browser" -> AppViewMode.BROWSER
                                         "notes" -> AppViewMode.NOTES
@@ -1027,13 +1048,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                     when {
                                         id == "terminal" -> openTerminalFromSwitcher()
-                                        mode == AppViewMode.CHAT -> {
-                                            settingsWindow.requestClose()
-                                            if (currentViewMode != AppViewMode.CHAT) {
-                                                previousViewMode = currentViewMode
-                                                currentViewMode = AppViewMode.CHAT
-                                            }
-                                        }
                                         mode != null && mode != currentViewMode -> {
                                             previousViewMode = currentViewMode
                                             currentViewMode = mode
@@ -1061,14 +1075,14 @@ class MainActivity : ComponentActivity() {
                                 ai.antigem.ui.components.FloatingSwitcherWidget(
                                     currentViewMode = currentViewMode,
                                     orientation = floatingSwitcherOrientation,
-                                    items = floatingSwitcherItems + "settings",
+                                    items = floatingSwitcherItems,
                                     autoCollapseTimeoutSec = floatingSwitcherAutoCollapseSec,
                                     savedPosXRatio = floatingSwitcherPosX,
                                     savedPosYRatio = floatingSwitcherPosY,
                                     handleIcon = floatingSwitcherHandleIcon,
                                     scale = floatingSwitcherScale,
                                     tapOpensOverview = switcherTapOpensOverview &&
-                                        !(currentViewMode == AppViewMode.CHAT && settingsWindow.open.value),
+                                        currentViewMode != AppViewMode.SETTINGS,
                                     onOpenOverview = togglePageOverview,
                                     positionLocked = switcherLocked,
                                     onPositionLockedChange = { locked ->
@@ -1079,18 +1093,13 @@ class MainActivity : ComponentActivity() {
                                         if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
                                     },
                                     onNavigateToChat = {
-                                        settingsWindow.requestClose()
                                         if (currentViewMode != AppViewMode.CHAT) {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.CHAT
                                         }
                                     },
-                                    settingsSelected = currentViewMode == AppViewMode.CHAT && settingsWindow.open.value,
-                                    onNavigateToSettings = {
-                                        if (currentViewMode != AppViewMode.CHAT) previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.CHAT
-                                        settingsWindow.open.value = true
-                                    },
+                                    settingsSelected = currentViewMode == AppViewMode.SETTINGS,
+                                    onNavigateToSettings = { settingsWindow.open = true },
                                     onNavigateToIde = {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.IDE

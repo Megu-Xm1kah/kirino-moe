@@ -62,6 +62,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Groups
@@ -247,6 +248,7 @@ fun Modifier.pageSnapshotSource(mode: AppViewMode, enabled: Boolean): Modifier {
  */
 class PageChangeState(initial: AppViewMode, private val onLeave: (AppViewMode) -> Unit) : MutableState<AppViewMode> {
     private val state = mutableStateOf(initial)
+    var confirmChange: ((AppViewMode, () -> Unit) -> Unit)? = null
 
     init {
         // the pages shown before a crash, for the crash report
@@ -257,11 +259,14 @@ class PageChangeState(initial: AppViewMode, private val onLeave: (AppViewMode) -
         get() = state.value
         set(newValue) {
             val old = state.value
-            if (newValue != old) {
+            if (newValue == old) return
+            val change = {
                 ai.antigem.crash.CrashBreadcrumbs.add("page ${old.name} -> ${newValue.name}")
                 onLeave(old)
+                state.value = newValue
             }
-            state.value = newValue
+            val confirm = confirmChange
+            if (confirm != null) confirm(old, change) else change()
         }
 
     override fun component1(): AppViewMode = value
@@ -272,6 +277,7 @@ private data class OverviewPage(val id: String, val mode: AppViewMode, val label
 
 private fun overviewPage(id: String): OverviewPage? = when (id.lowercase()) {
     "chat" -> OverviewPage("chat", AppViewMode.CHAT, L.common.chat, Icons.Outlined.ChatBubbleOutline)
+    "settings" -> OverviewPage("settings", AppViewMode.SETTINGS, L.common.settings, Icons.Outlined.Settings)
     "ide" -> OverviewPage("ide", AppViewMode.IDE, "IDE", Icons.Outlined.Code)
     "terminal" -> OverviewPage("terminal", AppViewMode.TERMINAL, L.common.terminal, Icons.Outlined.Terminal)
     "browser" -> OverviewPage("browser", AppViewMode.BROWSER, L.common.browser, Icons.Outlined.Language)

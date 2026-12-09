@@ -53,11 +53,12 @@ fun ProjectPickerDialog(
     onRefresh: (() -> Unit)? = null,
     /** Long-press a workspace: it leaves the list, the folder itself stays on disk. */
     onHideProject: ((ProjectItem) -> Unit)? = null,
-    /** Long-press → "New chats start here" (null: none, the picker asks). */
+    /** Long-press → "New chats start here" (null restores the projects folder). */
     defaultProjectPath: String? = null,
     onSetDefaultProject: ((ProjectItem?) -> Unit)? = null,
     /** The + pill: browse a folder, then pin it to the row. */
-    onAddFolder: (() -> Unit)? = null,
+    onAddFolder: ((String) -> Unit)? = null,
+    initialFolderPath: String? = null,
     /** Extra items at the top of the list (the Antigravity cloud projects). */
     cloudSection: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     /** A cloud project is picked: no local choice shows as selected. */
@@ -66,17 +67,22 @@ fun ProjectPickerDialog(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val parentPath = WorkspacePins.parent(context).absolutePath
+    val defaultPath = defaultProjectPath ?: parentPath
+    val defaultPill = WorkspacePins.label(context, defaultPath) to defaultPath
     var listVersion by remember { mutableIntStateOf(0) }
-    val pills = remember(context, listVersion, projects) { WorkspacePins.list(context) }
-    val defaultPill = pills.firstOrNull { it.second == defaultProjectPath }
-        ?: projects.firstOrNull { it.path == defaultProjectPath }?.let { it.name to it.path }
-    val otherPills = pills.filterNot { it.second == defaultProjectPath }
-    val workspaceFolders = remember(pills, parentPath) {
-        pills.filter { (_, path) -> path == parentPath || java.io.File(path).parent == parentPath }
-            .sortedWith(compareBy({ it.second != parentPath }, { it.first.lowercase() }))
+    val otherPills = remember(context, listVersion, defaultPath) {
+        (listOf(parentPath) + WorkspacePins.pins(context))
+            .distinct()
+            .filter { it != defaultPath && (it == parentPath || java.io.File(it).isDirectory) }
+            .map { WorkspacePins.label(context, it) to it }
+    }
+    var rootPath by remember { mutableStateOf(initialFolderPath ?: defaultPath) }
+    val visibleRoot = rootPath.takeIf { it == defaultPath || otherPills.any { pill -> pill.second == it } } ?: defaultPath
+    val workspaceFolders = remember(context, visibleRoot, listVersion, projects) {
+        WorkspacePins.folders(context, visibleRoot)
     }
     val shortcutScroll = rememberLazyListState()
-    LaunchedEffect(defaultProjectPath) { shortcutScroll.scrollToItem(0) }
+    LaunchedEffect(defaultPath) { shortcutScroll.scrollToItem(0) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -140,7 +146,7 @@ fun ProjectPickerDialog(
                                 modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = L.components.projectPickerBottom.availableWorkspaces(pills.size),
+                                text = L.components.projectPickerBottom.availableWorkspaces(workspaceFolders.size),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
@@ -281,8 +287,8 @@ fun ProjectPickerDialog(
 
                     val workspaceChoice: @Composable (Pair<String, String>, Boolean) -> Unit = { pill, compact ->
                         val (name, path) = pill
-                        val isSelected = !cloudSelected && activeProject?.path == path
-                        val isDefault = defaultProjectPath == path
+                        val isSelected = if (compact) visibleRoot == path else !cloudSelected && activeProject?.path == path
+                        val isDefault = defaultPath == path
                         var menuOpen by remember { mutableStateOf(false) }
                         val proj = ProjectItem(name = name, path = path, isCustom = false)
                         Box(if (compact) Modifier else Modifier.fillMaxWidth()) {
@@ -297,8 +303,12 @@ fun ProjectPickerDialog(
                                         .semantics { selected = isSelected }
                                         .combinedClickable(
                                             onClick = {
-                                                onSelectProject(proj)
-                                                onDismiss()
+                                                if (compact) {
+                                                    rootPath = path
+                                                } else {
+                                                    onSelectProject(proj)
+                                                    onDismiss()
+                                                }
                                             },
                                             onLongClick = { menuOpen = true }
                                         )
@@ -329,7 +339,7 @@ fun ProjectPickerDialog(
                                 }
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                if (onSetDefaultProject != null) {
+                                if (onSetDefaultProject != null && !(isDefault && path == parentPath)) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -339,7 +349,8 @@ fun ProjectPickerDialog(
                                         },
                                         onClick = {
                                             menuOpen = false
-                                            onSetDefaultProject(if (isDefault) null else proj)
+                                            onSetDefaultProject(if (isDefault || path == parentPath) null else proj)
+                                            rootPath = if (isDefault) parentPath else path
                                         }
                                     )
                                 }
@@ -364,7 +375,7 @@ fun ProjectPickerDialog(
                                         onClick = {
                                             menuOpen = false
                                             WorkspacePins.hide(context, path)
-                                            if (defaultProjectPath == path) onSetDefaultProject?.invoke(null)
+                                            if (isDefault) onSetDefaultProject?.invoke(null)
                                             onHideProject?.invoke(proj)
                                             listVersion++
                                         }
@@ -374,7 +385,7 @@ fun ProjectPickerDialog(
                         }
                     }
 
-                    // The default leads the shortcut row. The full list below always starts at ~/projects.
+                    // The default leads the shortcut row, and the list shows the selected root.
                     item {
                         Text(
                             text = L.components.projectPickerBottom.projects,
@@ -387,42 +398,30 @@ fun ProjectPickerDialog(
                             state = shortcutScroll,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            defaultPill?.let { pill ->
-                                item(key = "default:${pill.second}") { workspaceChoice(pill, true) }
-                                if (otherPills.isNotEmpty() || onAddFolder != null) {
-                                    item(key = "default-divider") {
-                                        Box(Modifier.height(36.dp), contentAlignment = Alignment.Center) {
-                                            VerticalDivider(Modifier.height(22.dp))
-                                        }
+                            item(key = "default:${defaultPill.second}") { workspaceChoice(defaultPill, true) }
+                            if (otherPills.isNotEmpty() || onAddFolder != null) {
+                                item(key = "default-divider") {
+                                    Box(Modifier.height(36.dp), contentAlignment = Alignment.Center) {
+                                        VerticalDivider(Modifier.height(22.dp))
                                     }
                                 }
                             }
                             items(otherPills, key = { it.second }) { pill -> workspaceChoice(pill, true) }
                             if (onAddFolder != null) {
                                 item {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
+                                    IconButton(
+                                        onClick = { onAddFolder(visibleRoot) },
+                                        modifier = Modifier.size(40.dp),
+                                        colors = IconButtonDefaults.iconButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
+                                        )
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clickable { onAddFolder() }
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = null,
-                                                tint = ClaudeTerracotta,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = L.components.projectPickerBottom.addFolder,
-                                                fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = L.components.projectPickerBottom.addFolder,
+                                            tint = ClaudeTerracotta,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
