@@ -103,6 +103,8 @@ class AuthPreferences(private val context: Context) {
         val DEFAULT_APPROVAL_SCOPE = stringPreferencesKey("default_approval_scope")
         val GROUP_CHATS_BY_WORKSPACE = androidx.datastore.preferences.core.booleanPreferencesKey("group_chats_by_workspace")
         val GROUP_AGENT_STEPS = androidx.datastore.preferences.core.booleanPreferencesKey("group_agent_steps")
+        val DRAWER_FILTER_ORDER = stringPreferencesKey("drawer_filter_order")
+        val DRAWER_FILTER_WRAP = androidx.datastore.preferences.core.booleanPreferencesKey("drawer_filter_wrap")
         val GROUP_STEPS_MIN = androidx.datastore.preferences.core.intPreferencesKey("group_steps_min")
         val SHOW_MESSAGE_STATS = androidx.datastore.preferences.core.booleanPreferencesKey("show_message_stats")
         val IS_FLOATING_BUBBLE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_bubble_enabled")
@@ -475,6 +477,14 @@ class AuthPreferences(private val context: Context) {
     }
 
     val groupChatsByWorkspace: Flow<Boolean> = context.dataStore.data.map { it[GROUP_CHATS_BY_WORKSPACE] ?: false }
+
+    /** Drawer filter pills by stable key ("all", "agent:AGY", "jarvis", "teams"); empty means the default order. */
+    val drawerFilterOrder: Flow<List<String>> = context.dataStore.data.map {
+        it[DRAWER_FILTER_ORDER].orEmpty().split(',').filter { key -> key.isNotBlank() }
+    }
+
+    /** Drawer filter pills wrap onto more lines instead of scrolling in one row. */
+    val drawerFilterWrap: Flow<Boolean> = context.dataStore.data.map { it[DRAWER_FILTER_WRAP] ?: false }
 
     val preferredModelId: Flow<String?> = context.dataStore.data.map { it[PREFERRED_MODEL_ID] }
     val preferredModelKey: Flow<String?> = context.dataStore.data.map { it[PREFERRED_MODEL_KEY] }
@@ -1067,6 +1077,18 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveGroupChatsByWorkspace(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[GROUP_CHATS_BY_WORKSPACE] = enabled
+        }
+    }
+
+    suspend fun saveDrawerFilterOrder(keys: List<String>) {
+        context.dataStore.edit { prefs ->
+            prefs[DRAWER_FILTER_ORDER] = keys.joinToString(",")
+        }
+    }
+
+    suspend fun saveDrawerFilterWrap(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[DRAWER_FILTER_WRAP] = enabled
         }
     }
 

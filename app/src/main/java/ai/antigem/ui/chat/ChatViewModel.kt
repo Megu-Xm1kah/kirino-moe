@@ -1673,6 +1673,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val groupChatsByWorkspace: StateFlow<Boolean> = authPrefs.groupChatsByWorkspace
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    /** Drawer filter pills order and wrapping, shared by every drawer open. */
+    val drawerFilterOrder: StateFlow<List<String>> = authPrefs.drawerFilterOrder
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val drawerFilterWrap: StateFlow<Boolean> = authPrefs.drawerFilterWrap
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val isFloatingBubbleEnabled: StateFlow<Boolean> = authPrefs.isFloatingBubbleEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingBubbleEnabledSync())
 
@@ -1760,6 +1766,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             authPrefs.saveGroupChatsByWorkspace(enabled)
         }
+    }
+
+    fun setDrawerFilterOrder(keys: List<String>) {
+        viewModelScope.launch { authPrefs.saveDrawerFilterOrder(keys) }
+    }
+
+    fun setDrawerFilterWrap(enabled: Boolean) {
+        viewModelScope.launch { authPrefs.saveDrawerFilterWrap(enabled) }
     }
 
     /** Fold runs of agent steps into pills: see [ai.antigem.ui.chat.StepGroups]. */

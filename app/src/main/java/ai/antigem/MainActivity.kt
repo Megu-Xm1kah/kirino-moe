@@ -930,13 +930,25 @@ class MainActivity : ComponentActivity() {
                                         ai.antigem.ui.teams.TeamsNav.pageShown()
                                     }
                                 }
+                                // fades and rises in like a chat when a Teams row opens it, instead of snapping
+                                val teamsVisible = currentViewMode == AppViewMode.TEAMS
+                                val teamsAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                    targetValue = if (teamsVisible) 1f else 0f,
+                                    animationSpec = androidx.compose.animation.core.tween(220),
+                                    label = "teamsAlpha"
+                                )
+                                val teamsRise by androidx.compose.animation.core.animateFloatAsState(
+                                    targetValue = if (teamsVisible) 0f else 18f,
+                                    animationSpec = androidx.compose.animation.core.tween(260),
+                                    label = "teamsRise"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
-                                            val isVisible = currentViewMode == AppViewMode.TEAMS
-                                            alpha = if (isVisible) 1f else 0f
-                                            translationX = if (isVisible) 0f else 20000f
+                                            alpha = teamsAlpha
+                                            translationY = teamsRise
+                                            translationX = if (teamsVisible) 0f else 20000f
                                         }
                                         .pageSnapshotSource(AppViewMode.TEAMS, pageOverviewInUse)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.TEAMS && !showPageOverview)

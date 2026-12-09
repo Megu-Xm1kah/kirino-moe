@@ -1,26 +1,25 @@
 # Kirino working state
 
-- Main checkout `~/projects/kirino`, branch `custom`, clean after the Teams navigation commit (ready to push).
+- Main checkout `~/projects/kirino`, branch `custom`, pushed at `94a55421`; the drawer filter and Teams sidebar work is uncommitted.
 - Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (LOCKED), this file (rewrite each session).
 
 ## Recent changes
 
-- Teams navigation: `TeamsNav` hands one pending link to the Teams page, and the link carries whether it came from outside (replace the stack) or inside (push), so Back behaves. The page seeds its stack with it (no Tasks flash), Back at the root closes the page, Needs links show the Needs sheet, and the drawer closes on Teams rows.
-- Drawer Teams tree restyled to the subagent language: animated expand/collapse, rotating chevron, count pill, expansion kept across drawer closes. Members expand to New chat plus their DM history; long press opens the member page.
+- Teams sidebar: group rows only expand and highlight like an active chat, one "Group chat history" row per group opens the chat, member DM topics load only when expanded, child rows use the 90 degree corner arrow, and the Teams page fades and rises in instead of snapping. Uncommitted, no build run (no adev, java or SDK in this session).
+- Drawer filter pills: reorder (up/down arrows, All movable) and wrap to lines from ⋮ → Filter tabs; the order and the wrap flag persist in AuthPreferences. Uncommitted.
+- Teams navigation: `TeamsNav` hands one pending link to the Teams page, and the link carries whether it came from outside (replace the stack) or inside (push), so Back behaves. The page seeds its stack with it, Back at the root closes the page, Needs links show the Needs sheet, and the drawer closes on Teams rows. Committed in `94a55421`.
 - app_mcp follow-ups: `callMcpInProcess` refuses APP for mini apps too, and `app_navigate` drops a pending Settings page.
 - Member faces are the harness mark, or a photo picked through the chat's photo app.
-- Kirino MCP fix merged: a disabled or missing Flow extension no longer hides every tool.
 
 ## Validation pending
 
-- No build run for the Teams navigation and drawer changes; check group to chat (no Tasks flash), Back from a room, member expansion, and the drawer closing.
+- Compile and check the filter sheet and the Teams sidebar on a device; no build toolchain in this session.
 
 ## Next
 
-1. Interactive circle crop for the avatar photo.
-2. Jarvis: converge `JarvisTasks` onto `TurnRunner`.
-3. Decide whether ORCHESTRATOR.md or Jarvis' mission brief owns a manager chat's instructions.
-4. Optional: per-member skill isolation.
+1. Commit and build the drawer filter and Teams sidebar work.
+2. Interactive circle crop for the avatar photo.
+3. Jarvis: converge `JarvisTasks` onto `TurnRunner`.
 
 ## Rules
 - Same keystore for updates, `applicationId` stays `kirino.moe`.

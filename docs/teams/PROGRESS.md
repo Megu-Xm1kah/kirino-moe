@@ -488,3 +488,5 @@ first when picking the work up.
 ## 2026-12-10
 - Teams links: `TeamsNav` carries one pending link with its origin (outside replaces the stack, inside pushes), and the Teams page seeds its stack from it. Back at the root closes the page; Needs links open the Needs sheet.
 - Drawer Teams tree: subagent-style rows (animated expand, rotating chevron, count pill), expansion survives closing the drawer, members expand to New chat plus their DM topics, long press opens the member page.
+- Drawer filter pills can be reordered (up/down arrows, All included) and wrapped to lines from ⋮ → Filter tabs; the order and the wrap flag persist in AuthPreferences.
+- Teams drawer tree reworked (2026-12-10): group rows only expand and highlight like an active chat, one "Group chat history" row per group opens the chat (TeamSessions are per member, so they are not listed), member topics load only when expanded, child lines use the 90 degree corner arrow, and the Teams page fades and rises in when opened.

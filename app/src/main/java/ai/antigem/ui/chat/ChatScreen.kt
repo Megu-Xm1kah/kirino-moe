@@ -559,6 +559,8 @@ fun ChatScreen(
     val projectsList by viewModel.projectsList.collectAsState()
     val isProjectsLoading by viewModel.isProjectsLoading.collectAsState()
     val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsState()
+    val drawerFilterOrder by viewModel.drawerFilterOrder.collectAsState()
+    val drawerFilterWrap by viewModel.drawerFilterWrap.collectAsState()
     val groupAgentSteps by viewModel.groupAgentSteps.collectAsState()
     val groupStepsMin by viewModel.groupStepsMin.collectAsState()
     val showMessageStats by viewModel.showMessageStats.collectAsState()
@@ -1934,6 +1936,10 @@ fun ChatScreen(
                 showArchived = showArchivedChats,
                 onToggleShowArchived = { viewModel.setShowArchivedChats(it) },
                 onToggleGroupByWorkspace = { viewModel.setGroupChatsByWorkspace(it) },
+                filterOrder = drawerFilterOrder,
+                onFilterOrderChange = { viewModel.setDrawerFilterOrder(it) },
+                filterWrap = drawerFilterWrap,
+                onToggleFilterWrap = { viewModel.setDrawerFilterWrap(it) },
                 onRetry = { viewModel.retryConnections() },
                 isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 onSelectConversation = { id ->
