@@ -62,6 +62,7 @@ import ai.antigem.data.teams.ChatKind
 import ai.antigem.data.teams.ChatLine
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.chats.ChatEngine
+import ai.antigem.data.teams.feed.TOOL_CALL_MARKER
 import ai.antigem.data.teams.health.MemberHealth
 import ai.antigem.data.teams.safety.TeamNeeds
 import ai.antigem.domain.model.ChatAttachment
@@ -210,7 +211,8 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
-                    live.forEach { item -> MessageBubble(message = item.toChatMessage(showAll), showStats = false) }
+                    live.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
+                        .forEach { MessageBubble(message = it, showStats = false) }
                 }
             }
             if (chatNeeds.isNotEmpty()) item(key = "needs") {
@@ -335,7 +337,8 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // the full turn: thinking, replies, tool cards, media, drawn by the app's normal bubble
-                        items.forEach { item -> MessageBubble(message = item.toChatMessage(showAll), showStats = false) }
+                        items.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
+                            .forEach { MessageBubble(message = it, showStats = false) }
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -386,16 +389,23 @@ private fun LineMenu(open: Boolean, l: ChatLine, onDismiss: () -> Unit, onReply:
     }
 }
 
-/** A stored feed item as the app's shared message type, so the normal bubble can draw it. */
-private fun ChatItem.toChatMessage(showAll: Boolean = true) = ChatMessage(
-    id = "team-$id",
-    conversationId = chatId,
-    role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
-    content = text,
-    thoughtText = reasoning.takeIf { showAll },
-    toolCalls = if (!showAll) emptyList()
-    else toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
-    attachments = media?.let { runCatching { Json.decodeFromString<List<ChatAttachment>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
-    modelId = model,
-    createdAt = at
-)
+/** A stored feed item as the app's shared message type, so the normal bubble can draw it. [showAll] off folds reasoning and tool rows. */
+private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
+    val toolOnly = !showAll && text.startsWith(TOOL_CALL_MARKER)
+    return ChatMessage(
+        id = "team-$id",
+        conversationId = chatId,
+        role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
+        content = if (toolOnly) "" else text,
+        thoughtText = reasoning.takeIf { showAll },
+        toolCalls = if (!showAll) emptyList()
+        else toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
+        attachments = media?.let { runCatching { Json.decodeFromString<List<ChatAttachment>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
+        modelId = model,
+        createdAt = at
+    )
+}
+
+/** Nothing to draw (a folded thought or tool row): no empty bubble. */
+private fun ChatMessage.hasSomethingToShow() =
+    content.isNotBlank() || toolCalls.isNotEmpty() || attachments.isNotEmpty() || thoughtText != null

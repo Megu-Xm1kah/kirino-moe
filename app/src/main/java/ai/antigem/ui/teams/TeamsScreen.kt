@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,15 +18,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -152,6 +157,8 @@ private fun TeamsChats(onClose: () -> Unit, onChat: (String) -> Unit, onTasks: (
     var menu by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     var needsOpen by remember { mutableStateOf(false) }
+    var groupsOpen by remember { mutableStateOf(true) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
     val needsWanted by TeamsNav.needs.collectAsState()
     LaunchedEffect(needsWanted) { if (needsWanted) { needsOpen = true; TeamsNav.needsShown() } }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -165,12 +172,21 @@ private fun TeamsChats(onClose: () -> Unit, onChat: (String) -> Unit, onTasks: (
             }
             HeldStrip()
             NeedsStrip { needsOpen = true }
-            if (chats.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(L.teams.homeLists.noChatsYetTapNewTo, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                item(key = "groups") {
+                    Row(Modifier.fillMaxWidth().clickable { groupsOpen = !groupsOpen }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (groupsOpen) Icons.Outlined.ExpandMore else Icons.Outlined.KeyboardArrowRight,
+                            contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(L.teams.screen.chats, style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
-            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                items(chats, key = { it.id }) { ch -> TeamsChatRow(ch, version) { onChat(ch.id) } }
+                if (groupsOpen) items(chats, key = { it.id }) { ch ->
+                    TeamsChatNode(ch, version, open = ch.id in expanded,
+                        onToggle = { expanded = if (ch.id in expanded) expanded - ch.id else expanded + ch.id },
+                        onChat = { onChat(ch.id) })
+                }
             }
         }
         ExtendedFloatingActionButton(
@@ -184,24 +200,60 @@ private fun TeamsChats(onClose: () -> Unit, onChat: (String) -> Unit, onTasks: (
     if (needsOpen) NeedsDialog { needsOpen = false }
 }
 
-/** One chat of the Teams list: its members' faces, title, how many, the last line and the unread count. */
+/** Overlapping harness faces, at most five, then a +N for the rest. */
 @Composable
-private fun TeamsChatRow(ch: ai.antigem.data.teams.TeamChat, version: Long, onClick: () -> Unit) {
-    val last = remember(ch.id, version) { TeamCore.lines(ch.id, 1).lastOrNull() }
-    val unread = remember(ch, version) { TeamCore.unread(ch) }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row { ch.memberIds.take(3).mapNotNull { TeamCore.member(it) }.forEach { MemberFace(it, 26.dp) } }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(ch.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (unread > 0) Text("$unread", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+private fun TeamsFaces(ids: List<String>) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ids.take(5).forEach { id -> TeamCore.member(id)?.let { MemberFace(it, 24.dp) } }
+        if (ids.size > 5) Box(
+            Modifier.padding(start = 2.dp).size(24.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+            contentAlignment = Alignment.Center
+        ) { Text("+${ids.size - 5}", style = MaterialTheme.typography.labelSmall) }
+    }
+}
+
+/** One group chat in the tree: expand for its rounds, or tap its name to open it. */
+@Composable
+private fun TeamsChatNode(ch: ai.antigem.data.teams.TeamChat, version: Long, open: Boolean, onToggle: () -> Unit, onChat: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onToggle) {
+                Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.KeyboardArrowRight, contentDescription = null)
             }
-            Text("#${ch.memberIds.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            last?.let { Text(it.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            TeamsFaces(ch.memberIds)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f).clickable(onClick = onChat).padding(vertical = 6.dp)) {
+                Text(ch.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("#${ch.memberIds.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val unread = remember(ch, version) { TeamCore.unread(ch) }
+            if (unread > 0) Text("$unread", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) {
+            val lines = remember(ch.id, version) { TeamCore.lines(ch.id, 300) }
+            val rounds = remember(lines) { roundsOf(lines) }
+            if (rounds.isEmpty()) Text(L.teams.homeLists.noMessagesYet, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 56.dp, bottom = 6.dp))
+            rounds.forEach { r ->
+                Row(Modifier.fillMaxWidth().clickable(onClick = onChat).padding(start = 56.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(r.userText, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (r.answers > 0) Text("${r.answers}", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
+
+/** One user message and the member lines that answered it, newest first. */
+private data class RoundRow(val seq: Long, val userText: String, val answers: Int)
+
+private fun roundsOf(lines: List<ai.antigem.data.teams.ChatLine>): List<RoundRow> =
+    lines.filter { it.speaker == "user" }
+        .map { u -> RoundRow(u.seq, u.text, lines.count { it.round == u.seq }) }
+        .reversed().take(20)
 
 @Composable
 private fun TeamsTasks(onBack: () -> Unit, onTask: (String) -> Unit) {

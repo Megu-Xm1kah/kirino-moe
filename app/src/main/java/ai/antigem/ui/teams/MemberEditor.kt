@@ -85,7 +85,6 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     val members by TeamCore.members.collectAsState()
     val old = members.firstOrNull { it.id == memberId }
     val enabled by vm.enabledAgents.collectAsState()
-    val allSkills by vm.allSkills.collectAsState()
     val agents = AgentKind.entries.filter { it != AgentKind.LOCAL && it in enabled }
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var role by remember { mutableStateOf(old?.role.orEmpty()) }
@@ -112,8 +111,13 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) { pickedPhoto = uri; look = look.copy(kind = "photo") }
     }
-    // the chosen agent's model list, even when no chat was opened yet
-    LaunchedEffect(agent) { MemberHealth.ensureModels(vm, agent) }
+    // the chosen agent's model list and its skills, even when no chat was opened yet
+    var skillNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(agent) {
+        MemberHealth.ensureModels(vm, agent)
+        skillNames = ai.antigem.data.skills.AgentSkillsClient.list(agent).getOrNull()
+            ?.skills?.mapNotNull { it.name.takeIf { n -> n.isNotBlank() } }.orEmpty()
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = if (old == null) L.teams.memberEditor.newMember else L.teams.memberEditor.editName(old.name), onBack = { onDone(null) }) {
@@ -197,9 +201,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
             OutlinedTextField(value = about, onValueChange = { about = it }, label = { Text(L.teams.memberEditor.oneLineColleaguesSee) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Label(L.teams.memberEditor.skills)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                allSkills.forEach { s ->
-                    val n = s.displayName ?: s.name
-                    if (n.isBlank()) return@forEach
+                skillNames.forEach { n ->
                     FilterChip(selected = n in skills, onClick = { skills = if (n in skills) skills - n else skills + n }, label = { Text(n) })
                 }
             }
