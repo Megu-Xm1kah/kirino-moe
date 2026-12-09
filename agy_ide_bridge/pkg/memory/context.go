@@ -45,6 +45,7 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 
 	m.mu.Lock()
 	all := m.allLocked()
+	m.syncIndexLocked(all)
 	m.mu.Unlock()
 
 	var always, passive []*Memory
@@ -81,7 +82,7 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 	} else {
 		fmt.Fprintf(&b, "Memories are Markdown files in %s/ (this chat has no project folder, so only global/ applies). ", root)
 	}
-	b.WriteString("Read them with your file tools when they fit the user's request. Never create or edit files there yourself: save with a memory block (below).\n")
+	b.WriteString("Read and edit them with your file tools when they fit the user's request. The memory block below is the usual way to save one: the app applies it and shows the user a chip.\n")
 
 	if len(always) > 0 {
 		b.WriteString("\n### Always apply\n")

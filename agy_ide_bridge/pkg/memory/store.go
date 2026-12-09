@@ -4,7 +4,7 @@
 // The app turns it on per agent and attaches the text from /api/memory/context to the first message of a chat; the
 // agents save memories by writing an ```antigem-memory block in their reply, which the app sends back with /sync.
 //
-//	~/.antigem/memory/                      readable by the agents (they never write here themselves)
+//	~/.antigem/memory/                      readable and writable by the agents
 //	  INDEX.md                              every memory, one line each
 //	  global/<name>.md                      memories for every project
 //	  projects/<name>-<hash8>/<name>.md     memories for one project
@@ -458,9 +458,8 @@ func (m *Manager) restoreLocked(id string, prev *string) error {
 	return writeFileAtomic(m.abs(id), []byte(*prev))
 }
 
-// writeIndexLocked rewrites INDEX.md: every memory, one line each, grouped by scope.
-func (m *Manager) writeIndexLocked() {
-	all := m.allLocked()
+// indexTextLocked renders INDEX.md: every memory, one line each, grouped by scope.
+func (m *Manager) indexTextLocked(all []*Memory) string {
 	var b strings.Builder
 	b.WriteString("# AntiGem agent memory\n\n")
 	b.WriteString("Every memory, one line each: file · mode · description · last updated. Open a file to read it in full.\n")
@@ -484,7 +483,19 @@ func (m *Manager) writeIndexLocked() {
 			return
 		}
 		b.WriteString("\n## " + title + "\n")
+		// Always first, then passive; each keeps the newest-first order of the list.
+		ordered := make([]*Memory, 0, len(list))
 		for _, mem := range list {
+			if mem.Mode == ModeAlways {
+				ordered = append(ordered, mem)
+			}
+		}
+		for _, mem := range list {
+			if mem.Mode != ModeAlways {
+				ordered = append(ordered, mem)
+			}
+		}
+		for _, mem := range ordered {
 			fmt.Fprintf(&b, "- %s · %s · %s · %s\n", mem.ID, mem.Mode, oneLine(mem.Description), day(mem.Updated))
 		}
 	}
@@ -499,11 +510,50 @@ func (m *Manager) writeIndexLocked() {
 	for _, d := range dirs {
 		title := "Project " + d
 		if paths[d] != "" {
-			title = "Project " + filepath.Base(paths[d]) + " (" + paths[d] + ")"
+			title = "Project " + filepath.Base(paths[d]) + " (" + shortPath(paths[d]) + ")"
 		}
 		write(title, groups[d])
 	}
-	_ = writeFileAtomic(filepath.Join(m.root, "INDEX.md"), []byte(b.String()))
+	return b.String()
+}
+
+// writeIndexLocked rewrites INDEX.md.
+func (m *Manager) writeIndexLocked() {
+	_ = writeFileAtomic(filepath.Join(m.root, "INDEX.md"), []byte(m.indexTextLocked(m.allLocked())))
+}
+
+// syncIndexLocked rewrites INDEX.md when it no longer matches the files on disk: an agent edited, added or removed a
+// memory with its own tools (a block or Settings already rewrite it). Nothing is written when there is no index yet and
+// no memories.
+func (m *Manager) syncIndexLocked(all []*Memory) {
+	want := m.indexTextLocked(all)
+	cur, err := os.ReadFile(filepath.Join(m.root, "INDEX.md"))
+	if err == nil && string(cur) == want {
+		return
+	}
+	if err != nil && len(all) == 0 {
+		return
+	}
+	_ = writeFileAtomic(filepath.Join(m.root, "INDEX.md"), []byte(want))
+}
+
+// shortPath shows a path under the home folder with ~ (the project headings in INDEX.md).
+func shortPath(p string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	home = filepath.Clean(home)
+	if p == home {
+		return "~"
+	}
+	if strings.HasPrefix(p, home+string(filepath.Separator)) {
+		return "~/" + filepath.ToSlash(strings.TrimPrefix(p, home+string(filepath.Separator)))
+	}
+	return p
 }
 
 func day(ms int64) string {
@@ -519,7 +569,9 @@ func day(ms int64) string {
 func (m *Manager) List() []*Memory {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.allLocked()
+	all := m.allLocked()
+	m.syncIndexLocked(all)
+	return all
 }
 
 // SaveRequest is a memory written or edited in the app's settings.

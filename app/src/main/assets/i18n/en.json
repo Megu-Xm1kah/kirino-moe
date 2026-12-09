@@ -5476,7 +5476,7 @@
     "settings.agentMemory.projectValue": "Project: {value}",
     "settings.agentMemory.on": "On",
     "settings.agentMemory.off": "Off",
-    "settings.agentMemory.agentsSaveShortMemoriesInTheir": "Agents save short memories in their replies; the chat shows a chip you can undo. A new chat is told the Always memories and the most relevant others, and the agents can look up past chats.",
+    "settings.agentMemory.agentsSaveShortMemoriesInTheir": "Agents save short memories in their replies, and the chat shows a chip you can undo; they can also edit memory files directly. A new chat is told the Always memories and the most relevant others, and the agents can look up past chats.",
     "settings.agentMemory.keptWhileMemoryIsOffAgents": "Kept while memory is off; agents do not get them",
     "settings.agentMemory.listedWhenRelevantTheAgentReads": "Listed when relevant; the agent reads it when it needs it.",
     "settings.agentSkills.thisRepositoryIsAClaudeCode": "This repository is a Claude Code plugin marketplace: add it in Plugins → Marketplaces.",
