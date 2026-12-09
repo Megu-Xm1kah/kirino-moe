@@ -20,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.automirrored.filled.CallSplit
-import androidx.compose.material.icons.automirrored.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -72,8 +72,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -3043,8 +3045,18 @@ private fun TeamsTreeChildren(open: Boolean, content: @Composable () -> Unit) {
 /** The small 90 degree arrow that marks a child line in the Teams tree. */
 @Composable
 private fun TeamsChildArrow() {
-    Icon(Icons.AutoMirrored.Filled.SubdirectoryArrowRight, contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(13.dp))
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    Canvas(Modifier.size(13.dp)) {
+        val stroke = 1.dp.toPx()
+        val stemX = 2.dp.toPx()
+        val midY = size.height * 0.45f
+        val tipX = size.width - 1.dp.toPx()
+        val head = 3.dp.toPx()
+        drawLine(tint, Offset(stemX, 0f), Offset(stemX, midY), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(stemX, midY), Offset(tipX, midY), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(tipX - head, midY - head), Offset(tipX, midY), stroke, cap = StrokeCap.Round)
+        drawLine(tint, Offset(tipX - head, midY + head), Offset(tipX, midY), stroke, cap = StrokeCap.Round)
+    }
     Spacer(Modifier.width(6.dp))
 }
 
