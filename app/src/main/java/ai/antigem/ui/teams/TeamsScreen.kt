@@ -66,6 +66,7 @@ import ai.antigem.i18n.L
 /** Where the Teams page is (a small stack: back goes one step). */
 sealed interface TeamsRoute {
     data object Home : TeamsRoute
+    data object Tasks : TeamsRoute
     data class MemberPage(val id: String) : TeamsRoute
     data class Edit(val id: String?) : TeamsRoute
     data class ChatRoute(val id: String) : TeamsRoute
@@ -119,8 +120,9 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
             label = "teams"
         ) { r ->
             when (r) {
-                TeamsRoute.Home -> TeamsRoot(onClose = onClose, onTask = { stack.add(TeamsRoute.TaskRoute(it)) },
-                    onChat = { stack.add(TeamsRoute.ChatRoute(it)) })
+                TeamsRoute.Home -> TeamsChats(onClose = onClose, onChat = { stack.add(TeamsRoute.ChatRoute(it)) },
+                    onTasks = { stack.add(TeamsRoute.Tasks) })
+                TeamsRoute.Tasks -> TeamsTasks(onBack = { popIf(r) }, onTask = { stack.add(TeamsRoute.TaskRoute(it)) })
                 is TeamsRoute.MemberPage -> MemberPage(
                     vm = vm, memberId = r.id, onBack = { popIf(r) },
                     onEdit = { stack.add(TeamsRoute.Edit(r.id)) }, onOpenChat = openChat, onNewChat = newChat,
@@ -144,36 +146,80 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
 }
 
 @Composable
-private fun TeamsRoot(onClose: () -> Unit, onTask: (String) -> Unit, onChat: (String) -> Unit) {
+private fun TeamsChats(onClose: () -> Unit, onChat: (String) -> Unit, onTasks: () -> Unit) {
     val version by TeamCore.version.collectAsState()
-    var needsOpen by remember { mutableStateOf(false) }
+    val chats = remember(version) { TeamCore.chats() }
     var menu by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
+    var needsOpen by remember { mutableStateOf(false) }
     val needsWanted by TeamsNav.needs.collectAsState()
     LaunchedEffect(needsWanted) { if (needsWanted) { needsOpen = true; TeamsNav.needsShown() } }
-    var newTask by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             TeamsTopBar(title = L.teams.screen.teams, onBack = onClose) {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.screen.more) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(L.teams.screen.newGroupChat) }, onClick = { menu = false; newGroup = true })
+                    DropdownMenuItem(text = { Text(L.teams.screen.tasks) }, onClick = { menu = false; onTasks() })
                 }
             }
             HeldStrip()
             NeedsStrip { needsOpen = true }
+            if (chats.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(L.teams.homeLists.noChatsYetTapNewTo, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                items(chats, key = { it.id }) { ch -> TeamsChatRow(ch, version) { onChat(ch.id) } }
+            }
+        }
+        ExtendedFloatingActionButton(
+            onClick = { newGroup = true },
+            icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+            text = { Text(L.teams.screen.newGroupChat) },
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
+        )
+    }
+    if (newGroup) GroupDialog(onDismiss = { newGroup = false }, onCreated = { newGroup = false; onChat(it) })
+    if (needsOpen) NeedsDialog { needsOpen = false }
+}
+
+/** One chat of the Teams list: its members' faces, title, how many, the last line and the unread count. */
+@Composable
+private fun TeamsChatRow(ch: ai.antigem.data.teams.TeamChat, version: Long, onClick: () -> Unit) {
+    val last = remember(ch.id, version) { TeamCore.lines(ch.id, 1).lastOrNull() }
+    val unread = remember(ch, version) { TeamCore.unread(ch) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row { ch.memberIds.take(3).mapNotNull { TeamCore.member(it) }.forEach { MemberFace(it, 26.dp) } }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(ch.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (unread > 0) Text("$unread", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            Text("#${ch.memberIds.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            last?.let { Text(it.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+private fun TeamsTasks(onBack: () -> Unit, onTask: (String) -> Unit) {
+    val version by TeamCore.version.collectAsState()
+    var newTask by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            TeamsTopBar(title = L.teams.screen.tasks, onBack = onBack) {}
             Box(Modifier.weight(1f)) { TasksList(null, version, onTask) }
         }
         ExtendedFloatingActionButton(
             onClick = { newTask = true },
             icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-            text = { Text(L.teams.screen.new) },
+            text = { Text(L.teams.screen.newTask) },
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
         )
     }
     if (newTask) NewTaskDialog(onDismiss = { newTask = false }, onCreated = { newTask = false; onTask(it) })
-    if (newGroup) GroupDialog(onDismiss = { newGroup = false }, onCreated = { newGroup = false; onChat(it) })
-    if (needsOpen) NeedsDialog { needsOpen = false }
 }
 
 @Composable

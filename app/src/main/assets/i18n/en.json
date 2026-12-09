@@ -11568,7 +11568,9 @@
     "notes.screen.couldntReadThisFileAsAntigem": "Couldn't read this file as Kirino notes",
     "settings.dialog.thisSavesOnlyTheLinuxSide": "This saves only the Linux side: installed packages and your home folder (projects, agents' chats and settings, Teams). It doesn't save the app's own data: Notes (export them in Notes), Private Space (it has its own backup), app settings and on-device chats.",
     "teams.memberEditor.chooseAPhoto": "Choose a photo",
-    "settings.dialog.membersSubtitle": "The AI members: who they are, their agent, model and face."
+    "settings.dialog.membersSubtitle": "The AI members: who they are, their agent, model and face.",
+    "teams.memberEditor.resetCustomAvatar": "Reset custom avatar",
+    "teams.teamChat.thinkingAndTools": "Thinking and tools"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",

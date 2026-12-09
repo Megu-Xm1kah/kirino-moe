@@ -148,6 +148,10 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(L.teams.memberEditor.nameOneWord) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Label(L.teams.memberEditor.face)
+            val oldPhoto = remember(old?.id, look.photo) {
+                val id = old?.id ?: return@remember null
+                look.photo.takeIf { it.isNotBlank() }?.let { name -> runCatching { File(TeamCore.files.memberDir(id), name) }.getOrNull() }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // the harness mark: the face follows the agent chosen below
                 Box(
@@ -157,10 +161,6 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                     contentAlignment = Alignment.Center
                 ) { AgentMark(agent, size = 40.dp) }
                 // a picture of the user's own, through the same picker as the chat's + menu
-                val oldPhoto = remember(old?.id, look.photo) {
-                    val id = old?.id ?: return@remember null
-                    look.photo.takeIf { it.isNotBlank() }?.let { name -> runCatching { File(TeamCore.files.memberDir(id), name) }.getOrNull() }
-                }
                 Box(
                     Modifier.size(52.dp).clip(CircleShape)
                         .border(if (look.kind == "photo") 3.dp else 0.dp, if (look.kind == "photo") MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
@@ -176,6 +176,12 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                     else Icon(Icons.Outlined.AddAPhoto, contentDescription = L.teams.memberEditor.chooseAPhoto)
                 }
             }
+            if (oldPhoto != null || pickedPhoto != null) TextButton(onClick = {
+                pickedPhoto = null
+                look = look.copy(kind = "agent", photo = "")
+                // the picture goes now, not on save: the button says reset
+                old?.let { m -> runCatching { File(TeamCore.files.memberDir(m.id), MemberPhotos.FILE).delete() } }
+            }) { Text(L.teams.memberEditor.resetCustomAvatar) }
             Label(L.teams.memberEditor.role)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ROLES.forEach { (r, s) ->

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -47,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,7 @@ import ai.antigem.data.teams.ChatKind
 import ai.antigem.data.teams.ChatLine
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.chats.ChatEngine
+import ai.antigem.data.teams.health.MemberHealth
 import ai.antigem.data.teams.safety.TeamNeeds
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
@@ -84,11 +87,16 @@ fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var people by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // on by default: the user wants to see everything unless they turn it off
+    var showAll by rememberSaveable(chatId) { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = chat.title, onBack = onBack,
             faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }) {
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text(L.teams.teamChat.thinkingAndTools) },
+                    trailingIcon = { if (showAll) Icon(Icons.Outlined.Check, contentDescription = null) },
+                    onClick = { menu = false; showAll = !showAll })
                 DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })
                 val muted = chat.mutedUntil > System.currentTimeMillis()
                 if (muted) DropdownMenuItem(text = { Text(L.teams.teamChat.unmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, 0) })
@@ -100,7 +108,7 @@ fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
                 if (chat.kind != ChatKind.TEAM) DropdownMenuItem(text = { Text(L.teams.teamChat.deleteChat) }, onClick = { menu = false; confirmDelete = true })
             }
         }
-        TeamChatContent(chatId = chatId, isVisible = isVisible, modifier = Modifier.weight(1f))
+        TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
     }
     if (people) HoldsDialog(chatId) { people = false }
     if (confirmDelete) AlertDialog(
@@ -141,7 +149,7 @@ private fun HoldsDialog(chatId: String, onDismiss: () -> Unit) {
 /** The lines, the working row, the queue strip and the composer (embedded in the team page too). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Modifier) {
+fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true, modifier: Modifier = Modifier) {
     val version by TeamCore.version.collectAsState()
     val speakingMap by ChatEngine.speaking.collectAsState()
     val queuedMap by ChatEngine.queued.collectAsState()
@@ -191,7 +199,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
                 )
             }
             items(lines, key = { it.seq }) { l ->
-                LineRow(l, lines, itemsByLine[l.seq].orEmpty()) { replyTo = l }
+                LineRow(l, lines, itemsByLine[l.seq].orEmpty(), showAll) { replyTo = l }
             }
             if (live.isNotEmpty()) item(key = "live") {
                 val m = speaking ?: live.firstOrNull()?.let { TeamCore.member(it.author) }
@@ -202,7 +210,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
-                    live.forEach { item -> MessageBubble(message = item.toChatMessage(), showStats = false) }
+                    live.forEach { item -> MessageBubble(message = item.toChatMessage(showAll), showStats = false) }
                 }
             }
             if (chatNeeds.isNotEmpty()) item(key = "needs") {
@@ -251,6 +259,25 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, modifier: Modifier = Mod
                 IconButton(onClick = { replyTo = null }) { Icon(Icons.Outlined.Close, contentDescription = L.teams.teamChat.cancelReply) }
             }
         }
+        // whose harness is in play: the host when idle, the member while it works. Read-only here:
+        // models and thinking change in the member's profile.
+        val shownHarness = speaking ?: TeamCore.member(chat.hostId)
+        if (shownHarness != null) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MemberFace(shownHarness, 20.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(MemberHealth.agentName(shownHarness.agentKind), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            shownHarness.talk.model.takeIf { it.isNotBlank() }?.let {
+                Text(" · $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            shownHarness.talk.effort.takeIf { it.isNotBlank() }?.let {
+                Text(" · $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.weight(1f), maxLines = 6,
                 placeholder = { Text(if (chat.kind == ChatKind.TEAM) L.teams.teamChat.writeToTheTeam else L.teams.teamChat.writeToTheGroup) })
@@ -271,7 +298,7 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, onReply: () -> Unit) {
+private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -308,7 +335,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, onR
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // the full turn: thinking, replies, tool cards, media, drawn by the app's normal bubble
-                        items.forEach { item -> MessageBubble(message = item.toChatMessage(), showStats = false) }
+                        items.forEach { item -> MessageBubble(message = item.toChatMessage(showAll), showStats = false) }
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -360,13 +387,14 @@ private fun LineMenu(open: Boolean, l: ChatLine, onDismiss: () -> Unit, onReply:
 }
 
 /** A stored feed item as the app's shared message type, so the normal bubble can draw it. */
-private fun ChatItem.toChatMessage() = ChatMessage(
+private fun ChatItem.toChatMessage(showAll: Boolean = true) = ChatMessage(
     id = "team-$id",
     conversationId = chatId,
     role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
     content = text,
-    thoughtText = reasoning,
-    toolCalls = toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
+    thoughtText = reasoning.takeIf { showAll },
+    toolCalls = if (!showAll) emptyList()
+    else toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
     attachments = media?.let { runCatching { Json.decodeFromString<List<ChatAttachment>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
     modelId = model,
     createdAt = at
