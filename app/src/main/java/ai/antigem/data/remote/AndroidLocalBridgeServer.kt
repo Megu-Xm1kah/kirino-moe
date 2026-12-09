@@ -421,22 +421,31 @@ class AndroidLocalBridgeServer private constructor() {
             .optJSONObject("result")?.optJSONArray("tools")?.objects().orEmpty()
     }
 
-    internal suspend fun kirinoMcpCatalog(): List<KirinoMcpAccess.Tool> {
+    internal suspend fun kirinoMcpCatalog(): KirinoMcpAccess.Catalog {
         val context = checkNotNull(appContext) { "Kirino tool bridge is unavailable" }
-        return buildList {
-            for (endpoint in McpEndpoint.entries) {
-                val tools = runCatching { getMcpToolsList(endpoint) }
-                    .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
-                    .getOrElse { JSONArray() }
-                for (tool in tools.objects()) add(describeKirinoTool(endpoint.serverName, tool))
-            }
-            for (tool in networkMcpTools(context)) add(describeKirinoTool(NETWORK_MCP_NAME, tool))
+        val tools = mutableListOf<KirinoMcpAccess.Tool>()
+        val unavailable = mutableListOf<KirinoMcpAccess.UnavailableGroup>()
+        for (endpoint in McpEndpoint.entries) {
+            runCatching { getMcpToolsList(endpoint) }
+                .onSuccess { for (tool in it.objects()) tools += describeKirinoTool(endpoint.serverName, tool) }
+                .onFailure {
+                    Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}")
+                    unavailable += KirinoMcpAccess.UnavailableGroup(endpoint.serverName, it.message ?: it.javaClass.simpleName)
+                }
         }
+        runCatching { networkMcpTools(context) }
+            .onSuccess { for (tool in it) tools += describeKirinoTool(NETWORK_MCP_NAME, tool) }
+            .onFailure {
+                Log.w(TAG, "$NETWORK_MCP_NAME tools unavailable: ${it.message}")
+                unavailable += KirinoMcpAccess.UnavailableGroup(NETWORK_MCP_NAME, it.message ?: it.javaClass.simpleName)
+            }
+        return KirinoMcpAccess.Catalog(tools, unavailable)
     }
 
     private fun describeKirinoTool(server: String, tool: JSONObject) = KirinoMcpAccess.Tool(
         server, tool.getString("name"), tool.optString("description"),
-        ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool)
+        ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool),
+        ai.antigem.data.miniapps.MiniAppMcpAccess.isSensitiveTool(server, tool.optString("name")),
     )
 
     private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?): JSONObject {
@@ -448,7 +457,7 @@ class AndroidLocalBridgeServer private constructor() {
         return when (method) {
             "initialize" -> response(JSONObject()
                 .put("protocolVersion", "2024-11-05")
-                .put("serverInfo", JSONObject().put("name", KirinoMcpAccess.SERVER_NAME).put("version", "1.0.0"))
+                .put("serverInfo", JSONObject().put("name", KirinoMcpAccess.MCP_NAME).put("version", "1.0.0"))
                 .put("capabilities", JSONObject().put("tools", JSONObject())))
             "ping" -> response(JSONObject())
             "tools/list" -> {
@@ -460,12 +469,19 @@ class AndroidLocalBridgeServer private constructor() {
                         if ("$server/$name" in allowed && names.add(name)) tools.put(entry)
                     }
                 }
+                // One broken group must not empty the whole list: its tools are skipped, the rest still load.
                 for (endpoint in McpEndpoint.entries) {
                     if (allowed.any { it.startsWith("${endpoint.serverName}/") }) {
-                        append(endpoint.serverName, getMcpToolsList(endpoint).objects())
+                        runCatching { getMcpToolsList(endpoint) }
+                            .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
+                            .getOrNull()?.let { append(endpoint.serverName, it.objects()) }
                     }
                 }
-                if (allowed.any { it.startsWith("$NETWORK_MCP_NAME/") }) append(NETWORK_MCP_NAME, networkMcpTools(context))
+                if (allowed.any { it.startsWith("$NETWORK_MCP_NAME/") }) {
+                    runCatching { networkMcpTools(context) }
+                        .onFailure { Log.w(TAG, "$NETWORK_MCP_NAME tools unavailable: ${it.message}") }
+                        .getOrNull()?.let { append(NETWORK_MCP_NAME, it) }
+                }
                 response(JSONObject().put("tools", tools))
             }
             "tools/call" -> {

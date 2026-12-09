@@ -1,0 +1,238 @@
+# Kirino Ultra Max MCP
+
+Status: DRAFT, Phase 0 implemented in code, later phases planned.
+Owner surface: the aggregated `kirino` endpoint of `AndroidLocalBridgeServer`, shown in the app as **Kirino Ultra Max**.
+
+## 1. What it is
+
+One MCP endpoint that gives an agent the whole app: every granular MCP Kirino already ships (Jarvis, Teams, Android automation, Browser, Terminal, Theme, Notes, Language, Pets, Mini app developer, Network, Google Flow, Plugin developer) plus new groups that expose parts of the app no MCP reaches yet (the UI itself, files and git, models and providers, memory and context, media and voice, privacy and private space, automation, system and environment).
+
+The idea: the same way `theme_mcp` lets an agent re-theme the app, `kirino_ultra_max` lets it operate the app.
+
+## 2. Naming and compatibility
+
+- Wire and config id stays `kirino`. Existing OpenCode/Codex config entries, tokens and grants keep working.
+- Display name: **Kirino Ultra Max**. MCP `serverInfo.name`: `kirino_ultra_max`.
+- The granular servers keep their own names and can still be added separately.
+
+## 3. Architecture
+
+- Served in-process by `AndroidLocalBridgeServer` at `/kirino/opencode` and `/kirino/codex` (one grant profile each).
+- The endpoint is an aggregator: `kirinoMcpCatalog()` asks every group for its tool list; `tools/list` returns only granted tools; `tools/call` routes a tool to the group that owns it.
+- Grants are per tool id (`server/tool`), stored in `SharedPreferences` by `KirinoMcpAccess`.
+- New tools are added to their source group, never duplicated in the aggregator, so both the standalone server and Ultra Max get them.
+- Tool names must be globally unique across groups: the aggregate lists a tool once even when two groups define the same name.
+
+## 4. Tiers
+
+Every tool is classified and the picker shows the tier.
+
+| Tier | Meaning | Examples |
+|---|---|---|
+| R | Read only, no side effects | list chats, read a file, screenshot |
+| W | Changes app state | switch model, edit a note, apply a theme |
+| C | Controls the phone or runs code | tap the screen, terminal input, adb shell |
+| S | Secrets or private data | clipboard, private space, provider keys |
+
+Rules: S and C tools are never granted by default; destructive tools (delete, uninstall, wipe) need a confirm step beyond the checkbox; secrets are usable but never readable.
+
+## 5. Groups
+
+The picker shows one expandable section per group with a checkbox per tool.
+
+| Group | Covers | Today | Ultra additions |
+|---|---|---|---|
+| Jarvis | Orchestrator, voice, tasks, timers, chats, models, settings, IDE, GitHub | ~67 tools | Keep as the orchestrator; remove overlaps once canonical groups exist |
+| Teams | AI colleagues, teams, tasks, routines, growth | ~39 tools (`team_*`, `team_admin_*`) | Merge both servers into one section |
+| Android automation | Whole phone through accessibility | 20 tools | Notifications, clipboard, share, brightness, volume, media keys |
+| Browser | In-app WebView tabs, refs, trusted input | 18 tools | Extensions, resource blocker, identity, downloads |
+| Terminal | Real terminal sessions | list, send, read, create | Kill, resize, tmux, open window, extra keys |
+| Theme | Themes, wallpapers, tokens | 12 tools | Font scale, chat wallpaper, home widgets, bubble style |
+| Notes | Notes and todo lists | 8 tools | Search, attach as context, export |
+| Language | Translation catalogs | 14 tools | Pull from the language repo |
+| Pets | Mascots and packs | 16 tools | Animate, store search |
+| Mini apps | Build, run, sign, install | 19 tools | Store install, scheduler, background worker, kv/idb, notifications |
+| Network | Traffic interception, API client, scripts | `net_*` | Rules edit, pause/resume, per-app picker, consent |
+| Google Flow | Flow integration | server exists | Document and test the tool list |
+| Plugin developer | WebView extensions and plugins | server exists | Keep out of mini app reach |
+| **App control** (new) | The Kirino UI itself, headless and live | none | See 5.1 |
+| **Files and git** (new) | Explorer, editor, projects, checkpoints, git | IDE tools in Jarvis | See 5.2 |
+| **Models and agents** (new) | Models, providers, agent accounts and approvals | partly in Jarvis | See 5.3 |
+| **Memory and context** (new) | Long-term memory, global context | read/write in Jarvis | See 5.4 |
+| **Media and voice** (new) | Media playback, TTS, STT, voice calls, STEM rendering | speak/ask only | See 5.5 |
+| **Privacy** (new) | Private space, hidden chats, safe clipboard, confirmations | none | See 5.6 |
+| **Automation** (new) | Scheduled prompts, routines, attention | timers only | See 5.7 |
+| **System** (new) | Chroot, backups, updates, SSH, PC, X11, virtual screen, REA, EGM, plugins, skills, commands, MCP config, settings, logs | partly in Jarvis | See 5.8 |
+
+### 5.1 App control (`app_mcp`, proposed)
+
+Headless tools act on app objects; live tools act on the visible UI.
+
+| Tool | Tier | Description |
+|---|---|---|
+| `app_screen` | R | Current route, arguments, back stack, visible dialogs |
+| `app_state` | R | Current chat, agent, model, theme, foreground state |
+| `app_navigate` | W | Open a route with arguments |
+| `app_back` | W | Pop one screen or dismiss a dialog |
+| `app_open_settings` | W | Open a Settings page or section |
+| `app_command` | W | One registry of app actions (new chat, switch model, toggle setting) |
+| `app_toast` | W | Show a short message or attention banner to the user |
+| `app_ask` | W | Ask the user with choice cards and return the answer |
+| `app_ui_snapshot` | R | Screenshot plus element refs (role, text, bounds, enabled) |
+| `app_ui_find` | R | One element by description |
+| `app_ui_click` | W | Click a ref |
+| `app_ui_type` | W | Set text in a ref |
+| `app_ui_scroll` | W | Scroll a ref or the screen |
+| `app_ui_key` | W | Back, home, enter, tab |
+| `app_ui_wait_for` | R | Wait until text or a ref appears |
+| `app_ui_lock` | W | Keep the user's touches out while the agent drives |
+
+Headless first (state-level, works in background), live second (needs the activity in front). Refs follow the browser MCP model: valid until the screen changes.
+
+### 5.2 Files and git (`files_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `file_read` | R | Read a text file from an allowed root |
+| `file_write` | W | Write a text file |
+| `file_tree` | R | List a project directory |
+| `file_diff_show` | R | Show a unified diff in the chat |
+| `project_create` | W | Create a project |
+| `project_run_config` | R/W | Read or change run configurations |
+| `checkpoint_list` | R | Project checkpoints |
+| `checkpoint_restore` | W | Go back to a checkpoint |
+| `workspace_pin` | W | Pin or unpin a workspace |
+| `git_status` | R | Branch, staged, unstaged |
+| `git_diff` | R | Working tree or commit diff |
+| `git_log` | R | Recent commits |
+| `git_branch` | W | List, create, checkout |
+| `git_stage` | W | Stage or unstage paths |
+| `git_commit` | W | Commit staged paths (confirm) |
+
+### 5.3 Models and agents (`agents_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `model_list` | R | Models per agent and provider |
+| `model_set` | W | Set the chat's model |
+| `model_reasoning` | W | Effort and thinking |
+| `provider_list` | R | Providers and endpoints |
+| `provider_config` | W | Change a provider |
+| `model_quota` | R | Remaining quota |
+| `local_model_load` | W | Load or unload a local model |
+| `agent_list` | R | Agents, accounts, status |
+| `agent_approvals` | R/W | List and resolve pending approvals |
+| `agent_mcp_config` | R/W | MCP servers of one agent |
+| `agent_skills` | R/W | List and install skills |
+| `agent_plugins` | R/W | List and install plugins |
+
+### 5.4 Memory and context (`memory_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `memory_search` | R | Search remembered facts |
+| `memory_read` | R | Read one memory file |
+| `memory_write` | W | Save a memory |
+| `memory_import` | W | Import an export from another assistant |
+| `memory_export` | R | Export all memories |
+| `memory_sync` | W | Push or pull from the memory bridge |
+| `context_global` | R/W | Read or edit the global context |
+
+### 5.5 Media and voice (`media_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `voice_list` | R | TTS voices |
+| `voice_set` | W | Choose a voice |
+| `voice_speak` | W | Speak text (same as `jarvis_speak`) |
+| `voice_transcribe` | R | Transcribe a file or live audio |
+| `voice_call` | C | Start or stop a voice call |
+| `media_open` | R | Show an image or video in the chat |
+| `media_control` | C | Play, pause, stop, next |
+| `render_stem` | R | Render a chemistry, geometry or chart block |
+
+### 5.6 Privacy (`privacy_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `space_status` | R | Private space state |
+| `space_enter` | S | Request entry (the user authenticates) |
+| `space_lock` | S | Lock it now |
+| `space_items` | S | List items inside |
+| `hidden_chats` | S | List or toggle hidden chats |
+| `clipboard_read` | S | Read the clipboard (safe clipboard rules) |
+| `clipboard_write` | S | Write the clipboard |
+| `confirm_request` | W | Ask the user to confirm an action |
+
+Never exposed: provider keys, passwords, private space keys.
+
+### 5.7 Automation (`automation_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `schedule_create` | W | Run a prompt or command later or on a cron |
+| `schedule_list` | R | Pending jobs |
+| `schedule_cancel` | W | Remove a job |
+| `routine_trigger` | W | Run a team routine now |
+| `attention_post` | W | Post a banner or notification |
+
+### 5.8 System (`system_mcp`, proposed)
+
+| Tool | Tier | Description |
+|---|---|---|
+| `system_chroot` | R/W | Ubuntu chroot status, mounts, packages |
+| `system_backup` | W | Create or restore a backup |
+| `system_update` | R/W | Check or install an app update |
+| `system_storage` | R | Space used by chats, files, models |
+| `system_ssh` | C | List, start, stop SSH sessions |
+| `system_pc` | C | Pair or connect to a PC server |
+| `system_x11` | C | Start or stop the X11 desktop |
+| `system_vscreen` | C | Start or stop the virtual screen |
+| `system_rea` | R | REA status |
+| `system_egm` | R | EGM status |
+| `system_androiddev` | R | Android dev manager status |
+| `system_skills` | R/W | List, install, remove skills |
+| `system_plugins` | R/W | List, install, remove plugins |
+| `system_slash_commands` | R/W | List or edit custom commands |
+| `system_mcp_servers` | R/W | List, add, remove MCP servers |
+| `system_settings` | R/W | Read or change settings |
+| `system_logs` | R | Recent logs |
+| `system_perf` | R | Performance meter snapshot |
+
+## 6. Picker UX
+
+One dialog, title **Kirino Ultra Max**:
+
+- Search filters tools by name and description; matching sections expand automatically.
+- Presets: **Read only**, **App control** (everything not C/S), **Everything**.
+- One expandable section per group: name, enabled count, select/clear section, read-only shortcut.
+- Each tool row: checkbox, name, one-line description, tier badge.
+- Unavailable groups are shown with their error instead of disappearing.
+- Grants save per profile with rollback if the connection fails (already implemented).
+
+## 7. Graceful fallback contract
+
+One broken group never breaks the whole thing:
+
+- Catalog: each group is read in its own `runCatching`; failures are reported as unavailable and the rest are returned.
+- `tools/list`: each granted group is read in its own `runCatching`; a failed group contributes zero tools.
+- `tools/call`: a disabled or unknown tool returns a JSON-RPC error; the connection stays open.
+- Picker: a partially loaded catalog still lists every healthy group; the retry button only appears when the catalog itself could not be read.
+- Save: grants are only kept if the endpoint connects; otherwise the previous grants are restored.
+
+## 8. Security
+
+- Localhost bind only, token header `X-Kirino-Mcp-Key`, per-profile grants.
+- Sensitive groups (terminal, Android, browser, app control live, privacy) require explicit grants.
+- Hardware-backed secrets stay out of reach: the agent can request, the user authenticates.
+- Destructive actions need a confirmation round trip.
+- Mini apps never reach Jarvis, app control, or developer servers.
+
+## 9. Phases
+
+1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
+2. **Phase 1:** app control headless (screen, navigate, back, settings, command registry, state).
+3. **Phase 2:** app control live (snapshot, refs, click, type, scroll, lock).
+4. **Phase 3:** files and git, memory and context.
+5. **Phase 4:** media and voice, automation, privacy, system.
+6. **Phase 5:** dedupe Jarvis overlaps, presets tuned by usage, grant import/export.

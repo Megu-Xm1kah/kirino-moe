@@ -9,6 +9,8 @@ internal object KirinoMcpAccess {
     enum class Profile(val route: String) { OPENCODE("opencode"), CODEX("codex") }
 
     const val SERVER_NAME = "kirino"
+    /** What the aggregated endpoint calls itself to the agent; the config id stays [SERVER_NAME]. */
+    const val MCP_NAME = "kirino_ultra_max"
     const val TOKEN_HEADER = "X-Kirino-Mcp-Key"
 
     fun profileFor(path: String): Profile? = Profile.entries.firstOrNull { path == "/kirino/${it.route}" }
@@ -46,7 +48,22 @@ internal object KirinoMcpAccess {
         prefs(context).edit().putStringSet("${profile.route}_tools", tools.toSet()).apply()
     }
 
-    data class Tool(val server: String, val name: String, val description: String, val readOnly: Boolean) {
+    data class Tool(
+        val server: String,
+        val name: String,
+        val description: String,
+        val readOnly: Boolean,
+        /** Runs commands, drives the phone or reads private data: never granted by default. */
+        val sensitive: Boolean = false,
+    ) {
         val id: String get() = "$server/$name"
     }
+
+    /**
+     * Every readable tool plus the groups that could not be read right now. A broken group is reported,
+     * never allowed to hide the healthy ones.
+     */
+    data class Catalog(val tools: List<Tool>, val unavailable: List<UnavailableGroup>)
+
+    data class UnavailableGroup(val server: String, val reason: String)
 }

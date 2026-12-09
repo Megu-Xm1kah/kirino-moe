@@ -12,6 +12,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,9 +49,10 @@ internal fun KirinoMcpPicker(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val labels = L.settings.kirinoMcp
-    var catalog by remember(profile) { mutableStateOf<List<KirinoMcpAccess.Tool>?>(null) }
+    var catalog by remember(profile) { mutableStateOf<KirinoMcpAccess.Catalog?>(null) }
     var selected by remember(profile) { mutableStateOf(KirinoMcpAccess.allowed(context, profile)) }
     var expanded by remember(profile) { mutableStateOf<Set<String>>(emptySet()) }
+    var query by remember(profile) { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var retry by remember { mutableStateOf(0) }
@@ -58,15 +60,19 @@ internal fun KirinoMcpPicker(
     LaunchedEffect(profile, retry) {
         failure = null
         try {
-            val tools = withContext(Dispatchers.IO) { AndroidLocalBridgeServer.instance.kirinoMcpCatalog() }
-            catalog = tools
+            catalog = withContext(Dispatchers.IO) { AndroidLocalBridgeServer.instance.kirinoMcpCatalog() }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             failure = e.message ?: labels.loading
         }
     }
-    val groups = remember(catalog) { catalog.orEmpty().groupBy { it.server } }
-    val visibleIds = remember(catalog) { catalog.orEmpty().map { it.id }.toSet() }
+    val allTools = catalog?.tools.orEmpty()
+    val groups = remember(catalog) { allTools.groupBy { it.server } }
+    val visibleIds = remember(catalog) { allTools.map { it.id }.toSet() }
+    val readOnlyIds = remember(catalog) { allTools.filter { it.readOnly }.map { it.id }.toSet() }
+    val appControlIds = remember(catalog) { allTools.filter { !it.sensitive }.map { it.id }.toSet() }
+    fun matches(tool: KirinoMcpAccess.Tool) = query.isBlank() ||
+        tool.name.contains(query, ignoreCase = true) || tool.description.contains(query, ignoreCase = true)
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(labels.title) },
@@ -77,15 +83,28 @@ internal fun KirinoMcpPicker(
                 failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if ((catalog == null && failure == null) || saving) Text(L.common.loading)
                 if (catalog != null) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        placeholder = { Text(labels.search) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TextButton(enabled = !saving, onClick = { selected = visibleIds }) { Text(labels.selectAll) }
                         TextButton(enabled = !saving, onClick = { selected = emptySet() }) { Text(labels.clearAll) }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(enabled = !saving, onClick = { selected = readOnlyIds }) { Text(labels.readOnly) }
+                        TextButton(enabled = !saving, onClick = { selected = appControlIds }) { Text(labels.appControl) }
+                    }
                     groups.forEach { (server, tools) ->
+                        val shown = tools.filter { matches(it) }
+                        if (shown.isEmpty() && query.isNotBlank()) return@forEach
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        val ids = tools.map { it.id }.toSet()
-                        val readOnlyIds = tools.filter { it.readOnly }.map { it.id }.toSet()
-                        val isExpanded = server in expanded
+                        val ids = shown.map { it.id }.toSet()
+                        val sectionReadOnlyIds = shown.filter { it.readOnly }.map { it.id }.toSet()
+                        val isExpanded = server in expanded || query.isNotBlank()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
@@ -100,11 +119,11 @@ internal fun KirinoMcpPicker(
                                 TextButton(enabled = !saving, onClick = {
                                     selected = if (selected.containsAll(ids)) selected - ids else selected + ids
                                 }) { Text(if (selected.containsAll(ids)) labels.clearSection else labels.selectSection) }
-                                if (readOnlyIds.isNotEmpty()) TextButton(enabled = !saving, onClick = {
-                                    selected = (selected - ids) + readOnlyIds
+                                if (sectionReadOnlyIds.isNotEmpty()) TextButton(enabled = !saving, onClick = {
+                                    selected = (selected - ids) + sectionReadOnlyIds
                                 }) { Text(labels.readOnly) }
                             }
-                            tools.forEach { tool ->
+                            shown.forEach { tool ->
                                 val checked = tool.id in selected
                                 Row(
                                     Modifier.fillMaxWidth().toggleable(checked, enabled = !saving, role = Role.Checkbox) { on ->
@@ -115,7 +134,19 @@ internal fun KirinoMcpPicker(
                                 ) {
                                     Checkbox(checked, onCheckedChange = null, enabled = !saving)
                                     Column(Modifier.weight(1f)) {
-                                        Text(tool.name, style = MaterialTheme.typography.bodyMedium)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(tool.name, style = MaterialTheme.typography.bodyMedium)
+                                            when {
+                                                tool.readOnly -> Text(
+                                                    labels.readOnly, style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                tool.sensitive -> Text(
+                                                    labels.sensitive, style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
                                         if (tool.description.isNotBlank()) Text(
                                             tool.description, style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -123,6 +154,17 @@ internal fun KirinoMcpPicker(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (query.isNotBlank() && groups.values.all { tools -> tools.none { matches(it) } }) {
+                        Text(labels.noMatches, style = MaterialTheme.typography.bodySmall)
+                    }
+                    catalog?.unavailable?.forEach { group ->
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(sectionTitles[group.server] ?: group.server, style = MaterialTheme.typography.titleSmall)
+                            Text(labels.unavailable, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Text(group.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
