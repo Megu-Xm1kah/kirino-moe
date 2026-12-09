@@ -1,6 +1,6 @@
 # Kirino Ultra Max MCP
 
-Status: DRAFT, Phase 0 implemented in code, later phases planned.
+Status: DRAFT, Phase 0 and the headless half of Phase 1 implemented in code, later phases planned.
 Owner surface: the aggregated `kirino` endpoint of `AndroidLocalBridgeServer`, shown in the app as **Kirino Ultra Max**.
 
 ## 1. What it is
@@ -88,6 +88,8 @@ Headless tools act on app objects; live tools act on the visible UI.
 | `app_ui_lock` | W | Keep the user's touches out while the agent drives |
 
 Headless first (state-level, works in background), live second (needs the activity in front). Refs follow the browser MCP model: valid until the screen changes.
+
+Implemented (`app_mcp`, `/app`): `app_screen`, `app_state`, `app_navigate`, `app_open_settings`, `app_home`. The rest is Phase 2.
 
 ### 5.2 Files and git (`files_mcp`, proposed)
 
@@ -231,7 +233,7 @@ One broken group never breaks the whole thing:
 ## 9. Phases
 
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
-2. **Phase 1:** app control headless (screen, navigate, back, settings, command registry, state).
+2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home. Remaining: a real back-stack pop and the command registry.
 3. **Phase 2:** app control live (snapshot, refs, click, type, scroll, lock).
 4. **Phase 3:** files and git, memory and context.
 5. **Phase 4:** media and voice, automation, privacy, system.

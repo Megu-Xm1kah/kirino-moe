@@ -13,8 +13,8 @@ import org.json.JSONObject
  * Permission names: "mcp:<server>" (whole server, spec {} or {"readOnly": true}) and "mcp:<server>/<tool>" (one tool).
  */
 object MiniAppMcpAccess {
-    /** Never reachable from a mini app: installing plugins, voice control, building and scripting other mini apps. */
-    val BLOCKED = setOf("custom_plugin_developer_mcp", "webview_extension_developer_mcp", "jarvis_mcp", "mini_app_developer_mcp")
+    /** Never reachable from a mini app: installing plugins, voice control, controlling the app itself, building and scripting other mini apps. */
+    val BLOCKED = setOf("custom_plugin_developer_mcp", "webview_extension_developer_mcp", "jarvis_mcp", "app_mcp", "mini_app_developer_mcp")
 
     /**
      * Servers that run commands, drive the phone or read what's in the browser. Every plugin server (extension_<id>)

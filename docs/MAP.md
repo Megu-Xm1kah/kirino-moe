@@ -28,6 +28,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 ### App shell and shared code
 - `.` · `MainActivity.kt` Mounts Compose and handles Android entry intents.
 - `data` · `DataRepository.kt` Provides the shared repository scaffold used by the sample main screen.
+- `data/app` · `KirinoAppMcp.kt` Exposes the app itself as MCP tools: where it is, page switching, Settings pages, app state.
 - `domain` · `chat/TrajectoryEngine.kt` Holds the chat and model packages.
 - `domain/chat` · `TrajectoryEngine.kt` Coordinates chat trajectories and turn updates.
 - `domain/model` · `AgentKind.kt` Defines agent IDs alongside shared chat and model types.

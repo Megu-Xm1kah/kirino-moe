@@ -4930,6 +4930,7 @@
     "settings.kirinoMcp.search": "Search tools",
     "settings.kirinoMcp.noMatches": "No tools match",
     "settings.kirinoMcp.unavailable": "Unavailable right now; its tools are skipped",
+    "settings.kirinoMcp.appGroup": "Kirino App",
     "opencode.settings.installUpdateAndRestartOpencode": "Install, update and restart OpenCode",
     "opencode.settings.whatOpencodeAsksBeforeActingAnd": "What OpenCode asks before acting, and the agent of new chats",
     "opencode.settings.customProviders": "Custom providers",

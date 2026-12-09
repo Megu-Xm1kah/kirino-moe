@@ -178,6 +178,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
         ai.antigem.ui.settings.KirinoMcpPicker(
             profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.CODEX,
             sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
+                ("app_mcp" to L.settings.kirinoMcp.appGroup) +
                 ("google_flow_mcp" to "Google Flow"),
             connect = { url, key ->
                 backend.mcpList().fold(
