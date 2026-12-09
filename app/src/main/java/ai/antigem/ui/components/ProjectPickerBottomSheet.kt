@@ -146,7 +146,7 @@ fun ProjectPickerDialog(
                                 modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = L.components.projectPickerBottom.availableWorkspaces(pills.size),
+                                text = L.components.projectPickerBottom.availableWorkspaces(workspaceFolders.size),
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
