@@ -13,38 +13,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 object TeamsNav {
     private val _pageWanted = MutableStateFlow(false)
     val pageWanted: StateFlow<Boolean> = _pageWanted.asStateFlow()
-    private val _member = MutableStateFlow<String?>(null)
-    /** A member page to show when the Teams page opens (consumed by the page). */
-    val member: StateFlow<String?> = _member.asStateFlow()
 
-    fun open(memberId: String? = null) {
-        _member.value = memberId
+    /** A link into the Teams page, and whether it came from outside it (then it replaces the stack instead of pushing). */
+    data class TeamsLink(val route: TeamsRoute, val fromOutside: Boolean)
+
+    /** Whether the Teams page is on screen: a link that arrives while it is not comes from outside it. */
+    var visible: Boolean = false
+
+    /** The page to show when the Teams page opens; taken once by the page so its stack seeds with it (no flash of Home). */
+    private val _pending = MutableStateFlow<TeamsLink?>(null)
+    val pending: StateFlow<TeamsLink?> = _pending.asStateFlow()
+
+    /** The pending link, cleared as it is read (main thread only). */
+    fun takePending(): TeamsLink? = _pending.value.also { _pending.value = null }
+
+    private fun show(route: TeamsRoute) {
+        _pending.value = TeamsLink(route, fromOutside = !visible)
         _pageWanted.value = true
     }
+
+    /** Opens the Teams page at Home, or at a member's page when [memberId] is set. */
+    fun open(memberId: String? = null) = show(memberId?.let { TeamsRoute.MemberPage(it) } ?: TeamsRoute.Home)
+
+    fun openChat(chatId: String) = show(TeamsRoute.ChatRoute(chatId))
+
+    fun openTask(taskId: String) = show(TeamsRoute.TaskRoute(taskId))
 
     fun pageShown() { _pageWanted.value = false }
-
-    private val _chat = MutableStateFlow<String?>(null)
-    /** A team chat to show when the Teams page opens (a notification, the pet). */
-    val chat: StateFlow<String?> = _chat.asStateFlow()
-
-    fun openChat(chatId: String) {
-        _chat.value = chatId
-        _pageWanted.value = true
-    }
-
-    fun chatShown() { _chat.value = null }
-
-    private val _task = MutableStateFlow<String?>(null)
-    /** A task page to show (a task card in a chat). */
-    val task: StateFlow<String?> = _task.asStateFlow()
-
-    fun openTask(taskId: String) {
-        _task.value = taskId
-        _pageWanted.value = true
-    }
-
-    fun taskShown() { _task.value = null }
 
     private val _needs = MutableStateFlow(false)
     /** Show the Needs-you list (a notification, the pet). */
@@ -64,8 +59,6 @@ object TeamsNav {
     fun viewing(chatId: String) { _viewing.value = _viewing.value + chatId }
 
     fun notViewing(chatId: String) { _viewing.value = _viewing.value - chatId }
-
-    fun memberShown() { _member.value = null }
 
     /**
      * A new chat with [m] on the chat screen: an empty chat of the member's agent, linked to it. Its first message starts

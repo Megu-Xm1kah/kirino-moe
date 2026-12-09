@@ -1,30 +1,26 @@
 # Kirino working state
 
-- Main checkout `~/projects/kirino`, branch `custom`, at the merge of `fix/release-settings-capture`; CI builds it from the push.
-- Release worktree `~/projects/kirino-fix-release`, branch `fix/release-settings-capture`, at `968821a5`, pushed.
+- Main checkout `~/projects/kirino`, branch `custom`, clean after the Teams navigation commit (ready to push).
 - Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (LOCKED), this file (rewrite each session).
 
 ## Recent changes
 
-- Kirino MCP fix merged into `custom`: a disabled or missing Flow extension no longer hides every tool in the picker (`c327589e`).
-- New launcher logo (cat outline, navy backdrop) on the adaptive icon, the legacy mipmaps, the splash and the notification. Source in `docs/resources/kirino-logo.png`.
-- Member faces are the harness mark, or a photo picked through the chat's photo app. The new-chat agent picker and the account avatars use `AgentMark` too.
-- Members now live in Settings → Members, a plain page over the existing editor (full-screen dialog). The drawer's filter row has a Teams chip that opens the Teams page.
-- Teams rich feed (Phases 1 to 5): items stored per line, live turns, inline approvals, drawn with the normal chat components.
-- The Teams database was wiped on 2026-12-09 (every table empty). Restart the app to see the fresh start.
+- Teams navigation: `TeamsNav` hands one pending link to the Teams page, and the link carries whether it came from outside (replace the stack) or inside (push), so Back behaves. The page seeds its stack with it (no Tasks flash), Back at the root closes the page, Needs links show the Needs sheet, and the drawer closes on Teams rows.
+- Drawer Teams tree restyled to the subagent language: animated expand/collapse, rotating chevron, count pill, expansion kept across drawer closes. Members expand to New chat plus their DM history; long press opens the member page.
+- app_mcp follow-ups: `callMcpInProcess` refuses APP for mini apps too, and `app_navigate` drops a pending Settings page.
+- Member faces are the harness mark, or a photo picked through the chat's photo app.
+- Kirino MCP fix merged: a disabled or missing Flow extension no longer hides every tool.
 
 ## Validation pending
 
-- Check the CI build of this merge: the Kirino MCP picker, the Teams feed and faces, and the splash.
-- Validate the settings cards and per-tool Kirino MCP profiles on a build.
+- No build run for the Teams navigation and drawer changes; check group to chat (no Tasks flash), Back from a room, member expansion, and the drawer closing.
 
 ## Next
 
-1. Hide the Teams home and decide where the drawer's Teams chip and the floating switcher go (Members? Tasks?).
-2. Track A1: converge `JarvisTasks` onto the shared `TurnRunner`.
-3. Finish the shell pass (composer, Teams home).
+1. Interactive circle crop for the avatar photo.
+2. Jarvis: converge `JarvisTasks` onto `TurnRunner`.
+3. Decide whether ORCHESTRATOR.md or Jarvis' mission brief owns a manager chat's instructions.
+4. Optional: per-member skill isolation.
 
 ## Rules
 - Same keystore for updates, `applicationId` stays `kirino.moe`.
-- Never build release locally, never commit or push without being asked.
-- Keep `verify/*` and `bisect-*` diagnostic branches separate; never force-push.

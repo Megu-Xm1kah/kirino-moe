@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -80,32 +81,42 @@ sealed interface TeamsRoute {
 /** The Teams page (docs/teams/08-ui.md): People and Chats; a member's page; the member editor; Settings → Teams. */
 @Composable
 fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onShowChat: () -> Unit) {
-    val stack = remember { mutableStateListOf<TeamsRoute>(TeamsRoute.Home) }
+    // the page stays composed while hidden; a link classifies itself as inside or outside by this
+    SideEffect { TeamsNav.visible = isVisible }
+    // the stack seeds with the page a deep link asked for (the drawer, a notification, the pet): no flash of Home
+    val stack = remember { mutableStateListOf<TeamsRoute>(TeamsNav.takePending()?.route ?: TeamsRoute.Home) }
     val route = stack.lastOrNull() ?: TeamsRoute.Home
     // a page leaves only itself, only while it is on top: a page that closes twice (Delete, then "my team is gone")
     // must not take the page below with it (found 2026-12-05: deleting a team emptied the stack and crashed)
     fun popIf(r: TeamsRoute) { if (stack.size > 1 && stack.last() == r) stack.removeAt(stack.lastIndex) }
-    val wanted by TeamsNav.member.collectAsState()
+    // links that arrive while the page is open: from outside they take over the page (Back leaves it), from inside
+    // (a task card, the member strip) they push on top, so Back returns to what you were looking at
+    val wanted by TeamsNav.pending.collectAsState()
     LaunchedEffect(wanted) {
-        val id = wanted ?: return@LaunchedEffect
-        stack.removeAll { it !is TeamsRoute.Home }
-        stack.add(TeamsRoute.MemberPage(id))
-        TeamsNav.memberShown()
+        val link = wanted ?: return@LaunchedEffect
+        TeamsNav.takePending()
+        val r = link.route
+        val fromOutside = link.fromOutside
+        when {
+            r is TeamsRoute.Home -> { stack.clear(); stack.add(TeamsRoute.Home) }
+            fromOutside -> { stack.clear(); stack.add(r) }
+            stack.lastOrNull() != r -> stack.add(r)
+        }
     }
-    val wantedChat by TeamsNav.chat.collectAsState()
-    LaunchedEffect(wantedChat) {
-        val id = wantedChat ?: return@LaunchedEffect
-        stack.removeAll { it !is TeamsRoute.Home }
-        stack.add(TeamsRoute.ChatRoute(id))
-        TeamsNav.chatShown()
+    var showNeeds by remember { mutableStateOf(false) }
+    val wantsNeeds by TeamsNav.needs.collectAsState()
+    LaunchedEffect(wantsNeeds) {
+        if (wantsNeeds) { TeamsNav.needsShown(); showNeeds = true }
     }
-    val wantedTask by TeamsNav.task.collectAsState()
-    LaunchedEffect(wantedTask) {
-        val id = wantedTask ?: return@LaunchedEffect
-        stack.add(TeamsRoute.TaskRoute(id))
-        TeamsNav.taskShown()
+    // Back: one page at a time; at the root it closes the Teams page and returns to where it was opened from
+    fun goBack() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+        else {
+            if (stack.firstOrNull() != TeamsRoute.Home) { stack.clear(); stack.add(TeamsRoute.Home) }
+            onClose()
+        }
     }
-    BackHandler(enabled = isVisible && stack.size > 1) { stack.removeAt(stack.lastIndex) }
+    BackHandler(enabled = isVisible) { goBack() }
     val scope = rememberCoroutineScope()
     val openChat: (TeamSession) -> Unit = { s ->
         vm.openChatFromOutside(s.nativeChatId, s.agent)
@@ -119,14 +130,19 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
             targetState = route,
             transitionSpec = {
                 val forward = stack.size > 1 && targetState == stack.last() && initialState !is TeamsRoute.Edit
-                (slideInHorizontally { w -> if (forward) w else -w }) togetherWith (slideOutHorizontally { w -> if (forward) -w else w })
+                // a page that took over the stack (a deep link, the seed) appears directly, without sliding away from Home
+                if (stack.size <= 1 && targetState !is TeamsRoute.Home) {
+                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                } else {
+                    (slideInHorizontally { w -> if (forward) w else -w }) togetherWith (slideOutHorizontally { w -> if (forward) -w else w })
+                }
             },
             label = "teams"
         ) { r ->
             when (r) {
                 TeamsRoute.Home -> TeamsTasks(onBack = onClose, onTask = { stack.add(TeamsRoute.TaskRoute(it)) })
                 is TeamsRoute.MemberPage -> MemberPage(
-                    vm = vm, memberId = r.id, onBack = { popIf(r) },
+                    vm = vm, memberId = r.id, onBack = { goBack() },
                     onEdit = { stack.add(TeamsRoute.Edit(r.id)) }, onOpenChat = openChat, onNewChat = newChat,
                     onDeleted = { stack.removeAll { it !is TeamsRoute.Home } }
                 )
@@ -136,8 +152,8 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
                         if (r.id == null && created != null) stack.add(TeamsRoute.MemberPage(created))
                     }
                 )
-                is TeamsRoute.ChatRoute -> TeamChatPage(chatId = r.id, isVisible = isVisible, onBack = { popIf(r) })
-                is TeamsRoute.TaskRoute -> TaskPage(vm = vm, taskId = r.id, onBack = { popIf(r) },
+                is TeamsRoute.ChatRoute -> TeamChatPage(chatId = r.id, isVisible = isVisible, onBack = { goBack() })
+                is TeamsRoute.TaskRoute -> TaskPage(vm = vm, taskId = r.id, onBack = { goBack() },
                     onTask = { stack.add(TeamsRoute.TaskRoute(it)) },
                     onOpenWork = { sid ->
                         TeamCore.sessionRow(sid)?.let { s -> vm.openChatFromOutside(s.nativeChatId, s.agent); onShowChat() }
@@ -145,6 +161,7 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
             }
         }
     }
+    if (showNeeds) NeedsDialog(onDismiss = { showNeeds = false })
 }
 
 @Composable

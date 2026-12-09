@@ -1915,6 +1915,13 @@ fun ChatScreen(
                     else scope.launch { drawerState.close() }
                 },
                 onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
+                onCloseDrawer = { scope.launch { drawerState.close() } },
+                onNewChatWithMember = { m ->
+                    scope.launch {
+                        // close only when the chat was made: startChatWith gives up after 4 s and returns false
+                        if (ai.antigem.ui.teams.TeamsNav.startChatWith(viewModel, m)) drawerState.close()
+                    }
+                },
                 enabledAgents = enabledAgents,
                 currentConversationId = currentConv?.id,
                 activeInstances = activeInstances,

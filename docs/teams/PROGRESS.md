@@ -484,3 +484,7 @@ first when picking the work up.
 - Settings → Teams starts with an "Open the Teams page" card (only there, not on the Teams page's own settings):
   Settings closes and the Teams page from the page overview opens (`TeamsNav.open()`). Phone-checked.
 
+
+## 2026-12-10
+- Teams links: `TeamsNav` carries one pending link with its origin (outside replaces the stack, inside pushes), and the Teams page seeds its stack from it. Back at the root closes the page; Needs links open the Needs sheet.
+- Drawer Teams tree: subagent-style rows (animated expand, rotating chevron, count pill), expansion survives closing the drawer, members expand to New chat plus their DM topics, long press opens the member page.

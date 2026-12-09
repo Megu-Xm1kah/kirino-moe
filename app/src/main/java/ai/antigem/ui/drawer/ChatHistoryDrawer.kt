@@ -7,6 +7,8 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -63,9 +65,11 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -152,6 +156,10 @@ fun ChatHistoryDrawer(
     onNewJarvisChat: ((ai.antigem.domain.model.AgentKind?) -> Unit)? = null,
     /** Opens the Teams page (a chip in the filter row); null hides it. */
     onOpenTeams: (() -> Unit)? = null,
+    /** Closes the drawer after a Teams row moved the app to another page. */
+    onCloseDrawer: () -> Unit = {},
+    /** Starts a new chat with a member from the Teams tree; null hides the New chat row. */
+    onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = emptySet(),
     modifier: Modifier = Modifier
 ) {
@@ -1077,7 +1085,13 @@ fun ChatHistoryDrawer(
                             userScrollEnabled = chatListBounce.userScrollEnabled,
                             overscrollEffect = chatListBounce.overscrollEffect
                         ) {
-                            if (teamsFilter) item(key = "teams_tree") { TeamsDrawerTree() }
+                            if (teamsFilter) item(key = "teams_tree") {
+                                TeamsDrawerTree(
+                                    onSelectConversation = onSelectConversation,
+                                    onNewChatWithMember = onNewChatWithMember,
+                                    onCloseDrawer = onCloseDrawer
+                                )
+                            }
                             if (!groupByWorkspace) chatSections.forEachIndexed { sectionIndex, (section, sectionChats) ->
                                 item(key = "sec_${section.name}", contentType = "section") {
                                     DateSectionHeader(section, first = sectionIndex == 0)
@@ -2833,48 +2847,61 @@ private fun JarvisNewChatRow(
     }
 }
 
-/** Teams in the drawer: group chats (expand for their rounds) and the members you can DM. */
+/** Teams in the drawer: group chats (expand for their rounds) and members (expand for their chats), in the drawer's chat-row language. */
 @Composable
-private fun TeamsDrawerTree() {
+private fun TeamsDrawerTree(
+    onSelectConversation: (String) -> Unit,
+    onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)?,
+    onCloseDrawer: () -> Unit
+) {
     val version by ai.antigem.data.teams.TeamCore.version.collectAsState()
     val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
     val chats = remember(version) { ai.antigem.data.teams.TeamCore.chats() }
-    var expanded by remember { mutableStateOf(setOf<String>()) }
+    // expansion survives the drawer closing and the tree scrolling out of the list
+    var expandedChats by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var expandedMembers by rememberSaveable { mutableStateOf(listOf<String>()) }
     var newGroup by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { newGroup = true }.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("+ " + L.teams.screen.newGroupChat, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                .clip(RoundedCornerShape(8.dp)).clickable { newGroup = true }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(L.teams.screen.newGroupChat, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
         chats.forEach { ch ->
-            val open = ch.id in expanded
-            Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.openChat(ch.id) }
-                .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { expanded = if (open) expanded - ch.id else expanded + ch.id }, modifier = Modifier.size(28.dp)) {
-                    Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null,
-                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                ch.memberIds.take(5).forEach { id ->
-                    ai.antigem.data.teams.TeamCore.member(id)?.let { ai.antigem.ui.teams.MemberFace(it, 22.dp) }
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(ch.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("#${ch.memberIds.size}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
-                if (unread > 0) Text("$unread", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+            val open = ch.id in expandedChats
+            // read on open/close, not on every Teams change: the drawer stays composed while closed
+            val rounds = remember(ch.id, open) {
+                val lines = ai.antigem.data.teams.TeamCore.lines(ch.id, 300)
+                lines.filter { it.speaker == "user" }.map { u -> u.text to lines.count { it.round == u.seq } }.reversed().take(20)
             }
-            if (open) {
-                val lines = remember(ch.id, version) { ai.antigem.data.teams.TeamCore.lines(ch.id, 300) }
-                remember(lines) {
-                    lines.filter { it.speaker == "user" }
-                        .map { u -> u.text to lines.count { it.round == u.seq } }
-                        .reversed().take(20)
-                }.forEach { (text, answers) ->
-                    Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.openChat(ch.id) }
-                        .padding(start = 56.dp, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
+            TeamsTreeRow(
+                faces = {
+                    ch.memberIds.take(5).forEach { id ->
+                        ai.antigem.data.teams.TeamCore.member(id)?.let { ai.antigem.ui.teams.MemberFace(it, 19.dp) }
+                    }
+                },
+                title = ch.title,
+                subtitle = "#${ch.memberIds.size}",
+                count = rounds.size,
+                open = open,
+                onToggle = { expandedChats = if (open) expandedChats - ch.id else expandedChats + ch.id },
+                onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() },
+                trailing = {
+                    if (unread > 0) Text("$unread", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            )
+            TeamsTreeChildren(open) {
+                rounds.forEach { (text, answers) ->
+                    TeamsChildRow(onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() }) {
+                        Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(text, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         if (answers > 0) Text("$answers", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2887,18 +2914,115 @@ private fun TeamsDrawerTree() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
             members.forEach { m ->
-                Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.open(m.id) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ai.antigem.ui.teams.MemberFace(m, 22.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(m.name, fontSize = 13.sp)
-                    m.role.takeIf { it.isNotBlank() }?.let {
-                        Text(" · $it", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                val open = m.id in expandedMembers
+                val topics = remember(m.id, open) {
+                    ai.antigem.data.teams.TeamCore.dmTopics(m.id).sortedByDescending { maxOf(it.lastTurnAt, it.createdAt) }
+                }
+                TeamsTreeRow(
+                    faces = { ai.antigem.ui.teams.MemberFace(m, 19.dp) },
+                    title = m.name,
+                    subtitle = m.role,
+                    count = topics.size,
+                    open = open,
+                    onToggle = { expandedMembers = if (open) expandedMembers - m.id else expandedMembers + m.id },
+                    onClick = { expandedMembers = if (open) expandedMembers - m.id else expandedMembers + m.id },
+                    // the member's page (profile, models, growth) stays one long press away
+                    onLongClick = { ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() }
+                )
+                TeamsTreeChildren(open) {
+                    if (onNewChatWithMember != null) {
+                        TeamsChildRow(onClick = { onNewChatWithMember?.invoke(m) }) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(L.teams.screen.newChat, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    topics.forEach { s ->
+                        TeamsChildRow(onClick = { onSelectConversation(s.nativeChatId) }) {
+                            Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(ai.antigem.ui.teams.topicTitle(s), fontSize = 11.5.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(ai.antigem.ui.teams.relativeTime(maxOf(s.lastTurnAt, s.createdAt)),
+                                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
     }
     if (newGroup) ai.antigem.ui.teams.GroupDialog(onDismiss = { newGroup = false },
-        onCreated = { newGroup = false; ai.antigem.ui.teams.TeamsNav.openChat(it) })
+        onCreated = { newGroup = false; onCloseDrawer(); ai.antigem.ui.teams.TeamsNav.openChat(it) })
 }
+
+/** One row of the Teams tree: faces, title, a line under it, and a count + chevron pill that toggles its children. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TeamsTreeRow(
+    faces: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    count: Int,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) { faces() }
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing()
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (open) ClaudeTerracotta.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, if (open) ClaudeTerracotta.copy(alpha = 0.4f) else Color.Transparent),
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle)
+        ) {
+            Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("$count", fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (open) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(2.dp))
+                val rotation by animateFloatAsState(if (open) 180f else 0f, label = "teamsChevron")
+                Icon(Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (open) L.drawer.chatHistoryDrawer.collapseSubagents else L.drawer.chatHistoryDrawer.expandSubagents,
+                    tint = if (open) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(13.dp).rotate(rotation))
+            }
+        }
+    }
+}
+
+/** The children of a Teams tree row, expanding and collapsing with the same motion as the rest of the drawer. */
+@Composable
+private fun TeamsTreeChildren(open: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible = open, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Column { content() }
+    }
+}
+
+/** An indented child line under a Teams tree row (a round, a member chat). */
+@Composable
+private fun TeamsChildRow(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 26.dp, end = 4.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
