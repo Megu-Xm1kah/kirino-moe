@@ -8,6 +8,9 @@ import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeChatBackend
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.PromptExpansion
+import ai.antigem.data.teams.run.TurnPhase
+import ai.antigem.data.teams.run.TurnRunner
+import ai.antigem.data.teams.run.turnPhase
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
@@ -36,7 +39,8 @@ object JarvisTasks {
     /** How much of a finished task's reply goes into its news (its end; the whole reply can be read with jarvis_read_chat). */
     const val RESULT_MAX = 3500
     /** A task that never showed as running within this time after a message is taken as finished. */
-    private const val START_GRACE_MS = 25_000L
+    /** The shared turn timing: a task that never shows as running within it is taken as finished. */
+    private val START_TIMING = TurnRunner.Timing()
 
     enum class State(val label: String) {
         STARTING("starting"), RUNNING("running"), NEEDS_APPROVAL("waiting for approval"), NEEDS_ANSWER("asking a question"),
@@ -622,13 +626,16 @@ object JarvisTasks {
         if (running && !t.seenRunning) t = t.copy(seenRunning = true)
         val graceFrom = maxOf(t.turnAt, attachedAt[t.id] ?: 0L)
         val stallMs = JarvisPreferences.stallMinutes.value * 60_000L
-        val next = when {
-            needsApproval -> State.NEEDS_APPROVAL
-            asking -> State.NEEDS_ANSWER
-            running && stallMs > 0 && now - t.progressAt > stallMs -> State.STALLED
-            running -> State.RUNNING
-            t.seenRunning || now - graceFrom > START_GRACE_MS -> if (error != null) State.FAILED else State.DONE
-            else -> State.STARTING
+        // the same decision as Teams' TurnRunner (no settle wait: a task is done as soon as it stops)
+        val next = when (turnPhase(running, needsApproval, asking, t.seenRunning, idleSince = 0L, now = now,
+            startedAt = graceFrom, progressAt = t.progressAt, startGraceMs = START_TIMING.startGraceMs,
+            settleMs = 0L, stallMs = stallMs)) {
+            TurnPhase.NEEDS_APPROVAL -> State.NEEDS_APPROVAL
+            TurnPhase.NEEDS_ANSWER -> State.NEEDS_ANSWER
+            TurnPhase.STALLED -> State.STALLED
+            TurnPhase.RUNNING, TurnPhase.SETTLING -> State.RUNNING
+            TurnPhase.DONE -> if (error != null) State.FAILED else State.DONE
+            TurnPhase.STARTING -> State.STARTING
         }
         if (next != t.state) {
             t = t.copy(state = next, updatedAt = now, reported = false, note = when (next) {

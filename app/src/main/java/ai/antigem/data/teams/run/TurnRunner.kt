@@ -67,26 +67,41 @@ object TurnRunner {
                 }
             }
             needsApproval = snap.needsApproval
-            // the member's own team tools never wait for the user
-            if (snap.needsApproval && s.approveTeamTools()) continue
-            if (snap.running || snap.needsApproval) {
-                seenRunning = true
-                idleSince = 0L
-                // waiting for an approval is not "no progress" (the user decides)
-                if (snap.needsApproval) progressAt = now
-                if (now - progressAt > timing.noProgressMs || now - startedAt > timing.maxMs) {
+            when (turnPhase(snap.running, snap.needsApproval, asking = false, seenRunning = seenRunning,
+                idleSince = idleSince, now = now, startedAt = startedAt, progressAt = progressAt,
+                startGraceMs = timing.startGraceMs, settleMs = timing.settleMs, stallMs = timing.noProgressMs)) {
+                TurnPhase.NEEDS_APPROVAL -> {
+                    seenRunning = true
+                    idleSince = 0L
+                    // waiting for an approval is not "no progress" (the user decides)
+                    progressAt = now
+                    // the member's own team tools never wait for the user
+                    if (s.approveTeamTools()) continue
+                    if (now - startedAt > timing.maxMs) {
+                        runCatching { s.stop() }
+                        return finish(s, before, "timeout", startedAt, true, "No progress for ${(now - progressAt) / 60_000} min")
+                    }
+                }
+                TurnPhase.STALLED -> {
                     runCatching { s.stop() }
                     return finish(s, before, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
                 }
-                continue
-            }
-            if (seenRunning) {
-                if (idleSince == 0L) idleSince = now
-                if (now - idleSince >= timing.settleMs) return finish(s, before, "done", startedAt, false, snap.error)
-            } else if (now - startedAt > timing.startGraceMs) {
-                // some agents finish before the watcher ever sees them running: a reply after the message counts
-                val r = finish(s, before, "done", startedAt, false, snap.error)
-                return if (r.text.isBlank() && r.error == null) r.copy(status = "failed", error = "The agent never started the turn") else r
+                TurnPhase.RUNNING -> {
+                    seenRunning = true
+                    idleSince = 0L
+                    if (now - startedAt > timing.maxMs) {
+                        runCatching { s.stop() }
+                        return finish(s, before, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
+                    }
+                }
+                TurnPhase.SETTLING -> if (idleSince == 0L) idleSince = now
+                TurnPhase.DONE -> {
+                    // some agents finish before the watcher ever sees them running: a reply after the message counts
+                    val r = finish(s, before, "done", startedAt, false, snap.error)
+                    return if (!seenRunning && r.text.isBlank() && r.error == null)
+                        r.copy(status = "failed", error = "The agent never started the turn") else r
+                }
+                TurnPhase.NEEDS_ANSWER, TurnPhase.STARTING -> {}
             }
         }
     }
