@@ -506,9 +506,10 @@ class AndroidLocalBridgeServer private constructor() {
      * Null when [serverName] is not one of this server's endpoints. Jarvis needs a session, so it is not offered.
      */
     suspend fun callMcpInProcess(context: Context, serverName: String, request: JSONObject): JSONObject? {
-        // Jarvis needs a session; the developer servers install plugins or script other apps: never for a mini app
+        // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
-            it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER
+            it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
+                it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)

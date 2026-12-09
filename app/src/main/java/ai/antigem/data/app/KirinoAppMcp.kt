@@ -98,6 +98,8 @@ object KirinoAppMcp {
         if (page == "network" && !NetcapFeature.isActive(context)) {
             return error("The Network page needs the Network Interceptor, which is not active.")
         }
+        // a Settings page asked for earlier must not open later, when the app returns to chat
+        vm.consumeRequestedSettingsSection()
         vm.requestViewMode(page.uppercase())
         return text("Asked the app to show the $page page.")
     }
