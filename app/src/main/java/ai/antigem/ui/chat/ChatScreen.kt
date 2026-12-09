@@ -3746,7 +3746,7 @@ fun ChatScreen(
                         keyboardController?.hide()
                         showModelSelector = true
                     },
-                    onToggleSlashCommands = if (isAgyChat || isCodexChat || isOpenCodeChat) ({
+                    onToggleSlashCommands = if (isAgyChat || isCodexChat || isOpenCodeChat || isDshChat) ({
                         slashPicker.search = if (slashPicker.search == null) "" else null
                     }) else null,
                     slashCommandsOpen = slashPicker.search != null,
