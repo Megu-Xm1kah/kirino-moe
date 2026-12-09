@@ -11570,7 +11570,8 @@
     "teams.memberEditor.chooseAPhoto": "Choose a photo",
     "settings.dialog.membersSubtitle": "The AI members: who they are, their agent, model and face.",
     "teams.memberEditor.resetCustomAvatar": "Reset custom avatar",
-    "teams.teamChat.thinkingAndTools": "Thinking and tools"
+    "teams.teamChat.thinkingAndTools": "Thinking and tools",
+    "teams.memberEditor.skills": "Skills"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",

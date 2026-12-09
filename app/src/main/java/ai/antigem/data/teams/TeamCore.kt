@@ -266,6 +266,7 @@ object TeamCore {
 
     data class NewMember(
         val name: String, val agent: AgentKind, val role: String = "", val about: String = "",
+        val skills: List<String> = emptyList(),
         val model: String = "", val effort: String = "", val soul: String = "", val access: String = Access.EDIT,
         val folder: String? = null, val look: MemberLook = MemberLook(), val workModel: String = "", val workEffort: String = ""
     )
@@ -278,6 +279,7 @@ object TeamCore {
         require(n.agent != AgentKind.LOCAL) { "On-device chats can't be team members" }
         val m = Member(
             id = "m_" + UUID.randomUUID().toString().replace("-", "").take(10), name = name, role = n.role.trim(), about = n.about.trim(),
+            skills = n.skills,
             look = n.look, agent = n.agent.name, talk = ModelChoice(n.model.trim(), n.effort.trim()),
             work = if (n.workModel.isBlank() && n.workEffort.isBlank()) null else ModelChoice(n.workModel.trim(), n.workEffort.trim()),
             access = n.access, accessCeiling = if (Access.rank(n.access) > Access.rank(Access.EDIT)) n.access else Access.EDIT,

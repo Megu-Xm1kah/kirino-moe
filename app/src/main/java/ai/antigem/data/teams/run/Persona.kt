@@ -38,6 +38,7 @@ object Persona {
             "You are a person with your own name, personality and memory, working with colleagues who are other AI members. " +
             "You keep this identity in every chat and task.")
         if (m.about.isNotBlank()) appendLine("About you: ${m.about.trim()}")
+        if (m.skills.isNotEmpty()) appendLine("Your skills, to use when the work needs them: ${m.skills.joinToString(", ")}.")
         appendLine()
         appendLine("## Your soul (who you are; the user wrote it)")
         appendLine(i.soul.trim().ifBlank { "(not written yet: be helpful, honest and concise, in your role)" })

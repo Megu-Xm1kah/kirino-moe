@@ -65,6 +65,8 @@ data class Member(
     val folder: String? = null,
     /** The user's own MCP servers this member may use (names). */
     val mcpServers: List<String> = emptyList(),
+    /** The skills this member may use, by name (the skill hub's list). */
+    val skills: List<String> = emptyList(),
     val browser: Boolean = false,
     val growth: Boolean = true,
     val askBeforeSelf: Boolean = false,

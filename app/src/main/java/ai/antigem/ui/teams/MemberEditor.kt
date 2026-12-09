@@ -85,6 +85,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     val members by TeamCore.members.collectAsState()
     val old = members.firstOrNull { it.id == memberId }
     val enabled by vm.enabledAgents.collectAsState()
+    val allSkills by vm.allSkills.collectAsState()
     val agents = AgentKind.entries.filter { it != AgentKind.LOCAL && it in enabled }
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var role by remember { mutableStateOf(old?.role.orEmpty()) }
@@ -98,6 +99,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     var access by remember { mutableStateOf(old?.access ?: Access.EDIT) }
     var folder by remember { mutableStateOf(old?.folder.orEmpty()) }
     var look by remember { mutableStateOf(old?.look ?: MemberLook()) }
+    var skills by remember { mutableStateOf(old?.skills ?: emptyList<String>()) }
     var soul by remember { mutableStateOf(memberId?.let { TeamCore.readFile(it, "SOUL.md") }.orEmpty()) }
     var advanced by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -116,14 +118,14 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = if (old == null) L.teams.memberEditor.newMember else L.teams.memberEditor.editName(old.name), onBack = { onDone(null) }) {
             TextButton(onClick = {
-                val preview = Member(id = old?.id ?: "", name = TeamCore.cleanName(name), role = role.trim(), about = about.trim(), look = look,
+                val preview = Member(id = old?.id ?: "", name = TeamCore.cleanName(name), role = role.trim(), about = about.trim(), look = look, skills = skills,
                     agent = agent.name, talk = ModelChoice(model, effort),
                     work = if (separateWork) ModelChoice(workModel, workEffort) else null, access = access,
                     accessCeiling = if (Access.rank(access) > Access.rank(old?.accessCeiling ?: Access.EDIT)) access else old?.accessCeiling ?: Access.EDIT,
                     folder = folder.trim().ifBlank { null })
                 val existing = old
                 if (existing == null) {
-                    TeamCore.createMember(TeamCore.NewMember(name = name, agent = agent, role = role, about = about, model = model, effort = effort,
+                    TeamCore.createMember(TeamCore.NewMember(name = name, agent = agent, role = role, about = about, skills = skills, model = model, effort = effort,
                         soul = soul, access = access, folder = preview.folder, look = look,
                         workModel = if (separateWork) workModel else "", workEffort = if (separateWork) workEffort else ""))
                         .onSuccess { created ->
@@ -134,7 +136,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                         }.onFailure { error = it.message }
                 } else {
                     val photo = pickedPhoto?.let { uri -> MemberPhotos.save(context, existing.id, uri) }
-                    TeamCore.updateMember(existing.copy(name = preview.name, role = preview.role, about = preview.about,
+                    TeamCore.updateMember(existing.copy(name = preview.name, role = preview.role, about = preview.about, skills = skills,
                         look = if (photo != null) look.copy(kind = "photo", photo = photo) else look, agent = agent.name,
                         talk = preview.talk, work = preview.work, access = access, accessCeiling = preview.accessCeiling, folder = preview.folder))
                         .onSuccess {
@@ -193,6 +195,14 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
             }
             OutlinedTextField(value = role, onValueChange = { role = it }, label = { Text(L.teams.memberEditor.role) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = about, onValueChange = { about = it }, label = { Text(L.teams.memberEditor.oneLineColleaguesSee) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Label(L.teams.memberEditor.skills)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                allSkills.forEach { s ->
+                    val n = s.displayName ?: s.name
+                    if (n.isBlank()) return@forEach
+                    FilterChip(selected = n in skills, onClick = { skills = if (n in skills) skills - n else skills + n }, label = { Text(n) })
+                }
+            }
             Label(L.teams.memberEditor.wordAgent)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 agents.forEach { a ->
