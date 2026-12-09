@@ -192,6 +192,7 @@ fun ChatHistoryDrawer(
     val showFilterBar = (visibleAgents.size + if (jarvisEnabled) 1 else 0) > 1
     if (agentFilter != null && agentFilter !in visibleAgents) agentFilter = null
     var jarvisFilter by remember { mutableStateOf(false) }
+    var teamsFilter by remember { mutableStateOf(false) }
     if (!jarvisEnabled && jarvisFilter) jarvisFilter = false
     val jarvisIds = remember(jarvisConversations) { jarvisConversations.map { it.id }.toSet() }
     // archived chats, sub-agent chats included when a parent up the chain is archived (they move with it)
@@ -210,8 +211,9 @@ fun ChatHistoryDrawer(
         }
         byId.values.filter(::isArchived).map { it.id }.toSet()
     }
-    val filtered = remember(conversations, jarvisConversations, searchQuery, agentFilter, jarvisFilter, showArchived, archivedIds) {
+    val filtered = remember(conversations, jarvisConversations, searchQuery, agentFilter, jarvisFilter, teamsFilter, showArchived, archivedIds) {
         val byAgent = (if (jarvisFilter) jarvisConversations
+        else if (teamsFilter) emptyList()
         else agentFilter?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
             .filter { (it.id in archivedIds) == showArchived }
         if (searchQuery.isBlank()) byAgent
@@ -896,7 +898,7 @@ fun ChatHistoryDrawer(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
-                                .selectable(selected = selected, role = Role.RadioButton) { jarvisFilter = false; agentFilter = agent }
+                                .selectable(selected = selected, role = Role.RadioButton) { jarvisFilter = false; teamsFilter = false; agentFilter = agent }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -906,7 +908,7 @@ fun ChatHistoryDrawer(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (jarvisFilter) jarvisAccent.copy(alpha = 0.14f) else Color.Transparent)
-                                .selectable(selected = jarvisFilter, role = Role.RadioButton) { agentFilter = null; jarvisFilter = true }
+                                .selectable(selected = jarvisFilter, role = Role.RadioButton) { agentFilter = null; teamsFilter = false; jarvisFilter = true }
                                 .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -925,7 +927,8 @@ fun ChatHistoryDrawer(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenTeams() }
+                                .background(if (teamsFilter) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                .selectable(selected = teamsFilter, role = Role.RadioButton) { agentFilter = null; jarvisFilter = false; teamsFilter = true }
                                 .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -935,7 +938,8 @@ fun ChatHistoryDrawer(
                             Text(
                                 text = L.common.teams,
                                 fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                fontWeight = if (teamsFilter) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (teamsFilter) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             )
                         }
                     }
@@ -992,7 +996,7 @@ fun ChatHistoryDrawer(
                     isEngineConnecting -> "engine_warming"
                     showSkeleton -> "loading"
                     !errorMessage.isNullOrBlank() && conversations.isEmpty() -> "error"
-                    filtered.isEmpty() -> "empty"
+                    filtered.isEmpty() && !teamsFilter -> "empty"
                     else -> "content"
                 },
                 label = "drawerChatListFade",
@@ -1073,6 +1077,7 @@ fun ChatHistoryDrawer(
                             userScrollEnabled = chatListBounce.userScrollEnabled,
                             overscrollEffect = chatListBounce.overscrollEffect
                         ) {
+                            if (teamsFilter) item(key = "teams_tree") { TeamsDrawerTree() }
                             if (!groupByWorkspace) chatSections.forEachIndexed { sectionIndex, (section, sectionChats) ->
                                 item(key = "sec_${section.name}", contentType = "section") {
                                     DateSectionHeader(section, first = sectionIndex == 0)
@@ -2825,5 +2830,67 @@ private fun JarvisNewChatRow(
             )
         }
         Icon(Icons.Filled.Add, contentDescription = L.drawer.chatHistoryDrawer.newJarvisChat, tint = accent)
+    }
+}
+
+/** Teams in the drawer: group chats (expand for their rounds) and the members you can DM. */
+@Composable
+private fun TeamsDrawerTree() {
+    val version by ai.antigem.data.teams.TeamCore.version.collectAsState()
+    val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
+    val chats = remember(version) { ai.antigem.data.teams.TeamCore.chats() }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        chats.forEach { ch ->
+            val open = ch.id in expanded
+            Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.openChat(ch.id) }
+                .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { expanded = if (open) expanded - ch.id else expanded + ch.id }, modifier = Modifier.size(28.dp)) {
+                    Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null,
+                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                ch.memberIds.take(5).forEach { id ->
+                    ai.antigem.data.teams.TeamCore.member(id)?.let { ai.antigem.ui.teams.MemberFace(it, 22.dp) }
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(ch.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("#${ch.memberIds.size}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
+                if (unread > 0) Text("$unread", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            if (open) {
+                val lines = remember(ch.id, version) { ai.antigem.data.teams.TeamCore.lines(ch.id, 300) }
+                remember(lines) {
+                    lines.filter { it.speaker == "user" }
+                        .map { u -> u.text to lines.count { it.round == u.seq } }
+                        .reversed().take(20)
+                }.forEach { (text, answers) ->
+                    Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.openChat(ch.id) }
+                        .padding(start = 56.dp, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(text, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (answers > 0) Text("$answers", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (members.isNotEmpty()) {
+            Text(L.teams.team.members, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
+            members.forEach { m ->
+                Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.open(m.id) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ai.antigem.ui.teams.MemberFace(m, 22.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(m.name, fontSize = 13.sp)
+                    m.role.takeIf { it.isNotBlank() }?.let {
+                        Text(" · $it", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }
