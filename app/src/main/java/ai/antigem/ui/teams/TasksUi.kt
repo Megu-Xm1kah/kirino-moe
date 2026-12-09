@@ -55,7 +55,7 @@ import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
 /** Chip filters of the task lists (remembered per list). */
-private val FILTERS = listOf("open", "mine", "todo", "doing", "waiting", "needs_you", "review", "done")
+private val FILTERS = listOf("open", "needs_you", "done")
 
 private fun filterLabel(f: String) = when (f) {
     "open" -> L.teams.tasksUi.open

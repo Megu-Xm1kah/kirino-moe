@@ -119,7 +119,8 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
             label = "teams"
         ) { r ->
             when (r) {
-                TeamsRoute.Home -> TeamsRoot(onClose = onClose, onTask = { stack.add(TeamsRoute.TaskRoute(it)) })
+                TeamsRoute.Home -> TeamsRoot(onClose = onClose, onTask = { stack.add(TeamsRoute.TaskRoute(it)) },
+                    onChat = { stack.add(TeamsRoute.ChatRoute(it)) })
                 is TeamsRoute.MemberPage -> MemberPage(
                     vm = vm, memberId = r.id, onBack = { popIf(r) },
                     onEdit = { stack.add(TeamsRoute.Edit(r.id)) }, onOpenChat = openChat, onNewChat = newChat,
@@ -143,15 +144,22 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
 }
 
 @Composable
-private fun TeamsRoot(onClose: () -> Unit, onTask: (String) -> Unit) {
+private fun TeamsRoot(onClose: () -> Unit, onTask: (String) -> Unit, onChat: (String) -> Unit) {
     val version by TeamCore.version.collectAsState()
     var needsOpen by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var newGroup by remember { mutableStateOf(false) }
     val needsWanted by TeamsNav.needs.collectAsState()
     LaunchedEffect(needsWanted) { if (needsWanted) { needsOpen = true; TeamsNav.needsShown() } }
     var newTask by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            TeamsTopBar(title = L.teams.screen.teams, onBack = onClose) {}
+            TeamsTopBar(title = L.teams.screen.teams, onBack = onClose) {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.screen.more) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(L.teams.screen.newGroupChat) }, onClick = { menu = false; newGroup = true })
+                }
+            }
             HeldStrip()
             NeedsStrip { needsOpen = true }
             Box(Modifier.weight(1f)) { TasksList(null, version, onTask) }
@@ -164,6 +172,7 @@ private fun TeamsRoot(onClose: () -> Unit, onTask: (String) -> Unit) {
         )
     }
     if (newTask) NewTaskDialog(onDismiss = { newTask = false }, onCreated = { newTask = false; onTask(it) })
+    if (newGroup) GroupDialog(onDismiss = { newGroup = false }, onCreated = { newGroup = false; onChat(it) })
     if (needsOpen) NeedsDialog { needsOpen = false }
 }
 
