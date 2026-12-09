@@ -325,6 +325,8 @@ class CodexChatBackend(
     private val localConversations = LinkedHashMap<String, Conversation>()
     private val pendingAll = LinkedHashMap<String, CodexPending>()
     private var lastServerList: List<Conversation> = emptyList()
+    /** The chats each conversation spawned: thread/list returns them only when the call names their parent. */
+    private val subagentChats = java.util.concurrent.ConcurrentHashMap<String, List<Conversation>>()
     /** Last bridge event sequence number seen (-1: none yet). */
     private var lastSeq = -1L
     private var turnStartedAt = 0L
@@ -750,6 +752,11 @@ class CodexChatBackend(
         }).getOrNull()
         val list = res.obj().a("data").orEmpty().mapNotNull { conversationOf(it.obj(), false) } +
             archived.obj().a("data").orEmpty().mapNotNull { conversationOf(it.obj(), true) }
+        // spawned agents are left out of thread/list unless the call names their parent: ask for the open chat's,
+        // keep the ones already found for other chats, and drop the ones whose parent is gone
+        store.currentConversation.value?.id?.let { fetchSubagents(it) }
+        val topIds = list.map { it.id }.toSet()
+        subagentChats.keys.retainAll(topIds)
         val active = res.obj().a("data").orEmpty().mapNotNull { it.obj() }.filter { it.o("status").str("type") == "active" }.mapNotNull { it.str("id") }
         backendScope.launch(worker) {
             synchronized(created) { list.forEach { created.add(it.id) } }
@@ -760,10 +767,21 @@ class CodexChatBackend(
         }
     }
 
+    /** The chats [parentId] spawned, stored for [publishConversations]; thread/list only returns them by parent. */
+    private suspend fun fetchSubagents(parentId: String) {
+        if (parentId.startsWith("codex-new-")) return
+        val data = client.rpc("thread/list", buildJsonObject {
+            put("limit", 100); put("sortKey", "updated_at"); put("parentThreadId", parentId)
+        }).getOrNull()?.obj()?.a("data") ?: return
+        subagentChats[parentId] = data.mapNotNull { conversationOf(it.obj(), false) }
+    }
+
     private fun publishConversations(serverList: List<Conversation>? = null) {
         if (serverList != null) lastServerList = serverList
+        // spawned agents are not in the server's own list: they are kept beside it and nested under their parent
+        val listed = lastServerList + subagentChats.values.flatten()
         // a new chat is local until Codex lists it: it is running too while its first reply runs
-        _conversations.value = (localConversations.values.map { c -> c.copy(isRunning = c.id in running) } + lastServerList.map { c -> c.copy(isRunning = c.id in running) })
+        _conversations.value = (localConversations.values.map { c -> c.copy(isRunning = c.id in running) } + listed.map { c -> c.copy(isRunning = c.id in running) })
             .distinctBy { it.id }
             .sortedByDescending { it.updatedAt }
     }
@@ -850,6 +868,9 @@ class CodexChatBackend(
             if (wantedId != id) return@launch
             // a chat left in the middle of a reply comes back with what was streamed meanwhile
             switchTo(id)
+            // its spawned agents are not in the server's list: fetch them so the sidebar nests them under it
+            fetchSubagents(id)
+            publishConversations()
             if (id.startsWith("codex-new-")) {
                 emitNow()
             } else {
