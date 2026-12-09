@@ -643,6 +643,7 @@ fun ChatScreen(
     var showWorkspaceFolderBrowserDialog by remember { mutableStateOf(false) }
     // the + pill in Select Workspace pins the folder picked next; "Browse" only uses it
     var pinPickedFolder by remember { mutableStateOf(false) }
+    var workspacePickerStartPath by remember { mutableStateOf<String?>(null) }
     var showStopConfirmDialog by remember { mutableStateOf(false) }
     var isInitialGracePeriod by remember { mutableStateOf(true) }
 
@@ -4721,7 +4722,8 @@ fun ChatScreen(
                 pinPickedFolder = false
                 showWorkspaceFolderBrowserDialog = true
             },
-            onAddFolder = {
+            onAddFolder = { root ->
+                workspacePickerStartPath = root
                 showProjectPickerDialog = false
                 pinPickedFolder = true
                 showWorkspaceFolderBrowserDialog = true
@@ -4736,6 +4738,7 @@ fun ChatScreen(
                 }
             },
             defaultProjectPath = defaultWorkspace?.path,
+            initialFolderPath = workspacePickerStartPath,
             onSetDefaultProject = { proj ->
                 IdeDaemonManager.setDefaultProject(proj)
                 defaultWorkspace = proj
@@ -4747,7 +4750,10 @@ fun ChatScreen(
                     }
                 }
             },
-            onDismiss = { showProjectPickerDialog = false }
+            onDismiss = {
+                showProjectPickerDialog = false
+                workspacePickerStartPath = null
+            }
         )
     }
 
@@ -4769,21 +4775,37 @@ fun ChatScreen(
             confirmLabel = L.chat.screen.useThisFolder,
             onConfirmFolder = { folder ->
                 showWorkspaceFolderBrowserDialog = false
-                if (pinPickedFolder) ai.antigem.data.preferences.WorkspacePins.pin(context, folder)
-                val selectedProj = ProjectItem(File(folder).name.ifBlank { folder }, folder)
-                IdeDaemonManager.setActiveProject(selectedProj)
-                viewModel.onProjectChanged(selectedProj.path)
+                if (pinPickedFolder) {
+                    val path = File(folder).absolutePath
+                    ai.antigem.data.preferences.WorkspacePins.pin(context, path)
+                    workspacePickerStartPath = path
+                    showProjectPickerDialog = true
+                } else {
+                    val selectedProj = ProjectItem(File(folder).name.ifBlank { folder }, folder)
+                    IdeDaemonManager.setActiveProject(selectedProj)
+                    viewModel.onProjectChanged(selectedProj.path)
+                }
             },
             onOpenedInIde = {
                 showWorkspaceFolderBrowserDialog = false
+                workspacePickerStartPath = null
                 onNavigateToIde()
             },
             onProjectCreated = { created ->
                 showWorkspaceFolderBrowserDialog = false
-                IdeDaemonManager.setActiveProject(created)
-                viewModel.onProjectChanged(created.path)
+                if (pinPickedFolder) {
+                    ai.antigem.data.preferences.WorkspacePins.pin(context, created.path)
+                    workspacePickerStartPath = created.path
+                    showProjectPickerDialog = true
+                } else {
+                    IdeDaemonManager.setActiveProject(created)
+                    viewModel.onProjectChanged(created.path)
+                }
             },
-            onDismiss = { showWorkspaceFolderBrowserDialog = false }
+            onDismiss = {
+                showWorkspaceFolderBrowserDialog = false
+                if (pinPickedFolder) showProjectPickerDialog = true
+            }
         )
     }
 

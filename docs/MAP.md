@@ -47,7 +47,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/debug` · `Troubleshoot.kt` Collects diagnostics and common repair actions.
 - `data/preferences` · `AuthPreferences.kt` Stores app and account preferences.
 - `data/preferences` · `AttachmentPickerPrefs.kt` Stores the app the chat's + menu opens for photos and files.
-- `data/preferences` · `WorkspacePins.kt` Stores the Select Workspace pins, the default workspace and the `~/projects` listing.
+- `data/preferences` · `WorkspacePins.kt` Stores Select Workspace pins and hidden folders, and lists the selected root and its direct subfolders.
 - `data/updater` · `AppUpdateManager.kt` Owns app version checks and APK downloads.
 - `ui/updater` · `AppUpdateDialog.kt` Presents app update details and install actions.
 - `data/changelog` · `Changelog.kt` Exposes generated release history.

@@ -3,12 +3,7 @@ package ai.antigem.data.preferences
 import android.content.Context
 import java.io.File
 
-/**
- * Select Workspace's pills: `~/projects` and its folders, plus the folders the user pinned with +.
- *
- * Pins work on the folders under `~/projects` (and on any folder picked with +): the parent itself is always
- * there and cannot be pinned or removed. Names read `~/projects` and `~/projects/kirino`.
- */
+/** Pinned workspace roots and hidden folders for Select Workspace. */
 object WorkspacePins {
     private const val PREFS = "workspace_pins"
     private const val KEY_PINS = "pins"
@@ -44,34 +39,19 @@ object WorkspacePins {
             .apply()
     }
 
-    /** `~/projects` itself, then the pinned folders, then the rest of its folders, by name. */
-    fun list(context: Context): List<Pair<String, String>> {
-        val parent = parent(context)
-        val home = File(context.filesDir, "home")
-        fun short(f: File): String {
-            val homePath = home.absolutePath
-            return if (f.absolutePath.startsWith("$homePath/")) "~/" + f.absolutePath.removePrefix("$homePath/")
-            else f.absolutePath
-        }
-        fun item(f: File) = short(f) to f.absolutePath
+    fun label(context: Context, path: String): String {
+        val homePath = File(context.filesDir, "home").absolutePath
+        return if (path.startsWith("$homePath/")) "~/" + path.removePrefix("$homePath/") else path
+    }
+
+    /** The selected root followed by its visible direct children. */
+    fun folders(context: Context, path: String): List<Pair<String, String>> {
         val hidden = prefs(context).getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
-        val pinned = pins(context)
-        val children = parent.listFiles()
+        val root = File(path)
+        val children = root.listFiles()
             ?.filter { it.isDirectory && !it.name.startsWith(".") && it.absolutePath !in hidden }
             ?.sortedBy { it.name.lowercase() }
             .orEmpty()
-        val outside = pinned.map { File(it) }
-            .filter { f -> f.isDirectory && f.absolutePath != parent.absolutePath && children.none { it.absolutePath == f.absolutePath } }
-        val ordered = children.sortedBy { f ->
-            when {
-                f.absolutePath in pinned -> 0
-                else -> 1
-            }
-        }
-        return buildList {
-            if (parent.isDirectory) add(item(parent))
-            outside.forEach { add(item(it)) }
-            ordered.forEach { add(item(it)) }
-        }
+        return (listOf(root) + children).map { label(context, it.absolutePath) to it.absolutePath }
     }
 }

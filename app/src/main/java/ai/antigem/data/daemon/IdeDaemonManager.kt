@@ -106,11 +106,11 @@ object IdeDaemonManager {
         ok
     }
 
-    /** Settings: the workspace new chats start in (null: the picker asks, or the first folder). */
+    /** The chosen default, or the projects folder before the user chooses one. */
     fun defaultProject(): ProjectItem? {
-        val name = prefs?.getString("default_proj_name", null) ?: return null
-        val path = prefs?.getString("default_proj_path", null) ?: return null
-        return if (name.isBlank() || path.isBlank()) null else ProjectItem(name, path)
+        val name = prefs?.getString("default_proj_name", null)
+        val path = prefs?.getString("default_proj_path", null)
+        return if (name.isNullOrBlank() || path.isNullOrBlank()) projectsFolder else ProjectItem(name, path)
     }
 
     fun setDefaultProject(project: ProjectItem?) {
@@ -137,8 +137,11 @@ object IdeDaemonManager {
     val serverReconnectedEvent: SharedFlow<Unit> = _serverReconnectedEvent.asSharedFlow()
 
     private var prefs: android.content.SharedPreferences? = null
+    private var projectsFolder: ProjectItem? = null
 
     fun init(context: Context) {
+        val parent = ai.antigem.data.preferences.WorkspacePins.parent(context)
+        projectsFolder = ProjectItem("~/projects", parent.absolutePath)
         prefs = context.applicationContext.getSharedPreferences("termux_ide_prefs", Context.MODE_PRIVATE)
         val savedName = prefs?.getString("active_proj_name", null)
         val savedPath = prefs?.getString("active_proj_path", null)

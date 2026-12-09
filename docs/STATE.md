@@ -12,7 +12,7 @@
 - OpenCode Usage, Chat files and Diagnostics use settings cards. Codex Diagnostics shows its CLI report and configuration warnings.
 - OpenCode has a `Context N%` chip and a context breakdown behind `/context`.
 - The release crash fix passed on the phone at `00fb8a48`. This follow-up gives Settings its own switcher page and restores its last section when reopened. See `docs/GOTCHAS.md`.
-- Workspace picker: the default leads the shortcut row with a label and divider. The list below starts at `~/projects`, followed by its direct subfolders.
+- Workspace picker: `~/projects` is the built-in default. Tap a shortcut to list that root and its direct subfolders. The plus pins a folder.
 - CI builds the signed `kirino-arm64-release` artifact from `custom`.
 
 ## Validation pending
