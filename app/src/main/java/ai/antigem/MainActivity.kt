@@ -1112,10 +1112,6 @@ class MainActivity : ComponentActivity() {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.BROWSER
                                     },
-                                    onNavigateToTeams = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.TEAMS
-                                    },
                                     onNavigateToTerminal = openTerminalFromSwitcher,
                                     onNavigateToNotes = {
                                         previousViewMode = currentViewMode
