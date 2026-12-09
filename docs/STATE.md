@@ -1,30 +1,32 @@
 # Kirino working state
 
-- Repo `~/projects/kirino`, branch `custom`.
-- Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (DRAFT), this file (rewrite each session).
+- Main checkout `~/projects/kirino`, branch `custom`, at `09375437` (merge of the tested release fixes).
+- Release worktree `~/projects/kirino-fix-release`, branch `fix/release-settings-capture`, at `c327589e` (Kirino MCP catalog fix, local only).
+- Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (LOCKED), this file (rewrite each session).
 
 ## Recent changes
 
-- Kirino uses the pixel terminal face icon. Codex and AGY now have Context and More pills, and Codex has Limits.
-- AGY, Codex, and OpenCode have a `/` pill. The typed and tapped menus share one list with Global and agent tags.
-- Codex cards display returned tool content and handoff links. The Review chip supports branch and commit targets.
-- OpenCode has reversible undo, side questions, usage, chat transfer, and configuration-source settings.
-- OpenCode Usage, Chat files and Diagnostics use settings cards. Codex Diagnostics shows its CLI report and configuration warnings.
-- OpenCode has a `Context N%` chip and a context breakdown behind `/context`.
-- The release crash fix passed on the phone at `00fb8a48`. This follow-up gives Settings its own switcher page and restores its last section when reopened. See `docs/GOTCHAS.md`.
-- Workspace picker: `~/projects` is the built-in default. Tap a shortcut to list that root and its direct subfolders. The plus pins a folder.
-- CI builds the signed `kirino-arm64-release` artifact from `custom`.
+- Landed the tested release fixes on `custom` (revert of `b4e8927b` + merge of `fix/release-settings-capture`). CI run 48199356145 succeeded and its APK was checked on the phone.
+- Kirino MCP catalog fix: a disabled Flow extension no longer hides every tool in the picker (`c327589e`).
+- Teams redesign, in progress on `custom` as uncommitted edits: rich feed items beside the routing lines.
+  - Phase 0: spec locked (`docs/SPEC.md` Teams rules, `docs/teams/03-conversations.md`, `08-ui.md`).
+  - Phase 1: `messages` table, schema v7, `ChatItem`, `TeamsDb` queries, `TeamCore.items`.
+  - Phase 2: turns store their items (`TurnRunner.newMessages`, `chatItemsOf`), with `TeamsFeedTest`.
+  - Phase 3: team chats render items with `MessageBubble`, the text line as fallback.
+  - Phase 4: running turns stream into the feed (`TeamCore.liveItems`); no fake-engine test yet.
+  - Phase 5: approvals and questions render inline in their chat (`TeamNeeds.forChat` + the existing `NeedRow`).
 
 ## Validation pending
 
-- Validate the settings cards and per-tool Kirino MCP profiles on a build, including discovery, allow/deny, and saving access from both harness pages.
+- Build and run the Teams changes: migration v6 to v7, tool cards in a group chat, live streaming, and an old chat's fallback.
+- Validate the settings cards and per-tool Kirino MCP profiles on a build.
 
 ## Next
 
-1. On the signed Settings follow-up, check opening the app, Themes → Chat → Settings, Themes → Files → Chat, and the unsaved server edits prompt.
-2. On a build: check the slash picker with both entry points, then test Codex cards and review, and OpenCode undo/redo, side questions, transfer, usage and `/context`.
-3. Still pending: switcher gear placement, old AntiGem removal and backup refresh.
+1. Phase 6: one turn runner shared with Jarvis.
+2. Push the Teams branch and let CI build the signed APK for a phone check.
+
 ## Rules
 - Same keystore for updates, `applicationId` stays `kirino.moe`.
-- No builds on this phone; CI builds releases from `custom`.
 - Never build release locally, never commit or push without being asked.
+- Keep `verify/*` and `bisect-*` diagnostic branches separate; never force-push.
