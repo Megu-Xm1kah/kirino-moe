@@ -2840,7 +2840,13 @@ private fun TeamsDrawerTree() {
     val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
     val chats = remember(version) { ai.antigem.data.teams.TeamCore.chats() }
     var expanded by remember { mutableStateOf(setOf<String>()) }
+    var newGroup by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { newGroup = true }.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("+ " + L.teams.screen.newGroupChat, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary)
+        }
         chats.forEach { ch ->
             val open = ch.id in expanded
             Row(Modifier.fillMaxWidth().clickable { ai.antigem.ui.teams.TeamsNav.openChat(ch.id) }
@@ -2893,4 +2899,6 @@ private fun TeamsDrawerTree() {
             }
         }
     }
+    if (newGroup) ai.antigem.ui.teams.GroupDialog(onDismiss = { newGroup = false },
+        onCreated = { newGroup = false; ai.antigem.ui.teams.TeamsNav.openChat(it) })
 }

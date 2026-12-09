@@ -202,6 +202,8 @@ fun ChatInputBar(
     onRemoveAttachment: (String) -> Unit = {},
     onAddAttachment: (ChatAttachment) -> Unit = {},
     onAttachClick: () -> Unit = {},
+    /** The [+] attachment button (off for a room that cannot take attachments). */
+    showAttach: Boolean = true,
     /**
      * Images or files put into the box from outside: the keyboard's clipboard or image insert (Gboard), or Paste of a
      * copied image. They become attachments; pasted text still goes into the box. Null: the box takes text only.
@@ -1271,7 +1273,7 @@ fun ChatInputBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // [+] Attachment Button
-                        Surface(
+                        if (showAttach) Surface(
                             onClick = onAttachClick,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.background,

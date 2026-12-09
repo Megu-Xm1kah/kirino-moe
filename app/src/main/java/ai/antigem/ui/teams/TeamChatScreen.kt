@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Check
@@ -65,11 +68,14 @@ import ai.antigem.data.teams.chats.ChatEngine
 import ai.antigem.data.teams.feed.TOOL_CALL_MARKER
 import ai.antigem.data.teams.health.MemberHealth
 import ai.antigem.data.teams.safety.TeamNeeds
+import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
@@ -164,7 +170,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val needs by TeamNeeds.items.collectAsState()
     val chatNeeds = remember(needs, chatId) { TeamNeeds.forChat(chatId) }
     val listState = rememberLazyListState()
-    var text by remember(chatId) { mutableStateOf("") }
+    val inputState = remember(chatId) { TextFieldState() }
     var replyTo by remember(chatId) { mutableStateOf<ChatLine?>(null) }
     val context = LocalContext.current
     // seen while on screen: no unread dot, no notification for this chat
@@ -245,12 +251,13 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             }
         }
         // @ suggestions while the last word starts with @
-        val word = text.substringAfterLast(' ').substringAfterLast('\n')
+        val typed = inputState.text.toString()
+        val word = typed.substringAfterLast(' ').substringAfterLast('\n')
         if (word.startsWith("@")) {
             val names = chat.memberIds.mapNotNull { TeamCore.member(it)?.name } + "all"
             LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(names.filter { it.startsWith(word.drop(1), true) }) { n ->
-                    AssistChip(onClick = { text = text.dropLast(word.length) + "@$n " }, label = { Text("@$n") })
+                    AssistChip(onClick = { inputState.setTextAndPlaceCursorAtEnd(typed.dropLast(word.length) + "@$n ") }, label = { Text("@$n") })
                 }
             }
         }
@@ -272,23 +279,31 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             Spacer(Modifier.width(6.dp))
             Text(MemberHealth.agentName(shownHarness.agentKind), style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            shownHarness.talk.model.takeIf { it.isNotBlank() }?.let {
-                Text(" · $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            shownHarness.talk.effort.takeIf { it.isNotBlank() }?.let {
-                Text(" · $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.weight(1f), maxLines = 6,
-                placeholder = { Text(if (chat.kind == ChatKind.TEAM) L.teams.teamChat.writeToTheTeam else L.teams.teamChat.writeToTheGroup) })
-            IconButton(enabled = text.isNotBlank(), onClick = {
-                ChatEngine.postUser(chatId, text.trim(), replyTo?.seq)
-                text = ""
+        ChatInputBar(
+            selectedModel = AiModel(
+                id = shownHarness?.talk?.model?.ifBlank { "default" } ?: "default",
+                displayName = shownHarness?.talk?.model?.takeIf { it.isNotBlank() }
+                    ?: shownHarness?.let { MemberHealth.agentName(it.agentKind) } ?: L.common.teams
+            ),
+            quota = null,
+            thinkingPreference = ThinkingPreference(),
+            textFieldState = inputState,
+            // the room's one harness pill: the speaker's model, opening its page to change it
+            onOpenModelSelector = { shownHarness?.let { TeamsNav.open(it.id) } },
+            onOpenThinkingSelector = { shownHarness?.let { TeamsNav.open(it.id) } },
+            isStreaming = speaking != null,
+            onSendMessage = { sent ->
+                ChatEngine.postUser(chatId, sent.trim(), replyTo?.seq)
+                inputState.clearText()
                 replyTo = null
-            }) { Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = L.teams.teamChat.send) }
-        }
+            },
+            onStopStreaming = { ChatEngine.stop(chatId) },
+            showAttach = false,
+            voiceEnabled = false,
+            voiceNotesEnabled = false,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+        )
     }
 }
 
@@ -330,8 +345,15 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                 if (m != null) MemberFace(m, 30.dp) else Spacer(Modifier.size(30.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(l.createdAt)),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (items.isEmpty()) {
                         ai.antigem.ui.components.MarkdownContent(content = l.text)
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
