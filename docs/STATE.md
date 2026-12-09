@@ -1,31 +1,27 @@
 # Kirino working state
 
-- Main checkout `~/projects/kirino`, branch `custom`, at `09375437` (merge of the tested release fixes).
-- Release worktree `~/projects/kirino-fix-release`, branch `fix/release-settings-capture`, at `c327589e` (Kirino MCP catalog fix, local only).
+- Main checkout `~/projects/kirino`, branch `custom`, at the merge of `fix/release-settings-capture`; CI builds it from the push.
+- Release worktree `~/projects/kirino-fix-release`, branch `fix/release-settings-capture`, at `968821a5`, pushed.
 - Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (LOCKED), this file (rewrite each session).
 
 ## Recent changes
 
-- Landed the tested release fixes on `custom` (revert of `b4e8927b` + merge of `fix/release-settings-capture`). CI run 48199356145 succeeded and its APK was checked on the phone.
-- Kirino MCP catalog fix: a disabled Flow extension no longer hides every tool in the picker (`c327589e`).
-- New launcher logo (cat terminal, navy backdrop) across the adaptive icon, legacy mipmaps and the in-app icon. Source kept in `docs/resources/kirino-logo-source.jpg`.
-- Teams redesign, in progress on `custom` as uncommitted edits: rich feed items beside the routing lines.
-  - Phase 0: spec locked (`docs/SPEC.md` Teams rules, `docs/teams/03-conversations.md`, `08-ui.md`).
-  - Phase 1: `messages` table, schema v7, `ChatItem`, `TeamsDb` queries, `TeamCore.items`.
-  - Phase 2: turns store their items (`TurnRunner.newMessages`, `chatItemsOf`), with `TeamsFeedTest`.
-  - Phase 3: team chats render items with `MessageBubble`, the text line as fallback.
-  - Phase 4: running turns stream into the feed (`TeamCore.liveItems`); no fake-engine test yet.
-  - Phase 5: approvals and questions render inline in their chat (`TeamNeeds.forChat` + the existing `NeedRow`).
+- Kirino MCP fix merged into `custom`: a disabled or missing Flow extension no longer hides every tool in the picker (`c327589e`).
+- New launcher logo (cat terminal, navy backdrop): the adaptive icon is padded for masks, and the splash uses it on both Android 12+ and the window background. Source in `docs/resources/kirino-logo-source.jpg`.
+- Member faces are the harness mark, or a photo picked through the chat's photo app. The new-chat agent picker and the account avatars use `AgentMark` too.
+- Teams rich feed (Phases 1 to 5): items stored per line, live turns, inline approvals, drawn with the normal chat components.
+- The Teams database was wiped on 2026-12-09 (every table empty). Restart the app to see the fresh start.
 
 ## Validation pending
 
-- Build and run the Teams changes: migration v6 to v7, tool cards in a group chat, live streaming, and an old chat's fallback.
+- Check the CI build of this merge: the Kirino MCP picker, the Teams feed and faces, and the splash.
 - Validate the settings cards and per-tool Kirino MCP profiles on a build.
 
 ## Next
 
-1. Phase 6: one turn runner shared with Jarvis.
-2. Push the Teams branch and let CI build the signed APK for a phone check.
+1. Recreate a member and run a group turn to check the rich feed and the photo face.
+2. Track A1: converge `JarvisTasks` onto the shared `TurnRunner`.
+3. Finish the shell pass (composer, Teams home).
 
 ## Rules
 - Same keystore for updates, `applicationId` stays `kirino.moe`.
