@@ -165,6 +165,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     AGENT_HISTORY({ L.settings.dialog.savedChats }, { L.settings.dialog.theChatHistoryTheAgentsCan }),
     EGM({ L.settings.dialog.egmElephantGoldfish }, { L.settings.dialog.planADesignAndHaveFresh }),
     TEAMS({ L.common.teams }, { L.settings.dialog.aiMembersAndTeamsNotificationsQuiet }),
+    MEMBERS({ L.teams.team.members }, { L.settings.dialog.membersSubtitle }),
     JARVIS({ L.common.jarvis }, { L.settings.dialog.handsFreeVoiceControlOfThe }),
     JARVIS_AGENT({ L.settings.dialog.jarvisAgent }, { L.settings.dialog.whichAgentAndModelJarvisTalks }),
     JARVIS_PERSONALITY({ L.settings.dialog.jarvisPersonalityYou }, { L.settings.dialog.howJarvisSpeaksAndWhatIt }),
@@ -1025,6 +1026,9 @@ fun SettingsDialog(
                         // Settings closes and the Teams page (the one in the page overview) opens
                         onOpenTeams = { leave { ai.antigem.ui.teams.TeamsNav.open(); onDismiss() } }
                     )
+                    SettingsSection.MEMBERS -> ai.antigem.ui.teams.MembersSettingsPage(
+                        vm = ai.antigem.ui.chat.ChatViewModelHolder.get(androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application)
+                    )
                     SettingsSection.JARVIS -> ai.antigem.ui.jarvis.JarvisSettingsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -1398,6 +1402,7 @@ private fun MainSettingsMenu(
                     if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
                 if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
                 row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
+                row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink),
                 row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) L.common.on else L.common.off,
                     if (jarvisOn) QuotaGreen else null)
             ),

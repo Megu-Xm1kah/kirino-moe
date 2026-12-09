@@ -619,6 +619,10 @@ class MainActivity : ComponentActivity() {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.BROWSER
                                         },
+                                        onNavigateToTeams = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.TEAMS
+                                        },
                                         onNavigateToNotes = {
                                             previousViewMode = currentViewMode
                                             currentViewMode = AppViewMode.NOTES
@@ -1107,6 +1111,10 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToBrowser = {
                                         previousViewMode = currentViewMode
                                         currentViewMode = AppViewMode.BROWSER
+                                    },
+                                    onNavigateToTeams = {
+                                        previousViewMode = currentViewMode
+                                        currentViewMode = AppViewMode.TEAMS
                                     },
                                     onNavigateToTerminal = openTerminalFromSwitcher,
                                     onNavigateToNotes = {

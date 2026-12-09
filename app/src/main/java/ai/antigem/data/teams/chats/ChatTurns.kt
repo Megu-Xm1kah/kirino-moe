@@ -108,7 +108,7 @@ object ChatTurns {
             appendLine(letters.filter { it.kind == "message" }.joinToString(" ") { it.text }.ifBlank { "Continue in this chat." })
             append(CHAT_RULES)
         }
-        val prompt = PromptExpansion.hidden(notes) + "Your turn in \"${chat.title}\"."
+        val prompt = PromptExpansion.hidden(notes + "\n\nYour turn in \"${chat.title}\".")
         c.turnState[sessionId] = 0L
         c.setWorking(m.id, "in ${chat.title}")
         val out = try {

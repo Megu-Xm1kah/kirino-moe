@@ -53,16 +53,7 @@ import androidx.compose.ui.semantics.Role
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 
-/** Settings → Teams (docs/teams/08-ui.md): fresh chats per agent and per model (02-runtime.md § Fresh chats), the chat list. */
-@Composable
-fun TeamsSettings(vm: ChatViewModel, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        TeamsTopBar(title = L.teams.settings.teamsSettings, onBack = onBack)
-        TeamsSettingsContent(vm, Modifier.weight(1f))
-    }
-}
-
-/** The settings themselves: on the Teams page (Teams ⋮ → Settings) and in the app's Settings → Teams. */
+/** The settings themselves: in the app's Settings → Teams. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpenTeams: (() -> Unit)? = null) {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import kotlinx.coroutines.delay
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Login
@@ -149,6 +150,8 @@ fun ChatHistoryDrawer(
     jarvisConversations: List<Conversation> = emptyList(),
     /** Starts a Jarvis text chat (the command center) with that agent, or Jarvis' own agent for null. */
     onNewJarvisChat: ((ai.antigem.domain.model.AgentKind?) -> Unit)? = null,
+    /** Opens the Teams page (a chip in the filter row); null hides it. */
+    onOpenTeams: (() -> Unit)? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = emptySet(),
     modifier: Modifier = Modifier
 ) {
@@ -914,6 +917,25 @@ fun ChatHistoryDrawer(
                                 fontSize = 11.5.sp,
                                 fontWeight = if (jarvisFilter) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (jarvisFilter) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                    }
+                    if (onOpenTeams != null) {
+                        val teamsAccent = MaterialTheme.colorScheme.primary
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenTeams() }
+                                .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Outlined.Groups, contentDescription = null, tint = teamsAccent,
+                                modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = L.common.teams,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             )
                         }
                     }
