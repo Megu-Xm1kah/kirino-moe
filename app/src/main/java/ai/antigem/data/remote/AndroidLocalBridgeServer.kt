@@ -425,7 +425,10 @@ class AndroidLocalBridgeServer private constructor() {
         val context = checkNotNull(appContext) { "Kirino tool bridge is unavailable" }
         return buildList {
             for (endpoint in McpEndpoint.entries) {
-                for (tool in getMcpToolsList(endpoint).objects()) add(describeKirinoTool(endpoint.serverName, tool))
+                val tools = runCatching { getMcpToolsList(endpoint) }
+                    .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
+                    .getOrElse { JSONArray() }
+                for (tool in tools.objects()) add(describeKirinoTool(endpoint.serverName, tool))
             }
             for (tool in networkMcpTools(context)) add(describeKirinoTool(NETWORK_MCP_NAME, tool))
         }
@@ -725,7 +728,11 @@ class AndroidLocalBridgeServer private constructor() {
         }
 
         if (flowEnabled) {
-            val extensionTools = ai.antigem.ui.browser.BrowserExtensionManager.instance.tools("google-flow")
+            // The Flow tools come from a browser extension that may be disabled or not loaded; that must not
+            // hide every other tool, here or in the Kirino picker's catalog.
+            val extensionTools = runCatching { ai.antigem.ui.browser.BrowserExtensionManager.instance.tools("google-flow") }
+                .onFailure { Log.w(TAG, "Google Flow tools unavailable: ${it.message}") }
+                .getOrElse { JSONArray() }
             for (i in 0 until extensionTools.length()) {
                 val tool = extensionTools.getJSONObject(i)
                 if (tool.optString("name").startsWith("flow_")) tools.put(tool)
