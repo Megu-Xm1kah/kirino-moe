@@ -22,7 +22,8 @@
 
 ## 1. Members wear pets as faces
 
-- A member's `look` is: a pet (kind + colour set, or a picture pet pack + its look), or an emoji + colour, or a picture.
+- A member's `look` is: the harness mark of its agent, or a picture the user picked (the office strip still draws a pet).
+  Older files may say pet/pack/emoji; those draw as the harness mark.
   New members get a pet by default (a different kind or colour per member in a team, so faces are easy to tell apart).
 - **Where faces appear:** member rows, team chat lines, DM header, notifications (rendered once to a bitmap and cached
   per look), Needs you items, task cards, the office strip.

@@ -1,5 +1,8 @@
 package ai.antigem.ui.teams
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,10 +23,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -38,21 +44,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ai.antigem.data.preferences.AttachmentPickerPrefs
 import ai.antigem.data.teams.Access
 import ai.antigem.data.teams.Member
 import ai.antigem.data.teams.MemberLook
 import ai.antigem.data.teams.ModelChoice
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.health.MemberHealth
+import ai.antigem.data.teams.store.MemberPhotos
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.chat.ChatViewModel
-import ai.antigem.ui.components.pet.PetKind
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
+import coil.compose.AsyncImage
+import java.io.File
 
 /** Roles to start from: the soul text they suggest (the user can rewrite it). */
 private val ROLES = listOf(
@@ -83,10 +96,19 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     var workEffort by remember { mutableStateOf(old?.work?.effort.orEmpty()) }
     var access by remember { mutableStateOf(old?.access ?: Access.EDIT) }
     var folder by remember { mutableStateOf(old?.folder.orEmpty()) }
-    var look by remember { mutableStateOf(old?.look ?: MemberLook(pet = MEMBER_PETS[members.size % MEMBER_PETS.size].name, colorSet = members.size % 4)) }
+    var look by remember { mutableStateOf(old?.look ?: MemberLook()) }
     var soul by remember { mutableStateOf(memberId?.let { TeamCore.readFile(it, "SOUL.md") }.orEmpty()) }
     var advanced by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    var pickedPhoto by remember { mutableStateOf<Uri?>(null) }
+    // the picture picker is the chat's + menu one: the app the user set for photos, else Android's
+    val explicitPhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        AttachmentPickerPrefs.urisFrom(result.data).firstOrNull()?.let { pickedPhoto = it; look = look.copy(kind = "photo") }
+    }
+    val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) { pickedPhoto = uri; look = look.copy(kind = "photo") }
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = if (old == null) L.teams.memberEditor.newMember else L.teams.memberEditor.editName(old.name), onBack = { onDone(null) }) {
@@ -96,16 +118,24 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                     work = if (separateWork) ModelChoice(workModel, workEffort) else null, access = access,
                     accessCeiling = if (Access.rank(access) > Access.rank(old?.accessCeiling ?: Access.EDIT)) access else old?.accessCeiling ?: Access.EDIT,
                     folder = folder.trim().ifBlank { null })
-                if (old == null) {
+                val existing = old
+                if (existing == null) {
                     TeamCore.createMember(TeamCore.NewMember(name = name, agent = agent, role = role, about = about, model = model, effort = effort,
                         soul = soul, access = access, folder = preview.folder, look = look,
                         workModel = if (separateWork) workModel else "", workEffort = if (separateWork) workEffort else ""))
-                        .onSuccess { onDone(it.id) }.onFailure { error = it.message }
+                        .onSuccess { created ->
+                            pickedPhoto?.let { uri -> MemberPhotos.save(context, created.id, uri) }?.let { photo ->
+                                TeamCore.updateMember(created.copy(look = created.look.copy(kind = "photo", photo = photo)))
+                            }
+                            onDone(created.id)
+                        }.onFailure { error = it.message }
                 } else {
-                    TeamCore.updateMember(old.copy(name = preview.name, role = preview.role, about = preview.about, look = look, agent = agent.name,
+                    val photo = pickedPhoto?.let { uri -> MemberPhotos.save(context, existing.id, uri) }
+                    TeamCore.updateMember(existing.copy(name = preview.name, role = preview.role, about = preview.about,
+                        look = if (photo != null) look.copy(kind = "photo", photo = photo) else look, agent = agent.name,
                         talk = preview.talk, work = preview.work, access = access, accessCeiling = preview.accessCeiling, folder = preview.folder))
                         .onSuccess {
-                            TeamCore.writeFile(old.id, "SOUL.md", soul.trim() + "\n")
+                            TeamCore.writeFile(existing.id, "SOUL.md", soul.trim() + "\n")
                             onDone(null)
                         }.onFailure { error = it.message }
                 }
@@ -115,23 +145,32 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(L.teams.memberEditor.nameOneWord) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Label(L.teams.memberEditor.face)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                MEMBER_PETS.forEach { k ->
-                    val selected = look.kind == "pet" && look.pet == k.name
-                    Box(
-                        Modifier.size(52.dp).clip(CircleShape)
-                            .border(if (selected) 3.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, CircleShape)
-                            .selectable(selected = selected, role = Role.RadioButton) { look = look.copy(kind = "pet", pet = k.name) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FaceArt(MemberLook(kind = "pet", pet = k.name, colorSet = look.colorSet), if (selected) 50.dp else 40.dp, name)
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // the harness mark: the face follows the agent chosen below
+                Box(
+                    Modifier.size(52.dp).clip(CircleShape)
+                        .border(if (look.kind != "photo") 3.dp else 0.dp, if (look.kind != "photo") MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                        .selectable(selected = look.kind != "photo", role = Role.RadioButton) { look = look.copy(kind = "agent") },
+                    contentAlignment = Alignment.Center
+                ) { AgentMark(agent, size = 40.dp) }
+                // a picture of the user's own, through the same picker as the chat's + menu
+                val oldPhoto = remember(old?.id, look.photo) {
+                    val id = old?.id ?: return@remember null
+                    look.photo.takeIf { it.isNotBlank() }?.let { name -> runCatching { File(TeamCore.files.memberDir(id), name) }.getOrNull() }
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(L.teams.memberEditor.colours, style = MaterialTheme.typography.bodySmall)
-                (0..3).forEach { i ->
-                    FilterChip(selected = look.colorSet == i, onClick = { look = look.copy(colorSet = i) }, label = { Text("${i + 1}") })
+                Box(
+                    Modifier.size(52.dp).clip(CircleShape)
+                        .border(if (look.kind == "photo") 3.dp else 0.dp, if (look.kind == "photo") MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                        .clickable {
+                            val pkg = AttachmentPickerPrefs.photoPackage(context)
+                            val intent = AttachmentPickerPrefs.intent(context, pkg, "image/*", false)
+                            if (intent != null) explicitPhotoLauncher.launch(intent) else photoPickerLauncher.launch("image/*")
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val preview: Any? = pickedPhoto ?: oldPhoto
+                    if (preview != null) AsyncImage(model = preview, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp))
+                    else Icon(Icons.Outlined.AddAPhoto, contentDescription = L.teams.memberEditor.chooseAPhoto)
                 }
             }
             Label(L.teams.memberEditor.role)

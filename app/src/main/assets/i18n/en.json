@@ -11566,7 +11566,8 @@
     "notes.screen.importedAddedNewUpdatedUpdated": "Imported: {added} new, {updated} updated",
     "notes.screen.nothingNewEveryNoteInThis": "Nothing new: every note in this file is already here",
     "notes.screen.couldntReadThisFileAsAntigem": "Couldn't read this file as Kirino notes",
-    "settings.dialog.thisSavesOnlyTheLinuxSide": "This saves only the Linux side: installed packages and your home folder (projects, agents' chats and settings, Teams). It doesn't save the app's own data: Notes (export them in Notes), Private Space (it has its own backup), app settings and on-device chats."
+    "settings.dialog.thisSavesOnlyTheLinuxSide": "This saves only the Linux side: installed packages and your home folder (projects, agents' chats and settings, Teams). It doesn't save the app's own data: Notes (export them in Notes), Private Space (it has its own backup), app settings and on-device chats.",
+    "teams.memberEditor.chooseAPhoto": "Choose a photo"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",

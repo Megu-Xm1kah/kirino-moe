@@ -20,13 +20,15 @@ data class ModelChoice(val model: String = "", val effort: String = "")
 /** A member's face: a pet (kind + colour set, or a picture pet pack), or an emoji on a colour. */
 @Serializable
 data class MemberLook(
-    /** "pet" | "pack" | "emoji" */
-    val kind: String = "pet",
+    /** "agent" (the harness mark) | "photo" (a picture the user picked); older members may still say pet/pack/emoji. */
+    val kind: String = "agent",
     val pet: String = "GEMMY",
     val colorSet: Int = 0,
     val packId: String? = null,
     val emoji: String = "",
-    val color: String = ""
+    val color: String = "",
+    /** A picture in the member's folder ("photo.png"), drawn instead of the harness mark. */
+    val photo: String = ""
 )
 
 /** Access levels (docs/teams/09-safety.md). */

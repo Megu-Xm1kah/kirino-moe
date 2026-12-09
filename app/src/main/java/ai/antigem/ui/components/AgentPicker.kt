@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
+import ai.antigem.ui.agents.AgentMark
 
 val ClaudeAccent = Color(0xFFD97757)
 
@@ -172,37 +173,8 @@ private fun AgentBadge(
                 .clearAndSetSemantics {}
                 .then(if (isSelected) Modifier.border(2.dp, accent, CircleShape) else Modifier)
         ) {
-            Box(Modifier.size(44.dp)) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(if (isSelected) accent else accent.copy(alpha = 0.14f))
-                ) {
-                    // one dot per harness, in its color: no letters to read, nothing that looks like a logo
-                    val tint = if (isSelected) Color.White else accent
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(tint)
-                    )
-                }
-                statusColor?.let { dot ->
-                    // the dot sits on the circle's edge, cut out of it by a ring of the page's color
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(2.dp)
-                            .clip(CircleShape)
-                            .background(dot)
-                    )
-                }
-            }
+            // the harness mark itself, with the status dot when there is one
+            AgentMark(agent, size = 44.dp, statusColor = statusColor)
         }
         Spacer(Modifier.height(4.dp))
         Text(

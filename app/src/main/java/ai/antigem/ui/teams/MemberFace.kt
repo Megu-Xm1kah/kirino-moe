@@ -8,28 +8,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.teams.Member
 import ai.antigem.data.teams.MemberLook
-import ai.antigem.ui.components.PetPreview
-import ai.antigem.ui.components.pet.PetKind
-import ai.antigem.ui.components.pet.PetLook
+import ai.antigem.data.teams.TeamCore
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.agents.AgentMark
+import coil.compose.AsyncImage
+import java.io.File
 
 /** A member's state as its face's ring shows it (docs/teams/02-runtime.md § Member states). */
 enum class FaceState { READY, WORKING, CANT_WORK, PAUSED }
 
-/** The kinds a member can wear (picture pets come later: their art is heavy for a list). */
-val MEMBER_PETS = listOf(PetKind.GEMMY, PetKind.KITSU, PetKind.FROST, PetKind.BEEP, PetKind.MOCHI, PetKind.CINDER, PetKind.MIST, PetKind.LOTL)
-
-/** A still face: the member's pet holding one pose (no frames), or its emoji on its colour. Decoration only for TalkBack. */
+/**
+ * A still face: the member's own picture when it has one, else the mark of its harness (Claude, Codex, OpenCode, ...).
+ * Decoration only for TalkBack. The old pet and emoji looks are no longer offered and draw as the harness mark.
+ */
 @Composable
 fun MemberFace(member: Member, size: Dp, state: FaceState = FaceState.READY, modifier: Modifier = Modifier) {
     val ring = when (state) {
@@ -47,7 +49,7 @@ fun MemberFace(member: Member, size: Dp, state: FaceState = FaceState.READY, mod
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center
     ) {
-        FaceArt(member.look, size, member.name)
+        FaceArt(member.look, member.agentKind, member.id, size)
         if (state == FaceState.CANT_WORK) {
             Box(Modifier.align(Alignment.BottomEnd).size(size / 3.2f).clip(CircleShape).background(Color(0xFFF59E0B)), contentAlignment = Alignment.Center) {
                 Text("!", fontSize = (size.value / 5).sp, color = Color.White)
@@ -56,28 +58,18 @@ fun MemberFace(member: Member, size: Dp, state: FaceState = FaceState.READY, mod
     }
 }
 
+/** The face inside the ring: the member's picture when set, otherwise its harness mark. */
 @Composable
-fun FaceArt(look: MemberLook, size: Dp, name: String) {
-    if (look.kind == "emoji" && look.emoji.isNotBlank()) {
-        Text(look.emoji, fontSize = (size.value * 0.5f).sp)
+fun FaceArt(look: MemberLook, agent: AgentKind, memberId: String?, size: Dp) {
+    val photo = memberId?.takeIf { look.photo.isNotBlank() }?.let { id ->
+        runCatching { File(TeamCore.files.memberDir(id), look.photo) }.getOrNull()
+    }
+    if (look.kind == "photo" && photo != null) {
+        AsyncImage(model = photo, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(CircleShape))
         return
     }
-    val kind = remember(look.pet) { runCatching { PetKind.valueOf(look.pet) }.getOrDefault(PetKind.GEMMY) }
-    if (kind == PetKind.PACK) {
-        Text(name.take(1).uppercase(), fontSize = (size.value * 0.45f).sp)
-        return
-    }
-    PetPreview(
-        kind = kind,
-        look = PetLook(palette = look.colorSet),
-        modifier = Modifier.size(size),
-        // the pet is drawn at a fixed size: small faces (the chat list's 19 dp) zoom out to keep the 30 dp framing
-        zoom = if (size < 30.dp) 1.25f * size.value / 30f else 1.25f,
-        interactive = false,
-        showBubble = false,
-        haptics = false,
-        live = false
-    )
+    AgentMark(agent, Modifier.size(size), size)
 }
 
 fun faceStateOf(memberId: String, paused: Boolean, working: Boolean, healthOk: Boolean) = when {

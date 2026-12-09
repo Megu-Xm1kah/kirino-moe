@@ -14,6 +14,7 @@ On the phone, home is `filesDir/home`, so this is `filesDir/home/.antigem/teams/
   members/<memberId>/
     member.json                profile (01-concepts.md § Member profile)
     SOUL.md  SELF.md  PEOPLE.md  MEMORY.md
+    photo.png                  the face picture the user picked (optional)
     notes/<topic>.md
   teams/<teamId>/
     team.json                  name, purpose, lead, members, folder, reach

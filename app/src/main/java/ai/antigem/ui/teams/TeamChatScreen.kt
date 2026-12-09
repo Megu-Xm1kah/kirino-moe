@@ -85,7 +85,8 @@ fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
     var people by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        TeamsTopBar(title = chat.title, onBack = onBack) {
+        TeamsTopBar(title = chat.title, onBack = onBack,
+            faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }) {
             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })

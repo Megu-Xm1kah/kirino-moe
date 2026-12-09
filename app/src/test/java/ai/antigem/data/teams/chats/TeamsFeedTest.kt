@@ -1,5 +1,6 @@
 package ai.antigem.data.teams.chats
 
+import ai.antigem.data.teams.feed.chatItemsOf
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall

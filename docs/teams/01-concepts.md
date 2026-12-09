@@ -45,7 +45,7 @@ Soul wins (rule in the fixed prompt).
 | `id`, `name` | Name is one word, unique in the company, @-mentionable ("Raj"). |
 | `role` | Short job title ("Backend developer"). |
 | `about` | One line shown in lists and given to colleagues ("Builds APIs, careful with data"). |
-| `look` | Face: a pet (built-in kind + colour set, or a picture pet pack) or an emoji + colour, or a picture. See 07-pets.md. |
+| `look` | Face: the harness mark of the member's agent, or a picture the user picked. The office strip still draws a pet. See 07-pets.md. |
 | `teams` | Team ids. The first is the **home team** (reporting line). |
 | `reportsTo` | Member id of their lead (default: home team's lead; the user when the member is a lead). |
 | `talk` | Agent, model, thinking level for chats (DMs, groups, side chats). |

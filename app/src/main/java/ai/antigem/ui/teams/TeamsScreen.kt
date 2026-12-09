@@ -248,9 +248,10 @@ private fun TeamsHome(
 }
 
 @Composable
-fun TeamsTopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
+fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyList(), actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
+        if (faces.isNotEmpty()) Row(Modifier.padding(end = 8.dp)) { faces.take(3).forEach { MemberFace(it, 26.dp) } }
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
     }

@@ -121,7 +121,7 @@ private fun AccountAvatar(
                 loading = { InitialCircle(initial, accent, size) },
                 error = { InitialCircle(initial, accent, size) }
             )
-            else -> Box(ring) { InitialCircle(initial, accent, size) }
+            else -> Box(ring) { AgentMark(agent, size = size) }
         }
         Box(
             Modifier
