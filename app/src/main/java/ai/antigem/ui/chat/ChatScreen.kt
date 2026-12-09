@@ -344,7 +344,6 @@ fun ChatScreen(
     onNavigateToIde: () -> Unit = {},
     onNavigateToTerminal: () -> Unit = {},
     onNavigateToBrowser: () -> Unit = {},
-    onNavigateToTeams: (() -> Unit)? = null,
     // null where that screen doesn't exist (the floating chat window): its header icon is then hidden
     onNavigateToNotes: (() -> Unit)? = null,
     onNavigateToFiles: (() -> Unit)? = null,
@@ -1915,7 +1914,7 @@ fun ChatScreen(
                     if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
                     else scope.launch { drawerState.close() }
                 },
-                onOpenTeams = onNavigateToTeams,
+                onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
                 enabledAgents = enabledAgents,
                 currentConversationId = currentConv?.id,
                 activeInstances = activeInstances,
