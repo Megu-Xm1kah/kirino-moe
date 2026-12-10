@@ -504,15 +504,23 @@ private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
 private fun ChatMessage.hasSomethingToShow() =
     content.isNotBlank() || toolCalls.isNotEmpty() || attachments.isNotEmpty() || thoughtText != null
 
-/** A thought-only bubble: reasoning with no words, tool calls or media of its own. */
-private fun ChatMessage.isThoughtOnly() =
-    thoughtText != null && content.isBlank() && toolCalls.isEmpty() && attachments.isEmpty()
+/** A step bubble: reasoning or tool calls with no words or media of its own. */
+private fun ChatMessage.isStepOnly() =
+    content.isBlank() && attachments.isEmpty() && (thoughtText != null || toolCalls.isNotEmpty())
 
-/** A run of a member's thoughts folded into one card: "N thoughts", the newest line, tap to open them all. */
+/** A run of a member's steps (thoughts and tool calls) folded into one card, like the normal chat's step pill. */
 @Composable
-private fun ThoughtGroupCard(thoughts: List<String>, open: Boolean, onToggle: () -> Unit) {
-    if (thoughts.isEmpty()) return
-    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "thoughtsChevron")
+private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit) {
+    if (messages.isEmpty()) return
+    val thoughts = messages.count { it.thoughtText != null }
+    val toolCalls = messages.sumOf { it.toolCalls.size }
+    val title = buildList {
+        if (toolCalls > 0) add(if (toolCalls == 1) "1 tool call" else "$toolCalls tool calls")
+        if (thoughts > 0) add(if (thoughts == 1) "1 thought" else "$thoughts thoughts")
+    }.joinToString(" · ")
+    val preview = messages.firstNotNullOfOrNull { it.thoughtText }?.lineSequence()?.first()
+        ?: messages.firstNotNullOfOrNull { m -> m.toolCalls.firstOrNull()?.name }.orEmpty()
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "stepsChevron")
     Surface(
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
         shape = RoundedCornerShape(10.dp),
@@ -524,19 +532,23 @@ private fun ThoughtGroupCard(thoughts: List<String>, open: Boolean, onToggle: ()
                 Icon(Icons.Outlined.Check, contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (thoughts.size == 1) "1 thought" else "${thoughts.size} thoughts",
-                    fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
             }
             if (open) {
-                thoughts.forEach { thought ->
-                    Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp))
+                messages.forEach { message ->
+                    message.thoughtText?.let { thought ->
+                        Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
+                    if (message.toolCalls.isNotEmpty()) {
+                        MessageBubble(message = message, showStats = false, showActions = false)
+                    }
                 }
-            } else {
-                Text(thoughts.first().lineSequence().first(), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            } else if (preview.isNotBlank()) {
+                Text(preview, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
@@ -552,19 +564,19 @@ private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
 /** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
 @Composable
 private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null) {
-    var openThoughts by remember { mutableStateOf(setOf<String>()) }
+    var openSteps by remember { mutableStateOf(setOf<String>()) }
     var index = 0
     while (index < shown.size) {
         val message = shown[index]
-        if (message.isThoughtOnly()) {
+        if (message.isStepOnly()) {
             var end = index
-            while (end < shown.size && shown[end].isThoughtOnly()) end++
-            val groupKey = "$keyPrefix-thoughts-$index"
+            while (end < shown.size && shown[end].isStepOnly()) end++
+            val groupKey = "$keyPrefix-steps-$index"
             key(groupKey) {
-                ThoughtGroupCard(
-                    thoughts = shown.subList(index, end).mapNotNull { it.thoughtText },
-                    open = groupKey in openThoughts,
-                    onToggle = { openThoughts = if (groupKey in openThoughts) openThoughts - groupKey else openThoughts + groupKey }
+                StepGroupCard(
+                    messages = shown.subList(index, end),
+                    open = groupKey in openSteps,
+                    onToggle = { openSteps = if (groupKey in openSteps) openSteps - groupKey else openSteps + groupKey }
                 )
             }
             index = end
