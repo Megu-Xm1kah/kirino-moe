@@ -180,10 +180,13 @@ object ChatMcp {
 
     private fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        // a chat chat_new started has no session yet: nothing to ask its agent, and the reply says so
+        val listed = vm.allConversations.value.any { it.id == conv.id }
         val pending = JarvisController.allPending().filter { it.chatId == conv.id }
         return json(row(vm, conv).apply {
-            put("busy", JarvisDriver.isBusy(conv.id))
-            put("older_loaded", !vm.hasOlderMessages(conv.id))
+            put("busy", listed && JarvisDriver.isBusy(conv.id))
+            put("older_loaded", listed && !vm.hasOlderMessages(conv.id))
+            if (!listed) put("note", "That chat has no session yet: it joins the list after its first turn.")
             if (conv.id == vm.currentConversation.value?.id) {
                 put("streaming", vm.isStreaming.value)
                 put("messages_shown", vm.messages.value.size)
@@ -196,6 +199,9 @@ object ChatMcp {
 
     private suspend fun messages(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (vm.allConversations.value.none { it.id == conv.id }) {
+            return error("That chat has no session yet, so it has no messages. Send it a prompt first.")
+        }
         val onScreen = conv.id == vm.currentConversation.value?.id && !vm.hasOlderMessages(conv.id)
         var msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
         val role = args.optString("role", "all").lowercase()
