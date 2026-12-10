@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 internal fun ChatSettingsSurface(
     vm: ChatViewModel,
     visible: Boolean,
-    initialSection: String?,
+    initialSection: ai.antigem.ui.settings.SettingsSection?,
     agyStatus: ai.antigem.ui.agents.AgentStatusEntry?,
     claudeSettingsDeps: ai.antigem.ui.claude.ClaudeSettingsDeps,
     settingsPages: ChatSettingsPages,
@@ -45,6 +45,8 @@ internal fun ChatSettingsSurface(
     val deletingPluginId by vm.deletingPluginId.collectAsState()
     val enabledAgents by vm.enabledAgents.collectAsState()
     val enabledModelIds by vm.enabledModelIds.collectAsState()
+    val isServerOnline by vm.isServerOnline.collectAsState()
+    val isBridgeOnline by vm.isBridgeOnline.collectAsState()
     val floatingSwitcherAutoCollapseSec by vm.floatingSwitcherAutoCollapseSec.collectAsState()
     val floatingSwitcherHandleIcon by vm.floatingSwitcherHandleIcon.collectAsState()
     val floatingSwitcherItems by vm.floatingSwitcherItems.collectAsState()
