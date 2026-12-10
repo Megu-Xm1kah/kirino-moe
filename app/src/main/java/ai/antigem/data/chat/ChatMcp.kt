@@ -229,7 +229,7 @@ object ChatMcp {
                 val whole = JarvisText.report(m.content)
                 put("text", if (whole.length > max) whole.take(max) + "…" else whole)
                 if (whole.length > max) { put("chars", whole.length); put("cut", true) }
-                if (includeThoughts && m.thoughtText.isNotBlank()) put("thought", m.thoughtText.take(max))
+                if (includeThoughts && !m.thoughtText.isNullOrBlank()) put("thought", m.thoughtText.orEmpty().take(max))
                 if (includeTools && m.toolCalls.isNotEmpty()) put("tools", JSONArray().apply {
                     m.toolCalls.take(12).forEach { t ->
                         put(JSONObject().put("name", t.name).put("command", t.command.take(160)).put("status", t.status))
