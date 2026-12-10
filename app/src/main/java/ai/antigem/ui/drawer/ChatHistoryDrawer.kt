@@ -1159,7 +1159,8 @@ fun ChatHistoryDrawer(
                                 TeamsDrawerTree(
                                     onSelectConversation = onSelectConversation,
                                     onNewChatWithMember = onNewChatWithMember,
-                                    onCloseDrawer = onCloseDrawer
+                                    onCloseDrawer = onCloseDrawer,
+                                    onAddMember = onAddMember
                                 )
                             }
                             if (!groupByWorkspace) chatSections.forEachIndexed { sectionIndex, (section, sectionChats) ->
@@ -2922,7 +2923,8 @@ private fun JarvisNewChatRow(
 private fun TeamsDrawerTree(
     onSelectConversation: (String) -> Unit,
     onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)?,
-    onCloseDrawer: () -> Unit
+    onCloseDrawer: () -> Unit,
+    onAddMember: (() -> Unit)? = null
 ) {
     val version by ai.antigem.data.teams.TeamCore.version.collectAsState()
     val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
