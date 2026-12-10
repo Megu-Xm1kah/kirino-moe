@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Agent chats that belong to Teams (docs/teams/06-notifications.md § Step 1). Every native chat a team member works in
  * is a [team] chat: the generic chat alerts, the completion buzz and the pet never react to it (Teams has its own
- * attention rules). Most of them are also kept out of the chat list; only the DMs the user opened with a member
- * ([listed]) stay in it.
+ * attention rules). They are also kept out of the chat list: the Teams drawer lists them, and Settings → Teams can
+ * show them all in the list instead.
  */
 object HiddenChats {
     private val _team = MutableStateFlow<Set<String>>(emptySet())
@@ -17,7 +17,7 @@ object HiddenChats {
     /** Every native chat id of a team member's session. */
     val team: StateFlow<Set<String>> = _team.asStateFlow()
 
-    /** Team chats that are not shown in the chat list (all but the DMs the user opened). */
+    /** Team chats that are not shown in the chat list (all of them, unless the setting shows them). */
     val hiddenFromList: StateFlow<Set<String>> = _hiddenFromList.asStateFlow()
 
     fun isTeam(id: String?): Boolean = id != null && id in _team.value
@@ -38,6 +38,7 @@ object HiddenChats {
     fun set(team: Set<String>, userDms: Set<String>, showAllInList: Boolean = false) {
         quiet = team - userDms
         _team.value = team
-        _hiddenFromList.value = if (showAllInList) emptySet() else team - userDms
+        // every member chat lives in the Teams drawer now; the chat list only gets them when the setting asks
+        _hiddenFromList.value = if (showAllInList) emptySet() else team
     }
 }
