@@ -213,7 +213,7 @@ private fun HoldsDialog(chatId: String, onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 chat.memberIds.mapNotNull { TeamCore.member(it) }.forEach { m ->
                     Row(Modifier.fillMaxWidth().toggleRowSemantics(m.id !in chat.holds, { on -> ChatEngine.hold(chatId, m.id, !on) }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MemberFace(m, 30.dp)
+                        MemberFace(m, 32.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(if (m.id == chat.hostId) L.teams.teamChat.nameHost(m.name) else m.name, modifier = Modifier.weight(1f))
                         Switch(checked = m.id !in chat.holds, onCheckedChange = { on -> ChatEngine.hold(chatId, m.id, !on) }, modifier = Modifier.mergedIntoRow())
@@ -283,7 +283,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 val m = speaking ?: live.firstOrNull()?.let { TeamCore.member(it.author) }
                 Column(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (m != null) MemberFace(m, 30.dp) else Spacer(Modifier.size(30.dp))
+                        if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
@@ -420,7 +420,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
             // a pass is the member staying silent: no header, no bubble
             val silent = shown.isEmpty() && ai.antigem.data.teams.chats.ChatRouter.isPass(l.text)
             if (!silent) Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
-                if (m != null) MemberFace(m, 30.dp) else Spacer(Modifier.size(30.dp))
+                if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
