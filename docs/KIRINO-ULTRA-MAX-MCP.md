@@ -242,7 +242,8 @@ does), so nothing here moves what the user is looking at.
 Kirino Ultra Max shows first on every agent as one hero card (`KirinoUltraMaxHero`): its glyph, a `Recommended`
 chip, and the tools it has on. The free tool picker is now offered on OpenCode, Codex, DSH and AGY, each with its
 own grant profile (`/kirino/opencode`, `/kirino/codex`, `/kirino/dsh`, `/kirino/agy`). AGY still lists its servers
-as cards; the three others list them as rows. One shared row is the next step.
+as cards; the three others list them with one shared `McpServerRow` (name, transport, status, switch, Edit,
+Remove, and a details expand). AGY's cards are the last to move onto that row.
 
 
 One dialog, title **Kirino Ultra Max**:

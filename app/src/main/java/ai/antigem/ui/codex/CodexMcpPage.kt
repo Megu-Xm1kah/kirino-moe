@@ -315,37 +315,29 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                     else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 }
                 val c = srv.config
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Hub, null, tint = CodexAccent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val where = c.str("url") ?: listOfNotNull(c.str("command"))
-                            .plus(c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }).joinToString(" ").ifBlank { null }
-                        where?.let { Text(it, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        Text(label, fontSize = 11.sp, color = color)
-                        srv.error?.let { Text(it, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                    }
-                    // off: Codex keeps it in its config but starts it in no chat (`enabled = false`)
-                    if (toggling == srv.name) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
-                    else Switch(
-                        checked = srv.status != "disabled",
-                        onCheckedChange = { on ->
-                            toggling = srv.name
-                            scope.launch {
-                                backend.setMcpEnabled(srv.name, on)
-                                    .onSuccess { AppToastHelper.showToast(if (on) L.codex.mcp.nameTurnedOnNewChatsStart(srv.name) else L.codex.mcp.nameTurnedOffNewChatsWont(srv.name), ChatToastType.SUCCESS) }
-                                    .onFailure { AppToastHelper.showToast(L.codex.mcp.couldNotChangeNameError(srv.name, it.message.orEmpty()), ChatToastType.ERROR) }
-                                reload()
-                                toggling = null
-                            }
-                        },
-                        enabled = toggling == null,
-                        colors = SwitchDefaults.colors(checkedTrackColor = CodexAccent),
-                        // TalkBack: which one this turns on or off
-                        modifier = Modifier.semantics { contentDescription = srv.name }
-                    )
-                    TextButton(onClick = {
+                val where = c.str("url") ?: listOfNotNull(c.str("command"))
+                    .plus(c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }).joinToString(" ").ifBlank { null }
+                ai.antigem.ui.settings.McpServerRow(
+                    name = srv.name,
+                    accent = CodexAccent,
+                    detail = where.orEmpty(),
+                    status = label,
+                    statusColor = color,
+                    error = srv.error,
+                    busy = toggling == srv.name,
+                    checked = srv.status != "disabled",
+                    togglesEnabled = toggling == null,
+                    onToggle = { on ->
+                        toggling = srv.name
+                        scope.launch {
+                            backend.setMcpEnabled(srv.name, on)
+                                .onSuccess { AppToastHelper.showToast(if (on) L.codex.mcp.nameTurnedOnNewChatsStart(srv.name) else L.codex.mcp.nameTurnedOffNewChatsWont(srv.name), ChatToastType.SUCCESS) }
+                                .onFailure { AppToastHelper.showToast(L.codex.mcp.couldNotChangeNameError(srv.name, it.message.orEmpty()), ChatToastType.ERROR) }
+                            reload()
+                            toggling = null
+                        }
+                    },
+                    onEdit = {
                         draft = if (c.str("url") == null) McpDraft(
                             name = srv.name, remote = false,
                             command = (listOfNotNull(c.str("command")) + c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() })
@@ -357,16 +349,16 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                             headers = stringsOf(c, "http_headers").entries.joinToString("\n") { "${it.key}: ${it.value}" },
                             isNew = false
                         )
-                    }) { Text(L.common.edit) }
-                    IconButton(onClick = {
+                    },
+                    onRemove = {
                         scope.launch {
                             backend.removeMcp(srv.name)
                                 .onSuccess { AppToastHelper.showToast("${srv.name} removed", ChatToastType.SUCCESS) }
                                 .onFailure { AppToastHelper.showToast(L.codex.mcp.couldNotRemoveMessage(it.message), ChatToastType.ERROR) }
                             reload()
                         }
-                    }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = MaterialTheme.colorScheme.error) }
-                }
+                    }
+                )
             }
         }
     }

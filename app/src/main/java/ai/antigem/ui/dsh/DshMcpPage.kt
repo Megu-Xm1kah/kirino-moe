@@ -426,35 +426,21 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
                 val isLocal = srv.transport == DSH_MCP_STDIO
                 val where = if (isLocal) (listOf(srv.command) + srv.args).joinToString(" ") else srv.url
                 val offColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Hub, null, tint = if (srv.disabled) offColor else DshAccent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (where.isNotBlank()) {
-                            Text(where, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = offColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Text(
-                            if (isLocal) L.codex.mcp.localCommand else L.codex.mcp.remoteHttp,
-                            fontSize = 11.sp, color = if (srv.disabled) offColor else DshAccent
-                        )
-                        if (srv.disabled) Text(L.dsh.mcp.offNoChatGetsItsTools, fontSize = 10.5.sp, color = offColor)
-                    }
-                    // off: the bridge keeps it in the list but does not mount it (`disabled`)
-                    if (busy == srv.name) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = DshAccent)
-                    else Switch(
-                        checked = !srv.disabled,
-                        onCheckedChange = { on -> setEnabled(srv, on) },
-                        enabled = busy == null,
-                        colors = SwitchDefaults.colors(checkedTrackColor = DshAccent),
-                        // TalkBack: which one this turns on or off
-                        modifier = Modifier.semantics { contentDescription = srv.name }
-                    )
-                    TextButton(onClick = { draft = srv.toDraft() }, enabled = busy == null) { Text(L.common.edit) }
-                    IconButton(onClick = { toRemove = srv }, enabled = busy == null) {
-                        Icon(Icons.Outlined.Delete, L.common.remove, tint = MaterialTheme.colorScheme.error)
-                    }
-                }
+                ai.antigem.ui.settings.McpServerRow(
+                    name = srv.name,
+                    accent = if (srv.disabled) offColor else DshAccent,
+                    detail = where,
+                    status = if (isLocal) L.codex.mcp.localCommand else L.codex.mcp.remoteHttp,
+                    statusColor = if (srv.disabled) offColor else DshAccent,
+                    badges = listOf(if (isLocal) "STDIO" else "HTTP"),
+                    error = if (srv.disabled) L.dsh.mcp.offNoChatGetsItsTools else null,
+                    busy = busy == srv.name,
+                    checked = !srv.disabled,
+                    togglesEnabled = busy == null,
+                    onToggle = { on -> setEnabled(srv, on) },
+                    onEdit = { draft = srv.toDraft() },
+                    onRemove = { toRemove = srv }
+                )
             }
         }
     }

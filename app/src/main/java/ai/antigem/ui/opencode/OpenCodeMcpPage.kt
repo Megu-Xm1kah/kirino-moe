@@ -309,40 +309,29 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                 null -> L.opencode.mcp.connectsWithTheNextChat to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                 else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             }
-            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Hub, null, tint = OpenCodeAccent, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val where = srv.config?.let { c -> c.str("url") ?: c.a("command")?.joinToString(" ") { (it as? JsonPrimitive)?.content.orEmpty() } }
-                    where?.let { Text(it, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    Text(
-                        label + if (!srv.saved) L.opencode.mcp.fromYourOpencodeConfig else "",
-                        fontSize = 11.sp, color = color
-                    )
-                    srv.error?.let { Text(it, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            val where = srv.config?.let { c -> c.str("url") ?: c.a("command")?.joinToString(" ") { (it as? JsonPrimitive)?.content.orEmpty() } }
+            ai.antigem.ui.settings.McpServerRow(
+                name = srv.name,
+                accent = OpenCodeAccent,
+                detail = where.orEmpty(),
+                status = label + if (!srv.saved) L.opencode.mcp.fromYourOpencodeConfig else "",
+                statusColor = color,
+                error = srv.error,
+                busy = toggling == srv.name,
+                checked = srv.status != "disabled",
+                togglesEnabled = toggling == null,
+                onToggle = { on ->
+                    toggling = srv.name
+                    scope.launch {
+                        backend.client.setMcpEnabled(srv.name, on)
+                            .onSuccess { AppToastHelper.showToast(if (on) L.opencode.mcp.nameTurnedOnNewChatsStart(srv.name) else L.opencode.mcp.nameTurnedOffNewChatsWont(srv.name), ChatToastType.SUCCESS) }
+                            .onFailure { AppToastHelper.showToast(L.opencode.mcp.couldNotChangeNameError(srv.name, it.message.orEmpty()), ChatToastType.ERROR) }
+                        reload()
+                        toggling = null
+                    }
                 }
-                // off: an OpenCode policy keeps it out of every chat (any server, also ones from the user's own config)
-                if (toggling == srv.name) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = OpenCodeAccent)
-                else Switch(
-                    checked = srv.status != "disabled",
-                    onCheckedChange = { on ->
-                        toggling = srv.name
-                        scope.launch {
-                            backend.client.setMcpEnabled(srv.name, on)
-                                .onSuccess { AppToastHelper.showToast(if (on) L.opencode.mcp.nameTurnedOnNewChatsStart(srv.name) else L.opencode.mcp.nameTurnedOffNewChatsWont(srv.name), ChatToastType.SUCCESS) }
-                                .onFailure { AppToastHelper.showToast(L.opencode.mcp.couldNotChangeNameError(srv.name, it.message.orEmpty()), ChatToastType.ERROR) }
-                            reload()
-                            toggling = null
-                        }
-                    },
-                    enabled = toggling == null,
-                    colors = SwitchDefaults.colors(checkedTrackColor = OpenCodeAccent),
-                    // TalkBack: which one this turns on or off
-                    modifier = Modifier.semantics { contentDescription = srv.name }
-                )
-                if (srv.saved) {
-                    TextButton(onClick = {
+                onEdit = if (srv.saved) {
+                    {
                         val c = srv.config
                         draft = if (c?.str("type") == "local") McpDraft(
                             name = srv.name, remote = false,
@@ -354,17 +343,23 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                             headers = c.o("headers")?.entries?.joinToString("\n") { "${it.key}: ${(it.value as? JsonPrimitive)?.content.orEmpty()}" }.orEmpty(),
                             isNew = false
                         )
-                    }) { Text(L.common.edit) }
-                    IconButton(onClick = {
+                    }
+                } else {
+                    null
+                },
+                onRemove = if (srv.saved) {
+                    {
                         scope.launch {
                             backend.client.removeMcp(srv.name)
                                 .onSuccess { AppToastHelper.showToast("${srv.name} removed", ChatToastType.SUCCESS) }
                                 .onFailure { AppToastHelper.showToast(L.opencode.mcp.couldNotRemoveMessage(it.message), ChatToastType.ERROR) }
                             reload()
                         }
-                    }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = MaterialTheme.colorScheme.error) }
+                    }
+                } else {
+                    null
                 }
-            }
+            )
         }
     }
 
