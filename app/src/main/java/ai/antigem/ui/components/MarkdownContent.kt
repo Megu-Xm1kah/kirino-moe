@@ -3174,36 +3174,37 @@ internal fun resolveFootnotes(text: String): String {
     if (!text.contains("[^")) return text
     val defs = LinkedHashMap<String, StringBuilder>()
     val body = ArrayList<String>()
-    var inFence = false
+    var fenceOpener = 0
     var current: StringBuilder? = null
     for (line in text.lines()) {
-        if (line.trimStart().startsWith("```")) {
-            inFence = !inFence
+        val fence = fenceLength(line)
+        if (fenceOpener > 0 || fence != null) {
+            if (fenceOpener == 0) fenceOpener = fence ?: 0
+            else if (isFenceClose(line, fenceOpener)) fenceOpener = 0
             current = null
             body.add(line)
             continue
         }
-        if (!inFence) {
-            val def = FOOTNOTE_DEF.find(line)
-            if (def != null) {
-                current = StringBuilder(def.groupValues[2].trim()).also { defs[def.groupValues[1]] = it }
-                continue
-            }
-            if (current != null && line.isNotBlank() && (line.startsWith("    ") || line.startsWith("\t"))) {
-                current.append(' ').append(line.trim())
-                continue
-            }
-            current = null
+        val def = FOOTNOTE_DEF.find(line)
+        if (def != null) {
+            current = StringBuilder(def.groupValues[2].trim()).also { defs[def.groupValues[1]] = it }
+            continue
         }
+        if (current != null && line.isNotBlank() && (line.startsWith("    ") || line.startsWith("\t"))) {
+            current.append(' ').append(line.trim())
+            continue
+        }
+        current = null
         body.add(line)
     }
     if (defs.isEmpty()) return text
     val order = ArrayList<String>()
-    inFence = false
+    fenceOpener = 0
     val out = body.map { line ->
+        val fence = fenceLength(line)
         when {
-            line.trimStart().startsWith("```") -> { inFence = !inFence; line }
-            inFence -> line
+            fenceOpener == 0 && fence != null -> { fenceOpener = fence; line }
+            fenceOpener > 0 -> { if (isFenceClose(line, fenceOpener)) fenceOpener = 0; line }
             else -> FOOTNOTE_REF.replace(line) { r ->
                 val label = r.groupValues[1]
                 if (label !in defs) r.value
@@ -3248,14 +3249,15 @@ internal fun parseDetailsAt(lines: List<String>, start: Int): DetailsParse {
     val defaultOpen = open?.groupValues?.get(1)?.let { DETAILS_OPEN_ATTR.containsMatchIn(it) } == true
     val inner = mutableListOf<String>()
     var depth = 1
-    var inFence = false
+    var fenceOpener = 0
     var trailing = ""
     var i = start
     var segment = if (open != null) lines[start].substring(open.range.last + 1) else lines[start]
     while (true) {
-        val fence = segment.trimStart().startsWith("```")
-        if (inFence || fence) {
-            if (fence) inFence = !inFence
+        val fence = fenceLength(segment)
+        if (fenceOpener > 0 || fence != null) {
+            if (fenceOpener == 0) fenceOpener = fence ?: 0
+            else if (isFenceClose(segment, fenceOpener)) fenceOpener = 0
             inner.add(segment)
         } else {
             var cut = -1
@@ -3313,6 +3315,26 @@ private val ALERT_LINE_REGEX = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|I
 private val LIST_ITEM_LINE_REGEX = Regex("^[-*]\\s+.*")
 private val NUMBERED_LINE_REGEX = Regex("^\\d+\\.\\s+.*")
 private val NUMBERED_PARTS_REGEX = Regex("^(\\d+\\.)\\s+(.*)")
+
+/** Length of the backtick fence starting [line] (3 or more), or null when the line does not open one. */
+private fun fenceLength(line: String): Int? =
+    line.trimStart().takeWhile { it == '`' }.length.takeIf { it >= 3 }
+
+/** A line that closes a fence opened with [openerLength] backticks: backticks only, same length or longer (CommonMark). */
+private fun isFenceClose(line: String, openerLength: Int): Boolean {
+    val trimmed = line.trimStart().trimEnd()
+    return trimmed.length >= openerLength && trimmed.all { it == '`' }
+}
+
+/** True when [lines] end inside an open code fence (an app file may still be arriving). */
+private fun hasOpenFence(lines: List<String>): Boolean {
+    var opener = 0
+    for (line in lines) {
+        if (opener == 0) opener = fenceLength(line) ?: 0
+        else if (isFenceClose(line, opener)) opener = 0
+    }
+    return opener > 0
+}
 
 fun parseMarkdownBlocks(
     rawText: String,
@@ -3562,10 +3584,12 @@ fun parseMarkdownBlocks(
 
         // 3. Fenced Code block starts: ``` (checks if language is math/latex/katex)
         if (line.trimStart().startsWith("```")) {
-            val lang = line.trimStart().removePrefix("```").trim()
+            val fence = line.trimStart()
+            val openerLength = fence.takeWhile { it == '`' }.length
+            val lang = fence.substring(openerLength).trim()
             val codeLines = mutableListOf<String>()
             i++
-            while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
+            while (i < lines.size && !isFenceClose(lines[i], openerLength)) {
                 codeLines.add(lines[i])
                 i++
             }
@@ -3865,7 +3889,7 @@ private fun groupAppFiles(blocks: MutableList<MarkdownBlock>, lines: List<String
         if (named != null) files.putIfAbsent(named.first, named.second) else out.add(block)
     }
     // an open fence anywhere: a file may still be arriving
-    val streaming = lines.count { it.trimStart().startsWith("```") } % 2 == 1
+    val streaming = hasOpenFence(lines)
     out.add(appAt, app.copy(files = files, complete = app.complete && !streaming))
     return out
 }

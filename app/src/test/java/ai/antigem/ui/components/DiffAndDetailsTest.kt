@@ -100,6 +100,27 @@ class DiffAndDetailsTest {
     }
 
     @Test
+    fun fencesNestByLengthAndInfoStringLinesStayContent() {
+        // a ```kotlin line inside ```diff is content: only a bare fence can close
+        val diff = parseMarkdownBlocks("```diff\n@@ -1 +1 @@\n+ ```kotlin\n```").filterIsInstance<MarkdownBlock.Code>().single()
+        assertEquals("diff", diff.language)
+        assertTrue(diff.code.contains("```kotlin"))
+        // a longer opener protects shorter fences inside it
+        val long = parseMarkdownBlocks("````diff\n ctx\n ```\n````").filterIsInstance<MarkdownBlock.Code>().single()
+        assertEquals("diff", long.language)
+        assertTrue(long.code.contains(" ```"))
+        // a bare ``` still closes a ``` opener
+        assertEquals(2, parseMarkdownBlocks("```\na\n```\n```\nb\n```").count { it is MarkdownBlock.Code })
+    }
+
+    @Test
+    fun tagsInLongerFencesStayInside() {
+        val d = details("<details>\n<summary>S</summary>\n\n````\n</details>\n```\n````\n</details>\nafter").single()
+        assertTrue(d.body.contains("</details>"))
+        assertTrue(d.body.contains("```"))
+    }
+
+    @Test
     fun summarySpanningLinesAndUnclosedBlock() {
         val d = details("<details>\n<summary>\n<b>Bold</b> title\n</summary>\nbody").single()
         assertEquals("Bold title", d.summary)
