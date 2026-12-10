@@ -171,8 +171,12 @@ object ChatMcp {
 
     private suspend fun stop(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        // a chat that is not working is left alone: the agent is told, instead of a stop that did nothing
+        val wasRunning = JarvisDriver.isBusy(conv.id) || conv.isRunning || conv.notFullyIdle
+        val result = if (wasRunning) JarvisController.stopChat(conv.id) else "was not running"
         return json(row(vm, conv).apply {
-            put("result", JarvisController.stopChat(conv.id))
+            put("was_running", wasRunning)
+            put("result", result)
             put("on_screen", conv.id == vm.currentConversation.value?.id)
         })
     }
