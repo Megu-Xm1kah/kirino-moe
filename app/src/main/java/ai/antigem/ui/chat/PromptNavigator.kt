@@ -27,12 +27,14 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -370,12 +373,29 @@ private fun PromptListSheet(
     onPick: (key: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    // made once when the sheet opens, from the rows in memory (nothing is fetched)
-    val entries = remember { entriesOf(rows.value) }
+    // from the rows in memory (nothing is fetched); again when a page comes in from the load action below
+    val entries = remember(rows.value) { entriesOf(rows.value) }
     val current = remember {
         positionOf(cache.of(rows.value), listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset).current
     }
-    val olderNotLoaded = remember { olderPromptsNotLoaded() }
+    // the prompt being read, by key: its number moves when older prompts come in above it
+    val currentKey = remember { entries.getOrNull(current - 1)?.key }
+    val olderNotLoaded = remember(rows.value) { olderPromptsNotLoaded() }
+    // the agent holds older messages it can load now (the same question the chat's loader row asks)
+    val canLoadOlder = remember(rows.value) {
+        val vm = ChatViewModelHolder.peek()
+        val id = vm?.currentConversation?.value?.id
+        vm != null && id != null && vm.hasOlderToLoad(id)
+    }
+    // a load was asked for from here: the action shows it until the rows change (or the wait runs out)
+    var loadingOlder by remember { mutableStateOf(false) }
+    LaunchedEffect(rows.value) { loadingOlder = false }
+    LaunchedEffect(loadingOlder) {
+        if (loadingOlder) {
+            delay(15_000)
+            loadingOlder = false
+        }
+    }
     val sheetList = rememberLazyListState(initialFirstVisibleItemIndex = (current - 3).coerceIn(0, maxOf(0, entries.size - 1)))
 
     ModalBottomSheet(
@@ -404,11 +424,31 @@ private fun PromptListSheet(
             }
             if (olderNotLoaded) {
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = L.chat.promptNav.olderNotLoaded,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = L.chat.promptNav.olderNotLoaded,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (canLoadOlder) {
+                        if (loadingOlder) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ClaudeTerracotta)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        TextButton(
+                            onClick = load@{
+                                val vm = ChatViewModelHolder.peek() ?: return@load
+                                val id = vm.currentConversation.value?.id ?: return@load
+                                loadingOlder = true
+                                vm.loadOlderMessages(id)
+                            },
+                            enabled = !loadingOlder
+                        ) {
+                            Text(L.chat.promptNav.loadOlder, fontSize = 12.sp)
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
         }
@@ -417,7 +457,7 @@ private fun PromptListSheet(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)
         ) {
             itemsIndexed(entries, key = { _, e -> e.key }) { _, e ->
-                val isCurrent = e.number == current
+                val isCurrent = e.key == currentKey
                 Row(
                     verticalAlignment = Alignment.Top,
                     modifier = Modifier

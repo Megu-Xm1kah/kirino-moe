@@ -988,6 +988,7 @@
     "chat.promptNav.closeArrows": "Close prompt arrows",
     "chat.promptNav.promptOf": "Prompt {current} of {total}",
     "chat.promptNav.olderNotLoaded": "Older prompts of this chat aren't loaded, so they aren't listed.",
+    "chat.promptNav.loadOlder": "Load older",
     "chat.feedWindow.loadingEarlierMessages": "Loading earlier messages…",
     "chat.feedWindow.tooMuchLoaded": "Too much of this chat is loaded to show older messages on this phone. Go back to the end of the chat to free it.",
     "chat.promptNav.attachmentOnly": "Attachment",
