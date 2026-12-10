@@ -130,9 +130,8 @@ object DrawerFilterSelection {
     var teams by mutableStateOf(false)
 }
 
-/** The Teams tree's expanded rows, kept across drawer instances like the filter choice. */
+/** The Teams tree's expanded member rows, kept across drawer instances like the filter choice. */
 object DrawerTreeExpansion {
-    var chats by mutableStateOf(listOf<String>())
     var members by mutableStateOf(listOf<String>())
 }
 
@@ -2940,7 +2939,6 @@ private fun TeamsDrawerTree(
             Text(L.teams.screen.newGroupChat, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
         chats.forEach { ch ->
-            val open = ch.id in DrawerTreeExpansion.chats
             val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
             TeamsTreeRow(
                 faces = {
@@ -2949,27 +2947,15 @@ private fun TeamsDrawerTree(
                     }
                 },
                 title = ch.title.ifBlank { L.drawer.chatHistoryDrawer.untitledGroup },
-                open = open,
-                onToggle = { DrawerTreeExpansion.chats = if (open) DrawerTreeExpansion.chats - ch.id else DrawerTreeExpansion.chats + ch.id },
+                open = false,
+                expandable = false,
+                onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() },
+                onLongClick = { renamingChat = ch },
                 trailing = {
                     if (unread > 0) Text("$unread", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary)
                 }
             )
-            TeamsTreeChildren(open) {
-                // a group's TeamSessions are one per member and all open the same chat, so the chat itself is the single history row
-                TeamsChildRow(
-                    onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() },
-                    onLongClick = { renamingChat = ch }
-                ) {
-                    TeamsChildArrow()
-                    Text(L.drawer.chatHistoryDrawer.groupChatHistory, fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(ai.antigem.ui.teams.relativeTime(ch.updatedAt), fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
         }
         if (members.isNotEmpty()) {
             Text(L.teams.team.members, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
@@ -2987,8 +2973,7 @@ private fun TeamsDrawerTree(
                     title = m.name,
                     subtitle = m.role,
                     open = open,
-                    onToggle = { DrawerTreeExpansion.members = if (open) DrawerTreeExpansion.members - m.id else DrawerTreeExpansion.members + m.id },
-                    // the member's page (profile, models, growth) stays one long press away
+                    onClick = { DrawerTreeExpansion.members = if (open) DrawerTreeExpansion.members - m.id else DrawerTreeExpansion.members + m.id },                    // the member's page (profile, models, growth) stays one long press away
                     onLongClick = { ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() }
                 )
                 TeamsTreeChildren(open) {
@@ -3034,18 +3019,18 @@ private fun TeamsTreeRow(
     title: String,
     subtitle: String = "",
     open: Boolean,
-    onToggle: () -> Unit,
+    expandable: Boolean = true,
+    onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
     val rowColor by androidx.compose.animation.animateColorAsState(
         if (open) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent, label = "teamsRow")
-    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "teamsChevron")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(rowColor)
-            .combinedClickable(onClick = onToggle, onLongClick = onLongClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3057,11 +3042,14 @@ private fun TeamsTreeRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Default.KeyboardArrowDown,
-            contentDescription = null,
-            tint = if (open) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(15.dp).rotate(rotation))
+        if (expandable) {
+            Spacer(Modifier.width(4.dp))
+            val rotation by animateFloatAsState(if (open) 180f else 0f, label = "teamsChevron")
+            Icon(Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (open) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp).rotate(rotation))
+        }
     }
 }
 
