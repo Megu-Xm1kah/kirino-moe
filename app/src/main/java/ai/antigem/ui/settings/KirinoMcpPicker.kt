@@ -5,16 +5,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AndroidLocalBridgeServer
@@ -34,6 +45,32 @@ import ai.antigem.i18n.L
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** One idea, one colored pill: the tier of a tool, with how many tools it covers when [count] is given. */
+@Composable
+private fun TierPill(tier: String, count: Int? = null) {
+    val label = when (tier) {
+        "R" -> "Read"
+        "W" -> "Writes"
+        "C" -> "Controls"
+        "S" -> "Private"
+        else -> tier
+    }
+    val color = when (tier) {
+        "R" -> ai.antigem.theme.AppColors.accentTeal
+        "W" -> ai.antigem.theme.AppColors.warning
+        "C" -> MaterialTheme.colorScheme.error
+        "S" -> ai.antigem.theme.AppColors.accentAlt
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(shape = RoundedCornerShape(5.dp), color = color.copy(alpha = 0.14f)) {
+        Text(
+            if (count == null) label else "$label $count",
+            fontSize = 9.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = color,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+        )
+    }
+}
 
 internal fun canConfigureKirinoMcp(): Boolean = with(AuthPreferences) {
     !currentRemoteMode && isLoopbackHost(hostOf(currentBridgeHttpUrl))
@@ -78,7 +115,10 @@ internal fun KirinoMcpPicker(
         title = { Text(labels.title) },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(labels.coverage((selected intersect visibleIds).size, visibleIds.size))
+                Text(
+                    "${(selected intersect visibleIds).size}/${visibleIds.size}",
+                    style = MaterialTheme.typography.titleMedium
+                )
                 Text(labels.coverageDescription, style = MaterialTheme.typography.bodySmall)
                 failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if ((catalog == null && failure == null) || saving) Text(L.common.loading)
@@ -112,16 +152,17 @@ internal fun KirinoMcpPicker(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
-                                Text(labels.coverage((selected intersect ids).size, ids.size), style = MaterialTheme.typography.bodySmall)
-                                Text(
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${(selected intersect ids).size}/${ids.size}", style = MaterialTheme.typography.bodySmall)
                                     shown.groupBy { it.tier }.entries.sortedBy { "RWCS".indexOf(it.key[0]) }
-                                        .joinToString(" · ") { "${it.key} ${it.value.size}" },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                        .forEach { (tier, list) -> TierPill(tier, list.size) }
+                                }
                             }
-                            TextButton(onClick = { expanded = if (isExpanded) expanded - server else expanded + server }) {
-                                Text(if (isExpanded) labels.hideTools else labels.showTools)
+                            IconButton(onClick = { expanded = if (isExpanded) expanded - server else expanded + server }) {
+                                Icon(
+                                    if (isExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                                    null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                )
                             }
                         }
                         if (isExpanded) {
@@ -146,18 +187,12 @@ internal fun KirinoMcpPicker(
                                     Column(Modifier.weight(1f)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text(tool.name, style = MaterialTheme.typography.bodyMedium)
-                                            Text(
-                                                tool.tier, style = MaterialTheme.typography.labelSmall,
-                                                color = when (tool.tier) {
-                                                    "S" -> MaterialTheme.colorScheme.error
-                                                    "C" -> MaterialTheme.colorScheme.tertiary
-                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
-                                            )
+                                            TierPill(tool.tier)
                                         }
                                         if (tool.description.isNotBlank()) Text(
                                             tool.description, style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
