@@ -23,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
 object ChatEngine {
     const val MAX_HOPS = 3
     const val MAX_LINES_PER_ROUND = 6
+    /** Members answering at once in one chat (the room renders each as its own live block). */
+    const val MAX_PARALLEL = 2
     /** Member lines in a side chat since the user last spoke anywhere in it. */
     const val MAX_SIDE_LINES = 6
 
@@ -109,12 +111,12 @@ object ChatEngine {
     // ------------------------------------------------------------------ rounds
 
     @Synchronized
-    private fun next(chatId: String) {
+    private fun next(chatId: String, finished: String? = null) {
         val round = rounds[chatId] ?: return
-        round.speaking.clear()
-        // the user wrote meanwhile: their messages go out together and start a new round
+        if (finished != null) round.speaking.remove(finished)
+        // the user wrote meanwhile: their messages go out together and start a new round once nobody is speaking
         val waiting = _queued.value[chatId].orEmpty()
-        if (waiting.isNotEmpty()) {
+        if (round.speaking.isEmpty() && waiting.isNotEmpty()) {
             _queued.value = _queued.value - chatId
             rounds.remove(chatId)
             publish()
@@ -125,17 +127,22 @@ object ChatEngine {
             round.queue.clear()
             note(chatId, "The team is waiting for you.", round.userSeq, level = 1)
         }
-        val (memberId, why) = round.queue.removeFirstOrNull() ?: run {
+        // fill the free seats: several members can work on the same round at once
+        var started = false
+        while (round.speaking.size < MAX_PARALLEL && round.queue.isNotEmpty()) {
+            val (memberId, why) = round.queue.removeFirst()
+            round.speaking.add(memberId)
+            c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = memberId, kind = "message", chatId = chatId,
+                from = "core", text = why, priority = 2, rootId = round.userSeq.toString()))
+            started = true
+        }
+        publish()
+        if (round.speaking.isEmpty() && round.queue.isEmpty()) {
             rounds.remove(chatId)
-            publish()
             c.bump()
             return
         }
-        round.speaking.add(memberId)
-        publish()
-        c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = memberId, kind = "message", chatId = chatId,
-            from = "core", text = why, priority = 2, rootId = round.userSeq.toString()))
-        Scheduler.kick()
+        if (started) Scheduler.kick()
     }
 
     /**
@@ -191,7 +198,7 @@ object ChatEngine {
             c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = asker.id, kind = "answer", from = m.id,
                 text = answer, replyToSession = back, priority = 3))
         }
-        if (round != null && m.id in round.speaking) next(chatId) else c.bump()
+        if (round != null && m.id in round.speaking) next(chatId, finished = m.id) else c.bump()
         Scheduler.kick()
     }
 
