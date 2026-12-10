@@ -491,17 +491,12 @@ fun ChatScreen(
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
     val enabledModels by viewModel.enabledModels.collectAsState()
-    val enabledModelIds by viewModel.enabledModelIds.collectAsState()
     val isRefreshingModels by viewModel.isRefreshingModels.collectAsState()
     val quotas by viewModel.quotas.collectAsState()
-    val userEmail by viewModel.userEmail.collectAsState()
     val projectId by viewModel.projectId.collectAsState()
-    val tier by viewModel.tier.collectAsState()
     val summarizingModelName by viewModel.summarizingModelName.collectAsState()
     val pendingQueuedUserMessage by viewModel.pendingQueuedUserMessage.collectAsState()
-    val contextWindowLimit by viewModel.contextWindowLimit.collectAsState()
 
-    val summaryModelIdPref by viewModel.summaryModelIdPref.collectAsState()
     val sharedConversationPreview by viewModel.sharedConversationPreview.collectAsState()
     val isSharedConversationLoading by viewModel.isSharedConversationLoading.collectAsState()
     val incomingMarkdownPreview by viewModel.incomingMarkdownPreview.collectAsState()
@@ -531,10 +526,6 @@ fun ChatScreen(
     val isLocalToolsEnabled by viewModel.isLocalToolsEnabled.collectAsState(initial = false)
     val isLocalToolsInstalled by viewModel.isLocalToolsInstalled.collectAsState(initial = false)
     val useSshTerminal by viewModel.useSshTerminal.collectAsState(initial = false)
-    val sshHost by viewModel.termuxSshHost.collectAsState(initial = "127.0.0.1")
-    val sshPort by viewModel.termuxSshPort.collectAsState(initial = 8022)
-    val sshUser by viewModel.termuxSshUser.collectAsState(initial = "root")
-    val sshPass by viewModel.termuxSshPass.collectAsState(initial = "root")
     val themeMode by viewModel.themeMode.collectAsState(initial = viewModel.authPreferences.getThemeModeSync())
     // the floating theme picker opened from the sidebar's palette button
     var showThemePanel by remember { mutableStateOf(false) }
@@ -544,28 +535,11 @@ fun ChatScreen(
     val pcConnectEnabled by ai.antigem.data.pc.PcConnect.enabled.collectAsState()
     var showPcSheet by remember { mutableStateOf(false) }
     val agyHubUrl by viewModel.agyHubUrl.collectAsState(initial = AuthPreferences.currentHubUrl)
-    val agyBridgeHttpUrl by viewModel.agyBridgeHttpUrl.collectAsState(initial = AuthPreferences.currentBridgeHttpUrl)
-    val terminalFontSize by viewModel.terminalFontSize.collectAsState(initial = 14)
-    val terminalCursorStyle by viewModel.terminalCursorStyle.collectAsState(initial = "BAR")
-    val terminalBufferSize by viewModel.terminalBufferSize.collectAsState(initial = 20000)
-    val terminalTheme by viewModel.terminalTheme.collectAsState(initial = "DEFAULT")
-    val commandAutoExecutionPolicy by viewModel.commandAutoExecutionPolicy.collectAsState(initial = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER")
-    val commandSandboxEnabled by viewModel.commandSandboxEnabled.collectAsState(initial = false)
-    val requireApprovalForFileEdits by viewModel.requireApprovalForFileEdits.collectAsState(initial = false)
-    val defaultApprovalScope by viewModel.defaultApprovalScope.collectAsState(initial = "PERMISSION_SCOPE_ONCE")
-    val globalSecuritySettings by viewModel.globalSecuritySettings.collectAsState()
-    val globalSettingsError by viewModel.globalSettingsError.collectAsState()
-    val isGlobalSettingsLoading by viewModel.isGlobalSettingsLoading.collectAsState()
-    val projectsList by viewModel.projectsList.collectAsState()
-    val isProjectsLoading by viewModel.isProjectsLoading.collectAsState()
     val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsState()
     val groupAgentSteps by viewModel.groupAgentSteps.collectAsState()
     val groupStepsMin by viewModel.groupStepsMin.collectAsState()
     val showMessageStats by viewModel.showMessageStats.collectAsState()
     val showArchivedChats by viewModel.showArchivedChats.collectAsState()
-    val floatingSwitcherOrientation by viewModel.floatingSwitcherOrientation.collectAsState()
-    val floatingSwitcherItems by viewModel.floatingSwitcherItems.collectAsState()
-    val floatingSwitcherHandleIcon by viewModel.floatingSwitcherHandleIcon.collectAsState()
     val chatHeaderItems by viewModel.chatHeaderItems.collectAsState()
     // a chat's actions (rename, archive, export…): the sidebar's long-press sheet and the header's ⋮ menu share them
     val chatDrawerActions = remember(viewModel) {
@@ -582,10 +556,6 @@ fun ChatScreen(
             restart = { id, onDone -> viewModel.claudeBackend.restartChat(id, onDone) }
         )
     }
-    val floatingSwitcherAutoCollapseSec by viewModel.floatingSwitcherAutoCollapseSec.collectAsState()
-    val isFloatingDiagnosticsEnabled by viewModel.isFloatingDiagnosticsEnabled.collectAsState()
-    val isNetworkInspectorEnabled by viewModel.isNetworkInspectorEnabled.collectAsState()
-    val isFloatingNetworkInspectorEnabled by viewModel.isFloatingNetworkInspectorEnabled.collectAsState()
     var showNetworkInspectorDialog by remember { mutableStateOf(false) }
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsState()
     val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsState()
@@ -1183,31 +1153,12 @@ fun ChatScreen(
     val isConversationsLoading by viewModel.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by viewModel.hasReceivedInitialSync.collectAsState()
     val isLoadingConversation by remember(screenFeedState) { derivedStateOf { screenFeedState.value.loading } }
-    val mcpServers by viewModel.mcpServers.collectAsState()
-    val isMcpLoading by viewModel.isMcpLoading.collectAsState()
-    val isMcpRefreshing by viewModel.isMcpRefreshing.collectAsState()
-    val refreshingMcpServer by viewModel.refreshingMcpServer.collectAsState()
-    val mcpErrorMessage by viewModel.mcpErrorMessage.collectAsState()
-    val mcpStatusMessage by viewModel.mcpStatusMessage.collectAsState()
 
-    val availableCascadePlugins by viewModel.availableCascadePlugins.collectAsState()
-    val isCascadePluginsLoading by viewModel.isCascadePluginsLoading.collectAsState()
-    val installingCascadePluginId by viewModel.installingCascadePluginId.collectAsState()
 
-    val allSkills by viewModel.allSkills.collectAsState()
-    val isSkillsLoading by viewModel.isSkillsLoading.collectAsState()
-    val skillsFilterScope by viewModel.skillsFilterScope.collectAsState()
 
     val installedPlugins by viewModel.installedPlugins.collectAsState()
-    val isInstalledPluginsLoading by viewModel.isInstalledPluginsLoading.collectAsState()
 
-    val googlePluginsCatalog by viewModel.googlePluginsCatalog.collectAsState()
-    val isGooglePluginsLoading by viewModel.isGooglePluginsLoading.collectAsState()
-    val installingGooglePluginId by viewModel.installingGooglePluginId.collectAsState()
-    val deletingPluginId by viewModel.deletingPluginId.collectAsState()
 
-    val pluginActionStatusMessage by viewModel.pluginActionStatusMessage.collectAsState()
-    val pluginActionErrorMessage by viewModel.pluginActionErrorMessage.collectAsState()
 
     val allSlashCommands by ai.antigem.data.remote.SlashCommandsCache.commands.collectAsState()
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
@@ -3936,178 +3887,20 @@ fun ChatScreen(
         )
     }
 
-    ai.antigem.ui.settings.SettingsPageHost(showSettingsDialog) {
-        SettingsDialog(
-            userEmail = userEmail,
-            projectId = projectId,
-            tier = tier,
-            availableModels = availableModels,
-            enabledModelIds = enabledModelIds,
-            quotas = quotas,
-            contextWindowLimit = contextWindowLimit,
-            summaryModelId = summaryModelIdPref,
-            isDevModeEnabled = isDevModeEnabled,
-            chatFontScale = chatFontScale,
-            themeMode = themeMode,
-            agyHubUrl = agyHubUrl,
-            agyBridgeHttpUrl = agyBridgeHttpUrl,
-            isServerOnline = isServerOnline == true,
-            isBridgeOnline = isBridgeOnline == true,
-            useSshTerminal = useSshTerminal,
-            sshHost = sshHost,
-            sshPort = sshPort,
-            sshUser = sshUser,
-            sshPass = sshPass,
-            terminalFontSize = terminalFontSize,
-            terminalCursorStyle = terminalCursorStyle,
-            terminalBufferSize = terminalBufferSize,
-            terminalTheme = terminalTheme,
-            isLocalToolsEnabled = isLocalToolsEnabled,
-            isLocalToolsInstalled = isLocalToolsInstalled,
-            onLogout = {
-                viewModel.logout()
-            },
-            agyStatus = agyEntry,
-            agyAuth = agyAuthInfo,
-            onAgySignOut = { viewModel.logoutFromAgyHub() },
-            onAgyCancelSignIn = { viewModel.cancelAgyLogin() },
-            onToggleModelEnabled = { modelId, isEnabled ->
-                viewModel.setModelEnabled(modelId, isEnabled)
-            },
-            onEnableAllModels = {
-                viewModel.enableAllModels()
-            },
-            onRefreshQuotas = {
-                viewModel.refreshQuotas(force = true, showToastFeedback = true)
-            },
-            onSetContextWindowLimit = { viewModel.setContextWindowLimit(it) },
-            onSetSummaryModelId = { viewModel.setSummaryModelId(it) },
-            onSetChatFontScale = { viewModel.setChatFontScale(it) },
-            onApplyAppFontScale = { scale ->
-                viewModel.setAppFontScale(scale)
-                ai.antigem.theme.AppFontScale.restart(context)
-            },
-            onSetThemeMode = { viewModel.setThemeMode(it) },
-            onSaveServerUrls = { hub, bridge -> viewModel.saveServerUrls(hub, bridge) },
-            onSaveTerminalPreferences = { size, cursor, buf, thm -> viewModel.saveTerminalPreferences(size, cursor, buf, thm) },
-            onToggleDevMode = { viewModel.setDevModeEnabled(it) },
-            onToggleUseSshTerminal = { viewModel.setUseSshTerminal(it) },
-            onSaveSshSettings = { h, p, u, pass -> viewModel.saveSshSettings(h, p, u, pass) },
-            onToggleLocalTools = { viewModel.setLocalToolsEnabled(it) },
-            onInstallLocalTools = { showLocalToolsInstallDialog = true },
-            onOpenLocalTerminal = onNavigateToTerminal,
-            onResetLocalTools = {
-                LocalEnvironmentManager.launchReset(context) {
-                    viewModel.setLocalToolsEnabled(false)
-                    scope.launch { viewModel.authPreferences.setLocalToolsInstalled(false) }
-                }
-            },
-            mcpServers = mcpServers,
-            isMcpLoading = isMcpLoading,
-            isMcpRefreshing = isMcpRefreshing,
-            refreshingMcpServer = refreshingMcpServer,
-            mcpErrorMessage = mcpErrorMessage,
-            mcpStatusMessage = mcpStatusMessage,
-            onClearMcpStatus = { viewModel.clearMcpStatus() },
-            onRefreshMcpServers = { viewModel.refreshMcpServers() },
-            onRefreshMcpServer = { name -> viewModel.refreshMcpServers(name) },
-            onToggleMcpServer = { name, enabled -> viewModel.toggleMcpServer(name, enabled) },
-            onSaveMcpServer = { spec, rawJson -> viewModel.saveMcpServer(spec, rawJson) },
-            onDeleteMcpServer = { name -> viewModel.deleteMcpServer(name) },
-            availableCascadePlugins = availableCascadePlugins,
-            isCascadePluginsLoading = isCascadePluginsLoading,
-            installingCascadePluginId = installingCascadePluginId,
-            onSearchCascadePlugins = { q -> viewModel.loadAvailableCascadePlugins(q) },
-            onInstallCascadePlugin = { p -> viewModel.installCascadeMcpPlugin(p) },
-            allSkills = allSkills,
-            isSkillsLoading = isSkillsLoading,
-            skillsFilterScope = skillsFilterScope,
-            onSetSkillsFilterScope = { s -> viewModel.setSkillsFilterScope(s) },
-            onRefreshSkills = { viewModel.loadAllSkills() },
-            installedPlugins = installedPlugins,
-            isInstalledPluginsLoading = isInstalledPluginsLoading,
-            onRefreshInstalledPlugins = { viewModel.loadAllInstalledPlugins() },
-            googlePluginsCatalog = googlePluginsCatalog,
-            isGooglePluginsLoading = isGooglePluginsLoading,
-            installingGooglePluginId = installingGooglePluginId,
-            deletingPluginId = deletingPluginId,
-            onRefreshGooglePlugins = { viewModel.loadGooglePluginsCatalog() },
-            onInstallGooglePlugin = { id, name -> viewModel.installGooglePlugin(id, name) },
-            onDeletePlugin = { id, name -> viewModel.deleteInstalledPlugin(id, name) },
-            pluginActionStatusMessage = pluginActionStatusMessage,
-            pluginActionErrorMessage = pluginActionErrorMessage,
-            onClearPluginStatus = { viewModel.clearPluginActionStatus() },
-            floatingSwitcherOrientation = floatingSwitcherOrientation,
-            floatingSwitcherItems = floatingSwitcherItems,
-            floatingSwitcherAutoCollapseSec = floatingSwitcherAutoCollapseSec,
-            onSetFloatingSwitcherOrientation = { viewModel.setFloatingSwitcherOrientation(it) },
-            floatingSwitcherHandleIcon = floatingSwitcherHandleIcon,
-            onSetFloatingSwitcherHandleIcon = { viewModel.setFloatingSwitcherHandleIcon(it) },
-            onSetFloatingSwitcherItems = { viewModel.setFloatingSwitcherItems(it) },
-            onSetFloatingSwitcherAutoCollapseSec = { viewModel.setFloatingSwitcherAutoCollapseSec(it) },
-            onResetFloatingSwitcherPosition = { viewModel.resetFloatingSwitcherPosition() },
-            chatHeaderItems = chatHeaderItems,
-            onSetChatHeaderItems = { viewModel.setChatHeaderItems(it) },
-            commandAutoExecutionPolicy = commandAutoExecutionPolicy,
-            commandSandboxEnabled = commandSandboxEnabled,
-            requireApprovalForFileEdits = requireApprovalForFileEdits,
-            defaultApprovalScope = defaultApprovalScope,
-            globalSecuritySettings = globalSecuritySettings,
-            globalSettingsError = globalSettingsError,
-            isGlobalSettingsLoading = isGlobalSettingsLoading,
-            projectsList = projectsList,
-            isProjectsLoading = isProjectsLoading,
-            onSetGlobalArtifactReviewMode = { viewModel.updateGlobalArtifactReviewMode(it) },
-            onSetGlobalSecurityPreset = { autoExec, fileAccess -> viewModel.updateGlobalSecurityPreset(autoExec, fileAccess) },
-            onSetGlobalCustomTerminalPolicy = { viewModel.updateGlobalCustomTerminalPolicy(it) },
-            onSetGlobalCustomFileAccessPolicy = { viewModel.updateGlobalCustomFileAccessPolicy(it) },
-            onSetGlobalTerminalSandbox = { viewModel.updateGlobalTerminalSandbox(it) },
-            onSetProjectInheritGlobal = { viewModel.setProjectInheritGlobal(it) },
-            onSetProjectPreset = { proj, autoExec, fileAccess -> viewModel.updateProjectPreset(proj, autoExec, fileAccess) },
-            onRefreshSecurityAndProjects = { viewModel.loadSecurityAndProjectSettings() },
-            onSetCommandAutoExecutionPolicy = { viewModel.setCommandAutoExecutionPolicy(it) },
-            onSetCommandSandboxEnabled = { viewModel.setCommandSandboxEnabled(it) },
-            onSetRequireApprovalForFileEdits = { viewModel.setRequireApprovalForFileEdits(it) },
-            onSetDefaultApprovalScope = { viewModel.setDefaultApprovalScope(it) },
-            onAddPermissionRule = { action, pattern, decision -> viewModel.addGlobalPermissionGrant(action, pattern, decision) },
-            onRemovePermissionRule = { rawRule -> viewModel.removeGlobalPermissionGrant(rawRule) },
-            onChangePermissionRuleDecision = { rawRule, newDecision -> viewModel.changeGlobalPermissionGrantDecision(rawRule, newDecision) },
-            groupAgentSteps = groupAgentSteps,
-            onToggleGroupAgentSteps = { viewModel.setGroupAgentSteps(it) },
-            groupStepsMin = groupStepsMin,
-            onSetGroupStepsMin = { viewModel.setGroupStepsMin(it) },
-            showMessageStats = showMessageStats,
-            onToggleShowMessageStats = { viewModel.setShowMessageStats(it) },
-            isFloatingDiagnosticsEnabled = isFloatingDiagnosticsEnabled,
-            onToggleFloatingDiagnostics = { viewModel.setFloatingDiagnosticsEnabled(it) },
-            isNetworkInspectorEnabled = isNetworkInspectorEnabled,
-            onToggleNetworkInspector = { viewModel.setNetworkInspectorEnabled(it) },
-            isFloatingNetworkInspectorEnabled = isFloatingNetworkInspectorEnabled,
-            onToggleFloatingNetworkInspector = { viewModel.setFloatingNetworkInspectorEnabled(it) },
-            onOpenNetworkInspector = { showNetworkInspectorDialog = true },
-            claude = claudeSettingsDeps,
-            initialClaudePage = settingsPages.claude,
-            openCode = viewModel.openCodeBackend,
-            initialOpenCodePage = settingsPages.openCode,
-            codex = viewModel.codexBackend,
-            initialCodexPage = settingsPages.codex,
-            dsh = viewModel.dshBackend,
-            initialDshPage = ai.antigem.ui.dsh.DshScreen.settingsPage,
-            initialSection = requestedSettingsSection
-                ?: if (openOpenCodeSettings) ai.antigem.ui.settings.SettingsSection.OPENCODE
-                else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX else null,
-            enabledAgents = enabledAgents,
-            isApplyingAgents = isApplyingAgents,
-            onApplyAgents = { viewModel.applyAgents(it) },
-            onOpenProject = { project ->
-                IdeDaemonManager.setActiveProject(project)
-                viewModel.onProjectChanged(project.path)
-            },
-            onDismiss = {
-                showSettingsDialog = false
-            }
-        )
-    }
+    ChatSettingsSurface(
+        vm = viewModel,
+        visible = showSettingsDialog,
+        initialSection = requestedSettingsSection
+            ?: if (openOpenCodeSettings) ai.antigem.ui.settings.SettingsSection.OPENCODE
+            else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX else null,
+        agyStatus = agyEntry,
+        claudeSettingsDeps = claudeSettingsDeps,
+        settingsPages = settingsPages,
+        onDismiss = { showSettingsDialog = false },
+        onOpenTerminal = onNavigateToTerminal,
+        onInstallLocalTools = { showLocalToolsInstallDialog = true },
+        onOpenNetworkInspector = { showNetworkInspectorDialog = true }
+    )
 
     if (showClaudeLogin) {
         ai.antigem.ui.claude.ClaudeLoginDialog(viewModel.claudeAccount) { showClaudeLogin = false }
@@ -4829,7 +4622,7 @@ enum class MessageActionType { EDIT, RETRY }
 data class PendingMessageAction(val type: MessageActionType, val message: ChatMessage)
 
 // Keep agent page choices together so the chat content captures them as one value.
-private class ChatSettingsPages {
+internal class ChatSettingsPages {
     var openCode by mutableStateOf<ai.antigem.ui.opencode.OpenCodeSettingsPage?>(null)
     var codex by mutableStateOf<ai.antigem.ui.codex.CodexSettingsPage?>(null)
     var claude by mutableStateOf<ai.antigem.ui.claude.ClaudeSettingsPage?>(null)
