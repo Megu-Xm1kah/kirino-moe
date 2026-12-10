@@ -11,6 +11,7 @@ import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -429,14 +430,14 @@ object ChatMcp {
         }
     }
 
-    /** Waits up to [timeoutMs] for [done], then returns how long it waited. */
-    private suspend fun await(timeoutMs: Long, done: () -> Boolean): Long {
+    /** Waits up to [timeoutMs] for [done], then says whether it held. */
+    private suspend fun await(timeoutMs: Long, done: () -> Boolean): Boolean {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < timeoutMs) {
-            if (done()) break
+            if (done()) return true
             kotlinx.coroutines.delay(100)
         }
-        return System.currentTimeMillis() - start
+        return done()
     }
 
     /** The agent an argument names (null: no agent goes by that name). */

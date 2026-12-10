@@ -91,6 +91,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.ui.teams.accentColor
 import ai.antigem.theme.GeminiBlue
 import androidx.compose.material.icons.outlined.Share
 import ai.antigem.ui.components.ConversationExportHelper
