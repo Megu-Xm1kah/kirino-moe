@@ -283,6 +283,11 @@ object ChatMcp {
         val onScreen = conv.id == vm.currentConversation.value?.id
         vm.deleteConversation(conv.id)
         val gone = await(2_000) { vm.allConversations.value.none { it.id == conv.id } }
+        // a page left pointing at the chat it just lost is replaced by a new chat, instead of "Session not found"
+        if (vm.currentConversation.value?.id == conv.id) {
+            await(1_000) { vm.currentConversation.value?.id != conv.id }
+            if (vm.currentConversation.value?.id == conv.id) vm.startNewChat(conv.agent)
+        }
         return json(JSONObject().apply {
             put("deleted", gone)
             put("id", conv.id)
