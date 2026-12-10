@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -346,6 +348,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 IconButton(onClick = { replyTo = null }) { Icon(Icons.Outlined.Close, contentDescription = L.teams.teamChat.cancelReply) }
             }
         }
+        GroupMemberNames(chat.memberIds, speaking?.id)
         // whose harness is in play: the host when idle, the member while it works. Read-only here:
         // models and thinking change in the member's profile.
         val shownHarness = speaking ?: TeamCore.member(chat.hostId)
@@ -429,6 +432,15 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary)
+                        if (m != null && m.talk.model.isNotBlank()) {
+                            Spacer(Modifier.width(5.dp))
+                            // the member's own model, independent of the app theme
+                            Surface(shape = RoundedCornerShape(7.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)) {
+                                Text(m.talk.model.substringAfterLast('/'), fontSize = 9.sp, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                            }
+                        }
                         Spacer(Modifier.width(6.dp))
                         Text(
                             java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(l.createdAt)),
@@ -511,6 +523,29 @@ private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
 /** Nothing to draw (a folded thought or tool row): no empty bubble. */
 private fun ChatMessage.hasSomethingToShow() =
     content.isNotBlank() || toolCalls.isNotEmpty() || attachments.isNotEmpty() || thoughtText != null
+
+/** The room's members above the composer; the one speaking now turns green. */
+@Composable
+private fun GroupMemberNames(memberIds: List<String>, speakingId: String?) {
+    if (memberIds.size < 2) return
+    val members = remember(memberIds) { memberIds.mapNotNull { TeamCore.member(it) } }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        members.forEach { m ->
+            val speaking = m.id == speakingId
+            Text(
+                text = m.name,
+                fontSize = 11.sp,
+                fontWeight = if (speaking) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (speaking) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
 
 /** A step bubble: reasoning or tool calls with no words or media of its own. */
 private fun ChatMessage.isStepOnly() =
