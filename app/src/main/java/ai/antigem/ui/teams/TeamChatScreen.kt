@@ -1,5 +1,7 @@
 package ai.antigem.ui.teams
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +31,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -53,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -383,6 +388,8 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
 private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
+    // thought cards are folded per line; the ids keep a card's open state when the list changes
+    var openThoughts by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
     val replied = l.replyTo?.let { r -> all.firstOrNull { it.seq == r } }
     when (l.speaker) {
@@ -406,7 +413,12 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
         }
         else -> {
             val m = TeamCore.member(l.speaker)
-            Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+            val shown = items.map { it.toChatMessage(showAll) }
+                .filter { it.hasSomethingToShow() }
+                .filterNot { ai.antigem.data.teams.chats.ChatRouter.isPass(it.content) }
+            // a pass is the member staying silent: no header, no bubble
+            val silent = shown.isEmpty() && ai.antigem.data.teams.chats.ChatRouter.isPass(l.text)
+            if (!silent) Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
                 if (m != null) MemberFace(m, 30.dp) else Spacer(Modifier.size(30.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
@@ -419,15 +431,36 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (items.isEmpty()) {
-                        ai.antigem.ui.components.MarkdownContent(content = l.text)
+                    if (shown.isEmpty()) {
+                        if (l.text.isNotBlank()) ai.antigem.ui.components.MarkdownContent(content = l.text)
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
-                        // the full turn: thinking, replies, tool cards, media, drawn by the app's normal bubble
-                        val shown = items.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
-                        shown.forEach { MessageBubble(message = it, showStats = false) }
+                        // one card for a run of thoughts, the app's normal bubble for everything else
+                        var index = 0
+                        while (index < shown.size) {
+                            val message = shown[index]
+                            if (message.isThoughtOnly()) {
+                                var end = index
+                                while (end < shown.size && shown[end].isThoughtOnly()) end++
+                                val groupKey = shown[index].id
+                                key(groupKey) {
+                                    ThoughtGroupCard(
+                                        thoughts = shown.subList(index, end).mapNotNull { it.thoughtText },
+                                        open = groupKey in openThoughts,
+                                        onToggle = {
+                                            openThoughts = if (groupKey in openThoughts) openThoughts - groupKey else openThoughts + groupKey
+                                        }
+                                    )
+                                }
+                                index = end
+                            } else {
+                                key(message.id) { MessageBubble(message = message, showStats = false) }
+                                index++
+                            }
+                        }
                         // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
-                        if (l.text.isNotBlank() && shown.none { it.content.trim() == l.text.trim() }) {
+                        if (l.text.isNotBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(l.text) &&
+                            shown.none { it.content.trim() == l.text.trim() }) {
                             ai.antigem.ui.components.MarkdownContent(content = l.text)
                         }
                     }
@@ -500,3 +533,42 @@ private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
 /** Nothing to draw (a folded thought or tool row): no empty bubble. */
 private fun ChatMessage.hasSomethingToShow() =
     content.isNotBlank() || toolCalls.isNotEmpty() || attachments.isNotEmpty() || thoughtText != null
+
+/** A thought-only bubble: reasoning with no words, tool calls or media of its own. */
+private fun ChatMessage.isThoughtOnly() =
+    thoughtText != null && content.isBlank() && toolCalls.isEmpty() && attachments.isEmpty()
+
+/** A run of a member's thoughts folded into one card: "N thoughts", the newest line, tap to open them all. */
+@Composable
+private fun ThoughtGroupCard(thoughts: List<String>, open: Boolean, onToggle: () -> Unit) {
+    if (thoughts.isEmpty()) return
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "thoughtsChevron")
+    Surface(
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable(onClick = onToggle)
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Check, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (thoughts.size == 1) "1 thought" else "${thoughts.size} thoughts",
+                    fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
+            }
+            if (open) {
+                thoughts.forEach { thought ->
+                    Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
+            } else {
+                Text(thoughts.first().lineSequence().first(), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
