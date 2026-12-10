@@ -13,6 +13,7 @@
 
 ## Validation pending
 
+- Live UI 2B (`app_ui_type`, `app_ui_click`, `app_ui_wait`): paste through the clipboard and Ctrl+V, a click that reports whether the page changed, and a wait for a page change or for the picture to change.
 - Live UI 2A (`app_ui_snapshot`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`): the picture comes from `PixelCopy` at up to 1000 px wide, taps and swipes use its pixels and are dispatched on the main thread, and the tools say why when the app is not in front or has no window.
 - One streaming chat per OpenCode backend (A1): `OpenCodeChatBackend` keeps a transcript per chat (`transcripts`, at most 8), `handleEvent` routes every session's events to its own transcript instead of dropping them, and only the attached chat's reach the screen. `detach()` no longer wipes the transcript, so a chat left for another agent keeps its turn. Approvals, questions, notices and the watchdog stay attached-only (A2).
 - `chat_mcp` (new group in the kirino endpoint, `/chat`): `chat_list`, `chat_status`, `chat_messages`, `chat_prompt`, `chat_stop`, `chat_new`. Prompts and new chats go through `JarvisDriver` (a private backend per chat), so the page does not move; `JarvisDriver.create` adds the headless start.
@@ -21,7 +22,7 @@
 
 ## Next
 
-1. app_mcp Phase 2 live UI: 2A is in (`app_ui_snapshot`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, plan in `docs/live-ui-mcp.md`). Next 2B (type by paste, click with a check, wait for the screen), then 2C refs from the Compose semantics tree, then the lock.
+1. app_mcp Phase 2 live UI: 2A and 2B are in (`app_ui_snapshot`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, `app_ui_type`, `app_ui_click`, `app_ui_wait`, plan in `docs/live-ui-mcp.md`). Next 2C refs from the Compose semantics tree, then the lock.
 2. One streaming chat per backend: A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
 4. Member model strictness: member model first, backups as fallback, manual override still allowed.

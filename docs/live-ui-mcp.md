@@ -27,13 +27,16 @@ Coordinates come from the snapshot, so the agent works the same way a person doe
 Limits, stated in the tool descriptions: pixels are the snapshot's size, corners and dialogs included, and the tool
 fails when the window has no surface (the app has no screen) instead of pretending.
 
-## 2B · Text (second)
+## 2B · Text (second, done)
 
 | Tool | Tier | How |
 |---|---|---|
-| `app_ui_type(text)` | C | Set text into the focused field: clipboard plus a paste key event (Ctrl+V) on the decor view |
-| `app_ui_click(x, y)` | C | A tap that also reports whether the pixel changed after 300 ms |
-| `app_ui_wait_for(what, timeout_ms)` | R | Wait for the screen to change after an action: a pixel diff or the page state |
+| `app_ui_type(text)` | C | Puts the text on the clipboard and pastes it (Ctrl+V) into the field the user is in |
+| `app_ui_click(x, y)` | C | A tap that reports `page_before`, `page` and `page_changed` after 350 ms |
+| `app_ui_wait(for, timeout_ms)` | R | Waits for the page to change, or for the picture to change (250 ms checks) |
+
+In code: paste is the honest route for emoji and other scripts, and a field that refuses paste stays empty. The
+picture comparison counts a blinking cursor as a change, so `for: "screen"` is for dialogs and menus, not for text.
 
 Typing through key events per character is slow and loses emoji and non-Latin text, so paste is the honest route.
 What it cannot do is a field that refuses paste, and that is reported.

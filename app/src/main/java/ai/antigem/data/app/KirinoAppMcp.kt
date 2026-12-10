@@ -2,6 +2,8 @@ package ai.antigem.data.app
 
 import android.app.Application
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
@@ -14,6 +16,7 @@ import android.view.PixelCopy
 import android.view.Window
 import ai.antigem.MainActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -122,6 +125,21 @@ object KirinoAppMcp {
         put(tool("app_ui_key",
             "Press one key on the app: back (the Back button), enter, or home (leaves for the home screen).",
             listOf("key"), "key" to prop("string", "back, enter or home")))
+        put(tool("app_ui_type",
+            "Type into the field the user is in: the text goes in through paste (so emoji and other scripts " +
+                "survive), and a field that refuses paste gets nothing. The user sees it.",
+            listOf("text"), "text" to prop("string", "What to put in the field")))
+        put(tool("app_ui_click",
+            "Tap at a pixel of the last snapshot, then report whether the page changed (the button's own action, " +
+                "not what the tap looked like).",
+            listOf("x", "y"),
+            "x" to prop("number", "The pixel's x in the last snapshot"),
+            "y" to prop("number", "The pixel's y in the last snapshot")))
+        put(tool("app_ui_wait",
+            "Wait for the app to move: a page change (default), or the picture itself changing (a dialog, a menu).",
+            emptyList(),
+            "for" to prop("string", "page (default) or screen (the picture changing)"),
+            "timeout_ms" to prop("number", "How long to wait (default 3000, at most 10000)")))
     }
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -138,6 +156,9 @@ object KirinoAppMcp {
             "app_ui_tap" -> tap(vm, args)
             "app_ui_swipe" -> swipe(vm, args)
             "app_ui_key" -> key(vm, args)
+            "app_ui_type" -> type(vm, args)
+            "app_ui_click" -> click(vm, args)
+            "app_ui_wait" -> waitForUi(vm, args)
             else -> error("Unknown app tool \"$name\".")
         }
     }
@@ -288,7 +309,7 @@ object KirinoAppMcp {
     /** The app's window while it is in front: live tools act on what the user sees. */
     private fun frontActivity(): MainActivity? = MainActivity.currentInstance?.takeIf { AppUiState.foreground.value }
 
-    private suspend fun capture(window: Window, maxWidth: Int): Bitmap? = withContext(Dispatchers.Main) {
+    private suspend fun capture(window: Window, maxWidth: Int, remember: Boolean = true): Bitmap? = withContext(Dispatchers.Main) {
         val decor = window.peekDecorView() ?: return@withContext null
         if (!decor.isAttachedToWindow || decor.width <= 0 || decor.height <= 0) return@withContext null
         val full = try {
@@ -300,13 +321,17 @@ object KirinoAppMcp {
             PixelCopy.request(window, full, { cont.resume(it) }, Handler(Looper.getMainLooper()))
         }
         if (code != PixelCopy.SUCCESS) return@withContext null
-        screenWidth = full.width
-        screenHeight = full.height
+        if (remember) {
+            screenWidth = full.width
+            screenHeight = full.height
+        }
         val small = if (full.width <= maxWidth) full else Bitmap.createScaledBitmap(
             full, maxWidth, (full.height.toLong() * maxWidth / full.width).toInt().coerceAtLeast(1), true
         )
-        shotWidth = small.width
-        shotHeight = small.height
+        if (remember) {
+            shotWidth = small.width
+            shotHeight = small.height
+        }
         small
     }
 
@@ -413,6 +438,89 @@ object KirinoAppMcp {
             }
         }
         return json(screen(vm).apply { put("pressed", name) })
+    }
+
+    private suspend fun type(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        val text = args.optString("text")
+        if (text.isEmpty()) return error("Pass text: what to put in the field.")
+        val context = activity.applicationContext
+        withContext(Dispatchers.Main) {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText("kirino", text)) }
+            val decor = activity.window.peekDecorView()
+            if (decor != null && decor.isAttachedToWindow) {
+                val now = SystemClock.uptimeMillis()
+                val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+                decor.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, 0, meta))
+                decor.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_V, 0, meta))
+            }
+        }
+        return json(screen(vm).apply {
+            put("typed", true)
+            put("chars", text.length)
+            put("note", "Pasted into the field the user is in; a field that refuses paste stays empty.")
+        })
+    }
+
+    private suspend fun click(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        val at = point(args.optDouble("x", -1.0), args.optDouble("y", -1.0), activity)
+            ?: return error("No snapshot yet. Call app_ui_snapshot first: clicks use its pixels.")
+        val before = JarvisController.screen.value
+        val sent = touch(activity) { now ->
+            listOf(
+                MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, at.first, at.second, 0),
+                MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, at.first, at.second, 0)
+            )
+        }
+        delay(350)
+        val after = JarvisController.screen.value
+        return json(sent.apply {
+            put("clicked", JSONObject().put("x", at.first).put("y", at.second))
+            put("page_before", before)
+            put("page", after)
+            put("page_changed", before != after)
+        })
+    }
+
+    /** A small copy of the picture for a before and after comparison (it does not move the tap mapping). */
+    private suspend fun shotBytes(activity: MainActivity, maxWidth: Int): ByteArray? {
+        val bitmap = capture(activity.window, maxWidth, remember = false) ?: return null
+        return ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+    }
+
+    /** Waits for a page change or for the picture to change, off the UI thread. Reports what it saw. */
+    private suspend fun waitForUi(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val what = args.optString("for", "page").trim().lowercase()
+        if (what !in listOf("page", "screen")) return error("Pass for: page or screen.")
+        val timeout = args.optLong("timeout_ms", 3_000L).coerceIn(0L, 10_000L)
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        val started = System.currentTimeMillis()
+        val startPage = JarvisController.screen.value
+        val baseline = if (what == "screen") {
+            shotBytes(activity, 240) ?: return error("Nothing to compare: the app has no window on screen.")
+        } else {
+            null
+        }
+        var changed = false
+        while (System.currentTimeMillis() - started < timeout) {
+            if (what == "page") {
+                if (JarvisController.screen.value != startPage) { changed = true; break }
+            } else {
+                val now = shotBytes(activity, 240)
+                if (now != null && baseline != null && !now.contentEquals(baseline)) { changed = true; break }
+            }
+            delay(250)
+        }
+        return json(screen(vm).apply {
+            put("for", what)
+            put("changed", changed)
+            put("waited_ms", System.currentTimeMillis() - started)
+        })
     }
 
     private fun json(o: JSONObject) = text(o.toString(2))
