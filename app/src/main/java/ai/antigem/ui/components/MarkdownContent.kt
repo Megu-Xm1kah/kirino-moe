@@ -2588,6 +2588,29 @@ object MarkdownTextCache {
     }
 }
 
+/** Colors of the member names @mentioned in the text below; empty everywhere outside Teams. */
+val LocalMentionColors = androidx.compose.runtime.staticCompositionLocalOf<Map<String, Color>> { emptyMap() }
+
+/** Adds each member's color and a soft background to their @Name in [colors]. */
+private fun AnnotatedString.withMentions(colors: Map<String, Color>): AnnotatedString {
+    if (colors.isEmpty() || !text.contains('@')) return this
+    val builder = AnnotatedString.Builder(this)
+    colors.entries.sortedByDescending { it.key.length }.forEach { (name, color) ->
+        val token = "@$name"
+        var from = 0
+        while (true) {
+            val at = text.indexOf(token, from, ignoreCase = true)
+            if (at < 0) break
+            val after = at + token.length
+            if (after >= text.length || !text[after].isLetterOrDigit()) {
+                builder.addStyle(SpanStyle(color = color, background = color.copy(alpha = 0.18f)), at, after)
+            }
+            from = after
+        }
+    }
+    return builder.toAnnotatedString()
+}
+
 @Composable
 fun FormattedInlineText(
     text: String,
@@ -2616,9 +2639,11 @@ fun FormattedInlineText(
     val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler) {
         MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler)
     }
+    val mentionColors = LocalMentionColors.current
+    val shown = remember(result.annotatedString, mentionColors) { result.annotatedString.withMentions(mentionColors) }
 
     Text(
-        text = result.annotatedString,
+        text = shown,
         inlineContent = result.inlineContent,
         style = style,
         onTextLayout = { feedText?.onTextLayout?.invoke(it) },

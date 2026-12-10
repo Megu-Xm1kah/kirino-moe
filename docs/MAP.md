@@ -153,7 +153,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/teams/store` · `TeamsDb.kt` Stores team data.
 - `data/teams/tasks` · `TaskEngine.kt` Drives team task execution.
 - `data/teams/timers` · `Routines.kt` Manages recurring team work.
-- `ui/teams` · `TeamsScreen.kt` Routes team chat, member, task, and routine pages.
+- `ui/teams` · `TeamsScreen.kt`, `MemberColors.kt` Routes team chat, member, task, and routine pages; fixed member colors.
 - `data/homescreen` · `HomeRouter.kt` Routes app shortcuts and widget actions.
 - `ui/homescreen` · `HomeWidgets.kt` Provides home screen widgets.
 - `data/notes` · `NotesRepository.kt` Stores notes used by the notes UI and MCP.

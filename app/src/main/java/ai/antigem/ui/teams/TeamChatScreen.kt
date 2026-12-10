@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -119,6 +120,10 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
     // the app's sidebar, here in the room: the same content the chat screen pulls
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // @Name in the room's text gets the member's fixed color
+    val mentionColors = remember(chat, version) {
+        chat.memberIds.mapNotNull { TeamCore.member(it) }.associate { it.name to it.accentColor() }
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -197,7 +202,9 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                     }
                 }
             }
-            TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
+            CompositionLocalProvider(ai.antigem.ui.components.LocalMentionColors provides mentionColors) {
+                TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
+            }
         }
     }
     if (people) HoldsDialog(chatId) { people = false }
@@ -433,7 +440,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary)
+                            color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
                         if (m != null && m.talk.model.isNotBlank()) {
                             Spacer(Modifier.width(5.dp))
                             // the member's own model, in its harness color and the full provider/model id
@@ -543,7 +550,7 @@ private fun GroupMemberNames(memberIds: List<String>, speakingId: String?) {
                 text = m.name,
                 fontSize = 11.sp,
                 fontWeight = if (speaking) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (speaking) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (speaking) ai.antigem.theme.AppColors.success else m.accentColor(),
                 maxLines = 1
             )
         }
