@@ -295,6 +295,9 @@ object ChatMcp {
     /** Chats chat_new started that the list has not picked up yet (they stay here so their id is not lost). */
     private val created = java.util.concurrent.ConcurrentHashMap<String, Conversation>()
 
+    /** Of those, the ones that already got a prompt, so they have a session and can be opened or copied. */
+    private val prompted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** The agent an id belongs to, when the chat itself is not listed (a subagent's chat, a fresh one). */
     private fun agentOfId(id: String): AgentKind? = when {
         id.startsWith("ses_") -> AgentKind.OPENCODE
@@ -315,7 +318,7 @@ object ChatMcp {
         if (id.isBlank()) return error("Pass id: the chat to show. Nothing moves by default.")
         val listed = vm.allConversations.value.firstOrNull { it.id == id }
         if (listed == null) {
-            if (created.containsKey(id)) {
+            if (created.containsKey(id) && id !in prompted) {
                 return error("That chat has no turn yet, so it has no session to open. Send it a prompt first (chat_prompt).")
             }
             val agent = agentOfId(id) ?: return error("No chat with that id. chat_list or chat_search give the ids.")
@@ -323,7 +326,11 @@ object ChatMcp {
         } else {
             vm.selectConversation(id, listed.agent)
         }
-        val shown = await(2_000) { vm.currentConversation.value?.id == id }
+        // the chat is on screen only when its page is: ask for it, like app_home does
+        vm.requestViewMode("CHAT")
+        val shown = await(2_000) {
+            vm.currentConversation.value?.id == id && ai.antigem.data.jarvis.JarvisController.screen.value == "chat"
+        }
         return json(screen(vm).apply {
             put("chat_id", id)
             put("opened", shown)
@@ -333,7 +340,7 @@ object ChatMcp {
 
     private suspend fun fork(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
-        if (vm.allConversations.value.none { it.id == conv.id }) {
+        if (vm.allConversations.value.none { it.id == conv.id } && conv.id !in prompted) {
             return error("That chat has no session yet, so there is nothing to copy. Send it a prompt first.")
         }
         if (conv.agent == AgentKind.DSH) return error("DeepSeek Harness cannot copy a chat.")
@@ -439,6 +446,7 @@ object ChatMcp {
         if (JarvisDriver.isBusy(conv.id)) {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
+        prompted.add(conv.id)
         val sent = JarvisDriver.send(conv.id, text)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
@@ -458,6 +466,7 @@ object ChatMcp {
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
+        val sendsText = args.optString("text").trim().isNotBlank()
         val chatId = runCatching {
             JarvisDriver.create(
                 agent,
@@ -466,6 +475,7 @@ object ChatMcp {
                 model = args.optString("model").trim().takeIf { it.isNotBlank() }
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+        if (sendsText) prompted.add(chatId)
         val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
             ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
         return json(row(vm, conv).apply {
