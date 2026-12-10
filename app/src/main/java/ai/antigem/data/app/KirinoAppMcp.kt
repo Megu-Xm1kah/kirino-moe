@@ -151,10 +151,10 @@ object KirinoAppMcp {
                 "pixel). A ref that is not clickable is tapped in its middle instead.",
             listOf("ref"), "ref" to prop("string", "The ref from app_ui_snapshot or app_ui_find")))
         put(tool("app_ui_set_text_ref",
-            "Put text into the field a ref names, through the accessibility service's ACTION_SET_TEXT.",
+            "Put text into the field a ref names, through the accessibility service's ACTION_SET_TEXT. An empty text clears it.",
             listOf("ref", "text"),
             "ref" to prop("string", "The field's ref"),
-            "text" to prop("string", "What to put in it")))
+            "text" to prop("string", "What to put in it (empty clears it)")))
         put(tool("app_ui_scroll",
             "Scroll the element a ref names, with its own scroll action, so a long list can be walked page by page. " +
                 "Refs are dropped after it: take a new snapshot.",
@@ -655,8 +655,8 @@ object KirinoAppMcp {
     private suspend fun setTextRef(vm: ChatViewModel, args: JSONObject): JSONObject {
         val ref = args.optString("ref").trim()
         if (ref.isBlank()) return error("Pass ref: the field.")
+        // empty is allowed: it clears the field
         val text = args.optString("text")
-        if (text.isEmpty()) return error("Pass text: what to put in the field.")
         val node = uiNodes[ref] ?: return error("No element with that ref. Take a new snapshot or find; refs last until the next one.")
         if (!node.isEditable) return error("That element is not a text field.")
         val done = withContext(Dispatchers.Main) {

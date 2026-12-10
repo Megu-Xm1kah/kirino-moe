@@ -23,7 +23,7 @@ required.
 | `app_ui_key` | C | **key** | `back`, `enter` or `home` |
 | `app_ui_find` | R | **query**, limit | Elements by text, with a ref each |
 | `app_ui_click_ref` | C | **ref** | The element's own click, or a tap in its middle |
-| `app_ui_set_text_ref` | C | **ref**, **text** | Put text into the field by `ACTION_SET_TEXT` |
+| `app_ui_set_text_ref` | C | **ref**, **text** | Put text into the field by `ACTION_SET_TEXT`; empty clears it |
 | `app_ui_type` | C | **text** | Paste into the field the user is in |
 | `app_ui_click` | C | **x**, **y** | Tap, then report whether the page changed |
 | `app_ui_wait` | R | for, timeout_ms | Wait for a page change or a picture change |
