@@ -87,6 +87,14 @@ object ChatMcp {
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
             "model" to prop("string", "The model's id, e.g. provider/model")))
+        put(tool("chat_open",
+            "Show a chat on screen, by id, so the user sees it. It moves the page, and it refuses a chat that " +
+                "has no session yet.",
+            listOf("id"), "id" to prop("string", "Chat id (required)")))
+        put(tool("chat_fork",
+            "Copy a chat into a new one and show the copy, by id. It moves the page and the other agents are " +
+                "detached from it.",
+            listOf("id"), "id" to prop("string", "Chat id (required)")))
         put(tool("chat_delete",
             "Delete one chat for good, by id. Naming the chat is required, so nothing is deleted by default; " +
                 "deleting the chat on screen opens a new one. The user sees it leave the list.",
@@ -142,6 +150,8 @@ object ChatMcp {
             "chat_messages" -> messages(vm, args)
             "chat_prompt" -> prompt(vm, args)
             "chat_model" -> model(vm, args)
+            "chat_open" -> open(vm, args)
+            "chat_fork" -> fork(vm, args)
             "chat_delete" -> delete(vm, args)
             "chat_rename" -> rename(vm, args)
             "chat_archive" -> archive(vm, args)
@@ -276,6 +286,58 @@ object ChatMcp {
         })
     }
 
+    /** Chats chat_new started that the list has not picked up yet (they stay here so their id is not lost). */
+    private val created = java.util.concurrent.ConcurrentHashMap<String, Conversation>()
+
+    /** The agent an id belongs to, when the chat itself is not listed (a subagent's chat, a fresh one). */
+    private fun agentOfId(id: String): AgentKind? = when {
+        id.startsWith("ses_") -> AgentKind.OPENCODE
+        id.startsWith("agent-") -> AgentKind.CLAUDE
+        id.startsWith("thr_") -> AgentKind.CODEX
+        Regex("[0-9a-fA-F-]{36}").matches(id) -> AgentKind.CODEX
+        else -> null
+    }
+
+    private suspend fun open(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat to show. Nothing moves by default.")
+        val listed = vm.allConversations.value.firstOrNull { it.id == id }
+        if (listed == null) {
+            if (id in created) {
+                return error("That chat has no turn yet, so it has no session to open. Send it a prompt first (chat_prompt).")
+            }
+            val agent = agentOfId(id) ?: return error("No chat with that id. chat_list or chat_search give the ids.")
+            vm.selectConversation(id, agent)
+        } else {
+            vm.selectConversation(id, listed.agent)
+        }
+        val shown = await(2_000) { vm.currentConversation.value?.id == id }
+        return json(screen(vm).apply {
+            put("chat_id", id)
+            put("opened", shown)
+            if (!shown) put("note", "The page did not take it; the chat needs a moment or the app refused it.")
+        })
+    }
+
+    private suspend fun fork(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (vm.allConversations.value.none { it.id == conv.id }) {
+            return error("That chat has no session yet, so there is nothing to copy. Send it a prompt first.")
+        }
+        if (conv.agent == AgentKind.DSH) return error("DeepSeek Harness cannot copy a chat.")
+        val before = vm.currentConversation.value?.id
+        vm.forkConversation(conv.id)
+        // the copy becomes the chat on screen: the user sees it
+        val copy = await(2_500) { vm.currentConversation.value?.id != before && vm.currentConversation.value?.id != conv.id }
+        val now = vm.currentConversation.value?.takeIf { it.id != before && it.id != conv.id }
+        return json(screen(vm).apply {
+            put("from", conv.id)
+            put("copied", copy)
+            now?.let { put("chat_id", it.id) }
+            put("note", "The copy is the chat on screen; the other agents were detached from it.")
+        })
+    }
+
     private suspend fun delete(vm: ChatViewModel, args: JSONObject): JSONObject {
         val id = args.optString("id").trim()
         if (id.isBlank()) return error("Pass id: the chat to delete. Nothing is deleted by default.")
@@ -288,6 +350,7 @@ object ChatMcp {
             await(1_000) { vm.currentConversation.value?.id != conv.id }
             if (vm.currentConversation.value?.id == conv.id) vm.startNewChat(conv.agent)
         }
+        created.remove(conv.id)
         return json(JSONObject().apply {
             put("deleted", gone)
             put("id", conv.id)
@@ -392,7 +455,7 @@ object ChatMcp {
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
         val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
-            ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent)
+            ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
         return json(row(vm, conv).apply {
             put("started", true)
             put("on_screen", chatId == vm.currentConversation.value?.id)
@@ -405,7 +468,13 @@ object ChatMcp {
     private fun resolve(vm: ChatViewModel, args: JSONObject): Conversation? {
         val id = args.optString("id").trim()
         if (id.isBlank()) return vm.currentConversation.value
-        return vm.allConversations.value.firstOrNull { it.id == id }
+        val listed = vm.allConversations.value.firstOrNull { it.id == id }
+        if (listed != null) {
+            created.remove(id)
+            return listed
+        }
+        // a chat chat_new started is kept here until the list picks it up
+        return created[id]
     }
 
     private fun row(vm: ChatViewModel, c: Conversation) = JSONObject().apply {

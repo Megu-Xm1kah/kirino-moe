@@ -214,6 +214,7 @@ Never exposed: provider keys, passwords, private space keys.
 
 ### 5.9 Chats (`chat_mcp`)
 
+The full list is [KIRINO-TOOLS.md](KIRINO-TOOLS.md), with the arguments and recipes.
 Every tool works without the page: a chat that is not on screen gets a backend of its own (the way a task's chat
 does), so nothing here moves what the user is looking at.
 
@@ -226,6 +227,8 @@ does), so nothing here moves what the user is looking at.
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
+| `chat_open` | W | Show one chat by id (it moves the page) |
+| `chat_fork` | W | Copy one chat by id and show the copy (it moves the page) |
 | `chat_delete` | W | Delete one chat by id (the id is required) |
 | `chat_rename` | W | Rename one chat by id |
 | `chat_archive` | W | Archive or unarchive one chat by id |

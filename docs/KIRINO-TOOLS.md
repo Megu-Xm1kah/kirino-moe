@@ -1,0 +1,72 @@
+# Kirino tools: catalog and recipes
+
+Every tool the `kirino` endpoint serves, in two groups. Tier: R reads, W changes the app, C controls the screen.
+An argument in bold is required.
+
+## app_mcp: the app itself (16)
+
+| Tool | Tier | Arguments | Does |
+|---|---|---|---|
+| `app_screen` | R | | Page, Settings page, foreground, overview, pending request |
+| `app_state` | R | | Page, theme, streaming, agents, chat, Settings, overview, foreground |
+| `app_navigate` | W | **page**, wait_ms | Switch page, wait for it, report `shown` |
+| `app_open_settings` | W | **section**, wait_ms | Open a Settings page, report the page it landed on |
+| `app_back` | W | wait_ms | One level back, the Back button's steps |
+| `app_wait` | R | page, section, timeout_ms | Wait for a page or a Settings page |
+| `app_home` | W | wait_ms | Back to the chat page, pending requests dropped |
+| `app_toast` | W | **text** | One short line inside the app |
+| `app_command` | W | **name**, value | `new_chat`, `new_chat_agent` |
+| `app_ui_snapshot` | R | max_width | Picture of the screen plus its size, page and PNG size |
+| `app_ui_tap` | C | **x**, **y** | Tap a pixel of the last snapshot |
+| `app_ui_swipe` | C | **x1**, **y1**, **x2**, **y2**, ms | Swipe across the screen |
+| `app_ui_key` | C | **key** | `back`, `enter` or `home` |
+| `app_ui_type` | C | **text** | Paste into the field the user is in |
+| `app_ui_click` | C | **x**, **y** | Tap, then report whether the page changed |
+| `app_ui_wait` | R | for, timeout_ms | Wait for a page change or a picture change |
+
+Live tools (`app_ui_*`) need the app in front and a window to copy, and say so when it is missing.
+
+## chat_mcp: the chats (15)
+
+| Tool | Tier | Arguments | Does |
+|---|---|---|---|
+| `chat_list` | R | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, approvals |
+| `chat_search` | R | **query**, limit, offset | Find chats by title or agent |
+| `chat_status` | R | id | Busy, waiting approvals, screen, older messages, streaming |
+| `chat_messages` | R | id, limit, offset, from_end, role, include_tools, max_chars | A chat's messages, cut and marked |
+| `chat_new` | W | agent, text, project, model | Start a chat in the background, page stays |
+| `chat_prompt` | W | **text**, id | Send into a chat, on screen or not |
+| `chat_stop` | W | id | Stop a turn, on screen or not |
+| `chat_model` | W | **id**, **model** | Switch a chat's model, report `turn_kept` |
+| `chat_open` | W | **id** | Show a chat; moves the page |
+| `chat_fork` | W | **id** | Copy a chat and show the copy; moves the page |
+| `chat_rename` | W | **id**, **title** | Rename a chat |
+| `chat_archive` | W | **id**, archived | Archive or unarchive |
+| `chat_delete` | W | **id** | Delete a chat for good |
+| `chat_approve` | W | **id**, tool | Approve waiting tool calls, all or one |
+| `chat_reject` | W | **id**, tool, reason | Reject waiting tool calls |
+
+Where a chat is deleted, renamed or switched, its id is required: nothing defaults to the chat on screen.
+
+## Recipes
+
+**Open Settings, MCP servers, kirino.** `app_open_settings({section: "mcp"})`, `app_ui_snapshot({max_width: 800})`, then
+`app_ui_tap` on the row from the picture, and `app_ui_wait({for: "screen"})` to confirm.
+
+**Work two chats at once.** `chat_new({agent: "opencode", model: "savant/subq-savant-1.4", text: "..."})`, then
+`chat_prompt({id, text: "..."})` while another chat is open, `chat_status({id})`, `chat_messages({id})`.
+
+**Switch a chat's model without the page.** `chat_status({id})` first, then `chat_model({id, model})` and read
+`turn_kept` when it was busy.
+
+**Recover a page left on nothing.** `app_command({name: "new_chat", value: "opencode"})`, then `app_screen`.
+
+**Clean up test chats.** `chat_search({query})`, then `chat_delete({id})` for each.
+
+## Cautions
+
+- `chat_delete` is final, and `chat_open`, `chat_fork`, `app_navigate`, `app_open_settings`, `app_back`, `app_home` and
+  `app_command(new_chat)` move the page the user is looking at.
+- `app_ui_*` taps and swipes are real touches, and the user sees them.
+- A chat from `chat_new` with no text has no session until its first turn, so the lifecycle tools report that instead of
+  guessing.
