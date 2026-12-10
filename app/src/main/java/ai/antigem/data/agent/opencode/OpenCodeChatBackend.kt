@@ -169,7 +169,16 @@ class OpenCodeChatBackend(
 
     // ---- below: only touched on [worker]
     private val worker = Dispatchers.Default.limitedParallelism(1)
-    private val transcript = OpenCodeTranscript()
+    /**
+     * One transcript per chat, so a chat keeps streaming while the user reads another: the event stream is one
+     * connection for every session, and each session's events go to its own transcript. The screen flows are the
+     * attached chat's only. Touched on [worker].
+     */
+    private val transcripts = java.util.concurrent.ConcurrentHashMap<String, OpenCodeTranscript>()
+    private val transcript get() = transcriptOf(attachedId ?: "")
+    private fun transcriptOf(id: String) = transcripts.computeIfAbsent(id) { OpenCodeTranscript() }
+    /** How many chats keep their live transcript after they are left (the least recent ones go first). */
+    private val maxTranscripts = 8
     private var attachedId: String? = null
     /** Chats whose last full load stopped at its page limit: their older messages are not in the chat (the prompt list says so). */
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -402,8 +411,8 @@ class OpenCodeChatBackend(
         _pendingPermissions.value = emptyList()
         _notice.value = null
         backendScope.launch(worker) {
+            // the transcript is kept: the chat goes on streaming (and its live view is there when it is opened again)
             attachedId = null
-            transcript.reset("")
             _messages.value = emptyList()
         }
     }
@@ -649,6 +658,12 @@ class OpenCodeChatBackend(
             .distinctBy { it.id }
             .sortedByDescending { it.updatedAt }
         _conversations.value = merged
+        // a transcript is kept for chats that are still listed (the attached one always), newest ones over the cap
+        val listed = merged.mapTo(HashSet()) { it.id }
+        for (id in transcripts.keys.toList()) if (id != attachedId && id !in listed) transcripts.remove(id)
+        while (transcripts.size > maxTranscripts) {
+            transcripts.keys.firstOrNull { it != attachedId }?.let { transcripts.remove(it) } ?: break
+        }
     }
 
     private fun conversationOf(s: JsonObject, active: JsonObject?): Conversation? {
@@ -725,7 +740,7 @@ class OpenCodeChatBackend(
         charsLoaded.remove(id)
         backendScope.launch(worker) {
             attachedId = id
-            transcript.reset(id)
+            transcriptOf(id).reset(id)
             synchronized(created) { created.add(id) }
             reload(id)
             _isLoadingConversation.value = false
@@ -1487,13 +1502,19 @@ class OpenCodeChatBackend(
                 if (sid != null && title != null) applyTitle(sid, title)
             }
         }
-        if (sid == null || sid != attachedId) return
-        lastActivityAt = System.currentTimeMillis()
-        if (type == "session.execution.started") {
-            turnStartedAt = System.nanoTime()
-            startWatchdog()
+        if (sid == null) return
+        // every session's events join their own transcript; only the attached chat's reach the screen
+        val attached = sid == attachedId
+        if (attached) {
+            lastActivityAt = System.currentTimeMillis()
+            if (type == "session.execution.started") {
+                turnStartedAt = System.nanoTime()
+                startWatchdog()
+            }
         }
+        val transcript = transcriptOf(sid)
         val changed = transcript.apply(type, d)
+        if (!attached) return
         if (type == "session.retry.scheduled" && transcript.retries > OpenCodeTranscript.MAX_RETRIES) {
             // OpenCode would keep retrying a provider that keeps failing: stop after a few tries and say why
             val why = transcript.lastRetryError

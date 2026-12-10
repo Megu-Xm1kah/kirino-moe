@@ -13,6 +13,7 @@
 
 ## Validation pending
 
+- One streaming chat per OpenCode backend (A1): `OpenCodeChatBackend` keeps a transcript per chat (`transcripts`, at most 8), `handleEvent` routes every session's events to its own transcript instead of dropping them, and only the attached chat's reach the screen. `detach()` no longer wipes the transcript, so a chat left for another agent keeps its turn. Approvals, questions, notices and the watchdog stay attached-only (A2).
 - `chat_mcp` (new group in the kirino endpoint, `/chat`): `chat_list`, `chat_status`, `chat_messages`, `chat_prompt`, `chat_stop`, `chat_new`. Prompts and new chats go through `JarvisDriver` (a private backend per chat), so the page does not move; `JarvisDriver.create` adds the headless start.
 - The Settings page reporting is committed locally, not pushed. The first app_mcp pass (`6b097a49`) was installed and tested on 2026-12-10: navigate and back land in about 50 ms, and the replies were honest.
 - `app_back` cannot pop the Settings dialog when the floating chat window shows it (no `SettingsBackGuard` there), though `app_screen` now names its page.
@@ -20,7 +21,7 @@
 ## Next
 
 1. app_mcp Phase 2: live UI (snapshot, refs, click, type, scroll, input lock). Then the command registry.
-2. One streaming chat per backend: plan in `docs/chat_fixes/12-per-chat-state.md` (OpenCode first: transcripts keyed by chat id, events routed instead of dropped, emit only for the attached chat), then shape 2.
+2. One streaming chat per backend: A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
 4. Member model strictness: member model first, backups as fallback, manual override still allowed.
 
