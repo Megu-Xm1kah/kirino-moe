@@ -6,8 +6,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -324,14 +323,34 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 }
             }
         }
-        if (speaking != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                MemberFace(speaking, 22.dp, FaceState.WORKING)
-                Spacer(Modifier.width(8.dp))
-                val busyElsewhere = TeamCore.stateLine(speaking.id).let { it != "in ${chat.title}" && it.startsWith("in ") }
-                Text(if (busyElsewhere) L.teams.teamChat.nameWillAnswerWhenFreeState(speaking.name, TeamCore.stateLine(speaking.id)) else L.teams.teamChat.nameIsAnswering(speaking.name),
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton(onClick = { ChatEngine.stop(chatId) }) { Text(L.teams.teamChat.stop) }
+        // one presence row: overlapping faces (the speaker ringed green), who is answering, the harness
+        val present = remember(chat.memberIds, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }
+        val shownHarness = speaking ?: TeamCore.member(chat.hostId)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.widthIn(max = 80.dp)) {
+                present.take(4).forEachIndexed { i, m ->
+                    Box(Modifier.offset(x = (-8 * i).dp)) {
+                        if (m.id == speaking?.id) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            val busyElsewhere = speaking != null && TeamCore.stateLine(speaking.id).let { it != "in ${chat.title}" && it.startsWith("in ") }
+            Text(
+                when {
+                    speaking == null -> present.joinToString(" · ") { it.name }
+                    busyElsewhere -> L.teams.teamChat.nameWillAnswerWhenFreeState(speaking.name, TeamCore.stateLine(speaking.id))
+                    else -> L.teams.teamChat.nameIsAnswering(speaking.name)
+                },
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (speaking != null) TextButton(onClick = { ChatEngine.stop(chatId) }) { Text(L.teams.teamChat.stop) }
+            shownHarness?.let { h ->
+                val accent = h.agentKind.accent()
+                Surface(shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) {
+                    Text(MemberHealth.agentName(h.agentKind), fontSize = 10.sp, color = accent, maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
             }
         }
         if (queued.isNotEmpty()) {
@@ -361,23 +380,10 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 IconButton(onClick = { replyTo = null }) { Icon(Icons.Outlined.Close, contentDescription = L.teams.teamChat.cancelReply) }
             }
         }
-        GroupMemberNames(chat.memberIds, speaking?.id)
-        // whose harness is in play: the host when idle, the member while it works. Read-only here:
-        // models and thinking change in the member's profile.
-        val shownHarness = speaking ?: TeamCore.member(chat.hostId)
-        if (shownHarness != null) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MemberFace(shownHarness, 20.dp)
-            Spacer(Modifier.width(6.dp))
-            Text(MemberHealth.agentName(shownHarness.agentKind), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         ChatInputBar(
             selectedModel = AiModel(
                 id = shownHarness?.talk?.model?.ifBlank { "default" } ?: "default",
-                displayName = shownHarness?.talk?.model?.takeIf { it.isNotBlank() }
+                displayName = shownHarness?.talk?.model?.takeIf { it.isNotBlank() }?.substringAfterLast('/')
                     ?: shownHarness?.let { MemberHealth.agentName(it.agentKind) } ?: L.common.teams
             ),
             quota = null,
@@ -537,29 +543,6 @@ private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
 /** Nothing to draw (a folded thought or tool row): no empty bubble. */
 private fun ChatMessage.hasSomethingToShow() =
     content.isNotBlank() || toolCalls.isNotEmpty() || attachments.isNotEmpty() || thoughtText != null
-
-/** The room's members above the composer; the one speaking now turns green. */
-@Composable
-private fun GroupMemberNames(memberIds: List<String>, speakingId: String?) {
-    if (memberIds.size < 2) return
-    val members = remember(memberIds) { memberIds.mapNotNull { TeamCore.member(it) } }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        members.forEach { m ->
-            val speaking = m.id == speakingId
-            Text(
-                text = m.name,
-                fontSize = 11.sp,
-                fontWeight = if (speaking) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (speaking) ai.antigem.theme.AppColors.success else m.accentColor(),
-                maxLines = 1
-            )
-        }
-    }
-}
 
 /** A step bubble: reasoning or tool calls with no words or media of its own. */
 private fun ChatMessage.isStepOnly() =
