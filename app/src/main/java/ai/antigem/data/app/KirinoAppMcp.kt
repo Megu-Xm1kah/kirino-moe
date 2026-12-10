@@ -589,7 +589,8 @@ object KirinoAppMcp {
                         if (label.isNotBlank()) put("text", label.take(120))
                         put("enabled", node.isEnabled)
                         if (node.isClickable) put("clickable", true)
-                        if (node.isScrollable) put("scrollable", true)
+                        // some scroll containers say so only by what they can do, not by isScrollable
+                        if (node.isScrollable || node.canScroll()) put("scrollable", true)
                         if (node.isEditable) put("editable", true)
                         if (node.isCheckable) put("checked", node.isChecked)
                         put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
@@ -600,6 +601,11 @@ object KirinoAppMcp {
         }
         walk(root, 0)
         out
+    }
+
+    /** The node takes a scroll action, forward or backward. */
+    private fun AccessibilityNodeInfo.canScroll(): Boolean = actionList.any {
+        it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
     }
 
     private suspend fun find(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {

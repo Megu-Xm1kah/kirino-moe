@@ -260,7 +260,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val needs by TeamNeeds.items.collectAsState()
     val chatNeeds = remember(needs, chatId) { TeamNeeds.forChat(chatId) }
     val listState = rememberLazyListState()
-    val inputState = remember(chatId) { TextFieldState() }
+    val inputState = remember(chatId) { TeamDrafts.state(chatId) }
     var replyTo by remember(chatId) { mutableStateOf<ChatLine?>(null) }
     val context = LocalContext.current
     // seen while on screen: no unread dot, no notification for this chat
@@ -398,6 +398,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             textFieldState = inputState,
             // the room's one harness pill: the speaker's model, opening its page to change it
             onOpenModelSelector = { shownHarness?.let { TeamsNav.open(it.id) } },
+            showModelArrow = false,
             onOpenThinkingSelector = { shownHarness?.let { TeamsNav.open(it.id) } },
             isStreaming = speaking != null,
             onSendMessage = { sent ->
@@ -412,6 +413,12 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding()
         )
     }
+}
+
+/** One TextFieldState per chat, kept outside composition so a draft survives page changes and the drawer. */
+internal object TeamDrafts {
+    private val states = mutableMapOf<String, TextFieldState>()
+    fun state(chatId: String): TextFieldState = states.getOrPut(chatId) { TextFieldState() }
 }
 
 private fun speakerName(l: ChatLine) = when (l.speaker) {
@@ -475,7 +482,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         )
                     }
                     if (shown.isEmpty()) {
-                        if (l.text.isNotBlank()) ai.antigem.ui.components.MarkdownContent(content = l.text)
+                        if (l.text.isNotBlank()) ai.antigem.ui.components.MarkdownContent(content = l.text.trimStart(' ', '\t'))
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // one card for a run of thoughts, the app's normal bubble for everything else
@@ -630,6 +637,6 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
     // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
     if (!finalText.isNullOrBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(finalText) &&
         shown.none { it.content.trim() == finalText.trim() }) {
-        ai.antigem.ui.components.MarkdownContent(content = finalText)
+        ai.antigem.ui.components.MarkdownContent(content = finalText.trimStart(' ', '\t'))
     }
 }

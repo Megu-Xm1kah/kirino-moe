@@ -190,6 +190,8 @@ fun ChatInputBar(
     /** The typed text; the keyboard edits it directly, so typing never waits on the screen redrawing. */
     textFieldState: TextFieldState,
     onOpenModelSelector: () -> Unit,
+    /** The little arrow on the model chip; off where the model cannot be changed from this bar. */
+    showModelArrow: Boolean = true,
     onOpenThinkingSelector: () -> Unit,
     isStreaming: Boolean,
     isBackgroundActive: Boolean = false,
@@ -1358,13 +1360,15 @@ fun ChatInputBar(
                                         }
                                     }
 
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = L.components.chatInputBar.switchModel,
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                                    if (showModelArrow) {
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = L.components.chatInputBar.switchModel,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (onToggleSlashCommands != null) {
