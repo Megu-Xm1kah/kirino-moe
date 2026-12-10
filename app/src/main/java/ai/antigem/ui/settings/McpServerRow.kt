@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,11 +61,13 @@ internal fun McpServerRow(
     onToggle: ((Boolean) -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     details: (@Composable () -> Unit)? = null
 ) {
     var open by remember(name) { mutableStateOf(false) }
     val expandable = details != null
-    Column(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -120,6 +123,9 @@ internal fun McpServerRow(
                     // TalkBack: which one this turns on or off
                     modifier = Modifier.semantics { contentDescription = name }
                 )
+            }
+            onRefresh?.let {
+                IconButton(onClick = it) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
             }
             onEdit?.let { TextButton(onClick = it) { Text(L.common.edit) } }
             onRemove?.let {

@@ -57,6 +57,14 @@ internal object KirinoMcpAccess {
         val sensitive: Boolean = false,
     ) {
         val id: String get() = "$server/$name"
+
+        /** R reads, W changes app state, C controls the phone, S is sensitive data or secrets. */
+        val tier: String get() = when {
+            readOnly -> "R"
+            sensitive -> "S"
+            name.startsWith("app_ui_") || name.startsWith("android_") || name.startsWith("terminal_") -> "C"
+            else -> "W"
+        }
     }
 
     /**

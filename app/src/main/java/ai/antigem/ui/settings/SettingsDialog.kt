@@ -3772,90 +3772,6 @@ private fun McpSubScreen(
                 else -> server.status.removePrefix("MCP_SERVER_STATUS_").lowercase().replaceFirstChar { it.uppercase() }
             }
 
-            Card(
-                // a server opened from Settings search
-                modifier = Modifier.searchTarget(SettingsSection.MCP, server.name).fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg),
-                border = cardBorder
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Title and toggle row
-                    Row(
-                        modifier = Modifier.fillMaxWidth().toggleRowSemantics(server.isEnabled, { onToggleServer(server.name, it) }),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSse) ai.antigem.theme.AppColors.info.copy(alpha = 0.12f) else ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Extension,
-                                contentDescription = null,
-                                tint = if (isSse) ai.antigem.theme.AppColors.info else ai.antigem.theme.AppColors.accentAlt,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = server.name,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Transport badge
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = if (isSse) ai.antigem.theme.AppColors.info.copy(alpha = 0.15f) else ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = if (isSse) L.settings.dialog.sse else L.settings.dialog.stdio,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSse) ai.antigem.theme.AppColors.info else ai.antigem.theme.AppColors.accentAlt,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-
-                                // Status badge
-                                if (statusLabel != null) Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = statusColor.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = statusLabel,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Switch(
-                            checked = server.isEnabled,
-                            modifier = Modifier.mergedIntoRow(),
-                            onCheckedChange = { onToggleServer(server.name, it) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = ClaudeTerracotta, checkedTrackColor = ClaudeTerracotta.copy(alpha = 0.4f))
-                        )
-                    }
-
                     // Command or URL info
                     val cmdText = if (isSse) {
                         server.spec?.serverUrl ?: ""
@@ -3864,6 +3780,26 @@ private fun McpSubScreen(
                         val argsJoined = server.spec?.args?.joinToString(" ") ?: ""
                         "$baseCmd $argsJoined".trim()
                     }
+            ai.antigem.ui.settings.McpServerRow(
+                name = server.name,
+                accent = ai.antigem.theme.AppColors.accentTeal,
+                status = statusLabel.orEmpty(),
+                statusColor = statusColor,
+                badges = listOfNotNull(
+                    if (isSse) L.settings.dialog.sse else L.settings.dialog.stdio,
+                    if (server.tools.isNotEmpty()) L.settings.dialog.discoveredTools(server.tools.size) else null
+                ),
+                checked = server.isEnabled,
+                onToggle = { on -> onToggleServer(server.name, on) },
+                onRefresh = if (!isRefreshing && !isLoading) { { onRefreshServer(server.name) } } else null,
+                onEdit = {
+                    serverToEdit = server.spec ?: ai.antigem.domain.model.McpServerSpec(serverName = server.name)
+                    showDialog = true
+                },
+                onRemove = { serverToDelete = server.name },
+                modifier = Modifier.searchTarget(SettingsSection.MCP, server.name),
+                details = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (cmdText.isNotBlank()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -4039,60 +3975,9 @@ private fun McpSubScreen(
                             }
                         }
                     }
-
-                    // Card Action buttons
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val isThisRefreshing = isRefreshing && (refreshingServerName == server.name)
-                        TextButton(
-                            onClick = { onRefreshServer(server.name) },
-                            enabled = !isRefreshing && !isLoading,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            if (isThisRefreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = ClaudeTerracotta
-                                )
-                            } else {
-                                Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isThisRefreshing) L.settings.dialog.testing else L.common.refresh, fontSize = 12.sp)
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        TextButton(
-                            onClick = {
-                                serverToEdit = server.spec ?: ai.antigem.domain.model.McpServerSpec(serverName = server.name)
-                                showDialog = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(L.common.edit, fontSize = 12.sp)
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        TextButton(
-                            onClick = { serverToDelete = server.name },
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color.Red),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(L.common.remove, fontSize = 12.sp)
-                        }
                     }
                 }
-            }
+            )
         }
     }
 

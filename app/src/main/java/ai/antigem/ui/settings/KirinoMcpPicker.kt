@@ -95,8 +95,12 @@ internal fun KirinoMcpPicker(
                         TextButton(enabled = !saving, onClick = { selected = emptySet() }) { Text(labels.clearAll) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(enabled = !saving, onClick = { selected = readOnlyIds }) { Text(labels.readOnly) }
-                        TextButton(enabled = !saving, onClick = { selected = appControlIds }) { Text(labels.appControl) }
+                        TextButton(enabled = !saving, onClick = { selected = readOnlyIds }) {
+                            Text("${labels.readOnly} (${readOnlyIds.size})")
+                        }
+                        TextButton(enabled = !saving, onClick = { selected = appControlIds }) {
+                            Text("${labels.appControl} (${appControlIds.size})")
+                        }
                     }
                     groups.forEach { (server, tools) ->
                         val shown = tools.filter { matches(it) }
@@ -109,6 +113,12 @@ internal fun KirinoMcpPicker(
                             Column(Modifier.weight(1f)) {
                                 Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
                                 Text(labels.coverage((selected intersect ids).size, ids.size), style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    shown.groupBy { it.tier }.entries.sortedBy { "RWCS".indexOf(it.key[0]) }
+                                        .joinToString(" · ") { "${it.key} ${it.value.size}" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             TextButton(onClick = { expanded = if (isExpanded) expanded - server else expanded + server }) {
                                 Text(if (isExpanded) labels.hideTools else labels.showTools)
@@ -136,16 +146,14 @@ internal fun KirinoMcpPicker(
                                     Column(Modifier.weight(1f)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text(tool.name, style = MaterialTheme.typography.bodyMedium)
-                                            when {
-                                                tool.readOnly -> Text(
-                                                    labels.readOnly, style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                tool.sensitive -> Text(
-                                                    labels.sensitive, style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
+                                            Text(
+                                                tool.tier, style = MaterialTheme.typography.labelSmall,
+                                                color = when (tool.tier) {
+                                                    "S" -> MaterialTheme.colorScheme.error
+                                                    "C" -> MaterialTheme.colorScheme.tertiary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
                                         }
                                         if (tool.description.isNotBlank()) Text(
                                             tool.description, style = MaterialTheme.typography.bodySmall,
