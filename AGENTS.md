@@ -34,7 +34,7 @@ modifier = Modifier.searchableSetting(SettingsSection.TERMINAL, L.a.b.title)
 - **Only do what user has told you to do**: Never touch a single line that user has not told to do, if user said to do Task X then do that nothing else not even add a signle extra space somewhere, if need such things to chagne mroe than user has asked for, alwasy explain user that you want to do this too.
 
 -- "Dont try building release build ever"
--- "Dont try git push pull commit, stash etc ever"
+-- "Dont try git push pull commit, stash etc ever" (exception, user 2026-12-10: when the user asks for a build-and-verify loop, commit and push the work, fix the CI failures and push again until the Build APK run is green, then hand the user the APK to test)
 
 -- While running new command for build/etc always check for previous if ther is runnign smae thigns then either kill it then start new or wait for old (Dont run both);
 
