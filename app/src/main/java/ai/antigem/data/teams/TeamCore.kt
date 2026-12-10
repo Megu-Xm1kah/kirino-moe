@@ -493,6 +493,14 @@ object TeamCore {
         bump()
     }
 
+    /** A new name for a team chat (the drawer's history row long press); a blank name keeps the old one. */
+    fun renameChat(chatId: String, title: String) {
+        val name = title.trim()
+        if (name.isEmpty()) return
+        db.chat(chatId)?.let { db.putChat(it.copy(title = name, updatedAt = System.currentTimeMillis())) }
+        bump()
+    }
+
     // ------------------------------------------------------------------ setups
 
     /** The setup of the member chat [nativeId] for the screen's backends (null: not a member's chat). */

@@ -2906,6 +2906,8 @@
     "drawer.chatHistoryDrawer.filterTabs": "Filter tabs",
     "drawer.chatHistoryDrawer.wrapFilterTabs": "Wrap to lines",
     "drawer.chatHistoryDrawer.groupChatHistory": "Group chat history",
+    "drawer.chatHistoryDrawer.untitledGroup": "Untitled group",
+    "drawer.chatHistoryDrawer.chatName": "Chat name",
     "drawer.chatHistoryDrawer.general": "General",
     "drawer.chatHistoryDrawer.today": "Today",
     "drawer.chatHistoryDrawer.yesterday": "Yesterday",

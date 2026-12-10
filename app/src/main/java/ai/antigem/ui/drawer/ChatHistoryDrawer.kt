@@ -2919,6 +2919,7 @@ private fun TeamsDrawerTree(
     var expandedChats by rememberSaveable { mutableStateOf(listOf<String>()) }
     var expandedMembers by rememberSaveable { mutableStateOf(listOf<String>()) }
     var newGroup by remember { mutableStateOf(false) }
+    var renamingChat by remember { mutableStateOf<ai.antigem.data.teams.TeamChat?>(null) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp)
@@ -2939,7 +2940,7 @@ private fun TeamsDrawerTree(
                         ai.antigem.data.teams.TeamCore.member(id)?.let { ai.antigem.ui.teams.MemberFace(it, 19.dp) }
                     }
                 },
-                title = ch.title,
+                title = ch.title.ifBlank { L.drawer.chatHistoryDrawer.untitledGroup },
                 open = open,
                 onToggle = { expandedChats = if (open) expandedChats - ch.id else expandedChats + ch.id },
                 trailing = {
@@ -2949,7 +2950,10 @@ private fun TeamsDrawerTree(
             )
             TeamsTreeChildren(open) {
                 // a group's TeamSessions are one per member and all open the same chat, so the chat itself is the single history row
-                TeamsChildRow(onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() }) {
+                TeamsChildRow(
+                    onClick = { ai.antigem.ui.teams.TeamsNav.openChat(ch.id); onCloseDrawer() },
+                    onLongClick = { renamingChat = ch }
+                ) {
                     TeamsChildArrow()
                     Text(L.drawer.chatHistoryDrawer.groupChatHistory, fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
@@ -3002,6 +3006,16 @@ private fun TeamsDrawerTree(
     }
     if (newGroup) ai.antigem.ui.teams.GroupDialog(onDismiss = { newGroup = false },
         onCreated = { newGroup = false; onCloseDrawer(); ai.antigem.ui.teams.TeamsNav.openChat(it) })
+    renamingChat?.let { chat ->
+        RenameTeamChatDialog(
+            initial = chat.title,
+            onDismiss = { renamingChat = null },
+            onSave = { name ->
+                ai.antigem.data.teams.TeamCore.renameChat(chat.id, name)
+                renamingChat = null
+            }
+        )
+    }
 }
 
 /** One row of the Teams tree: faces, title, an optional line and trailing text, then a chevron; the row toggles its children. */
@@ -3069,16 +3083,35 @@ private fun TeamsChildArrow() {
     Spacer(Modifier.width(6.dp))
 }
 
-/** An indented child line under a Teams tree row (a session, a member chat). */
+/** An indented child line under a Teams tree row (a session, a member chat); long press for its own action. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TeamsChildRow(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+private fun TeamsChildRow(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 26.dp, end = 4.dp)
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
+    )
+}
+
+/** Rename a team chat: the drawer's history row long press (the name shows on its group row). */
+@Composable
+private fun RenameTeamChatDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L.common.rename) },
+        text = {
+            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true,
+                label = { Text(L.drawer.chatHistoryDrawer.chatName) }, modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name) }) { Text(L.common.save) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
 }
 
