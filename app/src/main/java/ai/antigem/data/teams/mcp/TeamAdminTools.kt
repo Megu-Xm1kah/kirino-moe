@@ -179,7 +179,9 @@ object TeamAdminTools {
             "team_admin_chat_read" -> {
                 val ch = chatOf(a.optString("chat")) ?: return TeamTools.refuse("No chat ${a.optString("chat")}")
                 val after = a.optLong("after", 0)
-                TeamTools.text(JSONObject().put("speaking", TeamCore.member(ai.antigem.data.teams.chats.ChatEngine.speaking.value[ch.id])?.name ?: JSONObject.NULL)
+                val speakers = ai.antigem.data.teams.chats.ChatEngine.speaking.value[ch.id].orEmpty().mapNotNull { TeamCore.member(it)?.name }
+                TeamTools.text(JSONObject().put("speaking", speakers.firstOrNull() ?: JSONObject.NULL)
+                    .put("speaking_members", JSONArray(speakers))
                     .put("queued", JSONArray(ai.antigem.data.teams.chats.ChatEngine.queued.value[ch.id].orEmpty()))
                     .put("lines", JSONArray().apply {
                         TeamCore.lines(ch.id).filter { it.seq > after }.forEach { l ->

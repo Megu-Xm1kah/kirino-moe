@@ -32,19 +32,20 @@ object ChatEngine {
         val queue = ArrayDeque<Pair<String, String>>() // member → why
         var hops = 0
         var lines = 0
-        var speaking: String? = null
+        /** Members working on this round right now; more than one once turns run in parallel. */
+        val speaking = linkedSetOf<String>()
     }
 
     private val rounds = ConcurrentHashMap<String, Round>()
-    private val _speaking = MutableStateFlow<Map<String, String>>(emptyMap())
-    /** Chat id → the member speaking now (the "Raj is working…" row). */
-    val speaking: StateFlow<Map<String, String>> = _speaking.asStateFlow()
+    private val _speaking = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    /** Chat id → the members speaking now (the "Raj is working…" row). */
+    val speaking: StateFlow<Map<String, List<String>>> = _speaking.asStateFlow()
     private val _queued = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     /** Chat id → the user's messages waiting for the speaker to finish (the strip above the composer). */
     val queued: StateFlow<Map<String, List<String>>> = _queued.asStateFlow()
 
     private fun publish() {
-        _speaking.value = rounds.mapNotNull { (k, r) -> r.speaking?.let { k to it } }.toMap()
+        _speaking.value = rounds.mapNotNull { (k, r) -> r.speaking.takeIf { it.isNotEmpty() }?.let { k to it.toList() } }.toMap()
     }
 
     // ------------------------------------------------------------------ the user
@@ -67,7 +68,7 @@ object ChatEngine {
             c.bump()
             return
         }
-        val busy = rounds[chatId]?.speaking != null
+        val busy = rounds[chatId]?.speaking?.isNotEmpty() == true
         if (busy) {
             _queued.value = _queued.value + (chatId to (_queued.value[chatId].orEmpty() + text))
             return
@@ -110,7 +111,7 @@ object ChatEngine {
     @Synchronized
     private fun next(chatId: String) {
         val round = rounds[chatId] ?: return
-        round.speaking = null
+        round.speaking.clear()
         // the user wrote meanwhile: their messages go out together and start a new round
         val waiting = _queued.value[chatId].orEmpty()
         if (waiting.isNotEmpty()) {
@@ -130,7 +131,7 @@ object ChatEngine {
             c.bump()
             return
         }
-        round.speaking = memberId
+        round.speaking.add(memberId)
         publish()
         c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = memberId, kind = "message", chatId = chatId,
             from = "core", text = why, priority = 2, rootId = round.userSeq.toString()))
@@ -190,7 +191,7 @@ object ChatEngine {
             c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = asker.id, kind = "answer", from = m.id,
                 text = answer, replyToSession = back, priority = 3))
         }
-        if (round != null && round.speaking == m.id) next(chatId) else c.bump()
+        if (round != null && m.id in round.speaking) next(chatId) else c.bump()
         Scheduler.kick()
     }
 
@@ -200,7 +201,7 @@ object ChatEngine {
         val round = rounds.remove(chatId)
         _queued.value = _queued.value - chatId
         c.db.pendingLetters().filter { it.chatId == chatId }.let { list -> c.db.markDelivered(list.map { it.id }) }
-        round?.speaking?.let { memberId -> Scheduler.stopTurn(memberId, chatId) }
+        round?.speaking?.forEach { memberId -> Scheduler.stopTurn(memberId, chatId) }
         publish()
         c.bump()
     }

@@ -252,7 +252,8 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
     val lines = remember(chatId, version) { TeamCore.lines(chatId) }
     val itemsByLine = remember(chatId, version) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
-    val speaking = speakingMap[chatId]?.let { TeamCore.member(it) }
+    val activeIds = speakingMap[chatId].orEmpty().toSet()
+    val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
     val queued = queuedMap[chatId].orEmpty()
     val liveMap by TeamCore.liveItems.collectAsState()
     val live = liveMap[chatId].orEmpty()
@@ -330,7 +331,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             Row(Modifier.widthIn(max = 80.dp)) {
                 present.take(4).forEachIndexed { i, m ->
                     Box(Modifier.offset(x = (-8 * i).dp)) {
-                        if (m.id == speaking?.id) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
+                        if (m.id in activeIds) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
                     }
                 }
             }
@@ -338,13 +339,19 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             val busyElsewhere = speaking != null && TeamCore.stateLine(speaking.id).let { it != "in ${chat.title}" && it.startsWith("in ") }
             Text(
                 when {
-                    speaking == null -> present.joinToString(" · ") { it.name }
-                    busyElsewhere -> L.teams.teamChat.nameWillAnswerWhenFreeState(speaking.name, TeamCore.stateLine(speaking.id))
-                    else -> L.teams.teamChat.nameIsAnswering(speaking.name)
+                    activeIds.isEmpty() -> present.joinToString(" · ") { it.name }
+                    activeIds.size == 1 -> {
+                        val s = speaking
+                        if (s != null && busyElsewhere) L.teams.teamChat.nameWillAnswerWhenFreeState(s.name, TeamCore.stateLine(s.id))
+                        else L.teams.teamChat.nameIsAnswering(s?.name.orEmpty())
+                    }
+                    activeIds.size == 2 -> L.teams.teamChat.namesAreAnswering(
+                        activeIds.mapNotNull { TeamCore.member(it)?.name }.joinToString(" and "))
+                    else -> L.teams.teamChat.severalPeopleAreAnswering
                 },
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            if (speaking != null) TextButton(onClick = { ChatEngine.stop(chatId) }) { Text(L.teams.teamChat.stop) }
+            if (activeIds.isNotEmpty()) TextButton(onClick = { ChatEngine.stop(chatId) }) { Text(L.teams.teamChat.stop) }
             shownHarness?.let { h ->
                 val accent = h.agentKind.accent()
                 Surface(shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) {

@@ -11052,6 +11052,8 @@
     "teams.teamChat.theTeamChatWriteToThe": "The team chat. Write to the team: its lead answers and pulls colleagues in. @Name asks one member, @all asks everyone.",
     "teams.teamChat.writeToStartNameAsksOne": "Write to start. @Name asks one member, @all asks everyone; otherwise the host answers.",
     "teams.teamChat.nameIsAnswering": "{name} is answering…",
+    "teams.teamChat.namesAreAnswering": "{names} are answering…",
+    "teams.teamChat.severalPeopleAreAnswering": "Several people are answering…",
     "teams.teamChat.stop": "Stop",
     "teams.teamChat.removeFromTheQueue": "Remove from the queue",
     "teams.teamChat.replyingToSpeakernameValue": "Replying to {speakerName}: {value}",
