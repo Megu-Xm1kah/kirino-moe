@@ -20,7 +20,7 @@
 
 ## Next
 
-1. app_mcp Phase 2: live UI (snapshot, refs, click, type, scroll, input lock). Then the command registry.
+1. app_mcp Phase 2 live UI: plan in `docs/live-ui-mcp.md`; 2A first (snapshot by PixelCopy, taps and swipes by coordinate, keys). Then refs from the Compose semantics tree, then the lock.
 2. One streaming chat per backend: A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
 4. Member model strictness: member model first, backups as fallback, manual override still allowed.

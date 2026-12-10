@@ -279,7 +279,7 @@ prompts a chat without selecting it. What is still missing is two live streams i
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
 2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait, and
    truthful results. Remaining: the command registry.
-3. **Phase 2:** app control live (snapshot, refs, click, type, scroll, lock).
+3. **Phase 2:** app control live (snapshot, refs, click, type, scroll, lock). Plan: [live-ui-mcp.md](live-ui-mcp.md).
 4. **Phase 3:** files and git, memory and context.
 5. **Phase 4:** media and voice, automation, privacy, system.
 6. **Phase 5:** dedupe Jarvis overlaps, presets tuned by usage, grant import/export.
