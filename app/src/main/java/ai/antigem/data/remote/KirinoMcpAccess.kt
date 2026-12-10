@@ -6,7 +6,7 @@ import java.util.UUID
 
 /** Separate credentials and tool grants for the unified Kirino endpoint of each agent. */
 internal object KirinoMcpAccess {
-    enum class Profile(val route: String) { OPENCODE("opencode"), CODEX("codex") }
+    enum class Profile(val route: String) { OPENCODE("opencode"), CODEX("codex"), DSH("dsh"), AGY("agy") }
 
     const val SERVER_NAME = "kirino"
     /** What the aggregated endpoint calls itself to the agent; the config id stays [SERVER_NAME]. */

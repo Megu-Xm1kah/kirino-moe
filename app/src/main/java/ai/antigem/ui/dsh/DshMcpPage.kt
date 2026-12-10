@@ -47,6 +47,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -209,6 +211,7 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
     var choosePlugin by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
     var toRemove by remember { mutableStateOf<DshMcpServer?>(null) }
+    var chooseKirinoTools by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         loading = true
@@ -287,6 +290,31 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
         DshMcpPreset("REA", L.codex.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, AppColors.accentPink, null, rea = true),
         DshMcpPreset(L.codex.mcp.customServer, L.codex.mcp.anyRemoteHttpOrLocalCommand, Icons.Outlined.Add, DshAccent, DshMcpDraft())
     )
+    val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
+    if (chooseKirinoTools && kirinoToolsAvailable) {
+        ai.antigem.ui.settings.KirinoMcpPicker(
+            profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH,
+            sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
+                ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
+            connect = { url, key ->
+                suspendCancellableCoroutine { cont ->
+                    val server = DshMcpServer(
+                        name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME,
+                        transport = DSH_MCP_HTTP,
+                        url = url,
+                        headers = mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key)
+                    )
+                    putServer(server, null) { err ->
+                        cont.resume(if (err == null) Result.success(Unit) else Result.failure(IllegalStateException(err)))
+                    }
+                }
+            },
+            onDismiss = {
+                chooseKirinoTools = false
+                scope.launch { reload() }
+            }
+        )
+    }
     // REA servers: local servers running the rea-mcp launcher (name → env)
     val reaServers = remember(servers) {
         servers.filter { it.transport == DSH_MCP_STDIO && ReaManager.isReaCommand(it.command) }.associate { it.name to it.env }
@@ -342,6 +370,14 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
             )
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ai.antigem.ui.settings.KirinoUltraMaxHero(
+                    accent = DshAccent,
+                    enabled = kirinoToolsAvailable,
+                    toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+                        context, ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH
+                    ).size,
+                    onClick = { chooseKirinoTools = true }
+                )
                 presets.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { p ->

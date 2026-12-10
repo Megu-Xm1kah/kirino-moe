@@ -3290,6 +3290,7 @@ private fun McpSubScreen(
     var chooseWebViewExtension by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
     var showCascadeCatalogDialog by remember { mutableStateOf(false) }
+    var chooseKirinoTools by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<ai.antigem.domain.model.McpServerSpec?>(null) }
     var serverToDelete by remember { mutableStateOf<String?>(null) }
     var expandedTools by remember { mutableStateOf(setOf<String>()) }
@@ -3520,6 +3521,7 @@ private fun McpSubScreen(
             val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
             val local = "http://127.0.0.1:${bridge.DEFAULT_PORT}"
             val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
+            val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
             fun localSpec(name: String, path: String) =
                 ai.antigem.domain.model.McpServerSpec(serverName = name, serverUrl = "$local$path", headers = deviceHeaders)
             // Already added (the plugin developer also under its old name): edit that one instead of adding a duplicate
@@ -3553,7 +3555,36 @@ private fun McpSubScreen(
                     onClick = { showReaDialog = true },
                     added = mcpServers.any { it.spec?.serverUrl.isNullOrBlank() && ai.antigem.data.rea.ReaManager.isReaCommand(it.spec?.command) })
             ).filterNotNull()
+            if (chooseKirinoTools && kirinoToolsAvailable) {
+                ai.antigem.ui.settings.KirinoMcpPicker(
+                    profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY,
+                    sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
+                        ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
+                    connect = { url, key ->
+                        ai.antigem.domain.model.McpServerSpec(
+                            serverName = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME,
+                            serverUrl = url,
+                            headers = mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key)
+                        ).let { spec ->
+                            onSaveServer(spec, null)
+                            Result.success(Unit)
+                        }
+                    },
+                    onDismiss = {
+                        chooseKirinoTools = false
+                        onRefreshAll()
+                    }
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ai.antigem.ui.settings.KirinoUltraMaxHero(
+                    accent = ClaudeTerracotta,
+                    enabled = kirinoToolsAvailable,
+                    toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+                        LocalContext.current.applicationContext, ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY
+                    ).size,
+                    onClick = { chooseKirinoTools = true }
+                )
                 presets.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { p ->

@@ -239,6 +239,12 @@ does), so nothing here moves what the user is looking at.
 
 ## 6. Picker UX
 
+Kirino Ultra Max shows first on every agent as one hero card (`KirinoUltraMaxHero`): its glyph, a `Recommended`
+chip, and the tools it has on. The free tool picker is now offered on OpenCode, Codex, DSH and AGY, each with its
+own grant profile (`/kirino/opencode`, `/kirino/codex`, `/kirino/dsh`, `/kirino/agy`). AGY still lists its servers
+as cards; the three others list them as rows. One shared row is the next step.
+
+
 One dialog, title **Kirino Ultra Max**:
 
 - Search filters tools by name and description; matching sections expand automatically.

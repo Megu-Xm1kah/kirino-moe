@@ -11584,7 +11584,9 @@
     "settings.dialog.membersSubtitle": "The AI members: who they are, their agent, model and face.",
     "teams.memberEditor.resetCustomAvatar": "Reset custom avatar",
     "teams.teamChat.thinkingAndTools": "Thinking and tools",
-    "teams.memberEditor.skills": "Skills"
+    "teams.memberEditor.skills": "Skills",
+    "settings.kirinoMcp.recommended": "Recommended",
+    "settings.kirinoMcp.toolsOn": "{count} tools on"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",

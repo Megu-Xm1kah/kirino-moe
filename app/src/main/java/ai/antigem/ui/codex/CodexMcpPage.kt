@@ -261,17 +261,14 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
             )
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ai.antigem.ui.settings.McpPresetTile(
-                    name = L.settings.kirinoMcp.title,
-                    subtitle = if (kirinoToolsAvailable) L.settings.kirinoMcp.subtitle else L.settings.kirinoMcp.localOnly,
-                    icon = Icons.Outlined.Apps,
+                ai.antigem.ui.settings.KirinoUltraMaxHero(
                     accent = CodexAccent,
-                    added = false,
                     enabled = kirinoToolsAvailable,
-                    modifier = Modifier.fillMaxWidth().searchableSetting(
-                        SettingsSection.CODEX_PAGE, L.settings.kirinoMcp.title, keywords = "mcp app tools", page = "MCP"
-                    )
-                ) { chooseKirinoTools = true }
+                    toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+                        context, ai.antigem.data.remote.KirinoMcpAccess.Profile.CODEX
+                    ).size,
+                    onClick = { chooseKirinoTools = true }
+                )
                 presets.chunked(2).forEach { row ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { p ->
