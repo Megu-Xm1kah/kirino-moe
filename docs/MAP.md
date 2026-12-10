@@ -86,7 +86,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/voice` · `AgyVoiceCall.kt` Manages live AGY voice sessions.
 - `ui/agents` · `AgentsSetupUi.kt` Presents agent setup and connection controls.
 - `ui/chat` · `ChatViewModel.kt` Routes messages and active chat state.
-- `ui/drawer` · `ChatHistoryDrawer.kt` Lists conversations and related artifacts.
+- `ui/drawer` · `ChatHistoryDrawer.kt`, `AppDrawerContent.kt` Lists conversations and hosts the sidebar content shared by chat and Teams.
 - `ui/models` · `ModelSelectorBottomSheet.kt` Presents model choices.
 - `ui/bubble` · `FloatingChatActivity.kt` Hosts floating chat.
 - `ui/attention` · `AttentionBanner.kt` Shows pending chat attention.

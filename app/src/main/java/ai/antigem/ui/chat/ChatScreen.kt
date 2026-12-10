@@ -1904,30 +1904,9 @@ fun ChatScreen(
                     !showSettingsDialog && !showArtifactsDrawer && !(showLocalTerminalDialog && isInFloatingWindow)
                 ),
         drawerContent = {
-            ChatHistoryDrawer(
-                conversations = conversations,
-                jarvisEnabled = jarvisEnabled,
-                jarvisConversations = jarvisConversations,
-                onNewJarvisChat = { agent ->
-                    conversationBackStack.clear()
-                    val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
-                    if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
-                    else scope.launch { drawerState.close() }
-                },
-                onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
-                enabledAgents = enabledAgents,
-                currentConversationId = currentConv?.id,
-                activeInstances = activeInstances,
-                isLoading = isConversationsLoading,
-                hasReceivedInitialSync = hasReceivedInitialSync,
-                systemConnectionState = systemConnectionState,
-                errorMessage = conversationError,
-                isStreaming = isActivelyRunning,
-                groupByWorkspace = groupChatsByWorkspace,
-                showArchived = showArchivedChats,
-                onToggleShowArchived = { viewModel.setShowArchivedChats(it) },
-                onToggleGroupByWorkspace = { viewModel.setGroupChatsByWorkspace(it) },
-                // one grouped value instead of six parameters: ChatScreen is at the verifier's register limit
+            ai.antigem.ui.drawer.AppDrawerContent(
+                vm = viewModel,
+                isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 drawerFilters = ai.antigem.ui.drawer.DrawerFilters(
                     order = viewModel.drawerFilterOrder.collectAsState().value,
                     wrap = viewModel.drawerFilterWrap.collectAsState().value,
@@ -1941,8 +1920,6 @@ fun ChatScreen(
                         }
                     }
                 ),
-                onRetry = { viewModel.retryConnections() },
-                isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 onSelectConversation = { id ->
                     Log.d("CHAT_OPEN_DEBUG", "🎯 [ChatScreen] User selected conversation: id=$id")
                     conversationBackStack.clear()
@@ -1965,34 +1942,20 @@ fun ChatScreen(
                     viewModel.forkConversation(id)
                     scope.launch { drawerState.close() }
                 },
-                onTerminateInstance = { id ->
-                    viewModel.terminateInstance(id)
-                },
-                onSearchQueryChange = { query ->
-                    viewModel.searchConversations(query)
-                },
-                authInfo = agyAuthInfo,
-                isAuthBusy = isAuthBusy,
-                onLogin = {
-                    viewModel.loginToAgyHub(force = true)
-                },
-                onLogout = {
-                    viewModel.logoutFromAgyHub()
-                },
-                onCheckAuth = {
-                    viewModel.checkAgyAuthStatus(userInitiated = true)
-                },
-                onCancelLogin = {
-                    viewModel.cancelAgyLogin()
-                },
                 onOpenSettings = {
                     showSettingsDialog = true
                     scope.launch { drawerState.close() }
                 },
+                onNewJarvisChat = { agent ->
+                    conversationBackStack.clear()
+                    val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
+                    if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
+                    else scope.launch { drawerState.close() }
+                },
+                onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
                 // the sidebar stays open: the picker floats over it so the new look shows on the sidebar and the chat
                 onOpenThemes = { showThemePanel = !showThemePanel },
                 pcButton = if (pcConnectEnabled) ({ ai.antigem.ui.pc.PcDrawerButton(onClick = { showPcSheet = true }) }) else null,
-                agyEnabled =ai.antigem.domain.model.AgentKind.AGY in enabledAgents,
                 accountsButton = {
                     ai.antigem.ui.agents.AccountsButton(
                         agy = agyEntry,

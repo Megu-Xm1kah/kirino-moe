@@ -29,13 +29,16 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,16 +80,20 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
+import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
+import ai.antigem.ui.drawer.AppDrawerContent
+import ai.antigem.ui.drawer.DrawerFilters
+import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
 /** A group, team chat or side chat on its own page (docs/teams/08-ui.md § Team chat screen). */
 @Composable
-fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
+fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: () -> Unit, onOpenChat: () -> Unit) {
     val version by TeamCore.version.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) }
     if (chat == null) {
@@ -96,29 +105,82 @@ fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     // on by default: the user wants to see everything unless they turn it off
     var showAll by rememberSaveable(chatId) { mutableStateOf(true) }
-    Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        TeamsTopBar(title = chat.title, onBack = onBack,
-            faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }) {
-            // one Box so the menu anchors to the 3-dot button, not to the actions row
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(L.teams.teamChat.thinkingAndTools) },
-                        trailingIcon = { if (showAll) Icon(Icons.Outlined.Check, contentDescription = null) },
-                        onClick = { menu = false; showAll = !showAll })
-                    DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })
-                    val muted = chat.mutedUntil > System.currentTimeMillis()
-                    if (muted) DropdownMenuItem(text = { Text(L.teams.teamChat.unmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, 0) })
-                    else {
-                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor1Hour) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 3_600_000) })
-                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor8Hours) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 8 * 3_600_000) })
-                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteUntilIUnmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, Long.MAX_VALUE) })
+    // the app's sidebar, here in the room: the same content the chat screen pulls
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            AppDrawerContent(
+                vm = vm,
+                isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
+                drawerFilters = DrawerFilters(
+                    order = vm.drawerFilterOrder.collectAsState().value,
+                    wrap = vm.drawerFilterWrap.collectAsState().value,
+                    onOrderChange = { vm.setDrawerFilterOrder(it) },
+                    onWrapChange = { vm.setDrawerFilterWrap(it) },
+                    onCloseDrawer = { scope.launch { drawerState.close() } },
+                    onNewChatWithMember = { m ->
+                        scope.launch {
+                            if (TeamsNav.startChatWith(vm, m)) { drawerState.close(); onOpenChat() }
+                        }
                     }
-                    if (chat.kind != ChatKind.TEAM) DropdownMenuItem(text = { Text(L.teams.teamChat.deleteChat) }, onClick = { menu = false; confirmDelete = true })
+                ),
+                onSelectConversation = { id ->
+                    vm.selectConversation(id)
+                    onOpenChat()
+                    scope.launch { drawerState.close() }
+                },
+                onNewChat = {
+                    vm.startNewChat()
+                    onOpenChat()
+                    scope.launch { drawerState.close() }
+                },
+                onDeleteConversation = { vm.deleteConversation(it) },
+                onForkConversation = { id ->
+                    vm.forkConversation(id)
+                    onOpenChat()
+                    scope.launch { drawerState.close() }
+                },
+                // keeps the Teams chip in the filter row; here it only filters, the page is already open
+                onOpenTeams = {},
+                onOpenSettings = {
+                    onOpenChat()
+                    vm.requestSettingsSection("MAIN")
+                    scope.launch { drawerState.close() }
+                }
+            )
+        }
+    ) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            TeamsTopBar(title = chat.title, onBack = onBack,
+                faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } },
+                leading = {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(Icons.Default.Menu, contentDescription = L.common.menu)
+                    }
+                }) {
+                // one Box so the menu anchors to the 3-dot button, not to the actions row
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(L.teams.teamChat.thinkingAndTools) },
+                            trailingIcon = { if (showAll) Icon(Icons.Outlined.Check, contentDescription = null) },
+                            onClick = { menu = false; showAll = !showAll })
+                        DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })
+                        val muted = chat.mutedUntil > System.currentTimeMillis()
+                        if (muted) DropdownMenuItem(text = { Text(L.teams.teamChat.unmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, 0) })
+                        else {
+                            DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor1Hour) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 3_600_000) })
+                            DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor8Hours) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 8 * 3_600_000) })
+                            DropdownMenuItem(text = { Text(L.teams.teamChat.muteUntilIUnmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, Long.MAX_VALUE) })
+                        }
+                        if (chat.kind != ChatKind.TEAM) DropdownMenuItem(text = { Text(L.teams.teamChat.deleteChat) }, onClick = { menu = false; confirmDelete = true })
+                    }
                 }
             }
+            TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
         }
-        TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
     }
     if (people) HoldsDialog(chatId) { people = false }
     if (confirmDelete) AlertDialog(

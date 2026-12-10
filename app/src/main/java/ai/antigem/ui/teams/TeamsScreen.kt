@@ -152,7 +152,7 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
                         if (r.id == null && created != null) stack.add(TeamsRoute.MemberPage(created))
                     }
                 )
-                is TeamsRoute.ChatRoute -> TeamChatPage(chatId = r.id, isVisible = isVisible, onBack = { goBack() })
+                is TeamsRoute.ChatRoute -> TeamChatPage(vm = vm, chatId = r.id, isVisible = isVisible, onBack = { goBack() }, onOpenChat = onShowChat)
                 is TeamsRoute.TaskRoute -> TaskPage(vm = vm, taskId = r.id, onBack = { goBack() },
                     onTask = { stack.add(TeamsRoute.TaskRoute(it)) },
                     onOpenWork = { sid ->
@@ -184,9 +184,11 @@ private fun TeamsTasks(onBack: () -> Unit, onTask: (String) -> Unit) {
 }
 
 @Composable
-fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyList(), actions: @Composable () -> Unit = {}) {
+fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyList(),
+                leading: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
+        if (leading != null) leading()
+        else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
         if (faces.isNotEmpty()) Row(Modifier.padding(end = 8.dp)) { faces.take(3).forEach { MemberFace(it, 26.dp) } }
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
