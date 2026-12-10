@@ -20,7 +20,7 @@
 ## Next
 
 1. app_mcp Phase 2: live UI (snapshot, refs, click, type, scroll, input lock). Then the command registry.
-2. chat_mcp next: one streaming chat per backend (key `transcript`, `_messages`, `_isStreaming` by chat id), then shape 2.
+2. One streaming chat per backend: plan in `docs/chat_fixes/12-per-chat-state.md` (OpenCode first: transcripts keyed by chat id, events routed instead of dropped, emit only for the attached chat), then shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
 4. Member model strictness: member model first, backups as fallback, manual override still allowed.
 
