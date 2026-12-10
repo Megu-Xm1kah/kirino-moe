@@ -362,8 +362,12 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // the full turn: thinking, replies, tool cards, media, drawn by the app's normal bubble
-                        items.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
-                            .forEach { MessageBubble(message = it, showStats = false) }
+                        val shown = items.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
+                        shown.forEach { MessageBubble(message = it, showStats = false) }
+                        // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
+                        if (l.text.isNotBlank() && shown.none { it.content.trim() == l.text.trim() }) {
+                            MarkdownContent(content = l.text)
+                        }
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
