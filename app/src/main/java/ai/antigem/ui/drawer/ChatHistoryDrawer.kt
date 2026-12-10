@@ -2990,6 +2990,7 @@ private fun TeamsDrawerTree(
                     faces = { ai.antigem.ui.teams.MemberFace(m, 19.dp) },
                     title = m.name,
                     subtitle = m.role,
+                    titleColor = m.accentColor(),
                     open = open,
                     onClick = { DrawerTreeExpansion.members = if (open) DrawerTreeExpansion.members - m.id else DrawerTreeExpansion.members + m.id },                    // the member's page (profile, models, growth) stays one long press away
                     onLongClick = { ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() }
@@ -3040,6 +3041,7 @@ private fun TeamsTreeRow(
     expandable: Boolean = true,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    titleColor: Color? = null,
     trailing: @Composable () -> Unit = {}
 ) {
     Row(
@@ -3052,7 +3054,8 @@ private fun TeamsTreeRow(
         Row(verticalAlignment = Alignment.CenterVertically) { faces() }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = titleColor ?: Color.Unspecified)
             if (subtitle.isNotBlank()) Text(subtitle, fontSize = 10.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

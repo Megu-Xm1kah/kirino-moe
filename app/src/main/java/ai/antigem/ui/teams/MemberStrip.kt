@@ -23,8 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.health.MemberHealth
@@ -48,8 +51,17 @@ fun TeamMemberStrip(vm: ChatViewModel, chatId: String?) {
         MemberFace(m, 30.dp, faceStateOf(m.id, m.paused, working, h.ok))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(listOf(m.name, m.role).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = m.accentColor())) { append(m.name) }
+                    if (m.role.isNotBlank()) {
+                        append(" · ")
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(m.role) }
+                    }
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
             Text(
                 when {
                     isNew -> L.teams.memberStrip.newChatWithNameYourFirst(m.name)
