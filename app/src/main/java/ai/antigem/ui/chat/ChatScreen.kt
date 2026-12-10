@@ -3673,9 +3673,16 @@ fun ChatScreen(
                     textFieldState = inputState,
                     onPasteUris = ::attachPastedUris,
                     onOpenModelSelector = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        showModelSelector = true
+                        // a member DM's model is the member's setting: no override from the chat
+                        val member = currentConv?.id?.let { ai.antigem.data.teams.TeamCore.memberOfChat(it) }
+                        if (member != null) {
+                            android.widget.Toast.makeText(context, L.teams.memberStrip.modelSetInProfile(member.name),
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            showModelSelector = true
+                        }
                     },
                     onToggleSlashCommands = if (isAgyChat || isCodexChat || isOpenCodeChat || isDshChat) ({
                         slashPicker.search = if (slashPicker.search == null) "" else null

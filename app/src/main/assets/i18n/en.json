@@ -10929,6 +10929,7 @@
     "teams.memberEditor.modelDefault": "Model default",
     "teams.memberStrip.newChatWithNameYourFirst": "New chat with {name}: your first message starts it",
     "teams.memberStrip.cantWorkReason": "Can't work: {reason}",
+    "teams.memberStrip.modelSetInProfile": "{name}'s model is set in the member profile",
     "teams.memberStrip.teamMemberAgentname": "Team member · {agentName}",
     "teams.memberStrip.orChatWithATeamMember": "or chat with a team member",
     "teams.memberStrip.chatWithName": "Chat with {name}",
