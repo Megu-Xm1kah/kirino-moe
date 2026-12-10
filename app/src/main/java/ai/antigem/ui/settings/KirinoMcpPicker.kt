@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
@@ -45,6 +57,19 @@ import ai.antigem.i18n.L
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** The same icon for the same server everywhere in the picker (a group header). */
+private fun iconFor(server: String): ImageVector = when (server) {
+    "app_mcp" -> Icons.Outlined.Apps
+    "chat_mcp" -> Icons.Outlined.ChatBubbleOutline
+    "browser_mcp" -> Icons.Outlined.Language
+    "terminal_mcp" -> Icons.Outlined.Terminal
+    "android_automation_mcp" -> Icons.Outlined.PhoneAndroid
+    "theme_mcp" -> Icons.Outlined.Palette
+    "language_mcp" -> Icons.Outlined.Translate
+    "pet_mcp" -> Icons.Outlined.Pets
+    else -> Icons.Outlined.Hub
+}
 
 private val TierRead = ai.antigem.theme.AppColors.accentTeal
 private val TierWrite = ai.antigem.theme.AppColors.warning
@@ -135,26 +160,42 @@ internal fun KirinoMcpPicker(
                         placeholder = { Text(labels.search) },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(enabled = !saving, onClick = { selected = visibleIds }) { Text(labels.selectAll) }
-                        TextButton(enabled = !saving, onClick = { selected = emptySet() }) { Text(labels.clearAll) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(enabled = !saving, onClick = { selected = readOnlyIds }) {
-                            Text("${labels.readOnly} (${readOnlyIds.size})")
-                        }
-                        TextButton(enabled = !saving, onClick = { selected = appControlIds }) {
-                            Text("${labels.appControl} (${appControlIds.size})")
-                        }
+                    // one line, so the tool list keeps the room: select all, clear, and the two presets with counts
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val compact = Modifier.heightIn(min = 28.dp)
+                        TextButton(
+                            enabled = !saving, onClick = { selected = visibleIds },
+                            contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
+                        ) { Text(labels.selectAll, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                        TextButton(
+                            enabled = !saving, onClick = { selected = emptySet() },
+                            contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
+                        ) { Text(labels.clearAll, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                        TextButton(
+                            enabled = !saving, onClick = { selected = readOnlyIds },
+                            contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
+                        ) { Text("${labels.readOnly} ${readOnlyIds.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                        TextButton(
+                            enabled = !saving, onClick = { selected = appControlIds },
+                            contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
+                        ) { Text("${labels.appControl} ${appControlIds.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                     }
                     groups.forEach { (server, tools) ->
                         val shown = tools.filter { matches(it) }
                         if (shown.isEmpty() && query.isNotBlank()) return@forEach
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         val ids = shown.map { it.id }.toSet()
-                        val sectionReadOnlyIds = shown.filter { it.readOnly }.map { it.id }.toSet()
                         val isExpanded = server in expanded || query.isNotBlank()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                iconFor(server), null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                modifier = Modifier.size(18.dp).padding(end = 6.dp)
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -178,14 +219,6 @@ internal fun KirinoMcpPicker(
                             }
                         }
                         if (isExpanded) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(enabled = !saving, onClick = {
-                                    selected = if (selected.containsAll(ids)) selected - ids else selected + ids
-                                }) { Text(if (selected.containsAll(ids)) labels.clearSection else labels.selectSection) }
-                                if (sectionReadOnlyIds.isNotEmpty()) TextButton(enabled = !saving, onClick = {
-                                    selected = (selected - ids) + sectionReadOnlyIds
-                                }) { Text(labels.readOnly) }
-                            }
                             shown.forEach { tool ->
                                 val checked = tool.id in selected
                                 Row(
@@ -204,7 +237,7 @@ internal fun KirinoMcpPicker(
                                         if (tool.description.isNotBlank()) Text(
                                             tool.description, style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                            maxLines = 3, overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }

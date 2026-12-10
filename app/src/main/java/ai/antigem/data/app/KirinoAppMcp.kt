@@ -589,6 +589,7 @@ object KirinoAppMcp {
                         if (label.isNotBlank()) put("text", label.take(120))
                         put("enabled", node.isEnabled)
                         if (node.isClickable) put("clickable", true)
+                        if (node.isScrollable) put("scrollable", true)
                         if (node.isEditable) put("editable", true)
                         if (node.isCheckable) put("checked", node.isChecked)
                         put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))

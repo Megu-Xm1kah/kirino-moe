@@ -27,7 +27,7 @@ required.
 | `app_ui_type` | C | **text** | Paste into the field the user is in |
 | `app_ui_click` | C | **x**, **y** | Tap, then report whether the page changed |
 | `app_ui_wait` | R | for, timeout_ms | Wait for a page change or a picture change |
-| `app_ui_scroll` | C | **ref**, direction | Scroll the element by its own scroll action, then refs are dropped |
+| `app_ui_scroll` | C | **ref**, direction | Scroll the element by its own scroll action, then refs are dropped. Snapshot nodes say `scrollable` |
 
 Live tools (`app_ui_*`) need the app in front and a window to copy. The element refs need the accessibility
 service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
