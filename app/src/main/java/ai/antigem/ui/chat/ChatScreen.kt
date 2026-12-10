@@ -4341,140 +4341,18 @@ fun ChatScreen(
 
     // Confirmation Dialog before stopping active model generation
     if (showStopConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showStopConfirmDialog = false },
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Cancel,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = L.chat.screen.stopGeneration,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.5.sp
-                    )
-                }
-            },
-            text = {
-                Text(
-                    text = L.chat.screen.doYouWantToStopThe,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showStopConfirmDialog = false
-                        viewModel.stopStreaming()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = L.chat.screen.stopOutput,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onError
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStopConfirmDialog = false }) {
-                    Text(text = L.common.cancel, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                }
-            }
+        StopGenerationDialog(
+            onDismiss = { showStopConfirmDialog = false },
+            onStop = { showStopConfirmDialog = false; viewModel.stopStreaming() }
         )
     }
 
     // Command Terminated Action Dialog (When user clicks Stop during command execution)
     terminatedToolDialogState?.let { (toolCall, msgId) ->
-        var userFeedback by remember(toolCall.id) { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissTerminatedToolDialog() },
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Cancel,
-                        contentDescription = null,
-                        tint = ai.antigem.theme.AppColors.danger,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = L.chat.screen.commandTerminated,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
-                    )
-                }
-            },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = L.chat.screen.youStoppedTheRunningCommand,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ai.antigem.theme.AppColors.terminalBg,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "$ ${toolCall.command}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ClaudeTerracotta,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = L.chat.screen.explainWhyOrGiveNewInstructions,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = userFeedback,
-                        onValueChange = { userFeedback = it },
-                        placeholder = { Text(L.chat.screen.eGItWasTakingToo, fontSize = 12.5.sp) },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 3,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.proceedAfterTermination(toolCall, msgId, userFeedback)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(text = L.chat.screen.sendToAiProceed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { viewModel.dismissTerminatedToolDialog() }
-                ) {
-                    Text(text = L.chat.screen.stopTurnHere, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), fontSize = 12.5.sp)
-                }
-            }
+        TerminatedToolDialog(
+            toolCall = toolCall,
+            onDismiss = { viewModel.dismissTerminatedToolDialog() },
+            onProceed = { feedback -> viewModel.proceedAfterTermination(toolCall, msgId, feedback) }
         )
     }
 
@@ -4788,56 +4666,7 @@ fun ChatScreen(
     }
 
     // Right-side Artifacts Drawer Modal Overlay (Opened via topbar/message button, 0 gesture conflicts, standard LTR)
-    AnimatedVisibility(
-        visible = showArtifactsDrawer,
-        enter = fadeIn(animationSpec = tween(220)),
-        exit = fadeOut(animationSpec = tween(200)),
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(90000f)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                // a tap outside the panel closes it. A plain tap detector, not .clickable: that would fold all of the
-                // panel's text into this one TalkBack item. TalkBack gets its own "Close" item instead.
-                .pointerInput(Unit) { detectTapGestures(onTap = { showArtifactsDrawer = false }) }
-                .semantics {
-                    contentDescription = L.common.close
-                    onClick(label = L.common.close) { showArtifactsDrawer = false; true }
-                }
-        ) {
-            AnimatedVisibility(
-                visible = showArtifactsDrawer,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(260, easing = FastOutSlowInEasing)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .fillMaxWidth(0.85f)
-                    // absorbs taps so they don't reach the backdrop (no semantics: TalkBack reads the panel's items one by one)
-                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 16.dp
-                ) {
-                    ArtifactsDrawerContent(
-                        artifacts = artifacts,
-                        onClose = { showArtifactsDrawer = false }
-                    )
-                }
-            }
-        }
-    }
+    ArtifactsDrawerOverlay(visible = showArtifactsDrawer, artifacts = artifacts, onDismiss = { showArtifactsDrawer = false })
 
     // Bottom-Level Floating Toast Banner (Renders above all drawers, sidebar, dialogs, and scaffolds)
     AnimatedVisibility(
@@ -5100,3 +4929,196 @@ private fun feedReplyBounds(feedItems: List<ChatFeedItem>, index: Int, key: Stri
 }
 
 
+
+/** The artifacts panel: a dimmed backdrop and the drawer sliding in from the right. */
+@Composable
+private fun ArtifactsDrawerOverlay(
+    visible: Boolean,
+    artifacts: List<ai.antigem.domain.model.ArtifactSnapshot>,
+    onDismiss: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(220)),
+        exit = fadeOut(animationSpec = tween(200)),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(90000f)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                // a tap outside the panel closes it. A plain tap detector, not .clickable: that would fold all of the
+                // panel's text into this one TalkBack item. TalkBack gets its own "Close" item instead.
+                .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
+                .semantics {
+                    contentDescription = L.common.close
+                    onClick(label = L.common.close) { onDismiss(); true }
+                }
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = tween(260, easing = FastOutSlowInEasing)
+                ),
+                exit = slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                ),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.85f)
+                    // absorbs taps so they don't reach the backdrop (no semantics: TalkBack reads the panel's items one by one)
+                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 16.dp
+                ) {
+                    ArtifactsDrawerContent(artifacts = artifacts, onClose = onDismiss)
+                }
+            }
+        }
+    }
+}
+
+/** Confirms stopping the running answer. */
+@Composable
+private fun StopGenerationDialog(onDismiss: () -> Unit, onStop: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Cancel,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = L.chat.screen.stopGeneration,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.5.sp
+                )
+            }
+        },
+        text = {
+            Text(
+                text = L.chat.screen.doYouWantToStopThe,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onStop,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = L.chat.screen.stopOutput,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onError
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = L.common.cancel, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        }
+    )
+}
+
+/** After Stop during a command: explain or give new instructions, then continue the turn. */
+@Composable
+private fun TerminatedToolDialog(
+    toolCall: ai.antigem.domain.model.ToolCall,
+    onDismiss: () -> Unit,
+    onProceed: (String) -> Unit
+) {
+    var userFeedback by remember(toolCall.id) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Cancel,
+                    contentDescription = null,
+                    tint = ai.antigem.theme.AppColors.danger,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = L.chat.screen.commandTerminated,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = L.chat.screen.youStoppedTheRunningCommand,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ai.antigem.theme.AppColors.terminalBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "$ ${toolCall.command}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ClaudeTerracotta,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = L.chat.screen.explainWhyOrGiveNewInstructions,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = userFeedback,
+                    onValueChange = { userFeedback = it },
+                    placeholder = { Text(L.chat.screen.eGItWasTakingToo, fontSize = 12.5.sp) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 3,
+                    shape = RoundedCornerShape(8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onProceed(userFeedback) },
+                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(text = L.chat.screen.sendToAiProceed, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = L.chat.screen.stopTurnHere, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), fontSize = 12.5.sp)
+            }
+        }
+    )
+}
