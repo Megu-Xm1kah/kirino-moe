@@ -67,7 +67,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,6 +128,12 @@ object DrawerFilterSelection {
     var agent by mutableStateOf<ai.antigem.domain.model.AgentKind?>(null)
     var jarvis by mutableStateOf(false)
     var teams by mutableStateOf(false)
+}
+
+/** The Teams tree's expanded rows, kept across drawer instances like the filter choice. */
+object DrawerTreeExpansion {
+    var chats by mutableStateOf(listOf<String>())
+    var members by mutableStateOf(listOf<String>())
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2921,9 +2926,6 @@ private fun TeamsDrawerTree(
     val version by ai.antigem.data.teams.TeamCore.version.collectAsState()
     val members by ai.antigem.data.teams.TeamCore.members.collectAsState()
     val chats = remember(version) { ai.antigem.data.teams.TeamCore.chats() }
-    // expansion survives the drawer closing and the tree scrolling out of the list
-    var expandedChats by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var expandedMembers by rememberSaveable { mutableStateOf(listOf<String>()) }
     var newGroup by remember { mutableStateOf(false) }
     var renamingChat by remember { mutableStateOf<ai.antigem.data.teams.TeamChat?>(null) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize()) {
@@ -2938,7 +2940,7 @@ private fun TeamsDrawerTree(
             Text(L.teams.screen.newGroupChat, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
         chats.forEach { ch ->
-            val open = ch.id in expandedChats
+            val open = ch.id in DrawerTreeExpansion.chats
             val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
             TeamsTreeRow(
                 faces = {
@@ -2948,7 +2950,7 @@ private fun TeamsDrawerTree(
                 },
                 title = ch.title.ifBlank { L.drawer.chatHistoryDrawer.untitledGroup },
                 open = open,
-                onToggle = { expandedChats = if (open) expandedChats - ch.id else expandedChats + ch.id },
+                onToggle = { DrawerTreeExpansion.chats = if (open) DrawerTreeExpansion.chats - ch.id else DrawerTreeExpansion.chats + ch.id },
                 trailing = {
                     if (unread > 0) Text("$unread", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary)
@@ -2974,7 +2976,7 @@ private fun TeamsDrawerTree(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
             members.forEach { m ->
-                val open = m.id in expandedMembers
+                val open = m.id in DrawerTreeExpansion.members
                 // no count pill to fill while closed, so the topics load only when the member is open
                 val topics = remember(m.id, open, version) {
                     if (!open) emptyList()
@@ -2985,7 +2987,7 @@ private fun TeamsDrawerTree(
                     title = m.name,
                     subtitle = m.role,
                     open = open,
-                    onToggle = { expandedMembers = if (open) expandedMembers - m.id else expandedMembers + m.id },
+                    onToggle = { DrawerTreeExpansion.members = if (open) DrawerTreeExpansion.members - m.id else DrawerTreeExpansion.members + m.id },
                     // the member's page (profile, models, growth) stays one long press away
                     onLongClick = { ai.antigem.ui.teams.TeamsNav.open(m.id); onCloseDrawer() }
                 )
