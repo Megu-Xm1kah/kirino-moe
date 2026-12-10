@@ -85,8 +85,7 @@ object ChatMcp {
                 "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
-            "model" to prop("string", "The model's id, e.g. provider/model"),
-            "force" to prop("boolean", "Switch even while the chat is working (that stops its turn); default false")))
+            "model" to prop("string", "The model's id, e.g. provider/model")))
         put(tool("chat_stop",
             "Stop what a chat is doing, including a chat that is not on screen. Without an id, the chat on screen.",
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
@@ -195,10 +194,8 @@ object ChatMcp {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val model = args.optString("model").trim()
         if (model.isBlank()) return error("Pass model: the model's id, e.g. provider/model.")
-        // switching a model stops the chat's running turn: never do that by accident
-        if (JarvisDriver.isBusy(conv.id) && !args.optBoolean("force", false)) {
-            return error("The chat is working on a turn, and switching its model stops that turn. Wait for it, or pass force: true.")
-        }
+        // whether the switch stopped a running turn is observed after it, not assumed before it
+        val busyBefore = JarvisDriver.isBusy(conv.id)
         val onScreen = conv.id == vm.currentConversation.value?.id
         val applied: Result<Unit>? = when (conv.agent) {
             AgentKind.OPENCODE -> if (onScreen) {
@@ -215,13 +212,25 @@ object ChatMcp {
             )
         }
         applied?.exceptionOrNull()?.let { return error("Could not switch: ${it.message ?: it.javaClass.simpleName}") }
+        val busyAfter = if (busyBefore) {
+            delay(1_500)
+            JarvisDriver.isBusy(conv.id)
+        } else {
+            false
+        }
         val now = if (onScreen) vm.currentConversation.value?.modelId else null
         return json(row(vm, conv).apply {
             put("switched", true)
             put("model", model)
             put("on_screen", onScreen)
-            put("note", if (onScreen) "The open chat's model changed; a running turn may stop." else
-                "The chat's next turn uses that model; the screen did not move.")
+            if (busyBefore) {
+                put("busy_before", true)
+                put("turn_kept", busyAfter)
+                put("note", if (busyAfter) "The turn went on with the model ready for its next message." else
+                    "Switching the model stopped that chat's turn.")
+            } else {
+                put("note", "The chat's next turn uses that model; the screen did not move.")
+            }
             now?.let { put("current_model", it) }
         })
     }
