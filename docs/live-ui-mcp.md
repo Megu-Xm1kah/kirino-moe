@@ -35,8 +35,9 @@ fails when the window has no surface (the app has no screen) instead of pretendi
 | `app_ui_click(x, y)` | C | A tap that reports `page_before`, `page` and `page_changed` after 350 ms |
 | `app_ui_wait(for, timeout_ms)` | R | Waits for the page to change, or for the picture to change (250 ms checks) |
 
-In code: paste is the honest route for emoji and other scripts, and a field that refuses paste stays empty. The
-picture comparison counts a blinking cursor as a change, so `for: "screen"` is for dialogs and menus, not for text.
+In code: paste is the honest route for emoji and other scripts, and a field that refuses paste stays empty.
+`for: "screen"` samples every fourth pixel of a 240 px copy and counts a change only when about 1 in 25 samples
+differ, so a blinking cursor is ignored and a dialog or a menu is not.
 
 Typing through key events per character is slow and loses emoji and non-Latin text, so paste is the honest route.
 What it cannot do is a field that refuses paste, and that is reported.

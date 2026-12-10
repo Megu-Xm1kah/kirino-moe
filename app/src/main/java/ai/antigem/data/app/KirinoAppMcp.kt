@@ -485,12 +485,25 @@ object KirinoAppMcp {
     }
 
     /** A small copy of the picture for a before and after comparison (it does not move the tap mapping). */
-    private suspend fun shotBytes(activity: MainActivity, maxWidth: Int): ByteArray? {
-        val bitmap = capture(activity.window, maxWidth, remember = false) ?: return null
-        return ByteArrayOutputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
+    private suspend fun shotBitmap(activity: MainActivity, maxWidth: Int): Bitmap? =
+        capture(activity.window, maxWidth, remember = false)
+
+    /**
+     * Whether two pictures differ by more than a blinking cursor: about 1 in 25 sampled pixels. A text field's
+     * cursor, a caret and one frame of ink are below that; a dialog, a menu or a page change is far above it.
+     */
+    private fun differs(before: Bitmap, after: Bitmap): Boolean {
+        if (before.width != after.width || before.height != after.height) return true
+        val step = 4
+        var different = 0
+        var total = 0
+        for (y in 0 until before.height step step) {
+            for (x in 0 until before.width step step) {
+                total++
+                if (before.getPixel(x, y) != after.getPixel(x, y)) different++
+            }
         }
+        return total == 0 || different.toLong() * 100 >= total.toLong() * 4
     }
 
     /** Waits for a page change or for the picture to change, off the UI thread. Reports what it saw. */
@@ -502,7 +515,7 @@ object KirinoAppMcp {
         val started = System.currentTimeMillis()
         val startPage = JarvisController.screen.value
         val baseline = if (what == "screen") {
-            shotBytes(activity, 240) ?: return error("Nothing to compare: the app has no window on screen.")
+            shotBitmap(activity, 240) ?: return error("Nothing to compare: the app has no window on screen.")
         } else {
             null
         }
@@ -511,8 +524,8 @@ object KirinoAppMcp {
             if (what == "page") {
                 if (JarvisController.screen.value != startPage) { changed = true; break }
             } else {
-                val now = shotBytes(activity, 240)
-                if (now != null && baseline != null && !now.contentEquals(baseline)) { changed = true; break }
+                val now = shotBitmap(activity, 240)
+                if (now != null && baseline != null && differs(baseline, now)) { changed = true; break }
             }
             delay(250)
         }
