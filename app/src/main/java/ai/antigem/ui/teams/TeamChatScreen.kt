@@ -298,16 +298,19 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             items(lines, key = { it.seq }) { l ->
                 LineRow(l, lines, itemsByLine[l.seq].orEmpty(), showAll) { replyTo = l }
             }
-            if (live.isNotEmpty()) item(key = "live") {
-                val m = speaking ?: live.firstOrNull()?.let { TeamCore.member(it.author) }
-                Column(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            // one block per member, in the order they first spoke: parallel turns grow without swapping places
+            live.groupBy { it.author }.forEach { (author, items) ->
+                item(key = "live-$author") {
+                    val m = TeamCore.member(author)
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold, color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
+                        }
+                        MemberItems(items.shownMessages(showAll), keyPrefix = "live-$author")
                     }
-                    MemberItems(live.shownMessages(showAll), keyPrefix = "live")
                 }
             }
             if (chatNeeds.isNotEmpty()) item(key = "needs") {
