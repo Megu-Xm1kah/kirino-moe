@@ -559,8 +559,6 @@ fun ChatScreen(
     val projectsList by viewModel.projectsList.collectAsState()
     val isProjectsLoading by viewModel.isProjectsLoading.collectAsState()
     val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsState()
-    val drawerFilterOrder by viewModel.drawerFilterOrder.collectAsState()
-    val drawerFilterWrap by viewModel.drawerFilterWrap.collectAsState()
     val groupAgentSteps by viewModel.groupAgentSteps.collectAsState()
     val groupStepsMin by viewModel.groupStepsMin.collectAsState()
     val showMessageStats by viewModel.showMessageStats.collectAsState()
@@ -1917,13 +1915,6 @@ fun ChatScreen(
                     else scope.launch { drawerState.close() }
                 },
                 onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
-                onCloseDrawer = { scope.launch { drawerState.close() } },
-                onNewChatWithMember = { m ->
-                    scope.launch {
-                        // close only when the chat was made: startChatWith gives up after 4 s and returns false
-                        if (ai.antigem.ui.teams.TeamsNav.startChatWith(viewModel, m)) drawerState.close()
-                    }
-                },
                 enabledAgents = enabledAgents,
                 currentConversationId = currentConv?.id,
                 activeInstances = activeInstances,
@@ -1936,10 +1927,20 @@ fun ChatScreen(
                 showArchived = showArchivedChats,
                 onToggleShowArchived = { viewModel.setShowArchivedChats(it) },
                 onToggleGroupByWorkspace = { viewModel.setGroupChatsByWorkspace(it) },
-                filterOrder = drawerFilterOrder,
-                onFilterOrderChange = { viewModel.setDrawerFilterOrder(it) },
-                filterWrap = drawerFilterWrap,
-                onToggleFilterWrap = { viewModel.setDrawerFilterWrap(it) },
+                // one grouped value instead of six parameters: ChatScreen is at the verifier's register limit
+                drawerFilters = ai.antigem.ui.drawer.DrawerFilters(
+                    order = viewModel.drawerFilterOrder.collectAsState().value,
+                    wrap = viewModel.drawerFilterWrap.collectAsState().value,
+                    onOrderChange = { viewModel.setDrawerFilterOrder(it) },
+                    onWrapChange = { viewModel.setDrawerFilterWrap(it) },
+                    onCloseDrawer = { scope.launch { drawerState.close() } },
+                    onNewChatWithMember = { m ->
+                        scope.launch {
+                            // close only when the chat was made: startChatWith gives up after 4 s and returns false
+                            if (ai.antigem.ui.teams.TeamsNav.startChatWith(viewModel, m)) drawerState.close()
+                        }
+                    }
+                ),
                 onRetry = { viewModel.retryConnections() },
                 isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 onSelectConversation = { id ->

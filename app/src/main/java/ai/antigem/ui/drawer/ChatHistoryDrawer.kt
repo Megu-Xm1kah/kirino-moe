@@ -114,6 +114,16 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 /** Group key of the pinned chats when grouping by workspace (can't clash with a folder name). */
 private const val PINNED_GROUP = "\u0000pinned"
 
+/** Drawer extras grouped into one value: keeps ChatScreen's parameter list (and its generated call) small. */
+data class DrawerFilters(
+    val order: List<String> = emptyList(),
+    val wrap: Boolean = false,
+    val onOrderChange: (List<String>) -> Unit = {},
+    val onWrapChange: (Boolean) -> Unit = {},
+    val onCloseDrawer: () -> Unit = {},
+    val onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatHistoryDrawer(
@@ -132,12 +142,8 @@ fun ChatHistoryDrawer(
     /** Archive view: only archived chats are listed (otherwise only the others). */
     showArchived: Boolean = false,
     onToggleShowArchived: (Boolean) -> Unit = {},
-    /** Filter pills order by stable key ("all", "agent:AGY", "jarvis", "teams"); empty means the default order. */
-    filterOrder: List<String> = emptyList(),
-    onFilterOrderChange: (List<String>) -> Unit = {},
-    /** Filter pills wrap onto more lines instead of scrolling in one row. */
-    filterWrap: Boolean = false,
-    onToggleFilterWrap: (Boolean) -> Unit = {},
+    /** Filter order and wrap, plus the Teams row actions: grouped so the chat composable stays small. */
+    drawerFilters: DrawerFilters = DrawerFilters(),
     onRetry: () -> Unit = {},
     onSelectConversation: (String) -> Unit,
     onNewChat: () -> Unit,
@@ -167,13 +173,16 @@ fun ChatHistoryDrawer(
     onNewJarvisChat: ((ai.antigem.domain.model.AgentKind?) -> Unit)? = null,
     /** Opens the Teams page (a chip in the filter row); null hides it. */
     onOpenTeams: (() -> Unit)? = null,
-    /** Closes the drawer after a Teams row moved the app to another page. */
-    onCloseDrawer: () -> Unit = {},
-    /** Starts a new chat with a member from the Teams tree; null hides the New chat row. */
-    onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = emptySet(),
     modifier: Modifier = Modifier
 ) {
+    // the grouped extras, under their old names so the rest of the file reads the same
+    val filterOrder = drawerFilters.order
+    val filterWrap = drawerFilters.wrap
+    val onFilterOrderChange = drawerFilters.onOrderChange
+    val onToggleFilterWrap = drawerFilters.onWrapChange
+    val onCloseDrawer = drawerFilters.onCloseDrawer
+    val onNewChatWithMember = drawerFilters.onNewChatWithMember
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var showFullSearchDialog by remember { mutableStateOf(false) }
