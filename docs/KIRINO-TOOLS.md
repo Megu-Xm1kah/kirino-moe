@@ -37,10 +37,10 @@ snapshot or find.
 
 | Tool | Tier | Arguments | Does |
 |---|---|---|---|
-| `chat_list` | R | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, approvals |
+| `chat_list` | R | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals |
 | `chat_search` | R | **query**, limit, offset | Find chats by title or agent |
 | `chat_status` | R | id | Busy, waiting approvals, screen, older messages, streaming |
-| `chat_messages` | R | id, limit, offset, from_end, role, include_tools, max_chars | A chat's messages, cut and marked |
+| `chat_messages` | R | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked |
 | `chat_new` | W | agent, text, project, model | Start a chat in the background, page stays |
 | `chat_prompt` | W | **text**, id | Send into a chat, on screen or not |
 | `chat_stop` | W | id | Stop a turn, on screen or not |
@@ -51,6 +51,7 @@ snapshot or find.
 | `chat_archive` | W | **id**, archived | Archive or unarchive |
 | `chat_delete` | W | **id** | Delete a chat for good |
 | `chat_approve` | W | **id**, tool | Approve waiting tool calls, all or one |
+| `chat_answer` | W | **answers**, id, tool | Answer the question a chat waits on, one string per question |
 | `chat_reject` | W | **id**, tool, reason | Reject waiting tool calls |
 
 Where a chat is deleted, renamed or switched, its id is required: nothing defaults to the chat on screen.

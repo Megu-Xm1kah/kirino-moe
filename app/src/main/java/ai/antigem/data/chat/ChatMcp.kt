@@ -74,6 +74,7 @@ object ChatMcp {
             "from_end" to prop("boolean", "Newest first (default true)"),
             "role" to prop("string", "Only user, assistant or all (default all)"),
             "include_tools" to prop("boolean", "Include tool calls (default false)"),
+            "include_thoughts" to prop("boolean", "Include the model's thinking text (default false)"),
             "max_chars" to prop("number", "Characters kept per message (default 800, at most 30000)")))
         put(tool("chat_prompt",
             "Send a prompt into a chat, including one that is not on screen (it gets a backend of its own, so the page " +
@@ -123,6 +124,15 @@ object ChatMcp {
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "tool" to prop("string", "Only this waiting tool's name (default: everything waiting)"),
             "reason" to prop("string", "What to tell the agent (optional)")))
+        put(tool("chat_answer",
+            "Answer the question a chat is waiting on: one string per question (an option's text or id, or a written " +
+                "answer). For a chat that is not on screen it needs a live backend, so prompt it first. " +
+                "AGY chats answer only on screen.",
+            listOf("answers"),
+            "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "answers" to JSONObject().put("type", "array").put("description", "One answer per question, in order")
+                .put("items", JSONObject().put("type", "string")),
+            "tool" to prop("string", "Only if this tool is the one asking (optional)")))
         put(tool("chat_search",
             "Find chats by a word in their title or their agent's name.",
             listOf("query"),
@@ -157,6 +167,7 @@ object ChatMcp {
             "chat_archive" -> archive(vm, args)
             "chat_approve" -> respond(vm, args, approve = true)
             "chat_reject" -> respond(vm, args, approve = false)
+            "chat_answer" -> answer(vm, args)
             "chat_search" -> search(vm, args)
             "chat_stop" -> stop(vm, args)
             "chat_new" -> new(vm, args)
@@ -211,12 +222,14 @@ object ChatMcp {
         val newestFirst = args.optBoolean("from_end", true)
         val max = args.optInt("max_chars", 800).coerceIn(100, 30_000)
         val includeTools = args.optBoolean("include_tools")
+        val includeThoughts = args.optBoolean("include_thoughts")
         val items = (if (newestFirst) msgs.reversed() else msgs).map { m ->
             JSONObject().apply {
                 put("role", roleName(m))
                 val whole = JarvisText.report(m.content)
                 put("text", if (whole.length > max) whole.take(max) + "…" else whole)
                 if (whole.length > max) { put("chars", whole.length); put("cut", true) }
+                if (includeThoughts && m.thoughtText.isNotBlank()) put("thought", m.thoughtText.take(max))
                 if (includeTools && m.toolCalls.isNotEmpty()) put("tools", JSONArray().apply {
                     m.toolCalls.take(12).forEach { t ->
                         put(JSONObject().put("name", t.name).put("command", t.command.take(160)).put("status", t.status))
@@ -430,6 +443,53 @@ object ChatMcp {
         })
     }
 
+    private suspend fun answer(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val list = args.optJSONArray("answers") ?: return error("Pass answers: one string per question.")
+        val answers = (0 until list.length()).map { list.optString(it) }
+        if (answers.isEmpty()) return error("Pass answers: one string per question.")
+        val onScreen = conv.id == vm.currentConversation.value?.id
+        val msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
+        val pending = ai.antigem.ui.agents.findPendingQuestion(conv.agent, msgs)
+            ?: return error("Nothing is asking in that chat right now.")
+        val only = args.optString("tool").trim()
+        if (only.isNotBlank() && pending.toolCall.name != only) {
+            return error("The question waiting is \"${pending.toolCall.name}\", not \"$only\".")
+        }
+        val questions = pending.toolCall.questionnaire?.questions.orEmpty()
+        val responses = questions.mapIndexed { i, q ->
+            val raw = answers.getOrNull(i) ?: answers.lastOrNull().orEmpty()
+            val option = q.options.firstOrNull { it.id == raw.trim() || it.label.equals(raw.trim(), ignoreCase = true) }
+            ai.antigem.data.remote.dto.AskQuestionResponseItemDto(
+                question = q.prompt,
+                selectedOptionIds = option?.let { listOf(it.id) },
+                writeInResponse = if (option == null) raw else null,
+                isMultiSelect = q.isMultiSelect
+            )
+        }
+        val summary = responses.joinToString("; ") { r ->
+            r.selectedOptionIds?.joinToString().orEmpty().ifBlank { r.writeInResponse.orEmpty() }
+        }
+        when {
+            onScreen -> vm.submitUserChoices(pending.toolCall, pending.messageId, responses, summary)
+            conv.agent == AgentKind.OPENCODE -> JarvisDriver.openCodeOf(conv.id)?.submitChoices(pending.toolCall, responses)
+                ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            conv.agent == AgentKind.CODEX -> JarvisDriver.codexOf(conv.id)?.submitChoices(pending.toolCall, responses)
+                ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
+                ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
+                ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            else -> return error("A ${conv.agent.name.lowercase()} chat answers its questions only while it is on screen.")
+        }
+        return json(row(vm, conv).apply {
+            put("answered", true)
+            put("tool", pending.toolCall.name)
+            put("responses", responses.size)
+            put("on_screen", onScreen)
+        })
+    }
+
     private fun search(vm: ChatViewModel, args: JSONObject): JSONObject {
         val q = args.optString("query").trim().lowercase()
         if (q.isBlank()) return error("Pass query: what to look for.")
@@ -510,6 +570,7 @@ object ChatMcp {
         if (c.modelId.isNotBlank()) put("model", c.modelId)
         put("updated", ago(c.updatedAt))
         put("archived", c.archived)
+        if (!c.parentConversationId.isNullOrBlank()) put("parent", c.parentConversationId)
         put("on_screen", vm.currentConversation.value?.id == c.id)
         val waiting = JarvisController.allPending().count { it.chatId == c.id }
         if (waiting > 0) put("waiting", waiting)
