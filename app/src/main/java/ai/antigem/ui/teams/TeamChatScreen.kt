@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +93,7 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
+import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import ai.antigem.ui.drawer.AppDrawerContent
@@ -434,11 +436,12 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                             color = MaterialTheme.colorScheme.primary)
                         if (m != null && m.talk.model.isNotBlank()) {
                             Spacer(Modifier.width(5.dp))
-                            // the member's own model, independent of the app theme
-                            Surface(shape = RoundedCornerShape(7.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)) {
-                                Text(m.talk.model.substringAfterLast('/'), fontSize = 9.sp, maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                            // the member's own model, in its harness color and the full provider/model id
+                            val accent = m.agentKind.accent()
+                            Surface(shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) {
+                                Text(m.talk.model, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, color = accent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                             }
                         }
                         Spacer(Modifier.width(6.dp))
@@ -581,13 +584,9 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
             }
             if (open) {
-                // thoughts first, once each: the tool bubbles below draw no thinking of their own
-                messages.mapNotNull { it.thoughtText }.forEach { thought ->
-                    Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp))
-                }
-                messages.filter { it.toolCalls.isNotEmpty() }.forEach { message ->
-                    MessageBubble(message = message.copy(thoughtText = null), showStats = false, showActions = false)
+                // the normal rows inside one card: the thinking row with its icon, then the tool cards
+                messages.forEach { message ->
+                    MessageBubble(message = message, showStats = false, showActions = false)
                 }
             } else if (preview.isNotBlank()) {
                 Text(preview, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
