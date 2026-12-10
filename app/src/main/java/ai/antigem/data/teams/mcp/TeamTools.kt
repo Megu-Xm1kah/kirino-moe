@@ -95,7 +95,8 @@ object TeamTools {
                 val text = args.optString("text").trim()
                 if (to.isEmpty() || text.isEmpty()) return refuse("Give to and text.")
                 if (!TeamCore.allowMessage(me.id)) return refuse("Too many messages in a short time. Wait a minute, or finish your turn.")
-                text(ai.antigem.data.teams.chats.ChatEngine.memberWrites(me, sessionId, to, text.take(4_000)))
+                // what a member writes is redacted like its notes: a token or key must not land in a chat
+                text(ai.antigem.data.teams.chats.ChatEngine.memberWrites(me, sessionId, to, redact(text).take(4_000)))
             }
             else -> refuse("Unknown tool $name.")
         }

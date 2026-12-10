@@ -28,6 +28,10 @@
 - The Settings page reporting is committed locally, not pushed. The first app_mcp pass (`6b097a49`) was installed and tested on 2026-12-10: navigate and back land in about 50 ms, and the replies were honest.
 - `app_back` cannot pop the Settings dialog when the floating chat window shows it (no `SettingsBackGuard` there), though `app_screen` now names its page.
 
+## For the Teams session
+
+- The DS member's team token is written into its persona text on this device (`company.json.globalTools = {"DSH": "allowed"}`), and `team_message` now redacts secrets like `team_note` did. Moving the token out of the prompt is theirs to pick up.
+
 ## Next
 
 1. app_mcp Phase 2 live UI: 2A, 2B and 2C are in (`app_ui_snapshot` with `nodes`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, `app_ui_type`, `app_ui_click`, `app_ui_wait`, `app_ui_find`, `app_ui_click_ref`, `app_ui_set_text_ref`; plan in `docs/live-ui-mcp.md`). 2C needs the accessibility service, and the cursor fix still waits for an install. Next the lock.

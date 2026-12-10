@@ -46,7 +46,7 @@ The picker shows one expandable section per group with a checkbox per tool.
 | Group | Covers | Today | Ultra additions |
 |---|---|---|---|
 | Jarvis | Orchestrator, voice, tasks, timers, chats, models, settings, IDE, GitHub | ~67 tools | Keep as the orchestrator; remove overlaps once canonical groups exist |
-| Teams | AI colleagues, teams, tasks, routines, growth | ~39 tools (`team_*`, `team_admin_*`) | Merge both servers into one section |
+| Teams | AI colleagues, teams, tasks, routines, growth | 5 tools at `/team` (`team_info`, `team_message`, `team_task`, `team_later`, `team_note`), plus 34 debug-only `team_admin_*`; deliberately not aggregated, so mini apps can never reach it | Keep out of Ultra Max |
 | Android automation | Whole phone through accessibility | 20 tools | Notifications, clipboard, share, brightness, volume, media keys |
 | Browser | In-app WebView tabs, refs, trusted input | 18 tools | Extensions, resource blocker, identity, downloads |
 | Terminal | Real terminal sessions | list, send, read, create | Kill, resize, tmux, open window, extra keys |
