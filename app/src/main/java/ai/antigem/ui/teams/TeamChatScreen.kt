@@ -288,8 +288,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
-                    live.map { it.toChatMessage(showAll) }.filter { it.hasSomethingToShow() }
-                        .forEach { MessageBubble(message = it, showStats = false) }
+                    MemberItems(live.shownMessages(showAll), keyPrefix = "live")
                 }
             }
             if (chatNeeds.isNotEmpty()) item(key = "needs") {
@@ -389,8 +388,6 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
 private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
-    // thought cards are folded per line; the ids keep a card's open state when the list changes
-    var openThoughts by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
     val replied = l.replyTo?.let { r -> all.firstOrNull { it.seq == r } }
     when (l.speaker) {
@@ -414,9 +411,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
         }
         else -> {
             val m = TeamCore.member(l.speaker)
-            val shown = items.map { it.toChatMessage(showAll) }
-                .filter { it.hasSomethingToShow() }
-                .filterNot { ai.antigem.data.teams.chats.ChatRouter.isPass(it.content) }
+            val shown = items.shownMessages(showAll)
             // a pass is the member staying silent: no header, no bubble
             val silent = shown.isEmpty() && ai.antigem.data.teams.chats.ChatRouter.isPass(l.text)
             if (!silent) Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
@@ -437,33 +432,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // one card for a run of thoughts, the app's normal bubble for everything else
-                        var index = 0
-                        while (index < shown.size) {
-                            val message = shown[index]
-                            if (message.isThoughtOnly()) {
-                                var end = index
-                                while (end < shown.size && shown[end].isThoughtOnly()) end++
-                                val groupKey = shown[index].id
-                                key(groupKey) {
-                                    ThoughtGroupCard(
-                                        thoughts = shown.subList(index, end).mapNotNull { it.thoughtText },
-                                        open = groupKey in openThoughts,
-                                        onToggle = {
-                                            openThoughts = if (groupKey in openThoughts) openThoughts - groupKey else openThoughts + groupKey
-                                        }
-                                    )
-                                }
-                                index = end
-                            } else {
-                                key(message.id) { MessageBubble(message = message, showStats = false) }
-                                index++
-                            }
-                        }
-                        // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
-                        if (l.text.isNotBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(l.text) &&
-                            shown.none { it.content.trim() == l.text.trim() }) {
-                            ai.antigem.ui.components.MarkdownContent(content = l.text)
-                        }
+                        MemberItems(shown, keyPrefix = "${l.seq}", finalText = l.text)
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -571,5 +540,42 @@ private fun ThoughtGroupCard(thoughts: List<String>, open: Boolean, onToggle: ()
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
+    }
+}
+
+/** The items worth drawing: PASS lines dropped, folded thoughts and tools kept. */
+private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
+    map { it.toChatMessage(showAll) }
+        .filter { it.hasSomethingToShow() }
+        .filterNot { ai.antigem.data.teams.chats.ChatRouter.isPass(it.content) }
+
+/** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
+@Composable
+private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null) {
+    var openThoughts by remember { mutableStateOf(setOf<String>()) }
+    var index = 0
+    while (index < shown.size) {
+        val message = shown[index]
+        if (message.isThoughtOnly()) {
+            var end = index
+            while (end < shown.size && shown[end].isThoughtOnly()) end++
+            val groupKey = "$keyPrefix-thoughts-$index"
+            key(groupKey) {
+                ThoughtGroupCard(
+                    thoughts = shown.subList(index, end).mapNotNull { it.thoughtText },
+                    open = groupKey in openThoughts,
+                    onToggle = { openThoughts = if (groupKey in openThoughts) openThoughts - groupKey else openThoughts + groupKey }
+                )
+            }
+            index = end
+        } else {
+            key("$keyPrefix-$index") { MessageBubble(message = message, showStats = false) }
+            index++
+        }
+    }
+    // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
+    if (!finalText.isNullOrBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(finalText) &&
+        shown.none { it.content.trim() == finalText.trim() }) {
+        ai.antigem.ui.components.MarkdownContent(content = finalText)
     }
 }
