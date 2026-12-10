@@ -1,0 +1,293 @@
+package ai.antigem.data.chat
+
+import android.app.Application
+import android.content.Context
+import ai.antigem.data.jarvis.JarvisController
+import ai.antigem.data.jarvis.JarvisDriver
+import ai.antigem.data.jarvis.JarvisText
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.ui.chat.ChatViewModel
+import ai.antigem.ui.chat.ChatViewModelHolder
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * chat_mcp: the app's chats as an MCP surface, without the page.
+ *
+ * The tools read the same flows the chat screen reads and act through the app's own objects, so an agent can
+ * list chats, read one, stop one and start a new one without tapping. Only the chat the user has open is live in
+ * the app: every other chat is read from its agent, which is slower but current.
+ * A chat of its own is started with JarvisDriver.create, which keeps a private backend on it (the way a task's
+ * chat works), so starting or prompting a chat never moves the page and never detaches the chat on screen.
+ * Served by AndroidLocalBridgeServer at /chat, and included in the aggregated Kirino Ultra Max endpoint.
+ */
+object ChatMcp {
+
+    const val INSTRUCTIONS = "Works with the Kirino app's chats, not its page: list them (chat_list), read one " +
+        "(chat_status, chat_messages), stop one (chat_stop), or start a new one (chat_new). " +
+        "Only the chat the user has open is live; the others are read from their agent and get a backend of their own. " +
+        "A new chat starts in the background and joins the chat list in a few seconds; the page does not move. " +
+        "The app must be running on this phone; nothing here touches other apps."
+
+    private const val DEFAULT_LIMIT = 15
+    private const val MAX_LIMIT = 50
+
+    private fun prop(type: String, description: String) = JSONObject().apply {
+        put("type", type); put("description", description)
+    }
+
+    private fun tool(name: String, description: String, required: List<String> = emptyList(), vararg props: Pair<String, JSONObject>) = JSONObject().apply {
+        put("name", name)
+        put("description", description)
+        put("inputSchema", JSONObject().apply {
+            put("type", "object")
+            put("properties", JSONObject().apply { props.forEach { (k, v) -> put(k, v) } })
+            if (required.isNotEmpty()) put("required", JSONArray(required))
+        })
+    }
+
+    fun tools(): JSONArray = JSONArray().apply {
+        put(tool("chat_list",
+            "List the app's chats, newest first: id, title, agent, whether it is running, the model, the project, " +
+                "how long ago it changed, and the open approvals in it.",
+            emptyList(),
+            "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
+            "running" to prop("boolean", "Only chats that are running"),
+            "include_archived" to prop("boolean", "Include archived chats (default false)"),
+            "limit" to prop("number", "How many to return (default 15, at most 50)"),
+            "offset" to prop("number", "How many to skip (default 0)")))
+        put(tool("chat_status",
+            "One chat's state: whether it is the one on screen, whether it is running, the approvals and questions " +
+                "waiting in it, and whether older messages are not loaded. Without an id, the chat on screen.",
+            emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
+        put(tool("chat_messages",
+            "Read a chat's messages, newest first by default, with tool calls left out unless asked. Without an id, " +
+                "the chat on screen. Long texts are cut to max_chars and marked.",
+            emptyList(),
+            "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "limit" to prop("number", "How many messages (default 15, at most 50)"),
+            "offset" to prop("number", "How many to skip (default 0)"),
+            "from_end" to prop("boolean", "Newest first (default true)"),
+            "role" to prop("string", "Only user, assistant or all (default all)"),
+            "include_tools" to prop("boolean", "Include tool calls (default false)"),
+            "max_chars" to prop("number", "Characters kept per message (default 800, at most 30000)")))
+        put(tool("chat_prompt",
+            "Send a prompt into a chat, including one that is not on screen (it gets a backend of its own, so the page " +
+                "does not move and the user's attachments are left alone). Without an id, the chat on screen.",
+            listOf("text"),
+            "text" to prop("string", "What to send"),
+            "id" to prop("string", "Chat id (default: the chat on screen)")))
+        put(tool("chat_stop",
+            "Stop what a chat is doing, including a chat that is not on screen. Without an id, the chat on screen.",
+            emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
+        put(tool("chat_new",
+            "Start a new chat on an agent in the background and return its id. The page does not move; the chat joins " +
+                "the list in a few seconds. Give text to prompt it right away.",
+            emptyList(),
+            "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
+            "text" to prop("string", "The first prompt (optional)"),
+            "project" to prop("string", "The project folder (optional)"),
+            "model" to prop("string", "The model for that chat (optional)")))
+    }
+
+    suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
+        val vm = ChatViewModelHolder.get(context.applicationContext as Application)
+        return when (name) {
+            "chat_list" -> list(vm, args)
+            "chat_status" -> status(vm, args)
+            "chat_messages" -> messages(vm, args)
+            "chat_prompt" -> prompt(vm, args)
+            "chat_stop" -> stop(vm, args)
+            "chat_new" -> new(vm, args)
+            else -> error("Unknown chat tool \"$name\".")
+        }
+    }
+
+    private fun list(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val raw = args.optString("agent").trim().lowercase()
+        val agent = if (raw.isBlank()) null else agentOf(raw)
+            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
+        val onlyRunning = if (args.has("running")) args.optBoolean("running") else null
+        val archived = args.optBoolean("include_archived", false)
+        val rows = vm.conversations.value
+            .filter { agent == null || it.agent == agent }
+            .filter { archived || !it.archived }
+            .filter { onlyRunning == null || it.isRunning == onlyRunning }
+            .map { row(vm, it) }
+        return json(paged("chats", rows, args))
+    }
+
+    private fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val pending = JarvisController.allPending().filter { it.chatId == conv.id }
+        return json(row(vm, conv).apply {
+            put("busy", JarvisDriver.isBusy(conv.id))
+            put("older_loaded", !vm.hasOlderMessages(conv.id))
+            if (conv.id == vm.currentConversation.value?.id) {
+                put("streaming", vm.isStreaming.value)
+                put("messages_shown", vm.messages.value.size)
+            }
+            put("waiting", JSONArray().apply {
+                pending.forEach { put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary)) }
+            })
+        })
+    }
+
+    private suspend fun messages(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val onScreen = conv.id == vm.currentConversation.value?.id && !vm.hasOlderMessages(conv.id)
+        var msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
+        val role = args.optString("role", "all").lowercase()
+        if (role != "all") msgs = msgs.filter { roleName(it) == role }
+        msgs = msgs.filter { it.content.isNotBlank() || it.toolCalls.isNotEmpty() }
+        if (msgs.isEmpty()) return error("Nothing could be read from chat \"${conv.id}\". A chat that was just created may need a moment.")
+        val newestFirst = args.optBoolean("from_end", true)
+        val max = args.optInt("max_chars", 800).coerceIn(100, 30_000)
+        val includeTools = args.optBoolean("include_tools")
+        val items = (if (newestFirst) msgs.reversed() else msgs).map { m ->
+            JSONObject().apply {
+                put("role", roleName(m))
+                val whole = JarvisText.report(m.content)
+                put("text", if (whole.length > max) whole.take(max) + "…" else whole)
+                if (whole.length > max) { put("chars", whole.length); put("cut", true) }
+                if (includeTools && m.toolCalls.isNotEmpty()) put("tools", JSONArray().apply {
+                    m.toolCalls.take(12).forEach { t ->
+                        put(JSONObject().put("name", t.name).put("command", t.command.take(160)).put("status", t.status))
+                    }
+                })
+                if (m.isStreaming) put("streaming", true)
+                put("time", ago(m.createdAt))
+            }
+        }
+        return json(paged("messages", items, args) {
+            put("chat_id", conv.id)
+            put("order", if (newestFirst) "newest_first" else "oldest_first")
+            put("live", onScreen)
+        })
+    }
+
+    private suspend fun stop(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        return json(row(vm, conv).apply {
+            put("result", JarvisController.stopChat(conv.id))
+            put("on_screen", conv.id == vm.currentConversation.value?.id)
+        })
+    }
+
+    private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val text = args.optString("text").trim()
+        if (text.isBlank()) return error("Pass text: what to send.")
+        if (JarvisDriver.isBusy(conv.id)) {
+            return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
+        }
+        val sent = JarvisDriver.send(conv.id, text)
+        val failure = sent.exceptionOrNull()
+        if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
+        // the agent answers in that chat, whether or not the user is looking at it
+        await(1_500) { JarvisDriver.isBusy(conv.id) }
+        return json(row(vm, conv).apply {
+            put("sent", true)
+            put("busy", JarvisDriver.isBusy(conv.id))
+            put("on_screen", conv.id == vm.currentConversation.value?.id)
+        })
+    }
+
+    private suspend fun new(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val raw = args.optString("agent").trim().lowercase()
+        val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
+            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
+        if (agent !in vm.enabledAgents.value) {
+            return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
+        }
+        val chatId = runCatching {
+            JarvisDriver.create(
+                agent,
+                prompt = args.optString("text").trim().takeIf { it.isNotBlank() },
+                project = args.optString("project").trim().takeIf { it.isNotBlank() },
+                model = args.optString("model").trim().takeIf { it.isNotBlank() }
+            )
+        }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+        val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
+            ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent)
+        return json(row(vm, conv).apply {
+            put("started", true)
+            put("on_screen", chatId == vm.currentConversation.value?.id)
+            put("listed", conv.title.isNotBlank())
+            put("note", "The chat runs in the background; the page did not move, and the chat joins the list in a few seconds.")
+        })
+    }
+
+    /** The chat [args] names, else the chat on screen (null: neither). */
+    private fun resolve(vm: ChatViewModel, args: JSONObject): Conversation? {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return vm.currentConversation.value
+        return vm.allConversations.value.firstOrNull { it.id == id }
+    }
+
+    private fun row(vm: ChatViewModel, c: Conversation) = JSONObject().apply {
+        put("id", c.id)
+        put("title", c.title)
+        put("agent", c.agent.name.lowercase())
+        put("running", c.isRunning)
+        if (c.workspaceUri.isNotBlank()) {
+            put("project", c.workspaceUri.removePrefix("file://").trimEnd('/').substringAfterLast('/'))
+        }
+        if (c.modelId.isNotBlank()) put("model", c.modelId)
+        put("updated", ago(c.updatedAt))
+        put("archived", c.archived)
+        put("on_screen", vm.currentConversation.value?.id == c.id)
+        val waiting = JarvisController.allPending().count { it.chatId == c.id }
+        if (waiting > 0) put("waiting", waiting)
+    }
+
+    private fun paged(key: String, items: List<JSONObject>, args: JSONObject): JSONObject {
+        val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
+        val offset = args.optInt("offset", 0).coerceAtLeast(0)
+        val slice = items.drop(offset).take(limit)
+        val more = offset + slice.size < items.size
+        return JSONObject().apply {
+            put("total", items.size)
+            put("offset", offset)
+            put("limit", limit)
+            put("has_more", more)
+            if (more) put("next_offset", offset + slice.size)
+            put(key, JSONArray().apply { slice.forEach { put(it) } })
+        }
+    }
+
+    /** The agent an argument names (null: no agent goes by that name). */
+    private fun agentOf(raw: String): AgentKind? = when (raw) {
+        "claude" -> AgentKind.CLAUDE
+        "agy", "antigravity" -> AgentKind.AGY
+        "opencode" -> AgentKind.OPENCODE
+        "codex" -> AgentKind.CODEX
+        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
+        "local" -> AgentKind.LOCAL
+        else -> null
+    }
+
+    private fun roleName(m: ChatMessage) = when (m.role) {
+        MessageRole.USER -> "user"
+        MessageRole.ASSISTANT -> "assistant"
+        else -> m.role.name.lowercase()
+    }
+
+    private fun ago(ms: Long): String {
+        if (ms <= 0) return "unknown"
+        val s = (System.currentTimeMillis() - ms) / 1000
+        return when {
+            s < 60 -> "just now"
+            s < 3600 -> "${s / 60} min ago"
+            s < 86400 -> "${s / 3600} h ago"
+            else -> "${s / 86400} days ago"
+        }
+    }
+
+    private fun json(o: JSONObject) = text(o.toString(2))
+    private fun text(message: String) = JSONObject().put("content", JSONArray().put(JSONObject().put("type", "text").put("text", message)))
+    private fun error(message: String) = text(message).put("isError", true)
+}

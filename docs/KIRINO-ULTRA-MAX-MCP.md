@@ -56,6 +56,7 @@ The picker shows one expandable section per group with a checkbox per tool.
 | Google Flow | Flow integration | server exists | Document and test the tool list |
 | Plugin developer | WebView extensions and plugins | server exists | Keep out of mini app reach |
 | **App control** (new) | The Kirino UI itself, headless and live | none | See 5.1 |
+| **Chats** (new) | The chats themselves, without the page | none | See 5.9 |
 | **Files and git** (new) | Explorer, editor, projects, checkpoints, git | IDE tools in Jarvis | See 5.2 |
 | **Models and agents** (new) | Models, providers, agent accounts and approvals | partly in Jarvis | See 5.3 |
 | **Memory and context** (new) | Long-term memory, global context | read/write in Jarvis | See 5.4 |
@@ -92,7 +93,8 @@ Headless first (state-level, works in background), live second (needs the activi
 
 Implemented (`app_mcp`, `/app`): `app_screen`, `app_state`, `app_navigate`, `app_open_settings`, `app_back`, `app_wait`,
 `app_home`. The page-moving tools wait for the UI to apply the change and report `shown` / `opened` instead of
-claiming it. The open Settings page is published from the dialog (`AppUiState.settingsSection`), so `app_screen`,
+claiming it. `chat_mcp` starts and prompts chats in the background, so the app can be worked without moving the
+page. The open Settings page is published from the dialog (`AppUiState.settingsSection`), so `app_screen`,
 `app_state`, `app_open_settings` and `app_wait` name it, and `app_back` counts a section going back to its parent.
 `app_back` takes the same step as the Back button, including the Settings dialog's own back stack
 (through `SettingsBackGuard`), so it does not skip a section's parent or the unsaved-servers prompt. The rest is
@@ -208,6 +210,20 @@ Never exposed: provider keys, passwords, private space keys.
 | `system_logs` | R | Recent logs |
 | `system_perf` | R | Performance meter snapshot |
 
+### 5.9 Chats (`chat_mcp`)
+
+Every tool works without the page: a chat that is not on screen gets a backend of its own (the way a task's chat
+does), so nothing here moves what the user is looking at.
+
+| Tool | Tier | Description |
+|---|---|---|
+| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, open approvals |
+| `chat_status` | R | One chat: busy, waiting approvals, on screen, older messages |
+| `chat_messages` | R | A chat's messages, newest first, with tool calls on request |
+| `chat_prompt` | W | Send a prompt into a chat, on screen or not |
+| `chat_stop` | W | Stop a chat's turn, on screen or not |
+| `chat_new` | W | Start a chat in the background, prompt it at once, page stays |
+
 ## 6. Picker UX
 
 One dialog, title **Kirino Ultra Max**:
@@ -237,7 +253,28 @@ One broken group never breaks the whole thing:
 - Destructive actions need a confirmation round trip.
 - Mini apps never reach Jarvis, app control, or developer servers.
 
-## 9. Phases
+## 9. Parallel use
+
+The app has one page state and one attached chat per agent backend today: an agent that moves the page moves the
+user's screen, and a second chat takes the attached slot. Three shapes, built one at a time, remove that.
+
+| Shape | What it gives | Work |
+|---|---|---|
+| 1. Workspace | Chat tools (`chat_list`, `chat_new`, `chat_prompt`, `chat_status`, `chat_messages`, `chat_stop`) and per-chat backend state: the agent works chats, never the page, and a chat keeps streaming while the user reads another. | The tools, then the backend state keyed by chat id. |
+| 2. Window | The agent's own chat window (the floating chat hosts it), visible but separate from the main window. | A second chat wired for real on shared backends. |
+| 3. Display | A virtual display (vscreen or X11) running the app, so the live UI tools drive a screen the user is not on. | The display plus input routing. |
+
+Shape 1 is `chat_mcp`: it ships with the chat tools, and a chat that is not on screen gets its own backend
+(`JarvisDriver.create` and `JarvisDriver.send`), so the page never moves. What is left of shape 1 is one streaming
+turn per chat inside a single backend, which today has one attached chat.
+
+Shape 1 comes first, because every app_mcp tool is state-level already. A chat is not a screen: `ChatViewModel`
+lives in the process (`ChatViewModelHolder`), each backend streams in `backendScope` (`viewModelScope`), and
+`ChatScreen` only reads those flows. A turn already keeps running when the page is left, and `JarvisDriver.send`
+prompts a chat without selecting it. What is still missing is two live streams inside one backend: it holds one
+`transcript` and one `attachedId`, so the screen's backend keeps one chat at a time.
+
+## 10. Phases
 
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
 2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait, and
@@ -246,3 +283,5 @@ One broken group never breaks the whole thing:
 4. **Phase 3:** files and git, memory and context.
 5. **Phase 4:** media and voice, automation, privacy, system.
 6. **Phase 5:** dedupe Jarvis overlaps, presets tuned by usage, grant import/export.
+7. **Parallel use:** shape 1 (chat tools done; per-chat state inside one backend left), then shape 2 (agent window),
+   then shape 3 (virtual display).

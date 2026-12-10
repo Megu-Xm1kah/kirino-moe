@@ -13,14 +13,16 @@
 
 ## Validation pending
 
+- `chat_mcp` (new group in the kirino endpoint, `/chat`): `chat_list`, `chat_status`, `chat_messages`, `chat_prompt`, `chat_stop`, `chat_new`. Prompts and new chats go through `JarvisDriver` (a private backend per chat), so the page does not move; `JarvisDriver.create` adds the headless start.
 - The Settings page reporting is committed locally, not pushed. The first app_mcp pass (`6b097a49`) was installed and tested on 2026-12-10: navigate and back land in about 50 ms, and the replies were honest.
 - `app_back` cannot pop the Settings dialog when the floating chat window shows it (no `SettingsBackGuard` there), though `app_screen` now names its page.
 
 ## Next
 
 1. app_mcp Phase 2: live UI (snapshot, refs, click, type, scroll, input lock). Then the command registry.
-2. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
-3. Member model strictness: member model first, backups as fallback, manual override still allowed.
+2. chat_mcp next: one streaming chat per backend (key `transcript`, `_messages`, `_isStreaming` by chat id), then shape 2.
+3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
+4. Member model strictness: member model first, backups as fallback, manual override still allowed.
 
 ## Rules
 - Same keystore for updates, `applicationId` stays `kirino.moe`.

@@ -27,7 +27,14 @@ object JarvisDriver {
     private val hub by lazy { AgyHubClient() }
     private val vm get() = JarvisController.vm
 
-    fun agentOf(id: String): AgentKind = JarvisManagers.get(id)?.agent ?: JarvisController.agentOfChat(id)
+    fun agentOf(id: String): AgentKind = JarvisManagers.get(id)?.agent ?: when {
+        // a chat this driver holds a backend for (it was started in the background, may not be listed yet)
+        openCode.containsKey(id) -> AgentKind.OPENCODE
+        codex.containsKey(id) -> AgentKind.CODEX
+        dsh.containsKey(id) -> AgentKind.DSH
+        claude.containsKey(id) -> AgentKind.CLAUDE
+        else -> JarvisController.agentOfChat(id)
+    }
 
     private fun onScreen(id: String) = vm.currentConversation.value?.id == id
 
@@ -144,6 +151,96 @@ object JarvisDriver {
                 b.sendMessage(text)
             }
         }
+    }
+
+    /**
+     * Starts a chat on [agent] without touching the chat on screen: its own backend stays attached to it, the way a
+     * task's is, so the page does not move and nothing the user has open is detached. Returns the new chat's id.
+     * [prompt] goes in at once when given, and the backend is released after it has been idle for a while.
+     */
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null): String {
+        val id = when (agent) {
+            AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
+            AgentKind.AGY -> {
+                val chatId = java.util.UUID.randomUUID().toString()
+                val chosen = model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
+                val enum = AgyHubClient.resolveModelEnum(chosen)
+                val home = ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(JarvisController.app).absolutePath
+                val ws = project?.takeIf { it.isNotBlank() }
+                    ?: ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path ?: home
+                hub.startCascade(chatId, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
+                vm.agyBackend.rememberChatModel(chatId, chosen)
+                if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, prompt, enum).getOrThrow()
+                JarvisController.scopeForDrivers.launch {
+                    delay(2500)
+                    runCatching { vm.agyBackend.syncAgyConversations(force = true) }
+                }
+                chatId
+            }
+            AgentKind.CLAUDE -> {
+                val b = newClaude()
+                b.startNewChat()
+                delay(150)
+                val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
+                model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                claude[chatId] = b
+                JarvisController.scopeForDrivers.launch {
+                    delay(4000)
+                    runCatching { vm.claudeBackend.refreshSessions() }
+                }
+                chatId
+            }
+            AgentKind.OPENCODE -> {
+                val b = newOpenCode()
+                b.startNewChat()
+                delay(150)
+                val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
+                model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                openCode[chatId] = b
+                JarvisController.scopeForDrivers.launch {
+                    delay(4000)
+                    runCatching { vm.openCodeBackend.refreshSessions() }
+                }
+                chatId
+            }
+            AgentKind.CODEX -> {
+                val b = newCodex()
+                val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
+                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                codex[chatId] = b
+                JarvisController.scopeForDrivers.launch {
+                    delay(4000)
+                    runCatching { vm.codexBackend.refreshThreads() }
+                }
+                chatId
+            }
+            AgentKind.DSH -> {
+                val b = newDsh()
+                val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
+                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                dsh[chatId] = b
+                JarvisController.scopeForDrivers.launch {
+                    delay(4000)
+                    runCatching { vm.dshBackend.refreshSessions() }
+                }
+                chatId
+            }
+        }
+        // a chat the agent started by itself is let go once it has been idle for a minute
+        JarvisController.scopeForDrivers.launch {
+            var idle = 0
+            repeat(30) {
+                delay(30_000)
+                if (isBusy(id)) idle = 0 else idle++
+                if (idle >= 2) { release(id); return@launch }
+            }
+            if (!isBusy(id)) release(id)
+        }
+        return id
     }
 
     /** Stops the chat's current turn. */
