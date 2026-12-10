@@ -366,7 +366,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         shown.forEach { MessageBubble(message = it, showStats = false) }
                         // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
                         if (l.text.isNotBlank() && shown.none { it.content.trim() == l.text.trim() }) {
-                            MarkdownContent(content = l.text)
+                            ai.antigem.ui.components.MarkdownContent(content = l.text)
                         }
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
