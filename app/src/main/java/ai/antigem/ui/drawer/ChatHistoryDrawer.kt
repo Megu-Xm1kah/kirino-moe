@@ -124,6 +124,13 @@ data class DrawerFilters(
     val onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null
 )
 
+/** The drawer's filter choice, kept across drawer instances (chat screen and Teams room) and page changes. */
+object DrawerFilterSelection {
+    var agent by mutableStateOf<ai.antigem.domain.model.AgentKind?>(null)
+    var jarvis by mutableStateOf(false)
+    var teams by mutableStateOf(false)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatHistoryDrawer(
@@ -212,7 +219,8 @@ fun ChatHistoryDrawer(
     remember { ai.antigem.data.preferences.PinnedChats.init(context) }
     val pinnedIds by ai.antigem.data.preferences.PinnedChats.ids.collectAsState()
 
-    var agentFilter by remember { mutableStateOf<ai.antigem.domain.model.AgentKind?>(null) }
+    // filters live in a shared holder so moving between the chat drawer and the Teams room keeps them
+    val filterState = DrawerFilterSelection
     var showFilterDialog by remember { mutableStateOf(false) }
     val visibleAgents = remember(enabledAgents, conversations) {
         val base = if (enabledAgents.isNotEmpty()) enabledAgents else conversations.map { it.agent }.distinct().toSet()
@@ -236,10 +244,8 @@ fun ChatHistoryDrawer(
         if (onOpenTeams != null) add("teams" to L.common.teams)
     }
     val showFilterBar = (visibleAgents.size + if (jarvisEnabled) 1 else 0) > 1
-    if (agentFilter != null && agentFilter !in visibleAgents) agentFilter = null
-    var jarvisFilter by remember { mutableStateOf(false) }
-    var teamsFilter by remember { mutableStateOf(false) }
-    if (!jarvisEnabled && jarvisFilter) jarvisFilter = false
+    if (filterState.agent != null && filterState.agent !in visibleAgents) filterState.agent = null
+    if (!jarvisEnabled && filterState.jarvis) filterState.jarvis = false
     val jarvisIds = remember(jarvisConversations) { jarvisConversations.map { it.id }.toSet() }
     // archived chats, sub-agent chats included when a parent up the chain is archived (they move with it)
     val archivedIds = remember(conversations, jarvisConversations) {
@@ -257,10 +263,10 @@ fun ChatHistoryDrawer(
         }
         byId.values.filter(::isArchived).map { it.id }.toSet()
     }
-    val filtered = remember(conversations, jarvisConversations, searchQuery, agentFilter, jarvisFilter, teamsFilter, showArchived, archivedIds) {
-        val byAgent = (if (jarvisFilter) jarvisConversations
-        else if (teamsFilter) emptyList()
-        else agentFilter?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
+    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds) {
+        val byAgent = (if (filterState.jarvis) jarvisConversations
+        else if (filterState.teams) emptyList()
+        else filterState.agent?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
             .filter { (it.id in archivedIds) == showArchived }
         if (searchQuery.isBlank()) byAgent
         else byAgent.filter {
@@ -928,18 +934,18 @@ fun ChatHistoryDrawer(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (jarvisFilter) jarvisAccent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .selectable(selected = jarvisFilter, role = Role.RadioButton) { agentFilter = null; teamsFilter = false; jarvisFilter = true }
+                                        .background(if (filterState.jarvis) jarvisAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .selectable(selected = filterState.jarvis, role = Role.RadioButton) { filterState.agent = null; filterState.teams = false; filterState.jarvis = true }
                                         .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ai.antigem.ui.jarvis.JarvisBotIcon(15.dp, if (jarvisFilter) jarvisAccent else jarvisAccent.copy(alpha = 0.7f))
+                                    ai.antigem.ui.jarvis.JarvisBotIcon(15.dp, if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = L.common.jarvis,
                                         fontSize = 11.5.sp,
-                                        fontWeight = if (jarvisFilter) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (jarvisFilter) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        fontWeight = if (filterState.jarvis) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (filterState.jarvis) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
                                 }
                             }
@@ -948,8 +954,8 @@ fun ChatHistoryDrawer(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (teamsFilter) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .selectable(selected = teamsFilter, role = Role.RadioButton) { agentFilter = null; jarvisFilter = false; teamsFilter = true }
+                                        .background(if (filterState.teams) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .selectable(selected = filterState.teams, role = Role.RadioButton) { filterState.agent = null; filterState.jarvis = false; filterState.teams = true }
                                         .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -959,13 +965,13 @@ fun ChatHistoryDrawer(
                                     Text(
                                         text = L.common.teams,
                                         fontSize = 11.5.sp,
-                                        fontWeight = if (teamsFilter) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (teamsFilter) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        fontWeight = if (filterState.teams) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (filterState.teams) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
                                 }
                             }
                             else -> {
-                                val selected = !jarvisFilter && !teamsFilter && agentFilter == agent
+                                val selected = !filterState.jarvis && !filterState.teams && filterState.agent == agent
                                 val accent = agent?.accent() ?: ClaudeTerracotta
                                 Text(
                                     text = filterPills.firstOrNull { it.first == key }?.second ?: key,
@@ -975,7 +981,7 @@ fun ChatHistoryDrawer(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .selectable(selected = selected, role = Role.RadioButton) { jarvisFilter = false; teamsFilter = false; agentFilter = agent }
+                                        .selectable(selected = selected, role = Role.RadioButton) { filterState.jarvis = false; filterState.teams = false; filterState.agent = agent }
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -1047,7 +1053,7 @@ fun ChatHistoryDrawer(
             }
 
             // the Jarvis tab: start a Jarvis text chat (a command center that leads teams of agents)
-            if (jarvisEnabled && jarvisFilter && onNewJarvisChat != null && !showArchived) {
+            if (jarvisEnabled && filterState.jarvis && onNewJarvisChat != null && !showArchived) {
                 JarvisNewChatRow(agents = visibleAgents, onNew = onNewJarvisChat)
             }
 
@@ -1062,7 +1068,7 @@ fun ChatHistoryDrawer(
                     isEngineConnecting -> "engine_warming"
                     showSkeleton -> "loading"
                     !errorMessage.isNullOrBlank() && conversations.isEmpty() -> "error"
-                    filtered.isEmpty() && !teamsFilter -> "empty"
+                    filtered.isEmpty() && !filterState.teams -> "empty"
                     else -> "content"
                 },
                 label = "drawerChatListFade",
@@ -1122,7 +1128,7 @@ fun ChatHistoryDrawer(
                             Text(
                                 text = if (searchQuery.isNotBlank()) L.drawer.chatHistoryDrawer.noValueChatsFoundMatchingSearchquery(if (showArchived) "archived " else "", searchQuery)
                                     else if (showArchived) L.drawer.chatHistoryDrawer.noArchivedChatsArchiveAChat
-                                    else if (jarvisFilter) L.drawer.chatHistoryDrawer.noJarvisChatsYetStartOne
+                                    else if (filterState.jarvis) L.drawer.chatHistoryDrawer.noJarvisChatsYetStartOne
                                     else L.drawer.chatHistoryDrawer.noRecentChats,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -1143,7 +1149,7 @@ fun ChatHistoryDrawer(
                             userScrollEnabled = chatListBounce.userScrollEnabled,
                             overscrollEffect = chatListBounce.overscrollEffect
                         ) {
-                            if (teamsFilter) item(key = "teams_tree") {
+                            if (filterState.teams) item(key = "teams_tree") {
                                 TeamsDrawerTree(
                                     onSelectConversation = onSelectConversation,
                                     onNewChatWithMember = onNewChatWithMember,
