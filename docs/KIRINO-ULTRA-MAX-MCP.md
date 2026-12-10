@@ -70,12 +70,12 @@ Headless tools act on app objects; live tools act on the visible UI.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `app_screen` | R | The page shown, the window in front, the page overview, what is pending |
+| `app_screen` | R | The page shown, the Settings page, the window in front, the page overview, what is pending |
 | `app_state` | R | Page, theme, streaming, agents, chat, Settings page, overview, foreground |
 | `app_navigate` | W | Open a page, wait for it, report `shown` |
 | `app_back` | W | Pop one screen or dismiss a dialog |
-| `app_open_settings` | W | Open a Settings page or section, report `opened` |
-| `app_wait` | R | Wait until a page is the one shown |
+| `app_open_settings` | W | Open a Settings page or section, report the page it landed on |
+| `app_wait` | R | Wait until a page or a Settings page is the one shown |
 | `app_command` | W | One registry of app actions (new chat, switch model, toggle setting) |
 | `app_toast` | W | Show a short message or attention banner to the user |
 | `app_ask` | W | Ask the user with choice cards and return the answer |
@@ -92,7 +92,9 @@ Headless first (state-level, works in background), live second (needs the activi
 
 Implemented (`app_mcp`, `/app`): `app_screen`, `app_state`, `app_navigate`, `app_open_settings`, `app_back`, `app_wait`,
 `app_home`. The page-moving tools wait for the UI to apply the change and report `shown` / `opened` instead of
-claiming it. `app_back` takes the same step as the Back button, including the Settings dialog's own back stack
+claiming it. The open Settings page is published from the dialog (`AppUiState.settingsSection`), so `app_screen`,
+`app_state`, `app_open_settings` and `app_wait` name it, and `app_back` counts a section going back to its parent.
+`app_back` takes the same step as the Back button, including the Settings dialog's own back stack
 (through `SettingsBackGuard`), so it does not skip a section's parent or the unsaved-servers prompt. The rest is
 Phase 2.
 

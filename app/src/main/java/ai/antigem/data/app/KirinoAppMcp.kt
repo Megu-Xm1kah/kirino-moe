@@ -56,8 +56,8 @@ object KirinoAppMcp {
 
     fun tools(): JSONArray = JSONArray().apply {
         put(tool("app_screen",
-            "Where the app is: the visible page, whether its window is in front, whether the page overview covers it, " +
-                "plus any page or Settings section requested but not shown yet."))
+            "Where the app is: the visible page, the Settings page the dialog shows, whether its window is in front, " +
+                "whether the page overview covers it, plus any page or Settings section requested but not shown yet."))
         put(tool("app_state",
             "App-wide state: page, theme, whether an answer is streaming, the enabled agents, the chat on screen, " +
                 "whether Settings is the page, the overview, and the window in front."))
@@ -75,10 +75,11 @@ object KirinoAppMcp {
                 "Settings, else leave the page for the one before it or the chat page.",
             emptyList(), "wait_ms" to waitProp))
         put(tool("app_wait",
-            "Wait until a page is the one showing, then report whether it is. Use it after the app was asked to move " +
-                "elsewhere, or when the page is not known yet.",
-            listOf("page"),
+            "Wait until a page, a Settings page, or both are the ones showing, then report whether they are. Use it " +
+                "after the app was asked to move elsewhere, or when the page is not known yet.",
+            emptyList(),
             "page" to prop("string", "The page to wait for", PAGES + "settings"),
+            "section" to prop("string", "The Settings page to wait for, e.g. appearance, mcp, terminal"),
             "timeout_ms" to prop("number", "How long to wait, in ms (default 2000, at most 10000).")))
         put(tool("app_home",
             "Drop any pending page or Settings request and show the chat page, then report whether it is showing."))
@@ -115,6 +116,7 @@ object KirinoAppMcp {
         put("page", JarvisController.screen.value)
         put("foreground", AppUiState.foreground.value)
         put("overview_open", AppUiState.overview.value)
+        AppUiState.settingsSection.value?.let { put("settings_section", it) }
         vm.requestedViewMode.value?.let { put("pending_page", it) }
         vm.requestedSettingsSection.value?.let { put("pending_settings", it) }
     }
@@ -124,8 +126,9 @@ object KirinoAppMcp {
         put("theme", vm.themeMode.value)
         put("streaming", vm.isStreaming.value)
         put("foreground", AppUiState.foreground.value)
-        put("settings_open", JarvisController.screen.value == "settings")
+        put("settings_open", JarvisController.screen.value == "settings" || AppUiState.settingsSection.value != null)
         put("overview_open", AppUiState.overview.value)
+        AppUiState.settingsSection.value?.let { put("settings_section", it) }
         put("agents", JSONArray().apply { vm.enabledAgents.value.forEach { put(it.name.lowercase()) } })
         val chat = vm.currentConversation.value
         put("chat", if (chat == null) JSONObject.NULL else JSONObject().apply {
@@ -165,12 +168,14 @@ object KirinoAppMcp {
             ?: return error("No Settings page \"$want\". Pages: ${all.joinToString { it.name.lowercase() }}.")
         vm.requestViewMode("CHAT")
         vm.requestSettingsSection(section.name)
-        // the app consumed the request: Settings takes it as its page, or as a page over the chat
-        val waited = await(waitMs(args)) { vm.requestedSettingsSection.value == null }
+        // the dialog takes the request and publishes the page it shows: Settings as its own page, or over the chat
+        val target = section.name.lowercase()
+        val waited = await(waitMs(args)) { AppUiState.settingsSection.value != null }
+        val open = AppUiState.settingsSection.value
         return json(screen(vm).apply {
-            put("requested", section.name.lowercase())
-            put("shown", vm.requestedSettingsSection.value == null && JarvisController.screen.value == "settings")
-            put("opened", vm.requestedSettingsSection.value == null)
+            put("requested", target)
+            put("shown", open == target)
+            put("opened", open != null || vm.requestedSettingsSection.value == null)
             put("waited_ms", waited)
         })
     }
@@ -192,19 +197,25 @@ object KirinoAppMcp {
     private fun sameStep(a: JSONObject, b: JSONObject) =
         a.optString("page") == b.optString("page") &&
             a.optBoolean("overview_open") == b.optBoolean("overview_open") &&
+            a.optString("settings_section") == b.optString("settings_section") &&
             a.optString("pending_settings") == b.optString("pending_settings") &&
             a.optString("pending_page") == b.optString("pending_page")
 
     private fun waitFor(vm: ChatViewModel, args: JSONObject): JSONObject {
         val page = args.optString("page").trim().lowercase()
-        if (page !in PAGES && page != "settings") {
+        val section = args.optString("section").trim().lowercase().replace(' ', '_')
+        if (page.isBlank() && section.isBlank()) return error("Pass page, section, or both.")
+        if (page.isNotBlank() && page !in PAGES && page != "settings") {
             return error("Unknown page \"$page\". Pages: ${(PAGES + "settings").joinToString()}.")
         }
         val timeout = args.optLong("timeout_ms", 2_000L).coerceIn(0L, 10_000L)
-        val waited = await(timeout) { JarvisController.screen.value == page }
+        val pageShows = { page.isBlank() || JarvisController.screen.value == page }
+        val sectionShows = { section.isBlank() || AppUiState.settingsSection.value == section }
+        val waited = await(timeout) { pageShows() && sectionShows() }
         return json(screen(vm).apply {
-            put("requested", page)
-            put("shown", JarvisController.screen.value == page)
+            if (page.isNotBlank()) put("requested", page)
+            if (section.isNotBlank()) put("requested_section", section)
+            put("shown", pageShows() && sectionShows())
             put("waited_ms", waited)
         })
     }

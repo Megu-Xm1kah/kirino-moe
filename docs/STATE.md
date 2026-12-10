@@ -5,7 +5,7 @@
 
 ## Recent changes
 
-- app_mcp (kirino MCP, `/kirino/opencode`): the page-moving tools now wait for the UI and report `shown` / `opened` / `waited_ms` instead of claiming success. New `app_back` (same step as Back, through the Settings dialog's `SettingsBackGuard`) and `app_wait`. `app_screen` and `app_state` gained `foreground` and `overview_open`, `app_state` also `settings_open`, published by the new `data/app/AppUiState.kt` from MainActivity's `onResume`, `onPause`, and the page overview.
+- app_mcp (kirino MCP, `/kirino/opencode`): the page-moving tools now wait for the UI and report `shown` / `opened` / `waited_ms` instead of claiming success. New `app_back` (same step as Back, through the Settings dialog's `SettingsBackGuard`) and `app_wait` (a page, a Settings page, or both). `app_screen` and `app_state` gained `foreground`, `overview_open` and `settings_section`, `app_state` also `settings_open`, published by the new `data/app/AppUiState.kt` from MainActivity and from `SettingsDialog` (`currentSection`).
 - Teams drawer: group rows only expand and highlight like an active chat, one "Group chat history" row per group opens the chat, member DM topics load only when expanded, child lines use a drawn 90 degree arrow, and the history row long press renames the chat (blank title shows "Untitled group").
 - Teams room: the 3-dot menu anchors to its button, and a member's final words are drawn when the turn items stop at thinking.
 - Release crash fixed: the minified `ChatScreen` call overflowed the 8-bit invoke range count (256 wraps to 0, ART VerifyError). Six drawer values became one `DrawerFilters`; the build now uploads the R8 mapping for retracing.
@@ -13,8 +13,8 @@
 
 ## Validation pending
 
-- The app_mcp change is committed locally, not pushed. No local build (user: CI is the compiler). Once pushed: watch Build APK, then install and try `app_back`, `app_wait`, and the `shown` fields.
-- `app_back` cannot reach the Settings dialog when it is shown by the floating chat window (no `SettingsBackGuard` there).
+- The Settings page reporting is committed locally, not pushed. The first app_mcp pass (`6b097a49`) was installed and tested on 2026-12-10: navigate and back land in about 50 ms, and the replies were honest.
+- `app_back` cannot pop the Settings dialog when the floating chat window shows it (no `SettingsBackGuard` there), though `app_screen` now names its page.
 
 ## Next
 

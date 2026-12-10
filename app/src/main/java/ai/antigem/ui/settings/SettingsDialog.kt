@@ -599,6 +599,13 @@ fun SettingsDialog(
     // app_mcp's app_back takes the same step: the window lends it to whatever is in front
     SettingsBackGuard { goBack() }
 
+    // app_mcp: which page the dialog shows, so app_screen, app_state and app_back can see it
+    val appMcpSection = ai.antigem.data.app.AppUiState.settingsSection
+    LaunchedEffect(currentSection) { appMcpSection.value = currentSection.name.lowercase() }
+    DisposableEffect(Unit) {
+        onDispose { if (appMcpSection.value == currentSection.name.lowercase()) appMcpSection.value = null }
+    }
+
     // a result's page left for a page Back doesn't lead from to it (a link to another part of Settings): the way back to
     // the results ends there
     LaunchedEffect(currentSection) {
