@@ -6,7 +6,7 @@ the phone unlocked, and they are the ones the user can watch happen.
 
 **Order:** machine first, coordinates second, refs third, lock last. Each step ships alone.
 
-## 2A · Snapshot and taps by coordinate (first)
+## 2A · Snapshot and taps by coordinate (first, done)
 
 | Tool | Tier | How |
 |---|---|---|
@@ -14,6 +14,11 @@ the phone unlocked, and they are the ones the user can watch happen.
 | `app_ui_tap(x, y)` | C | `MotionEvent` down/up on the decor view, on the main thread, at a pixel of the last snapshot |
 | `app_ui_swipe(x1, y1, x2, y2, ms)` | C | Down, moves over `ms`, up |
 | `app_ui_key("back" \| "home" \| "enter")` | C | Back goes through the activity, Home leaves the app |
+
+In code (`KirinoAppMcp`): `app_ui_snapshot` copies at up to `max_width` (default 1000) and returns the image plus
+`image_width/height`, `screen_width/height`, the page and the PNG size; `app_ui_tap` and `app_ui_swipe` take that
+picture's pixels, map them onto the window and dispatch the touches on the main thread; `app_ui_key` presses back,
+enter or home. They need `AppUiState.foreground` and the window on screen, and say so when it is missing.
 
 Why first: no semantics tree is needed, and the picture already exists (`PageSnapshots.captureWindow`,
 `PageOverview.kt:204-224`, downsizes for the page cards; the tool copies at full size with `PixelCopy.request`).
