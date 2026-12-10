@@ -80,6 +80,12 @@ object ChatMcp {
             listOf("text"),
             "text" to prop("string", "What to send"),
             "id" to prop("string", "Chat id (default: the chat on screen)")))
+        put(tool("chat_model",
+            "Change one chat's model, by id (never the chat on screen by default: naming the chat is required). " +
+                "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
+            listOf("id", "model"),
+            "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
+            "model" to prop("string", "The model's id, e.g. provider/model")))
         put(tool("chat_stop",
             "Stop what a chat is doing, including a chat that is not on screen. Without an id, the chat on screen.",
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
@@ -100,6 +106,7 @@ object ChatMcp {
             "chat_status" -> status(vm, args)
             "chat_messages" -> messages(vm, args)
             "chat_prompt" -> prompt(vm, args)
+            "chat_model" -> model(vm, args)
             "chat_stop" -> stop(vm, args)
             "chat_new" -> new(vm, args)
             else -> error("Unknown chat tool \"$name\".")
@@ -178,6 +185,39 @@ object ChatMcp {
             put("was_running", wasRunning)
             put("result", result)
             put("on_screen", conv.id == vm.currentConversation.value?.id)
+        })
+    }
+
+    private suspend fun model(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat whose model changes. No default, so another chat is never switched.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val model = args.optString("model").trim()
+        if (model.isBlank()) return error("Pass model: the model's id, e.g. provider/model.")
+        val onScreen = conv.id == vm.currentConversation.value?.id
+        val applied: Result<Unit>? = when (conv.agent) {
+            AgentKind.OPENCODE -> if (onScreen) {
+                vm.selectModel(model)
+                null
+            } else {
+                vm.openCodeBackend.switchModelOf(conv.id, model)
+            }
+            AgentKind.CODEX -> vm.codexBackend.switchModelOf(conv.id, model)
+            AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
+            else -> return error(
+                "chat_model switches opencode, codex and dsh chats. A ${conv.agent.name.lowercase()} chat changes its " +
+                    "model in the app."
+            )
+        }
+        applied?.exceptionOrNull()?.let { return error("Could not switch: ${it.message ?: it.javaClass.simpleName}") }
+        val now = if (onScreen) vm.currentConversation.value?.modelId else null
+        return json(row(vm, conv).apply {
+            put("switched", true)
+            put("model", model)
+            put("on_screen", onScreen)
+            put("note", if (onScreen) "The open chat's model changed; a running turn may stop." else
+                "The chat's next turn uses that model; the screen did not move.")
+            now?.let { put("current_model", it) }
         })
     }
 

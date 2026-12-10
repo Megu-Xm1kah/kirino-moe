@@ -131,10 +131,10 @@ object KirinoAppMcp {
             listOf("text"), "text" to prop("string", "What to show, one short line")))
         put(tool("app_command",
             "Run one app action by name: new_chat (value: agent, optional), new_chat_agent (the agent new chats " +
-                "start on), model (the open chat's model). The user sees the result.",
+                "start on). The user sees the result. A chat's model is chat_model's job, by id.",
             listOf("name"),
-            "name" to prop("string", "new_chat, new_chat_agent or model"),
-            "value" to prop("string", "The agent or the model for the command")))
+            "name" to prop("string", "new_chat or new_chat_agent"),
+            "value" to prop("string", "The agent for the command")))
         put(tool("app_ui_type",
             "Type into the field the user is in: the text goes in through paste (so emoji and other scripts " +
                 "survive), and a field that refuses paste gets nothing. The user sees it.",
@@ -510,17 +510,7 @@ object KirinoAppMcp {
                     if (!started) put("note", "New chats start on that agent; the chat on screen stays as it is.")
                 })
             }
-            "model" -> {
-                if (value.isBlank()) return error("Pass value: the model's id, e.g. savant/subq-savant-1.4.")
-                vm.selectModel(value)
-                await(800) { vm.currentConversation.value?.modelId == value }
-                json(screen(vm).apply {
-                    put("command", "model")
-                    put("applied", vm.currentConversation.value?.modelId == value)
-                    put("model", value)
-                })
-            }
-            else -> error("Unknown command \"$name\". Commands: new_chat, new_chat_agent, model.")
+            else -> error("Unknown command \"$name\". Commands: new_chat, new_chat_agent.")
         }
     }
 
