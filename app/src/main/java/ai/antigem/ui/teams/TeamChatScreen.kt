@@ -99,20 +99,23 @@ fun TeamChatPage(chatId: String, isVisible: Boolean, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = chat.title, onBack = onBack,
             faces = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }) {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text(L.teams.teamChat.thinkingAndTools) },
-                    trailingIcon = { if (showAll) Icon(Icons.Outlined.Check, contentDescription = null) },
-                    onClick = { menu = false; showAll = !showAll })
-                DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })
-                val muted = chat.mutedUntil > System.currentTimeMillis()
-                if (muted) DropdownMenuItem(text = { Text(L.teams.teamChat.unmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, 0) })
-                else {
-                    DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor1Hour) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 3_600_000) })
-                    DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor8Hours) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 8 * 3_600_000) })
-                    DropdownMenuItem(text = { Text(L.teams.teamChat.muteUntilIUnmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, Long.MAX_VALUE) })
+            // one Box so the menu anchors to the 3-dot button, not to the actions row
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(L.teams.teamChat.thinkingAndTools) },
+                        trailingIcon = { if (showAll) Icon(Icons.Outlined.Check, contentDescription = null) },
+                        onClick = { menu = false; showAll = !showAll })
+                    DropdownMenuItem(text = { Text(L.teams.teamChat.membersHere) }, onClick = { menu = false; people = true })
+                    val muted = chat.mutedUntil > System.currentTimeMillis()
+                    if (muted) DropdownMenuItem(text = { Text(L.teams.teamChat.unmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, 0) })
+                    else {
+                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor1Hour) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 3_600_000) })
+                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteFor8Hours) }, onClick = { menu = false; TeamCore.muteChat(chatId, System.currentTimeMillis() + 8 * 3_600_000) })
+                        DropdownMenuItem(text = { Text(L.teams.teamChat.muteUntilIUnmute) }, onClick = { menu = false; TeamCore.muteChat(chatId, Long.MAX_VALUE) })
+                    }
+                    if (chat.kind != ChatKind.TEAM) DropdownMenuItem(text = { Text(L.teams.teamChat.deleteChat) }, onClick = { menu = false; confirmDelete = true })
                 }
-                if (chat.kind != ChatKind.TEAM) DropdownMenuItem(text = { Text(L.teams.teamChat.deleteChat) }, onClick = { menu = false; confirmDelete = true })
             }
         }
         TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
