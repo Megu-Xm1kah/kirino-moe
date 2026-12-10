@@ -162,7 +162,7 @@ object ChatMcp {
                 put("time", ago(m.createdAt))
             }
         }
-        return json(paged("messages", items, args) {
+        return json(paged("messages", items, args).apply {
             put("chat_id", conv.id)
             put("order", if (newestFirst) "newest_first" else "oldest_first")
             put("live", onScreen)
@@ -257,6 +257,16 @@ object ChatMcp {
             if (more) put("next_offset", offset + slice.size)
             put(key, JSONArray().apply { slice.forEach { put(it) } })
         }
+    }
+
+    /** Waits up to [timeoutMs] for [done], then returns how long it waited. */
+    private suspend fun await(timeoutMs: Long, done: () -> Boolean): Long {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            if (done()) break
+            kotlinx.coroutines.delay(100)
+        }
+        return System.currentTimeMillis() - start
     }
 
     /** The agent an argument names (null: no agent goes by that name). */
