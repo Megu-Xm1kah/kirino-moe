@@ -23,6 +23,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.netcap.NetcapFeature
+import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
 import ai.antigem.ui.settings.SettingsSection
@@ -125,6 +126,15 @@ object KirinoAppMcp {
         put(tool("app_ui_key",
             "Press one key on the app: back (the Back button), enter, or home (leaves for the home screen).",
             listOf("key"), "key" to prop("string", "back, enter or home")))
+        put(tool("app_toast",
+            "Show a short message to the user inside the app. It is visible by design; nothing else happens.",
+            listOf("text"), "text" to prop("string", "What to show, one short line")))
+        put(tool("app_command",
+            "Run one app action by name: new_chat (value: agent, optional), new_chat_agent (the agent new chats " +
+                "start on), model (the open chat's model). The user sees the result.",
+            listOf("name"),
+            "name" to prop("string", "new_chat, new_chat_agent or model"),
+            "value" to prop("string", "The agent or the model for the command")))
         put(tool("app_ui_type",
             "Type into the field the user is in: the text goes in through paste (so emoji and other scripts " +
                 "survive), and a field that refuses paste gets nothing. The user sees it.",
@@ -159,6 +169,8 @@ object KirinoAppMcp {
             "app_ui_type" -> type(vm, args)
             "app_ui_click" -> click(vm, args)
             "app_ui_wait" -> waitForUi(vm, args)
+            "app_toast" -> toast(args)
+            "app_command" -> command(vm, args)
             else -> error("Unknown app tool \"$name\".")
         }
     }
@@ -438,6 +450,71 @@ object KirinoAppMcp {
             }
         }
         return json(screen(vm).apply { put("pressed", name) })
+    }
+
+    /** The agent an argument names (null: no agent goes by that name). */
+    private fun agentKind(raw: String): AgentKind? = when (raw.trim().lowercase()) {
+        "agy", "antigravity" -> AgentKind.AGY
+        "claude" -> AgentKind.CLAUDE
+        "opencode" -> AgentKind.OPENCODE
+        "codex" -> AgentKind.CODEX
+        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
+        "local" -> AgentKind.LOCAL
+        else -> null
+    }
+
+    private suspend fun toast(args: JSONObject): JSONObject {
+        val text = args.optString("text").trim()
+        if (text.isBlank()) return error("Pass text: one short line.")
+        withContext(Dispatchers.Main) {
+            ai.antigem.ui.components.AppToastHelper.showToast(text, ai.antigem.ui.components.ChatToastType.INFO)
+        }
+        return json(JSONObject().put("shown", true).put("text", text))
+    }
+
+    /** One app action, by name, on the app's own objects. Each one reports what it did, not what it tried. */
+    private suspend fun command(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val name = args.optString("name").trim().lowercase().replace(' ', '_')
+        val value = args.optString("value").trim()
+        return when (name) {
+            "new_chat" -> {
+                val agent = if (value.isBlank()) null else agentKind(value)
+                    ?: return error("Unknown agent \"$value\". Agents: agy, claude, opencode, codex, dsh, local.")
+                if (agent != null && agent !in vm.enabledAgents.value) {
+                    return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
+                }
+                val before = vm.currentConversation.value?.id
+                if (agent == null) vm.startNewChat() else vm.startNewChat(agent)
+                await(1_000) { vm.currentConversation.value?.id != before }
+                val chat = vm.currentConversation.value
+                json(screen(vm).apply {
+                    put("command", "new_chat")
+                    put("applied", chat != null && chat.id != before)
+                    chat?.let { put("chat", JSONObject().put("id", it.id).put("agent", it.agent.name.lowercase())) }
+                })
+            }
+            "new_chat_agent", "agent" -> {
+                val agent = agentKind(value) ?: return error("Pass value: agy, claude, opencode, codex, dsh or local.")
+                val applied = vm.setNewChatAgent(agent)
+                json(screen(vm).apply {
+                    put("command", "new_chat_agent")
+                    put("applied", applied)
+                    put("agent", agent.name.lowercase())
+                    if (!applied) put("note", "That agent is not enabled, so new chats keep their agent.")
+                })
+            }
+            "model" -> {
+                if (value.isBlank()) return error("Pass value: the model's id, e.g. savant/subq-savant-1.4.")
+                vm.selectModel(value)
+                await(800) { vm.currentConversation.value?.modelId == value }
+                json(screen(vm).apply {
+                    put("command", "model")
+                    put("applied", vm.currentConversation.value?.modelId == value)
+                    put("model", value)
+                })
+            }
+            else -> error("Unknown command \"$name\". Commands: new_chat, new_chat_agent, model.")
+        }
     }
 
     private suspend fun type(vm: ChatViewModel, args: JSONObject): JSONObject {

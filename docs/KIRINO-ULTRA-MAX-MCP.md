@@ -2,7 +2,7 @@
 
 Status: DRAFT. Implemented: Phase 0, the headless half of Phase 1 (the command registry is left), `chat_mcp` with
 one live transcript per chat in the OpenCode backend, and live UI 2A and 2B (snapshot, tap, swipe, key, type, click,
-wait). Planned: 2C refs and the lock, then shapes 2 and 3.
+wait, plus `app_toast` and `app_command`). Planned: 2C refs and the lock, then shapes 2 and 3.
 Owner surface: the aggregated `kirino` endpoint of `AndroidLocalBridgeServer`, shown in the app as **Kirino Ultra Max**.
 
 ## 1. What it is
@@ -79,7 +79,7 @@ Headless tools act on app objects; live tools act on the visible UI.
 | `app_back` | W | Pop one screen or dismiss a dialog |
 | `app_open_settings` | W | Open a Settings page or section, report the page it landed on |
 | `app_wait` | R | Wait until a page or a Settings page is the one shown |
-| `app_command` | W | One registry of app actions (new chat, switch model, toggle setting) |
+| `app_command` | W | `new_chat`, `new_chat_agent`, `model`, each reporting whether it applied |
 | `app_toast` | W | Show a short message or attention banner to the user |
 | `app_ask` | W | Ask the user with choice cards and return the answer |
 | `app_ui_snapshot` | R | Screenshot plus element refs (role, text, bounds, enabled) |
@@ -279,8 +279,8 @@ prompts a chat without selecting it. What is still missing is two live streams i
 ## 10. Phases
 
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
-2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait, and
-   truthful results. Remaining: the command registry.
+2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait,
+   truthful results and `app_command` (new chat, new-chat agent, model). Remaining: more commands, if any are needed.
 3. **Phase 2:** app control live. 2A and 2B done (snapshot, tap, swipe, key, type, click, wait); next 2C refs from
    the Compose semantics tree, then the lock. Plan: [live-ui-mcp.md](live-ui-mcp.md).
 4. **Phase 3:** files and git, memory and context.
