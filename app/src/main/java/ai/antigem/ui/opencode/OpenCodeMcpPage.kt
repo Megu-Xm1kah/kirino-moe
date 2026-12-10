@@ -329,7 +329,7 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                         reload()
                         toggling = null
                     }
-                }
+                },
                 onEdit = if (srv.saved) {
                     {
                         val c = srv.config

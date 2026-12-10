@@ -304,12 +304,18 @@ object ChatMcp {
         else -> null
     }
 
+    /** The app's page and the chat on screen, for the tools that move it. */
+    private fun screen(vm: ChatViewModel) = JSONObject().apply {
+        put("page", JarvisController.screen.value)
+        put("chat_id", vm.currentConversation.value?.id)
+    }
+
     private suspend fun open(vm: ChatViewModel, args: JSONObject): JSONObject {
         val id = args.optString("id").trim()
         if (id.isBlank()) return error("Pass id: the chat to show. Nothing moves by default.")
         val listed = vm.allConversations.value.firstOrNull { it.id == id }
         if (listed == null) {
-            if (id in created) {
+            if (created.containsKey(id)) {
                 return error("That chat has no turn yet, so it has no session to open. Send it a prompt first (chat_prompt).")
             }
             val agent = agentOfId(id) ?: return error("No chat with that id. chat_list or chat_search give the ids.")
