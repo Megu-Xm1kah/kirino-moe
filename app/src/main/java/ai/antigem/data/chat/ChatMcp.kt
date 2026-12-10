@@ -86,6 +86,40 @@ object ChatMcp {
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
             "model" to prop("string", "The model's id, e.g. provider/model")))
+        put(tool("chat_delete",
+            "Delete one chat for good, by id. Naming the chat is required, so nothing is deleted by default; " +
+                "deleting the chat on screen opens a new one. The user sees it leave the list.",
+            listOf("id"), "id" to prop("string", "Chat id (required)")))
+        put(tool("chat_rename",
+            "Rename one chat, by id. The user sees the new title in the list.",
+            listOf("id", "title"),
+            "id" to prop("string", "Chat id (required)"),
+            "title" to prop("string", "The new title")))
+        put(tool("chat_archive",
+            "Archive or unarchive one chat, by id (archived by default). Archived chats leave the list unless it " +
+                "includes them.",
+            listOf("id"),
+            "id" to prop("string", "Chat id (required)"),
+            "archived" to prop("boolean", "Archive (default true) or unarchive")))
+        put(tool("chat_approve",
+            "Approve the tool calls a chat is waiting on, optionally only one tool by name. chat_status lists " +
+                "what is waiting. Without an id, the chat on screen.",
+            emptyList(),
+            "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "tool" to prop("string", "Only this waiting tool's name (default: everything waiting)")))
+        put(tool("chat_reject",
+            "Reject the tool calls a chat is waiting on, optionally only one tool by name. " +
+                "Without an id, the chat on screen.",
+            emptyList(),
+            "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "tool" to prop("string", "Only this waiting tool's name (default: everything waiting)"),
+            "reason" to prop("string", "What to tell the agent (optional)")))
+        put(tool("chat_search",
+            "Find chats by a word in their title or their agent's name.",
+            listOf("query"),
+            "query" to prop("string", "What to look for"),
+            "limit" to prop("number", "How many to return (default 15, at most 50)"),
+            "offset" to prop("number", "How many to skip (default 0)")))
         put(tool("chat_stop",
             "Stop what a chat is doing, including a chat that is not on screen. Without an id, the chat on screen.",
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
@@ -107,6 +141,12 @@ object ChatMcp {
             "chat_messages" -> messages(vm, args)
             "chat_prompt" -> prompt(vm, args)
             "chat_model" -> model(vm, args)
+            "chat_delete" -> delete(vm, args)
+            "chat_rename" -> rename(vm, args)
+            "chat_archive" -> archive(vm, args)
+            "chat_approve" -> respond(vm, args, approve = true)
+            "chat_reject" -> respond(vm, args, approve = false)
+            "chat_search" -> search(vm, args)
             "chat_stop" -> stop(vm, args)
             "chat_new" -> new(vm, args)
             else -> error("Unknown chat tool \"$name\".")
@@ -233,6 +273,78 @@ object ChatMcp {
             }
             now?.let { put("current_model", it) }
         })
+    }
+
+    private suspend fun delete(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat to delete. Nothing is deleted by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val onScreen = conv.id == vm.currentConversation.value?.id
+        vm.deleteConversation(conv.id)
+        val gone = await(2_000) { vm.allConversations.value.none { it.id == conv.id } }
+        return json(JSONObject().apply {
+            put("deleted", gone)
+            put("id", conv.id)
+            put("title", conv.title)
+            put("on_screen", onScreen)
+            if (!gone) put("note", "The app did not drop it yet; it may need a moment, or its agent refused.")
+        })
+    }
+
+    private suspend fun rename(vm: ChatViewModel, args: JSONObject): JSONObject {
+        if (args.optString("id").trim().isBlank()) return error("Pass id: the chat to rename. Nothing is renamed by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val title = args.optString("title").trim()
+        if (title.isBlank()) return error("Pass title: the new title.")
+        vm.renameConversation(conv.id, title)
+        await(1_500) { vm.allConversations.value.firstOrNull { it.id == conv.id }?.title == title }
+        return json(row(vm, conv).apply {
+            put("renamed", vm.allConversations.value.firstOrNull { it.id == conv.id }?.title == title)
+            put("requested_title", title)
+        })
+    }
+
+    private suspend fun archive(vm: ChatViewModel, args: JSONObject): JSONObject {
+        if (args.optString("id").trim().isBlank()) return error("Pass id: the chat to archive. Nothing is archived by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val want = args.optBoolean("archived", true)
+        vm.setConversationArchived(conv.id, want)
+        await(1_500) { vm.allConversations.value.firstOrNull { it.id == conv.id }?.archived == want }
+        return json(row(vm, conv).apply {
+            put("archived_now", vm.allConversations.value.firstOrNull { it.id == conv.id }?.archived == want)
+        })
+    }
+
+    /** Answers the tool calls a chat is waiting on: one by name, or all of them. */
+    private suspend fun respond(vm: ChatViewModel, args: JSONObject, approve: Boolean): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val only = args.optString("tool").trim()
+        val waiting = JarvisController.allPending().filter { it.chatId == conv.id && (only.isBlank() || it.tool == only) }
+        if (waiting.isEmpty()) {
+            val any = JarvisController.allPending().count { it.chatId == conv.id }
+            return error(if (any == 0) "Nothing is waiting in that chat." else "No \"$only\" is waiting there; it says the chat is waiting on something else.")
+        }
+        val reason = args.optString("reason").trim().takeIf { it.isNotBlank() }
+        waiting.forEach { if (approve) it.approve() else it.reject(reason) }
+        val answered = await(1_500) {
+            JarvisController.allPending().none { it.chatId == conv.id && (only.isBlank() || it.tool == only) }
+        }
+        return json(JSONObject().apply {
+            put("chat_id", conv.id)
+            put("approved", approve)
+            put("answered", answered)
+            put("tools", JSONArray().apply { waiting.forEach { put(it.tool) } })
+            if (!answered) put("note", "The app still lists it as waiting; it may need a moment.")
+        })
+    }
+
+    private fun search(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val q = args.optString("query").trim().lowercase()
+        if (q.isBlank()) return error("Pass query: what to look for.")
+        val rows = vm.conversations.value
+            .filter { it.title.lowercase().contains(q) || it.agent.name.lowercase().contains(q) }
+            .map { row(vm, it) }
+        return json(paged("chats", rows, args))
     }
 
     private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {

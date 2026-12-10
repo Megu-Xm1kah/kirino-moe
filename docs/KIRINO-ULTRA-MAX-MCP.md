@@ -225,6 +225,13 @@ does), so nothing here moves what the user is looking at.
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background, prompt it at once, page stays |
+| `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
+| `chat_delete` | W | Delete one chat by id (the id is required) |
+| `chat_rename` | W | Rename one chat by id |
+| `chat_archive` | W | Archive or unarchive one chat by id |
+| `chat_approve` | W | Approve the tool calls a chat waits on, all or one by name |
+| `chat_reject` | W | Reject the tool calls a chat waits on, all or one by name |
+| `chat_search` | R | Find chats by a word in their title or agent |
 
 ## 6. Picker UX
 

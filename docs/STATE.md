@@ -14,6 +14,7 @@
 ## Validation pending
 
 - `app_toast` (a short line inside the app) and `app_command` (`new_chat`, `new_chat_agent`): the first closes the visible half of the app tools, the second is Phase 1's command registry; both report whether they applied.
+- chat_mcp lifecycle: `chat_delete(id)`, `chat_rename(id, title)`, `chat_archive(id, archived)`, `chat_search(query)`, and `chat_approve` / `chat_reject` for the tool calls a chat waits on (`JarvisController.allPending()` by chat id). Each id is required where it deletes or renames.
 - `chat_model(id, model)` (chat_mcp): changes one chat's model by id, with no default to the chat on screen, and reports whether a running turn survived the switch (`busy_before`, `turn_kept`), so the question is answered by a measurement instead of a guess. On 2026-12-10 `app_command(model)` was removed after it switched the model of whichever chat was on screen (another session's) and interrupted that chat's step.
 - Live UI 2B (`app_ui_type`, `app_ui_click`, `app_ui_wait`): paste through the clipboard and Ctrl+V, a click that reports whether the page changed, and a wait for a page change or for the picture to change.
 - Live UI 2A (`app_ui_snapshot`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`): the picture comes from `PixelCopy` at up to 1000 px wide, taps and swipes use its pixels and are dispatched on the main thread, and the tools say why when the app is not in front or has no window.
