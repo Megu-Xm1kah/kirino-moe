@@ -596,6 +596,9 @@ fun SettingsDialog(
     // Intercept system Back button
     BackHandler(enabled = true) { goBack() }
 
+    // app_mcp's app_back takes the same step: the window lends it to whatever is in front
+    SettingsBackGuard { goBack() }
+
     // a result's page left for a page Back doesn't lead from to it (a link to another part of Settings): the way back to
     // the results ends there
     LaunchedEffect(currentSection) {

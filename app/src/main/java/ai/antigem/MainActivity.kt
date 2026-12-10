@@ -317,6 +317,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // app_mcp's app_back: one level, the same steps the Back button takes (the Settings dialog first, as Back does)
+            val backRequest by chatViewModel.requestedBack.collectAsState()
+            LaunchedEffect(backRequest) {
+                if (backRequest == 0) return@LaunchedEffect
+                when {
+                    showPageOverview -> showPageOverview = false
+                    settingsWindow.back != null -> settingsWindow.leave()
+                    currentViewMode != AppViewMode.CHAT ->
+                        currentViewMode =
+                            if (previousViewMode != currentViewMode && previousViewMode != AppViewMode.BROWSER) previousViewMode else AppViewMode.CHAT
+                }
+                chatViewModel.consumeRequestedBack()
+            }
+
             val floatingSwitcherOrientation by chatViewModel.floatingSwitcherOrientation.collectAsState()
             val savedSwitcherItems by chatViewModel.floatingSwitcherItems.collectAsState()
             // the Network page shows in the switcher and the page overview only while the Network Interceptor is on
@@ -411,6 +425,8 @@ class MainActivity : ComponentActivity() {
 
             // Any page change (a pill's icon panel, a notification, a screen's own button) closes the page overview
             LaunchedEffect(currentViewMode) { showPageOverview = false }
+            // app_mcp: whether the overview covers the pages right now
+            LaunchedEffect(showPageOverview) { ai.antigem.data.app.AppUiState.overview.value = showPageOverview }
             // A two-finger tap opens the overview only while it is in use (Settings: the switcher pill or its own pill)
             SideEffect { twoFingerTapEnabled = switcherTapOpensOverview || overviewPillEnabled }
             // Overview turned off in Settings: free its page pictures
@@ -1409,6 +1425,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // app_mcp: a page switch is visible only while this window is in front
+        ai.antigem.data.app.AppUiState.foreground.value = true
         instanceRef = java.lang.ref.WeakReference(this)
         // the app text size was changed in the floating chat's Settings: start again with it
         if (ai.antigem.theme.AppFontScale.read(this) != appFontScaleSaved) {
@@ -1422,6 +1440,11 @@ class MainActivity : ComponentActivity() {
         // the chroot's DNS: a network switch the callback missed while AntiGem was in the background (no root call when unchanged)
         val chroot = ai.antigem.data.local.chroot.ChrootManager
         if (chroot.isActiveNow()) chroot.scope.launch { chroot.refreshDns(applicationContext) }
+    }
+
+    override fun onPause() {
+        ai.antigem.data.app.AppUiState.foreground.value = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

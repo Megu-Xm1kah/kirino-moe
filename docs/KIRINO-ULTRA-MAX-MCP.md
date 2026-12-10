@@ -70,11 +70,12 @@ Headless tools act on app objects; live tools act on the visible UI.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `app_screen` | R | Current route, arguments, back stack, visible dialogs |
-| `app_state` | R | Current chat, agent, model, theme, foreground state |
-| `app_navigate` | W | Open a route with arguments |
+| `app_screen` | R | The page shown, the window in front, the page overview, what is pending |
+| `app_state` | R | Page, theme, streaming, agents, chat, Settings page, overview, foreground |
+| `app_navigate` | W | Open a page, wait for it, report `shown` |
 | `app_back` | W | Pop one screen or dismiss a dialog |
-| `app_open_settings` | W | Open a Settings page or section |
+| `app_open_settings` | W | Open a Settings page or section, report `opened` |
+| `app_wait` | R | Wait until a page is the one shown |
 | `app_command` | W | One registry of app actions (new chat, switch model, toggle setting) |
 | `app_toast` | W | Show a short message or attention banner to the user |
 | `app_ask` | W | Ask the user with choice cards and return the answer |
@@ -89,7 +90,11 @@ Headless tools act on app objects; live tools act on the visible UI.
 
 Headless first (state-level, works in background), live second (needs the activity in front). Refs follow the browser MCP model: valid until the screen changes.
 
-Implemented (`app_mcp`, `/app`): `app_screen`, `app_state`, `app_navigate`, `app_open_settings`, `app_home`. The rest is Phase 2.
+Implemented (`app_mcp`, `/app`): `app_screen`, `app_state`, `app_navigate`, `app_open_settings`, `app_back`, `app_wait`,
+`app_home`. The page-moving tools wait for the UI to apply the change and report `shown` / `opened` instead of
+claiming it. `app_back` takes the same step as the Back button, including the Settings dialog's own back stack
+(through `SettingsBackGuard`), so it does not skip a section's parent or the unsaved-servers prompt. The rest is
+Phase 2.
 
 ### 5.2 Files and git (`files_mcp`, proposed)
 
@@ -233,7 +238,8 @@ One broken group never breaks the whole thing:
 ## 9. Phases
 
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
-2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home. Remaining: a real back-stack pop and the command registry.
+2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait, and
+   truthful results. Remaining: the command registry.
 3. **Phase 2:** app control live (snapshot, refs, click, type, scroll, lock).
 4. **Phase 3:** files and git, memory and context.
 5. **Phase 4:** media and voice, automation, privacy, system.

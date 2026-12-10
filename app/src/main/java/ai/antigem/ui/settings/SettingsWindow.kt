@@ -27,6 +27,17 @@ internal fun SettingsLeaveGuard(onLeave: (() -> Unit) -> Unit) {
     }
 }
 
+/** The dialog lends its Back to the window, so app_mcp's app_back walks the same steps as the Back button. */
+@Composable
+internal fun SettingsBackGuard(onBack: () -> Unit) {
+    val window = LocalSettingsWindow.current ?: return
+    val latestBack by rememberUpdatedState(onBack)
+    DisposableEffect(window) {
+        window.back = { latestBack() }
+        onDispose { window.back = null }
+    }
+}
+
 /** The main activity selects a page. Floating chat keeps its own visibility. */
 internal class SettingsWindow(
     private val readPage: (() -> Boolean)? = null,
@@ -34,6 +45,15 @@ internal class SettingsWindow(
 ) {
     private val floatingOpen = mutableStateOf(false)
     var confirmLeave: ((() -> Unit) -> Unit)? = null
+
+    /** The dialog's own Back (a section back to its parent, or out of Settings); app_mcp's app_back calls it. */
+    var back: (() -> Unit)? = null
+
+    /** One level back from outside: the dialog's Back when it is composed, otherwise leave the page. */
+    fun leave() {
+        val step = back
+        if (step != null) step() else open = false
+    }
 
     var open: Boolean
         get() = readPage?.invoke() ?: floatingOpen.value

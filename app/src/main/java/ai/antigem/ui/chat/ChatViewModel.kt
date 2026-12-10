@@ -1197,6 +1197,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         requestedSettingsSection.value = null
     }
 
+    /** app_mcp's app_back: one level back, the same steps the Back button takes. MainActivity does them and resets to 0. */
+    val requestedBack = MutableStateFlow(0)
+
+    fun requestBack() {
+        requestedBack.value += 1
+    }
+
+    fun consumeRequestedBack() {
+        requestedBack.value = 0
+    }
+
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */
     private val _messages = store.messages
     private val agentMessages = byAgent(_messages, claudeBackend.messages, openCodeBackend.messages, codexBackend.messages, localBackend.messages, dshBackend.messages)
