@@ -72,6 +72,7 @@ import ai.antigem.i18n.L
 /** Where the Teams page is (a small stack: back goes one step). */
 sealed interface TeamsRoute {
     data object Home : TeamsRoute
+    data object SettingsRoute : TeamsRoute
     data class MemberPage(val id: String) : TeamsRoute
     data class Edit(val id: String?) : TeamsRoute
     data class ChatRoute(val id: String) : TeamsRoute
@@ -152,7 +153,12 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
                         if (r.id == null && created != null) stack.add(TeamsRoute.MemberPage(created))
                     }
                 )
-                is TeamsRoute.ChatRoute -> TeamChatPage(vm = vm, chatId = r.id, isVisible = isVisible, onBack = { goBack() }, onOpenChat = onShowChat)
+                is TeamsRoute.ChatRoute -> TeamChatPage(vm = vm, chatId = r.id, isVisible = isVisible, onBack = { goBack() },
+                    onOpenChat = onShowChat, onOpenSettings = { stack.add(TeamsRoute.SettingsRoute) })
+                is TeamsRoute.SettingsRoute -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    TeamsTopBar(title = L.common.settings, onBack = { goBack() }) {}
+                    TeamsSettingsContent(vm = vm)
+                }
                 is TeamsRoute.TaskRoute -> TaskPage(vm = vm, taskId = r.id, onBack = { goBack() },
                     onTask = { stack.add(TeamsRoute.TaskRoute(it)) },
                     onOpenWork = { sid ->

@@ -100,7 +100,7 @@ import kotlinx.serialization.json.Json
 
 /** A group, team chat or side chat on its own page (docs/teams/08-ui.md § Team chat screen). */
 @Composable
-fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: () -> Unit, onOpenChat: () -> Unit) {
+fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: () -> Unit, onOpenChat: () -> Unit, onOpenSettings: () -> Unit) {
     val version by TeamCore.version.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) }
     if (chat == null) {
@@ -171,7 +171,7 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                         Icon(Icons.Default.Menu, contentDescription = L.common.menu)
                     }
                 }) {
-                IconButton(onClick = { vm.requestSettingsSection("TEAMS"); onOpenChat() }) {
+                IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Outlined.Settings, contentDescription = L.common.settings)
                 }
                 // one Box so the menu anchors to the 3-dot button, not to the actions row
@@ -546,14 +546,13 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
             }
             if (open) {
-                messages.forEach { message ->
-                    message.thoughtText?.let { thought ->
-                        Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp))
-                    }
-                    if (message.toolCalls.isNotEmpty()) {
-                        MessageBubble(message = message, showStats = false, showActions = false)
-                    }
+                // thoughts first, once each: the tool bubbles below draw no thinking of their own
+                messages.mapNotNull { it.thoughtText }.forEach { thought ->
+                    Text(thought, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
+                messages.filter { it.toolCalls.isNotEmpty() }.forEach { message ->
+                    MessageBubble(message = message.copy(thoughtText = null), showStats = false, showActions = false)
                 }
             } else if (preview.isNotBlank()) {
                 Text(preview, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,

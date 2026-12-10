@@ -2,6 +2,22 @@ package ai.antigem.data.app
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Base64
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.Window
+import ai.antigem.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.netcap.NetcapFeature
 import ai.antigem.ui.chat.ChatViewModel
@@ -18,7 +34,9 @@ import org.json.JSONObject
  * where the app is, switching pages, going back, opening a settings page and reading app state.
  * A page switch is applied by the UI on its next composition, so the tools that move the app wait for it to land
  * and report whether it did instead of claiming it did.
- * Live UI tools (snapshot, element refs, taps, typing, input lock) come in a later phase.
+ * The live tools (app_ui_*) work the screen itself: a snapshot of the window, taps and swipes at its pixels, and
+ * the keys (back, home, enter). They need the app in front and a window to copy, and they fail with a reason
+ * instead of pretending when it has none.
  * Served by AndroidLocalBridgeServer at /app, and included in the aggregated Kirino Ultra Max endpoint.
  */
 object KirinoAppMcp {
@@ -27,6 +45,8 @@ object KirinoAppMcp {
         "read app state (app_state), switch pages (app_navigate), open a Settings page (app_open_settings), " +
         "go back one level (app_back), wait for a page to show (app_wait), and return to the chat page (app_home). " +
         "Each call reports what the app shows after it, and whether the change landed yet. Call these directly by name. " +
+        "app_ui_snapshot, app_ui_tap, app_ui_swipe and app_ui_key work the screen itself: coordinates are the " +
+        "snapshot's pixels, and they need the app in front. " +
         "The app must be running on this phone; nothing here touches other apps (that is android_automation_mcp)."
 
     /** The pages MainActivity can show; the same names jarvis_open_screen accepts. */
@@ -83,6 +103,25 @@ object KirinoAppMcp {
             "timeout_ms" to prop("number", "How long to wait, in ms (default 2000, at most 10000).")))
         put(tool("app_home",
             "Drop any pending page or Settings request and show the chat page, then report whether it is showing."))
+        put(tool("app_ui_snapshot",
+            "A picture of the app's screen now, plus its size, density and the page. Coordinates for app_ui_tap and " +
+                "app_ui_swipe are this picture's pixels. Fails when the app has no window on screen.",
+            emptyList(),
+            "max_width" to prop("number", "Widest the picture may be (default 1000, 320 to 2000); it is scaled to fit.")))
+        put(tool("app_ui_tap",
+            "Tap the app's screen at a pixel of the last snapshot. The user sees the tap.",
+            listOf("x", "y"),
+            "x" to prop("number", "The pixel's x in the last snapshot"),
+            "y" to prop("number", "The pixel's y in the last snapshot")))
+        put(tool("app_ui_swipe",
+            "Swipe across the app's screen, in the last snapshot's pixels (a scroll, a drawer). The user sees it.",
+            listOf("x1", "y1", "x2", "y2"),
+            "x1" to prop("number", "Start x"), "y1" to prop("number", "Start y"),
+            "x2" to prop("number", "End x"), "y2" to prop("number", "End y"),
+            "ms" to prop("number", "How long the swipe takes (default 300, 50 to 2000)")))
+        put(tool("app_ui_key",
+            "Press one key on the app: back (the Back button), enter, or home (leaves for the home screen).",
+            listOf("key"), "key" to prop("string", "back, enter or home")))
     }
 
     fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -95,6 +134,10 @@ object KirinoAppMcp {
             "app_back" -> back(vm, args)
             "app_wait" -> waitFor(vm, args)
             "app_home" -> home(vm, args)
+            "app_ui_snapshot" -> snapshot(vm, args)
+            "app_ui_tap" -> tap(vm, args)
+            "app_ui_swipe" -> swipe(vm, args)
+            "app_ui_key" -> key(vm, args)
             else -> error("Unknown app tool \"$name\".")
         }
     }
@@ -232,6 +275,144 @@ object KirinoAppMcp {
             put("shown", JarvisController.screen.value == "chat")
             put("waited_ms", waited)
         })
+    }
+
+    // ---------------- live UI (app_ui_*)
+
+    /** The snapshot's size and the window's, so a pixel of the picture is mapped onto the screen. */
+    @Volatile private var shotWidth = 0
+    @Volatile private var shotHeight = 0
+    @Volatile private var screenWidth = 0
+    @Volatile private var screenHeight = 0
+
+    /** The app's window while it is in front: live tools act on what the user sees. */
+    private fun frontActivity(): MainActivity? = MainActivity.currentInstance?.takeIf { AppUiState.foreground.value }
+
+    private suspend fun capture(window: Window, maxWidth: Int): Bitmap? = withContext(Dispatchers.Main) {
+        val decor = window.peekDecorView() ?: return@withContext null
+        if (!decor.isAttachedToWindow || decor.width <= 0 || decor.height <= 0) return@withContext null
+        val full = try {
+            Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            return@withContext null
+        }
+        val code = suspendCancellableCoroutine<Int> { cont ->
+            PixelCopy.request(window, full, { cont.resume(it) }, Handler(Looper.getMainLooper()))
+        }
+        if (code != PixelCopy.SUCCESS) return@withContext null
+        screenWidth = full.width
+        screenHeight = full.height
+        val small = if (full.width <= maxWidth) full else Bitmap.createScaledBitmap(
+            full, maxWidth, (full.height.toLong() * maxWidth / full.width).toInt().coerceAtLeast(1), true
+        )
+        shotWidth = small.width
+        shotHeight = small.height
+        small
+    }
+
+    private suspend fun snapshot(vm: ChatViewModel, args: JSONObject): JSONObject {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            return error("A screen copy needs Android 8 or newer.")
+        }
+        val activity = frontActivity() ?: return error("The app is not in front. Open it, or use app_state to see where it is.")
+        val maxWidth = args.optInt("max_width", 1_000).coerceIn(320, 2_000)
+        val bitmap = capture(activity.window, maxWidth)
+            ?: return error("Nothing to copy: the app has no window on screen (the phone may be locked or the screen off).")
+        val bytes = ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        }
+        val info = JSONObject().apply {
+            put("image_width", shotWidth)
+            put("image_height", shotHeight)
+            put("screen_width", screenWidth)
+            put("screen_height", screenHeight)
+            put("page", JarvisController.screen.value)
+            put("png_kb", bytes.size / 1024)
+            put("note", "app_ui_tap and app_ui_swipe take this picture's pixels.")
+        }
+        return JSONObject().put("content", JSONArray().apply {
+            put(JSONObject().put("type", "image").put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)).put("mimeType", "image/png"))
+            put(JSONObject().put("type", "text").put("text", info.toString(2)))
+        })
+    }
+
+    /** A pixel of the last snapshot as a pixel of the window now. */
+    private fun point(x: Double, y: Double, activity: MainActivity): Pair<Float, Float>? {
+        if (shotWidth <= 0 || shotHeight <= 0) return null
+        val decor = activity.window.peekDecorView() ?: return null
+        val sx = decor.width.toDouble() / shotWidth
+        val sy = decor.height.toDouble() / shotHeight
+        return Pair((x * sx).toFloat().coerceIn(0f, decor.width.toFloat()), (y * sy).toFloat().coerceIn(0f, decor.height.toFloat()))
+    }
+
+    private suspend fun tap(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        val at = point(args.optDouble("x", -1.0), args.optDouble("y", -1.0), activity)
+            ?: return error("No snapshot yet. Call app_ui_snapshot first: taps use its pixels.")
+        return json(touch(activity) { now ->
+            listOf(
+                MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, at.first, at.second, 0),
+                MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, at.first, at.second, 0)
+            )
+        }.apply {
+            put("tapped", JSONObject().put("x", at.first).put("y", at.second))
+            put("page", JarvisController.screen.value)
+        })
+    }
+
+    private suspend fun swipe(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        val from = point(args.optDouble("x1", -1.0), args.optDouble("y1", -1.0), activity)
+            ?: return error("No snapshot yet. Call app_ui_snapshot first: swipes use its pixels.")
+        val to = point(args.optDouble("x2", -1.0), args.optDouble("y2", -1.0), activity)
+            ?: return error("No snapshot yet. Call app_ui_snapshot first: swipes use its pixels.")
+        val ms = args.optInt("ms", 300).coerceIn(50, 2_000)
+        return json(touch(activity) { now ->
+            val events = mutableListOf(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, from.first, from.second, 0))
+            val steps = 12
+            for (i in 1..steps) {
+                val f = i.toFloat() / steps
+                events += MotionEvent.obtain(now, now + (ms.toLong() * i / steps), MotionEvent.ACTION_MOVE,
+                    from.first + (to.first - from.first) * f, from.second + (to.second - from.second) * f, 0)
+            }
+            events += MotionEvent.obtain(now, now + ms, MotionEvent.ACTION_UP, to.first, to.second, 0)
+            events
+        }.apply {
+            put("swiped", JSONObject().put("from_x", from.first).put("from_y", from.second)
+                .put("to_x", to.first).put("to_y", to.second).put("ms", ms))
+            put("page", JarvisController.screen.value)
+        })
+    }
+
+    /** Sends the touches on the main thread and drops them after. */
+    private suspend fun touch(activity: MainActivity, build: (Long) -> List<MotionEvent>): JSONObject = withContext(Dispatchers.Main) {
+        val decor = activity.window.peekDecorView()
+        val now = SystemClock.uptimeMillis()
+        if (decor == null || !decor.isAttachedToWindow) return@withContext JSONObject().put("sent", false)
+        val events = build(now)
+        events.forEach { decor.dispatchTouchEvent(it) }
+        events.forEach { it.recycle() }
+        JSONObject().put("sent", true)
+    }
+
+    private suspend fun key(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val name = args.optString("key").trim().lowercase()
+        if (name !in listOf("back", "enter", "home")) return error("Pass key: back, enter or home.")
+        val activity = frontActivity() ?: return error("The app is not in front. Open it first.")
+        when (name) {
+            "back" -> withContext(Dispatchers.Main) { activity.onBackPressedDispatcher.onBackPressed() }
+            "enter" -> withContext(Dispatchers.Main) {
+                val decor = activity.window.peekDecorView()
+                val now = SystemClock.uptimeMillis()
+                decor?.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0))
+                decor?.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0))
+            }
+            "home" -> withContext(Dispatchers.Main) {
+                activity.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        return json(screen(vm).apply { put("pressed", name) })
     }
 
     private fun json(o: JSONObject) = text(o.toString(2))
