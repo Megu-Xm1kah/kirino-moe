@@ -39,6 +39,9 @@ object TeamsNav {
 
     fun openTask(taskId: String) = show(TeamsRoute.TaskRoute(taskId))
 
+    /** The new-member editor (the drawer's Add member row). */
+    fun newMember() = show(TeamsRoute.Edit(null))
+
     fun pageShown() { _pageWanted.value = false }
 
     private val _needs = MutableStateFlow(false)

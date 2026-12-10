@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DrawerValue
@@ -130,6 +131,10 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                         scope.launch {
                             if (TeamsNav.startChatWith(vm, m)) { drawerState.close(); onOpenChat() }
                         }
+                    },
+                    onAddMember = {
+                        TeamsNav.newMember()
+                        scope.launch { drawerState.close() }
                     }
                 ),
                 onSelectConversation = { id ->
@@ -166,6 +171,9 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                         Icon(Icons.Default.Menu, contentDescription = L.common.menu)
                     }
                 }) {
+                IconButton(onClick = { vm.requestSettingsSection("TEAMS"); onOpenChat() }) {
+                    Icon(Icons.Outlined.Settings, contentDescription = L.common.settings)
+                }
                 // one Box so the menu anchors to the 3-dot button, not to the actions row
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.teamChat.more) }

@@ -120,7 +120,8 @@ data class DrawerFilters(
     val onOrderChange: (List<String>) -> Unit = {},
     val onWrapChange: (Boolean) -> Unit = {},
     val onCloseDrawer: () -> Unit = {},
-    val onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null
+    val onNewChatWithMember: ((ai.antigem.data.teams.Member) -> Unit)? = null,
+    val onAddMember: (() -> Unit)? = null
 )
 
 /** The drawer's filter choice, kept across drawer instances (chat screen and Teams room) and page changes. */
@@ -194,6 +195,7 @@ fun ChatHistoryDrawer(
     val onToggleFilterWrap = drawerFilters.onWrapChange
     val onCloseDrawer = drawerFilters.onCloseDrawer
     val onNewChatWithMember = drawerFilters.onNewChatWithMember
+    val onAddMember = drawerFilters.onAddMember
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var showFullSearchDialog by remember { mutableStateOf(false) }
@@ -2957,10 +2959,24 @@ private fun TeamsDrawerTree(
                 }
             )
         }
-        if (members.isNotEmpty()) {
+        if (members.isNotEmpty() || onAddMember != null) {
             Text(L.teams.team.members, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
+            if (onAddMember != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                        .clip(RoundedCornerShape(8.dp)).clickable { onAddMember?.invoke() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(L.teams.memberEditor.newMember, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+            }
             members.forEach { m ->
                 val open = m.id in DrawerTreeExpansion.members
                 // no count pill to fill while closed, so the topics load only when the member is open
@@ -3024,12 +3040,9 @@ private fun TeamsTreeRow(
     onLongClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
-    val rowColor by androidx.compose.animation.animateColorAsState(
-        if (open) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent, label = "teamsRow")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(rowColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
