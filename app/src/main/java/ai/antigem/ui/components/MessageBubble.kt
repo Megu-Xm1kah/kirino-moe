@@ -90,6 +90,8 @@ fun MessageBubble(
     pendingQueuedUserMessage: String? = null,
     /** The token, cache and time stats under the reply (Settings → Appearance). */
     showStats: Boolean = true,
+    /** The copy and regenerate row under the reply (off where they make no sense, e.g. a Teams room). */
+    showActions: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -313,7 +315,8 @@ fun MessageBubble(
                             Spacer(modifier = Modifier.height(4.dp))
                         }
 
-                        Row(
+                        // copy and regenerate: not every surface can act on them
+                        if (showActions) Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Start,
                             verticalAlignment = Alignment.CenterVertically

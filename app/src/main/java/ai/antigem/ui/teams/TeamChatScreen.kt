@@ -490,7 +490,7 @@ private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
         id = "team-$id",
         conversationId = chatId,
         role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
-        content = if (toolOnly) "" else text,
+        content = if (toolOnly) "" else text.trimStart(' ', '\t'),
         thoughtText = reasoning.takeIf { showAll },
         toolCalls = if (!showAll) emptyList()
         else toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
@@ -569,7 +569,7 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
             }
             index = end
         } else {
-            key("$keyPrefix-$index") { MessageBubble(message = message, showStats = false) }
+            key("$keyPrefix-$index") { MessageBubble(message = message, showStats = false, showActions = false) }
             index++
         }
     }
