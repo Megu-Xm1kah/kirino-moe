@@ -495,12 +495,19 @@ object KirinoAppMcp {
             }
             "new_chat_agent", "agent" -> {
                 val agent = agentKind(value) ?: return error("Pass value: agy, claude, opencode, codex, dsh or local.")
-                val applied = vm.setNewChatAgent(agent)
+                if (agent !in vm.enabledAgents.value) {
+                    return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
+                }
+                val before = vm.currentConversation.value?.id
+                // the choice is always saved; a fresh chat that is open is restarted on that agent too
+                vm.setNewChatAgent(agent)
+                val started = vm.currentConversation.value?.id != before
                 json(screen(vm).apply {
                     put("command", "new_chat_agent")
-                    put("applied", applied)
+                    put("applied", true)
                     put("agent", agent.name.lowercase())
-                    if (!applied) put("note", "That agent is not enabled, so new chats keep their agent.")
+                    put("started_chat", started)
+                    if (!started) put("note", "New chats start on that agent; the chat on screen stays as it is.")
                 })
             }
             "model" -> {
