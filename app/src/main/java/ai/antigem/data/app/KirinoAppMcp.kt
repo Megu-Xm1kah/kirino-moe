@@ -124,7 +124,7 @@ object KirinoAppMcp {
             listOf("key"), "key" to prop("string", "back, enter or home")))
     }
 
-    fun call(context: Context, name: String, args: JSONObject): JSONObject {
+    suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         val vm = ChatViewModelHolder.get(context.applicationContext as Application)
         return when (name) {
             "app_screen" -> json(screen(vm))
