@@ -16,15 +16,20 @@ An argument in bold is required.
 | `app_home` | W | wait_ms | Back to the chat page, pending requests dropped |
 | `app_toast` | W | **text** | One short line inside the app |
 | `app_command` | W | **name**, value | `new_chat`, `new_chat_agent` |
-| `app_ui_snapshot` | R | max_width | Picture of the screen plus its size, page and PNG size |
+| `app_ui_snapshot` | R | max_width | Picture of the screen plus its size, page, PNG size and `nodes` |
 | `app_ui_tap` | C | **x**, **y** | Tap a pixel of the last snapshot |
 | `app_ui_swipe` | C | **x1**, **y1**, **x2**, **y2**, ms | Swipe across the screen |
 | `app_ui_key` | C | **key** | `back`, `enter` or `home` |
+| `app_ui_find` | R | **query**, limit | Elements by text, with a ref each |
+| `app_ui_click_ref` | C | **ref** | The element's own click, or a tap in its middle |
+| `app_ui_set_text_ref` | C | **ref**, **text** | Put text into the field by `ACTION_SET_TEXT` |
 | `app_ui_type` | C | **text** | Paste into the field the user is in |
 | `app_ui_click` | C | **x**, **y** | Tap, then report whether the page changed |
 | `app_ui_wait` | R | for, timeout_ms | Wait for a page change or a picture change |
 
-Live tools (`app_ui_*`) need the app in front and a window to copy, and say so when it is missing.
+Live tools (`app_ui_*`) need the app in front and a window to copy. The element refs need the accessibility
+service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
+snapshot or find.
 
 ## chat_mcp: the chats (15)
 

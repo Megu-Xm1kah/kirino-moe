@@ -1,8 +1,9 @@
 # Kirino Ultra Max MCP
 
 Status: DRAFT. Implemented: Phase 0, the headless half of Phase 1 (the command registry is left), `chat_mcp` with
-one live transcript per chat in the OpenCode backend, and live UI 2A and 2B (snapshot, tap, swipe, key, type, click,
-wait, plus `app_toast` and `app_command`). Planned: 2C refs and the lock, then shapes 2 and 3.
+one live transcript per chat in the OpenCode backend, and live UI 2A, 2B and 2C (snapshot with refs, tap, swipe,
+key, type, click, wait, find, by-ref click and set text, plus `app_toast` and `app_command`). Planned: the lock,
+then shapes 2 and 3.
 Owner surface: the aggregated `kirino` endpoint of `AndroidLocalBridgeServer`, shown in the app as **Kirino Ultra Max**.
 
 ## 1. What it is
@@ -291,8 +292,8 @@ prompts a chat without selecting it. What is still missing is two live streams i
 1. **Phase 0 (this change):** rename to Kirino Ultra Max, picker search/presets/tiers, per-group fallback, this spec.
 2. **Phase 1 (partly done):** app control headless. Done: screen, state, navigate, settings, home, back, wait,
    truthful results and `app_command` (new chat, new-chat agent). Remaining: more commands, if any are needed.
-3. **Phase 2:** app control live. 2A and 2B done (snapshot, tap, swipe, key, type, click, wait); next 2C refs from
-   the Compose semantics tree, then the lock. Plan: [live-ui-mcp.md](live-ui-mcp.md).
+3. **Phase 2:** app control live. 2A, 2B and 2C done (snapshot with element refs, tap, swipe, key, type, click,
+   wait, find, click and set text by ref); next the lock. Plan: [live-ui-mcp.md](live-ui-mcp.md).
 4. **Phase 3:** files and git, memory and context.
 5. **Phase 4:** media and voice, automation, privacy, system.
 6. **Phase 5:** dedupe Jarvis overlaps, presets tuned by usage, grant import/export.

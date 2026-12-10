@@ -42,15 +42,18 @@ differ, so a blinking cursor is ignored and a dialog or a menu is not.
 Typing through key events per character is slow and loses emoji and non-Latin text, so paste is the honest route.
 What it cannot do is a field that refuses paste, and that is reported.
 
-## 2C · Refs from the Compose semantics tree (third)
+## 2C · Refs from the semantics tree (third, done)
 
 `app_ui_snapshot` gains `nodes`: every node with `role`, `text`, `enabled`, `bounds`, `selected` and a `ref` that is
 valid until the screen changes (the browser MCP's model). Source: `AndroidComposeView`'s accessibility node provider,
 found by walking the decor view. Compose builds that tree only while an accessibility service asks for it, so this step
 first checks whether the provider answers, and says so in the tool result rather than returning an empty list.
 
-Then: `app_ui_find(text)` (R), `app_ui_click_ref(ref)` (C), `app_ui_set_text_ref(ref, text)` (C, through
-`ACTION_SET_TEXT`), `app_ui_scroll_ref(ref, direction)` (C).
+Done in `KirinoAppMcp`: `app_ui_snapshot` adds `nodes` (ref, role, text, enabled, clickable, editable, checked,
+bounds) from the app's window when the accessibility service is running and the app is in front; otherwise
+`nodes_unavailable` says which is missing. `app_ui_find(query)` returns the matching nodes and refs, `app_ui_click_ref`
+runs the element's own `ACTION_CLICK` and taps its middle when it has none, and `app_ui_set_text_ref` uses
+`ACTION_SET_TEXT`. Refs last until the next snapshot or find. `app_ui_scroll_ref` is not written.
 
 ## 2D · Input lock and attention
 
