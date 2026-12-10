@@ -1,6 +1,7 @@
 # Kirino Ultra Max MCP
 
-Status: DRAFT, Phase 0 and the headless half of Phase 1 implemented in code, later phases planned.
+Status: DRAFT. Implemented: Phase 0, the headless half of Phase 1 (the command registry is left), and `chat_mcp` with
+one live transcript per chat in the OpenCode backend. Planned: the live UI (`live-ui-mcp.md`), then shapes 2 and 3.
 Owner surface: the aggregated `kirino` endpoint of `AndroidLocalBridgeServer`, shown in the app as **Kirino Ultra Max**.
 
 ## 1. What it is
