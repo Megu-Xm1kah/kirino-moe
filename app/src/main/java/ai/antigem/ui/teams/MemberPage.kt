@@ -87,7 +87,7 @@ fun MemberPage(
     var confirmReset by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            TeamsTopBar(title = m.name, onBack = onBack) {
+            TeamsTopBar(title = m.name, onBack = onBack, titleColor = m.accentColor()) {
                 var menu by remember { mutableStateOf(false) }
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.member.more) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

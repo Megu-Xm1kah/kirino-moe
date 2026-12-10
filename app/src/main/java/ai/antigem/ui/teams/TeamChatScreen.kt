@@ -346,7 +346,8 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             val names = chat.memberIds.mapNotNull { TeamCore.member(it)?.name } + "all"
             LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(names.filter { it.startsWith(word.drop(1), true) }) { n ->
-                    AssistChip(onClick = { inputState.setTextAndPlaceCursorAtEnd(typed.dropLast(word.length) + "@$n ") }, label = { Text("@$n") })
+                    AssistChip(onClick = { inputState.setTextAndPlaceCursorAtEnd(typed.dropLast(word.length) + "@$n ") },
+                        label = { Text("@$n", color = TeamCore.member(n)?.accentColor() ?: MaterialTheme.colorScheme.primary) })
                 }
             }
         }

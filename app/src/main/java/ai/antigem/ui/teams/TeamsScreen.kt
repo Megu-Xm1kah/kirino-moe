@@ -57,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -191,12 +192,13 @@ private fun TeamsTasks(onBack: () -> Unit, onTask: (String) -> Unit) {
 
 @Composable
 fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyList(),
-                leading: (@Composable () -> Unit)? = null, actions: @Composable () -> Unit = {}) {
+                leading: (@Composable () -> Unit)? = null, titleColor: Color? = null, actions: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (leading != null) leading()
         else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
         if (faces.isNotEmpty()) Row(Modifier.padding(end = 8.dp)) { faces.take(3).forEach { MemberFace(it, 26.dp) } }
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = titleColor ?: Color.Unspecified)
         actions()
     }
 }
