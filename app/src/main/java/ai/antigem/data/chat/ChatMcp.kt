@@ -85,7 +85,8 @@ object ChatMcp {
                 "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
-            "model" to prop("string", "The model's id, e.g. provider/model")))
+            "model" to prop("string", "The model's id, e.g. provider/model"),
+            "force" to prop("boolean", "Switch even while the chat is working (that stops its turn); default false")))
         put(tool("chat_stop",
             "Stop what a chat is doing, including a chat that is not on screen. Without an id, the chat on screen.",
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
@@ -194,6 +195,10 @@ object ChatMcp {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val model = args.optString("model").trim()
         if (model.isBlank()) return error("Pass model: the model's id, e.g. provider/model.")
+        // switching a model stops the chat's running turn: never do that by accident
+        if (JarvisDriver.isBusy(conv.id) && !args.optBoolean("force", false)) {
+            return error("The chat is working on a turn, and switching its model stops that turn. Wait for it, or pass force: true.")
+        }
         val onScreen = conv.id == vm.currentConversation.value?.id
         val applied: Result<Unit>? = when (conv.agent) {
             AgentKind.OPENCODE -> if (onScreen) {
