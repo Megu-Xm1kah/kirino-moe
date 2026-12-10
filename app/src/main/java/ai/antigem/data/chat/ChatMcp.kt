@@ -299,8 +299,9 @@ object ChatMcp {
         if (title.isBlank()) return error("Pass title: the new title.")
         vm.renameConversation(conv.id, title)
         await(1_500) { vm.allConversations.value.firstOrNull { it.id == conv.id }?.title == title }
-        return json(row(vm, conv).apply {
-            put("renamed", vm.allConversations.value.firstOrNull { it.id == conv.id }?.title == title)
+        val live = vm.allConversations.value.firstOrNull { it.id == conv.id } ?: conv
+        return json(row(vm, live).apply {
+            put("renamed", live.title == title)
             put("requested_title", title)
         })
     }
@@ -311,8 +312,11 @@ object ChatMcp {
         val want = args.optBoolean("archived", true)
         vm.setConversationArchived(conv.id, want)
         await(1_500) { vm.allConversations.value.firstOrNull { it.id == conv.id }?.archived == want }
-        return json(row(vm, conv).apply {
-            put("archived_now", vm.allConversations.value.firstOrNull { it.id == conv.id }?.archived == want)
+        val live = vm.allConversations.value.firstOrNull { it.id == conv.id } ?: conv
+        return json(row(vm, live).apply {
+            // the chat's archive flag now, and whether that is what was asked for
+            put("archived", live.archived)
+            put("matches", live.archived == want)
         })
     }
 

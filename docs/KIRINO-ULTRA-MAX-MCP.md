@@ -224,7 +224,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_messages` | R | A chat's messages, newest first, with tool calls on request |
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
-| `chat_new` | W | Start a chat in the background, prompt it at once, page stays |
+| `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
 | `chat_delete` | W | Delete one chat by id (the id is required) |
 | `chat_rename` | W | Rename one chat by id |
