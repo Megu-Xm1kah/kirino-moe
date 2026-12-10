@@ -1,6 +1,8 @@
 package ai.antigem.data.remote
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -48,6 +50,36 @@ internal object KirinoMcpAccess {
         prefs(context).edit().putStringSet("${profile.route}_tools", tools.toSet()).apply()
     }
 
+    /** Tools that only read, by name: their schema says so too (annotations.readOnlyHint). */
+    private val READ_ONLY_TOOLS = setOf(
+        "app_screen", "app_state", "app_wait", "app_ui_snapshot", "app_ui_find", "app_ui_wait",
+        "chat_list", "chat_status", "chat_messages", "chat_search"
+    )
+
+    /** The part of the app a tool works: the app itself, its chats, or the screen. */
+    fun surfaceOf(name: String): String = when {
+        name.startsWith("app_ui_") -> "screen"
+        name.startsWith("chat_") -> "chats"
+        else -> "app"
+    }
+
+    /**
+     * Adds what a tool is to its schema: readOnlyHint for the ones that only read, and the surface it works
+     * (`x-kirino-surface`). One place, so the picker and every client read the same truth.
+     */
+    fun annotate(tools: JSONArray): JSONArray = JSONArray().apply {
+        for (i in 0 until tools.length()) {
+            val tool = tools.optJSONObject(i) ?: continue
+            val name = tool.optString("name")
+            val tagged = JSONObject(tool.toString())
+            if (name in READ_ONLY_TOOLS) {
+                tagged.put("annotations", JSONObject(tagged.optJSONObject("annotations")?.toString() ?: "{}").put("readOnlyHint", true))
+            }
+            tagged.put("x-kirino-surface", surfaceOf(name))
+            put(tagged)
+        }
+    }
+
     data class Tool(
         val server: String,
         val name: String,
@@ -55,6 +87,8 @@ internal object KirinoMcpAccess {
         val readOnly: Boolean,
         /** Runs commands, drives the phone or reads private data: never granted by default. */
         val sensitive: Boolean = false,
+        /** `app`, `chats` or `screen`, from the tool's own schema. */
+        val surface: String? = null,
     ) {
         val id: String get() = "$server/$name"
 

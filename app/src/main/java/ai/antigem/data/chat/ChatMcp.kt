@@ -50,7 +50,7 @@ object ChatMcp {
         })
     }
 
-    fun tools(): JSONArray = JSONArray().apply {
+    fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("chat_list",
             "List the app's chats, newest first: id, title, agent, whether it is running, the model, the project, " +
                 "how long ago it changed, and the open approvals in it.",
@@ -140,7 +140,7 @@ object ChatMcp {
             "text" to prop("string", "The first prompt (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)")))
-    }
+    })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         val vm = ChatViewModelHolder.get(context.applicationContext as Application)

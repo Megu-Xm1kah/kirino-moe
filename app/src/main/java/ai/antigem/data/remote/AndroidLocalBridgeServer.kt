@@ -450,6 +450,8 @@ class AndroidLocalBridgeServer private constructor() {
         server, tool.getString("name"), tool.optString("description"),
         ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool),
         ai.antigem.data.miniapps.MiniAppMcpAccess.isSensitiveTool(server, tool.optString("name")),
+        surface = tool.optString("x-kirino-surface").takeIf { it.isNotBlank() }
+            ?: KirinoMcpAccess.surfaceOf(tool.optString("name")),
     )
 
     private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?): JSONObject {

@@ -46,23 +46,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** One idea, one colored pill: the tier of a tool, with how many tools it covers when [count] is given. */
+private val TierRead = ai.antigem.theme.AppColors.accentTeal
+private val TierWrite = ai.antigem.theme.AppColors.warning
+
+/** One idea, one colored pill: what a tool does, where, and whether it is private. */
 @Composable
-private fun TierPill(tier: String, count: Int? = null) {
-    val label = when (tier) {
-        "R" -> "Read"
-        "W" -> "Writes"
-        "C" -> "Controls"
-        "S" -> "Private"
-        else -> tier
+private fun ToolTags(tool: KirinoMcpAccess.Tool) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TagPill(if (tool.readOnly) "Reads" else "Writes", if (tool.readOnly) TierRead else TierWrite)
+        TagPill((tool.surface ?: "app").replaceFirstChar { it.uppercase() }, surfaceColor(tool.surface ?: "app"))
+        if (tool.sensitive) TagPill("Private", MaterialTheme.colorScheme.error)
     }
-    val color = when (tier) {
-        "R" -> ai.antigem.theme.AppColors.accentTeal
-        "W" -> ai.antigem.theme.AppColors.warning
-        "C" -> MaterialTheme.colorScheme.error
-        "S" -> ai.antigem.theme.AppColors.accentAlt
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+}
+
+/** The color of a surface, so the same word has the same color everywhere. */
+private fun surfaceColor(surface: String): Color = when (surface) {
+    "chats" -> ai.antigem.theme.AppColors.accentPink
+    "screen" -> ai.antigem.theme.AppColors.accentAlt
+    else -> ai.antigem.theme.AppColors.accentIndigo
+}
+
+@Composable
+private fun TagPill(label: String, color: Color, count: Int? = null) {
     Surface(shape = RoundedCornerShape(5.dp), color = color.copy(alpha = 0.14f)) {
         Text(
             if (count == null) label else "$label $count",
@@ -154,8 +159,15 @@ internal fun KirinoMcpPicker(
                                 Text(sectionTitles[server] ?: server, style = MaterialTheme.typography.titleSmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("${(selected intersect ids).size}/${ids.size}", style = MaterialTheme.typography.bodySmall)
-                                    shown.groupBy { it.tier }.entries.sortedBy { "RWCS".indexOf(it.key[0]) }
-                                        .forEach { (tier, list) -> TierPill(tier, list.size) }
+                                    val reads = shown.count { it.readOnly }
+                                    if (reads > 0) TagPill("Reads", TierRead, reads)
+                                    if (shown.size > reads) TagPill("Writes", TierWrite, shown.size - reads)
+                                    shown.groupBy { it.surface ?: "app" }.entries.sortedBy { it.key }
+                                        .forEach { (surface, list) ->
+                                            TagPill(surface.replaceFirstChar { it.uppercase() }, surfaceColor(surface), list.size)
+                                        }
+                                    val hidden = shown.count { it.sensitive }
+                                    if (hidden > 0) TagPill("Private", MaterialTheme.colorScheme.error, hidden)
                                 }
                             }
                             IconButton(onClick = { expanded = if (isExpanded) expanded - server else expanded + server }) {
@@ -187,7 +199,7 @@ internal fun KirinoMcpPicker(
                                     Column(Modifier.weight(1f)) {
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text(tool.name, style = MaterialTheme.typography.bodyMedium)
-                                            TierPill(tool.tier)
+                                            ToolTags(tool)
                                         }
                                         if (tool.description.isNotBlank()) Text(
                                             tool.description, style = MaterialTheme.typography.bodySmall,

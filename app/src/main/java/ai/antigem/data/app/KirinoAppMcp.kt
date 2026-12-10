@@ -82,7 +82,7 @@ object KirinoAppMcp {
 
     private val waitProp = prop("number", "How long to wait for the app to show it, in ms (default 600, at most 3000).")
 
-    fun tools(): JSONArray = JSONArray().apply {
+    fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("app_screen",
             "Where the app is: the visible page, the Settings page the dialog shows, whether its window is in front, " +
                 "whether the page overview covers it, plus any page or Settings section requested but not shown yet."))
@@ -155,6 +155,12 @@ object KirinoAppMcp {
             listOf("ref", "text"),
             "ref" to prop("string", "The field's ref"),
             "text" to prop("string", "What to put in it")))
+        put(tool("app_ui_scroll",
+            "Scroll the element a ref names, with its own scroll action, so a long list can be walked page by page. " +
+                "Refs are dropped after it: take a new snapshot.",
+            listOf("ref"),
+            "ref" to prop("string", "The scrollable element's ref"),
+            "direction" to prop("string", "down (default), up, left or right")))
         put(tool("app_ui_type",
             "Type into the field the user is in: the text goes in through paste (so emoji and other scripts " +
                 "survive), and a field that refuses paste gets nothing. The user sees it.",
@@ -170,7 +176,7 @@ object KirinoAppMcp {
             emptyList(),
             "for" to prop("string", "page (default) or screen (the picture changing)"),
             "timeout_ms" to prop("number", "How long to wait (default 3000, at most 10000)")))
-    }
+    })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         val vm = ChatViewModelHolder.get(context.applicationContext as Application)
@@ -189,6 +195,7 @@ object KirinoAppMcp {
             "app_ui_find" -> find(context, vm, args)
             "app_ui_click_ref" -> clickRef(vm, args)
             "app_ui_set_text_ref" -> setTextRef(vm, args)
+            "app_ui_scroll" -> scrollRef(vm, args)
             "app_ui_type" -> type(vm, args)
             "app_ui_click" -> click(vm, args)
             "app_ui_wait" -> waitForUi(vm, args)
@@ -658,6 +665,59 @@ object KirinoAppMcp {
             put("chars", text.length)
             if (!done) put("note", "That field refused ACTION_SET_TEXT; app_ui_type may fill it by paste.")
         })
+    }
+
+    private suspend fun scrollRef(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val ref = args.optString("ref").trim()
+        if (ref.isBlank()) return error("Pass ref: the scrollable element.")
+        val node = uiNodes[ref] ?: return error("No element with that ref. Take a new snapshot or find; refs last until the next one.")
+        val direction = args.optString("direction", "down").trim().lowercase()
+        if (direction !in listOf("down", "up", "left", "right")) return error("Pass direction: down, up, left or right.")
+        val forward = direction == "down" || direction == "right"
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val scrolled = withContext(Dispatchers.Main) { node.performAction(action) }
+        var swiped = false
+        if (!scrolled) {
+            val activity = frontActivity()
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            if (activity != null && !rect.isEmpty) {
+                val cx = rect.centerX().toFloat()
+                val cy = rect.centerY().toFloat()
+                val delta = (if (direction == "up" || direction == "down") rect.height() else rect.width()) * 0.5f
+                val (x2, y2) = when (direction) {
+                    "down" -> cx to (cy - delta)
+                    "up" -> cx to (cy + delta)
+                    "right" -> (cx - delta) to cy
+                    else -> (cx + delta) to cy
+                }
+                swiped = rawSwipe(activity, cx, cy, x2, y2, 250)
+            }
+        }
+        // after a scroll the composed rows may be other rows: every ref is stale
+        uiNodes.clear()
+        return json(screen(vm).apply {
+            put("ref", ref)
+            put("scrolled", scrolled)
+            put("swiped", swiped)
+            put("note", "Take a new snapshot: the list may have recycled its rows.")
+        })
+    }
+
+    /** A real drag at points of the screen (not of a snapshot). */
+    private suspend fun rawSwipe(activity: MainActivity, x1: Float, y1: Float, x2: Float, y2: Float, ms: Int): Boolean = withContext(Dispatchers.Main) {
+        val decor = activity.window.peekDecorView() ?: return@withContext false
+        if (!decor.isAttachedToWindow) return@withContext false
+        val now = SystemClock.uptimeMillis()
+        val events = mutableListOf(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x1, y1, 0))
+        val steps = 12
+        for (i in 1..steps) {
+            val f = i.toFloat() / steps
+            events += MotionEvent.obtain(now, now + (ms.toLong() * i / steps), MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, 0)
+        }
+        events += MotionEvent.obtain(now, now + ms, MotionEvent.ACTION_UP, x2, y2, 0)
+        events.forEach { decor.dispatchTouchEvent(it) }
+        events.forEach { it.recycle() }
+        true
     }
 
     /** A real touch at a point of the screen (not of a snapshot). */
