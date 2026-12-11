@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +23,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import ai.antigem.ui.components.hiddenWhileOffscreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -151,6 +158,10 @@ fun FloatingChatWindow(
 ) {
     var currentViewMode by rememberSaveable { mutableStateOf(AppViewMode.CHAT) }
     var hasEverOpenedTerminal by rememberSaveable { mutableStateOf(false) }
+    // where the user dragged the card, kept a finger's width on screen
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    var container by remember { mutableStateOf(IntSize.Zero) }
+    var card by remember { mutableStateOf(IntSize.Zero) }
 
     // its own page and back requests, separate from MainActivity's
     val floatingMode by viewModel.requestedViewModeFloating.collectAsState()
@@ -200,6 +211,7 @@ fun FloatingChatWindow(
             )
             .statusBarsPadding()
             .imePadding()
+            .onSizeChanged { container = it }
     ) {
         Column(
             modifier = Modifier
@@ -211,7 +223,10 @@ fun FloatingChatWindow(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = if (isKeyboardOpen) {
+                modifier = Modifier
+                    .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
+                    .onSizeChanged { card = it }
+                    .then(if (isKeyboardOpen) {
                     Modifier
                         .fillMaxWidth(0.98f)
                         .weight(1f)
@@ -219,7 +234,7 @@ fun FloatingChatWindow(
                     Modifier
                         .fillMaxWidth(0.98f)
                         .fillMaxHeight(0.92f)
-                }
+                })
             ) {
                 // Multitasking Floating Window Card
                 Surface(
@@ -329,6 +344,31 @@ fun FloatingChatWindow(
                                 onClose = { currentViewMode = AppViewMode.CHAT }
                             )
                         }
+
+                    // drag handle: the card moves, and at least 96 px of it stays on screen
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = 4.dp)
+                            .size(width = 72.dp, height = 20.dp)
+                            .pointerInput(container, card) {
+                                detectDragGestures { change, move ->
+                                    change.consume()
+                                    val keep = 96.dp.toPx()
+                                    drag = Offset(
+                                        (drag.x + move.x).coerceIn(-(card.width - keep), container.width - keep),
+                                        (drag.y + move.y).coerceIn(-(card.height - keep), container.height - keep)
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 40.dp, height = 4.dp)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), RoundedCornerShape(2.dp))
+                        )
+                    }
                     }
                 }
             }

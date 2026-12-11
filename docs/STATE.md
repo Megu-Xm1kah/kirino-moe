@@ -34,6 +34,8 @@
 
 ## Next
 
+0c. Floating window: a drag handle at the top center moves the card (96 px always kept on screen). It is not resizable and not an overlay bubble; the unused `FloatingBubbleContent` and `floatingBubbleEnabled` remain dead code.
+
 0a. MCP grants refresh (2026-12-11): saving the Ultra Max picker on OpenCode toggles the `kirino` server off and on so the running connection lists the new grants, except while a turn is active (then they apply at the next chat start) or when the server is off (they are kept for when it is turned on). DSH keeps a server's `disabled` flag when the picker saves it. `chat_open_window` was checked live: `launched: true` and the main window's chat did not move, so W4-A holds while the floating window is in front (`foreground` goes false, as documented).
 
 0b. Shape 2: W1 is in (`docs/chat_fixes/15-agent-window.md`): the page, back and Settings requests have a main and a floating slot, the floating window consumes its own and publishes `AppUiState.floatingPage`, `ChatScreen` takes its `surface`, and the app tools take `surface`. W2 and W3 are written too: the window takes a `chat_id`, handles `onNewIntent`, drops `noHistory`, and `chat_open_window(id)` launches it. Next W4 (split the state), which lets the two windows show different chats: W4-A is written, a second `ChatViewModel` for the floating window in its own `ViewModelStore`, with the app tools resolving it for `surface: floating` and the global tool-detail handler taken only by the first. Its cost is duplicated init side effects (network callback, crash breadcrumb, ChatTails), to check on a running window; W4-B (per-window sessions, multiplexed backends) is the end state.

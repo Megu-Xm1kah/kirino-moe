@@ -51,6 +51,8 @@ when the user switches apps. It still shows the chat through the shared store, s
 `launched`. A background launch can be refused by Android; the tool then says so instead of pretending. A
 `PendingIntent` path like `AntiGemService.kt:263-266` is the fallback if that happens.
 
+**W2b · Draggable card.** The floating card has a small handle at its top center: dragging it moves the card, and at least 96 px stays on screen. It is still an activity card, not an overlay bubble.
+
 **W4 · Separate state.** Two designs:
 
 | | A. A second ChatViewModel | B. One VM, per-window sessions |
