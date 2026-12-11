@@ -34,6 +34,8 @@
 
 ## Next
 
+0. AGY per-chat actions: map done, plan in `docs/chat_fixes/14-agy-per-chat-actions.md`. Slice 1 is approvals by id (`resolvePermissionOf`), then questions, then `allPending`, then the watchdog. AGY differs from OpenCode: no per-chat stream, the summary stream already knows every cascade's waiting steps, and the single engine makes any off-screen optimistic update a correctness bug.
+
 1. app_mcp Phase 2 live UI: 2A, 2B and 2C are in (`app_ui_snapshot` with `nodes`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, `app_ui_type`, `app_ui_click`, `app_ui_wait`, `app_ui_find`, `app_ui_click_ref`, `app_ui_set_text_ref`; plan in `docs/live-ui-mcp.md`). 2C needs the accessibility service, and the cursor fix still waits for an install. Next the lock.
 2. Per-chat actions (A2): plan in `docs/chat_fixes/13-per-chat-actions.md`. OpenCode is done (watchdog and clocks per chat id, permissions and forms answered in whichever transcript holds them); left: the same for Claude, Codex and DSH, and `chat_approve` for a background chat since `allPending()` does not scan the driver's backends. A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
