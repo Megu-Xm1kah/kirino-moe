@@ -24,7 +24,7 @@ object ChatEngine {
     const val MAX_HOPS = 3
     const val MAX_LINES_PER_ROUND = 6
     /** Members answering at once in one chat (the room renders each as its own live block). */
-    const val MAX_PARALLEL = 2
+    const val MAX_PARALLEL = 4
     /** Member lines in a side chat since the user last spoke anywhere in it. */
     const val MAX_SIDE_LINES = 6
 

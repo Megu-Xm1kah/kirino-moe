@@ -329,7 +329,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
         val shownHarness = speaking ?: TeamCore.member(chat.hostId)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.widthIn(max = 80.dp)) {
-                present.take(4).forEachIndexed { i, m ->
+                present.take(5).forEachIndexed { i, m ->
                     Box(Modifier.offset(x = (-8 * i).dp)) {
                         if (m.id in activeIds) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
                     }

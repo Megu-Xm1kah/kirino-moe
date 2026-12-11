@@ -205,7 +205,8 @@ fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyLi
         if (leading != null) leading()
         else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
         if (faces.isNotEmpty()) Row(Modifier.padding(end = 8.dp)) { faces.take(5).forEach { MemberFace(it, 26.dp) } }
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = titleColor ?: Color.Unspecified)
         actions()
     }

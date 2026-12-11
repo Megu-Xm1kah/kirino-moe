@@ -390,21 +390,22 @@ fun AgentToolCallCard(
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
 
             // Exit Code Badge
             if (isTerminated) {
+                Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(Color.Red.copy(alpha = 0.12f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = L.components.agentToolCallCard.stopped2,
-                        fontSize = 9.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.Red
                     )
@@ -412,15 +413,16 @@ fun AgentToolCallCard(
             } else if (toolCall.exitCode != null && !isRunning && !isPendingApproval && !isRejected) {
                 // green only for exit 0: a command that ran but exited non-zero is not a success
                 val exitOk = isSuccess && toolCall.exitCode == 0
+                Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .background(if (exitOk) QuotaGreen.copy(alpha = 0.12f) else Color.Red.copy(alpha = 0.12f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "exit ${toolCall.exitCode}",
-                        fontSize = 9.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (exitOk) QuotaGreen else Color.Red
                     )
