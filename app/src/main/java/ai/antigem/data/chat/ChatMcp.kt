@@ -425,6 +425,34 @@ object ChatMcp {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val only = args.optString("tool").trim()
         val waiting = JarvisController.allPending().filter { it.chatId == conv.id && (only.isBlank() || it.tool == only) }
+        // AGY approvals of a chat the pending list does not scan: the message itself carries the step and trajectory
+        if (waiting.isEmpty() && conv.agent == AgentKind.AGY) {
+            val onScreen = conv.id == vm.currentConversation.value?.id
+            val msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
+            val call = msgs.asReversed().asSequence()
+                .flatMap { it.toolCalls.asReversed().asSequence() }
+                .firstOrNull {
+                    it.status == "PENDING_APPROVAL" &&
+                        it.toolType != ai.antigem.domain.model.ToolType.ASK_CHOICE &&
+                        (only.isBlank() || it.name == only)
+                }
+            if (call != null) {
+                val res = vm.agyBackend.resolvePermissionOf(
+                    conv.id, call, allow = approve,
+                    reason = args.optString("reason").trim().takeIf { it.isNotBlank() }
+                )
+                res.exceptionOrNull()?.let {
+                    return error("Could not ${if (approve) "approve" else "reject"}: ${it.message ?: it.javaClass.simpleName}")
+                }
+                return json(screen(vm).apply {
+                    put("chat_id", conv.id)
+                    put("approved", approve)
+                    put("tool", call.name)
+                    put("answered", true)
+                    put("on_screen", onScreen)
+                })
+            }
+        }
         if (waiting.isEmpty()) {
             val any = JarvisController.allPending().count { it.chatId == conv.id }
             return error(if (any == 0) "Nothing is waiting in that chat." else "No \"$only\" is waiting there; it says the chat is waiting on something else.")

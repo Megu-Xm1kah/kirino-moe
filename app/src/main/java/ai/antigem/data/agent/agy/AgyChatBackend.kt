@@ -2874,6 +2874,45 @@ class AgyChatBackend(
         }
     }
 
+    /**
+     * Answers one approval of any chat, not only the one on screen. The hub call goes to [chatId]; the chat on
+     * screen keeps its usual path (the optimistic card and the error line), another chat touches nothing on it.
+     */
+    suspend fun resolvePermissionOf(
+        chatId: String,
+        toolCall: ai.antigem.domain.model.ToolCall,
+        allow: Boolean,
+        scope: String? = null,
+        reason: String? = null
+    ): Result<Unit> {
+        if (chatId.isBlank()) return Result.failure(IllegalArgumentException("No chat."))
+        if (chatId == _currentConversation.value?.id) {
+            if (toolCall.toolType == ai.antigem.domain.model.ToolType.ASK_CHOICE) {
+                return Result.failure(IllegalStateException("A question is answered by chat_answer, not an approval."))
+            }
+            if (allow) approveAndExecuteTerminalTool(toolCall, "", scope) else rejectTerminalTool(toolCall, "", reason)
+            return Result.success(Unit)
+        }
+        val stepIndex = toolCall.stepIndex
+            ?: return Result.failure(IllegalStateException("This approval has no step."))
+        val trajectoryId = toolCall.trajectoryId?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("This approval has no trajectory id yet; open the chat once."))
+        val resolvedScope = scope ?: authPrefs.defaultApprovalScope.firstOrNull() ?: "PERMISSION_SCOPE_ONCE"
+        val interactionType = toolCall.interactionType
+            ?: if (toolCall.name.startsWith("mcp_") || toolCall.name == "call_mcp_tool" ||
+                toolCall.name == "read_resource" || toolCall.name == "list_resources"
+            ) "mcp" else "permission"
+        return agyHubClient.handleCascadeUserInteraction(
+            cascadeId = chatId,
+            stepIndex = stepIndex,
+            trajectoryId = trajectoryId,
+            allow = allow,
+            scope = if (allow) resolvedScope else "PERMISSION_SCOPE_ONCE",
+            userDenyInstruction = if (allow) "" else (reason ?: "User rejected this command."),
+            interactionType = interactionType
+        )
+    }
+
     fun rejectTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, reason: String? = null) {
         val conv = _currentConversation.value ?: return
         val stepIndex = toolCall.stepIndex ?: return

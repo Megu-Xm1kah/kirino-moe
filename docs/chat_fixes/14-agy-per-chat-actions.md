@@ -38,6 +38,9 @@ So detection is global and answering is what is missing.
 
 ## 4. Plan, smallest first
 
+Slice 1 is done: `AgyChatBackend.resolvePermissionOf(chatId, toolCall, allow, scope, reason)` sends the hub call to that chat, keeps the on-screen path for the chat on screen, and `chat_approve` / `chat_reject` fall back to it for an AGY chat the pending list does not scan (the waiting call is read from the chat's messages). It refuses when the call has no trajectory id yet.
+
+
 1. **Approvals by id**: add `AgyChatBackend.resolvePermissionOf(chatId, toolCall, allow, scope, reason)`. Hub call with
    `cascadeId = chatId`; the engine update and the screen flows only when `chatId == activeStreamConversationId`.
    Wire `ChatMcp.chat_approve` / `chat_reject` to it for AGY chats that are not on screen, finding the waiting
