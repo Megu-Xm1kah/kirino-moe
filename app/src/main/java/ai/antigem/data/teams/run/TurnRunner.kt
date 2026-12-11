@@ -64,7 +64,7 @@ object TurnRunner {
             if (snap.sig != displayedSig && now - liveAt >= timing.liveMs) {
                 liveAt = now
                 runCatching { s.messages() }.getOrNull()?.let { msgs ->
-                    onNewMessages(msgs.drop(before.coerceAtMost(msgs.size)))
+                    onNewMessages(freshAfter(msgs, before, startedAt))
                     displayedSig = snap.sig
                 }
             }
@@ -110,10 +110,19 @@ object TurnRunner {
 
     private suspend fun finish(s: EngineSession, before: Int, status: String, startedAt: Long, needsApproval: Boolean, error: String?): Outcome {
         val msgs = runCatching { s.messages() }.getOrDefault(emptyList())
-        val ft = FinalText.of(msgs, before)
+        val fresh = freshAfter(msgs, before, startedAt)
+        val ft = FinalText.of(fresh, 0)
         val err = error ?: ft.error
         val st = if (status == "done" && err != null && ft.text.isBlank()) "failed" else status
         return Outcome(st, ft.text, err, needsApproval, startedAt, System.currentTimeMillis(),
-            newMessages = msgs.drop(before.coerceAtMost(msgs.size)))
+            newMessages = fresh)
     }
+
+    /**
+     * The messages this turn made. The count taken before sending is not always reliable (a harness
+     * that restarts during the turn reports its whole history afterwards), so anything older than
+     * the turn start is history, not new work.
+     */
+    private fun freshAfter(msgs: List<ChatMessage>, before: Int, startedAt: Long): List<ChatMessage> =
+        msgs.drop(before.coerceAtMost(msgs.size)).filter { it.createdAt == 0L || it.createdAt >= startedAt - 60_000 }
 }
