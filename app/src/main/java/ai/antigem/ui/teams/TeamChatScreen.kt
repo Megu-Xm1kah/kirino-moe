@@ -68,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -91,6 +92,7 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
+import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
