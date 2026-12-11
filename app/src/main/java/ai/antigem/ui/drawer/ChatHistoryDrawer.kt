@@ -125,11 +125,34 @@ data class DrawerFilters(
     val onAddMember: (() -> Unit)? = null
 )
 
-/** The drawer's filter choice, kept across drawer instances (chat screen and Teams room) and page changes. */
+/**
+ * The drawer's filter choice, kept across drawer instances (chat screen and Teams room) and page changes.
+ * Chat and Teams each keep their own selection, so opening the drawer on a page shows that page's choice.
+ */
 object DrawerFilterSelection {
-    var agent by mutableStateOf<ai.antigem.domain.model.AgentKind?>(null)
-    var jarvis by mutableStateOf(false)
-    var teams by mutableStateOf(false)
+    private class Selection {
+        var agent by mutableStateOf<ai.antigem.domain.model.AgentKind?>(null)
+        var jarvis by mutableStateOf(false)
+        var teams by mutableStateOf(false)
+    }
+
+    private val chatSelection = Selection()
+    private val teamsSelection = Selection()
+
+    /** Which page's selection the drawer shows; MainActivity keeps it on the page on screen. */
+    var onTeams by mutableStateOf(false)
+
+    private val current: Selection get() = if (onTeams) teamsSelection else chatSelection
+
+    var agent: ai.antigem.domain.model.AgentKind?
+        get() = current.agent
+        set(value) { current.agent = value }
+    var jarvis: Boolean
+        get() = current.jarvis
+        set(value) { current.jarvis = value }
+    var teams: Boolean
+        get() = current.teams
+        set(value) { current.teams = value }
 }
 
 /** The Teams tree's expanded member rows, kept across drawer instances like the filter choice. */

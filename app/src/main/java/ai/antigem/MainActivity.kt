@@ -218,6 +218,10 @@ class MainActivity : ComponentActivity() {
             }
             // the startup splash follows the app's own light / dark mode
             LaunchedEffect(themeMode) { ai.antigem.theme.ThemeManager.syncSystemNightMode(themeMode) }
+            // the drawer keeps one filter selection per page: opening it on Teams shows the Teams tree
+            LaunchedEffect(currentViewMode) {
+                ai.antigem.ui.drawer.DrawerFilterSelection.onTeams = currentViewMode == AppViewMode.TEAMS
+            }
 
             val requestedMode by chatViewModel.requestedViewMode.collectAsState()
             val initialViewMode = remember {
