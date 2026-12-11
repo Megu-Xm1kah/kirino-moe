@@ -11146,6 +11146,8 @@
     "teams.settings.dailyBudget": "Daily budget",
     "teams.settings.todayFirstMemberTurnsSecondOf": "Today: {first} member turns, {second} of them on work members started themselves.",
     "teams.settings.turnsADayForWorkMembers": "Turns a day for work members start (0 = no limit)",
+    "teams.settings.workingAtOnce": "Members working at once",
+    "teams.settings.howManyMembersAnswer": "How many members can answer at the same time in one chat (1 to 4). More is faster but spends more at once.",
     "teams.settings.fewerQuestionsForAWhile": "Fewer questions for a while",
     "teams.settings.eachMembersOwnLevel": "Each member's own level",
     "teams.settings.autoForEveryone": "Auto for everyone",
