@@ -3140,18 +3140,33 @@ private val SOURCE_TAG_REGEX = Regex("<source\\b[^>]*>", RegexOption.IGNORE_CASE
 private val HTML_SRC_ATTR_REGEX = Regex("""\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 private val HTML_TITLE_ATTR_REGEX = Regex("""\b(title|aria-label)\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
 
+/** A provider error like `503: {"message":"…","status":503}` becomes one readable line; other text is left alone. */
+private fun cleanProviderMessage(raw: String): String {
+    val trimmed = raw.trim()
+    val jsonStart = trimmed.indexOf('{')
+    if (jsonStart < 0) return raw
+    val payload = runCatching { Json.parseToJsonElement(trimmed.substring(jsonStart)).jsonObject }.getOrNull() ?: return raw
+    val message = payload["message"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: return raw
+    val status = trimmed.substring(0, jsonStart).trim().trimEnd(':').trim().toIntOrNull()
+        ?: payload["status"]?.jsonPrimitive?.intOrNull
+    return listOfNotNull(status?.let { "HTTP $it" }, message).joinToString(" · ")
+}
+
 private fun parseErrorPayloadToBlock(raw: String): MarkdownBlock.AgentError {
     try {
         val trimmed = raw.trim()
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
             val json = Json.parseToJsonElement(trimmed).jsonObject
             val title = json["title"]?.jsonPrimitive?.content ?: L.components.markdown.agentExecutionError
-            val userMessage = json["userMessage"]?.jsonPrimitive?.content ?: ""
-            val shortError = json["shortError"]?.jsonPrimitive?.content ?: ""
+            val rawUser = json["userMessage"]?.jsonPrimitive?.content ?: ""
+            val rawShort = json["shortError"]?.jsonPrimitive?.content ?: ""
+            val userMessage = cleanProviderMessage(rawUser)
+            val shortError = cleanProviderMessage(rawShort)
             val fullError = json["fullError"]?.jsonPrimitive?.content ?: ""
             val errorCode = json["errorCode"]?.jsonPrimitive?.intOrNull
             val errorId = json["errorId"]?.jsonPrimitive?.content ?: ""
-            val rawJson = json["rawJson"]?.jsonPrimitive?.content ?: ""
+            val rawJson = json["rawJson"]?.jsonPrimitive?.content
+                ?: listOf(rawShort, rawUser).firstOrNull { it.contains('{') }.orEmpty()
             val action = json["action"]?.jsonPrimitive?.content
             return MarkdownBlock.AgentError(
                 action = action,
