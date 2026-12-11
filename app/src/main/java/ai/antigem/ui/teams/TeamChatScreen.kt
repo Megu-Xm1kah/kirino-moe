@@ -96,6 +96,7 @@ import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
 import ai.antigem.ui.components.accent
+import ai.antigem.ui.components.formatDuration
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import ai.antigem.ui.drawer.AppDrawerContent
@@ -488,7 +489,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // one card for a run of thoughts, the app's normal bubble for everything else
-                        MemberItems(shown, keyPrefix = "${l.seq}", finalText = l.text)
+                        MemberItems(shown, keyPrefix = "${l.seq}", finalText = l.text, durationMs = l.durationMs)
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -566,11 +567,12 @@ private fun ChatMessage.isStepOnly() =
 
 /** A run of a member's steps (thoughts and tool calls) folded into one card, like the normal chat's step pill. */
 @Composable
-private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, live: Boolean = false) {
+private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, live: Boolean = false, durationMs: Long? = null) {
     if (messages.isEmpty()) return
     val thoughts = messages.count { it.thoughtText != null }
     val toolCalls = messages.sumOf { it.toolCalls.size }
     val title = buildList {
+        if (durationMs != null && durationMs > 0) add("Worked ${formatDuration(durationMs)}")
         if (toolCalls > 0) add(if (toolCalls == 1) "1 tool call" else "$toolCalls tool calls")
         if (thoughts > 0) add(if (thoughts == 1) "1 thought" else "$thoughts thoughts")
         if (live) add("thinking")
@@ -624,7 +626,7 @@ private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
 
 /** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
 @Composable
-private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null, live: Boolean = false) {
+private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null, live: Boolean = false, durationMs: Long? = null) {
     var openSteps by remember { mutableStateOf(setOf<String>()) }
     var index = 0
     while (index < shown.size) {
@@ -638,7 +640,8 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
                     messages = shown.subList(index, end),
                     open = groupKey in openSteps,
                     onToggle = { openSteps = if (groupKey in openSteps) openSteps - groupKey else openSteps + groupKey },
-                    live = live
+                    live = live,
+                    durationMs = durationMs
                 )
             }
             index = end

@@ -65,6 +65,8 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
             db.execSQL("CREATE INDEX messages_line ON messages(lineSeq, id)")
             db.execSQL("CREATE INDEX messages_chat ON messages(chatId, id)")
         }
+        // v8: a line knows how long the member's turn took (the step card's "Worked 7m 17s")
+        if (oldVersion < 8) db.execSQL("ALTER TABLE lines ADD COLUMN durationMs INTEGER")
     }
 
     // ------------------------------------------------------------------ sessions
@@ -162,7 +164,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     fun addLine(l: ai.antigem.data.teams.ChatLine): Long = writableDatabase.insert("lines", null, ContentValues().apply {
         put("chatId", l.chatId); put("speaker", l.speaker); put("text", l.text); l.replyTo?.let { put("replyTo", it) }
         put("mentions", l.mentions.joinToString(",")); put("digest", l.digest); put("taskRef", l.taskRef); put("reactions", l.reactions)
-        put("level", l.level); l.round?.let { put("round", it) }; put("createdAt", l.createdAt)
+        put("level", l.level); l.round?.let { put("round", it) }; l.durationMs?.let { put("durationMs", it) }; put("createdAt", l.createdAt)
     })
 
     /** Lines of [chatId] after [afterSeq], oldest first (at most [limit] of the newest). */
@@ -183,7 +185,8 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
         replyTo = c.getColumnIndexOrThrow("replyTo").let { i -> if (c.isNull(i)) null else c.getLong(i) },
         mentions = (c.strOrNull("mentions") ?: "").split(',').filter { it.isNotBlank() }, digest = c.strOrNull("digest"),
         taskRef = c.strOrNull("taskRef"), reactions = c.strOrNull("reactions"), level = c.int("level"),
-        round = c.getColumnIndexOrThrow("round").let { i -> if (c.isNull(i)) null else c.getLong(i) }, createdAt = c.long("createdAt")
+        round = c.getColumnIndexOrThrow("round").let { i -> if (c.isNull(i)) null else c.getLong(i) }, createdAt = c.long("createdAt"),
+        durationMs = c.getColumnIndexOrThrow("durationMs").let { i -> if (c.isNull(i)) null else c.getLong(i) }
     )
 
     fun line(seq: Long): ai.antigem.data.teams.ChatLine? =
@@ -493,7 +496,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     private fun Cursor.long(col: String): Long = getLong(getColumnIndexOrThrow(col))
 
     companion object {
-        const val VERSION = 7
+        const val VERSION = 8
 
         val SCHEMA_V1 = listOf(
             """CREATE TABLE chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT, memberIds TEXT NOT NULL, hostId TEXT,

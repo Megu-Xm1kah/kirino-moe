@@ -45,8 +45,10 @@ object ChatTurns {
         val row = c.db.session(sessionId) ?: return
         if (row.chatId != null) {
             c.db.chat(row.chatId)?.let { chat ->
+                val startedAt = System.currentTimeMillis()
                 val turn = runCatching { chatTurn(m, chat, letters) }.getOrNull()
-                ChatEngine.onMemberSpoke(chat.id, m, turn?.text, turn?.digest, emptyList(), turn?.error ?: "failed", turn?.items.orEmpty())
+                ChatEngine.onMemberSpoke(chat.id, m, turn?.text, turn?.digest, emptyList(), turn?.error ?: "failed",
+                    turn?.items.orEmpty(), durationMs = System.currentTimeMillis() - startedAt)
             }
             return
         }

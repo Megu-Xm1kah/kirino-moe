@@ -260,6 +260,8 @@ data class ChatLine(
     val level: Int = 0,
     /** The user line (seq) this line belongs to (one round of answers). */
     val round: Long? = null,
+    /** How long the member's turn took, when the engine measured it. */
+    val durationMs: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
