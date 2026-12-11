@@ -10900,6 +10900,7 @@
     "teams.memberEditor.save": "Save",
     "teams.memberEditor.nameOneWord": "Name (one word)",
     "teams.memberEditor.face": "Face",
+    "teams.memberEditor.nameColor": "Name color",
     "teams.memberEditor.colours": "Colours",
     "teams.memberEditor.role": "Role",
     "teams.memberEditor.oneLineColleaguesSee": "One line colleagues see",

@@ -3,6 +3,7 @@ package ai.antigem.ui.teams
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -188,6 +189,19 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                 // the picture goes now, not on save: the button says reset
                 old?.let { m -> runCatching { File(TeamCore.files.memberDir(m.id), MemberPhotos.FILE).delete() } }
             }) { Text(L.teams.memberEditor.resetCustomAvatar) }
+            // the name and mention color: a fixed choice, never the theme's
+            Label(L.teams.memberEditor.nameColor)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                memberColorChoices.forEach { hex ->
+                    val swatch = Color(android.graphics.Color.parseColor(hex))
+                    val selected = look.color.equals(hex, ignoreCase = true)
+                    Box(
+                        Modifier.size(26.dp).clip(CircleShape).background(swatch)
+                            .border(if (selected) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                            .clickable { look = look.copy(color = hex) }
+                    )
+                }
+            }
             Label(L.teams.memberEditor.role)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ROLES.forEach { (r, s) ->

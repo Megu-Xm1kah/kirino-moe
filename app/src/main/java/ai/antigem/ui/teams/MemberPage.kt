@@ -88,21 +88,24 @@ fun MemberPage(
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
             TeamsTopBar(title = m.name, onBack = onBack, titleColor = m.accentColor()) {
-                var menu by remember { mutableStateOf(false) }
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.member.more) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(L.teams.member.edit) }, onClick = { menu = false; onEdit() })
-                    DropdownMenuItem(text = { Text(L.teams.member.praise) }, onClick = {
-                        menu = false
-                        ai.antigem.data.teams.growth.Growth.praise(m.id)
-                        ai.antigem.ui.components.AppToastHelper.showToast(L.teams.member.nameGetsYourPraiseInThe(m.name), ai.antigem.ui.components.ChatToastType.SUCCESS)
-                    })
-                    DropdownMenuItem(text = { Text(L.teams.member.resetGrowth) }, onClick = { menu = false; confirmReset = true })
-                    DropdownMenuItem(text = { Text(if (m.paused) L.teams.member.resume else L.teams.member.pause) }, onClick = {
-                        menu = false
-                        TeamCore.updateMember(m.copy(paused = !m.paused))
-                    })
-                    DropdownMenuItem(text = { Text(L.teams.member.delete) }, onClick = { menu = false; confirmDelete = true })
+                // one Box so the menu anchors to the 3-dot button
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = L.teams.member.more) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(L.teams.member.edit) }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text(L.teams.member.praise) }, onClick = {
+                            menu = false
+                            ai.antigem.data.teams.growth.Growth.praise(m.id)
+                            ai.antigem.ui.components.AppToastHelper.showToast(L.teams.member.nameGetsYourPraiseInThe(m.name), ai.antigem.ui.components.ChatToastType.SUCCESS)
+                        })
+                        DropdownMenuItem(text = { Text(L.teams.member.resetGrowth) }, onClick = { menu = false; confirmReset = true })
+                        DropdownMenuItem(text = { Text(if (m.paused) L.teams.member.resume else L.teams.member.pause) }, onClick = {
+                            menu = false
+                            TeamCore.updateMember(m.copy(paused = !m.paused))
+                        })
+                        DropdownMenuItem(text = { Text(L.teams.member.delete) }, onClick = { menu = false; confirmDelete = true })
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
