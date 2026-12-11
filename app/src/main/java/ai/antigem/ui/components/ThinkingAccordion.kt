@@ -6,8 +6,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -171,35 +168,17 @@ fun ThinkingAccordion(
 
                 Spacer(modifier = Modifier.width(10.dp))
 
-                val thoughtScroll = rememberScrollState()
-                Box(Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // long reasoning (or an opaque thought string) scrolls here instead of flooding the chat
-                            .heightIn(max = 130.dp)
-                            .verticalScroll(thoughtScroll)
-                    ) {
-                        Text(
-                            text = thoughtText,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp,
-                            lineHeight = 17.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = thoughtText,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        lineHeight = 17.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                        // the time is in the header already ("Thought for 3.8s"): not repeated under the thought
-                    }
-                    if (thoughtScroll.canScrollForward) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(16.dp)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background)))
-                        )
-                    }
+                    // the time is in the header already ("Thought for 3.8s"): not repeated under the thought
                 }
             }
         }
