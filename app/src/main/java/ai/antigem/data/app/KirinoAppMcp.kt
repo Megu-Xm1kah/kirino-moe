@@ -303,9 +303,9 @@ object KirinoAppMcp {
             ?: all.firstOrNull { it.name.lowercase().contains(want) || want.contains(it.name.lowercase()) }
             ?: return error("No Settings page \"$want\". Pages: ${all.joinToString { it.name.lowercase() }}.")
         val surface = surfaceOf(args)
-        val target = surfaceVm(surface, vm)
-        target.requestViewMode("CHAT", surface)
-        target.requestSettingsSection(section.name, surface)
+        val targetVm = surfaceVm(surface, vm)
+        targetVm.requestViewMode("CHAT", surface)
+        targetVm.requestSettingsSection(section.name, surface)
         // the dialog takes the request and publishes the page it shows: Settings as its own page, or over the chat
         val target = section.name.lowercase()
         val waited = await(waitMs(args)) { AppUiState.settingsSection.value != null }

@@ -416,7 +416,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 }) { line ->
                     val running = line.seq == 0L
                     val items = if (running) liveState.value[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
-                    Box(if (running) Modifier.animateItem(fadeOutSpec = null) else Modifier.animateItem()) {
+                    Box(Modifier.animateItem()) {
                         LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
                     }
                 }
