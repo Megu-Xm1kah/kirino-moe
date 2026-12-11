@@ -8,8 +8,8 @@ required.
 
 | Tool | Access | Arguments | Does |
 |---|---|---|---|
-| `app_screen` | Reads | | Page, Settings page, foreground, overview, pending request |
-| `app_state` | Reads | | Page, theme, streaming, agents, chat, Settings, overview, foreground |
+| `app_screen` | Reads | surface | Page, Settings page, foreground, overview, pending request |
+| `app_state` | Reads | surface | Page, theme, streaming, agents, chat, Settings, overview, foreground |
 | `app_navigate` | Writes | **page**, wait_ms | Switch page, wait for it, report `shown` |
 | `app_open_settings` | Writes | **section**, wait_ms | Open a Settings page, report the page it landed on |
 | `app_back` | Writes | wait_ms | One level back, the Back button's steps |

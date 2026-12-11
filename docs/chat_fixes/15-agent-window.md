@@ -61,7 +61,8 @@ when the user switches apps. It still shows the chat through the shared store, s
 
 W4-A is written: `ChatViewModelHolder.getFloating` keeps a second `ChatViewModel` in its own `ViewModelStore`,
 `FloatingChatActivity` uses it, the app tools resolve the floating view model for `surface: "floating"`, and
-`ToolDetailRequests.handler` is taken only by the first view model so the second cannot steal it. Still duplicated:
+`ToolDetailRequests.handler` is taken only by the first view model so the second cannot steal it. `app_screen` and
+`app_state` take `surface` too, so each window's page and chat can be read and compared. Still duplicated:
 the network callback, the crash breadcrumb and `ChatTails.init` run twice; that is the cost of A, to verify on a
 running window. B is the end state if that cost shows.
 

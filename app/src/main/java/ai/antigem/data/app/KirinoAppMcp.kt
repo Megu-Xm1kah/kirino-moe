@@ -85,10 +85,12 @@ object KirinoAppMcp {
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("app_screen",
             "Where the app is: the visible page, the Settings page the dialog shows, whether its window is in front, " +
-                "whether the page overview covers it, plus any page or Settings section requested but not shown yet."))
+                "whether the page overview covers it, plus any page or Settings section requested but not shown yet.",
+            emptyList(), "surface" to prop("string", "main (default) or floating")))
         put(tool("app_state",
             "App-wide state: page, theme, whether an answer is streaming, the enabled agents, the chat on screen, " +
-                "whether Settings is the page, the overview, and the window in front."))
+                "whether Settings is the page, the overview, and the window in front.",
+            emptyList(), "surface" to prop("string", "main (default) or floating")))
         put(tool("app_navigate",
             "Switch the app to a page, then report whether the page is showing. The user sees the change.",
             listOf("page"), "page" to prop("string", "The page to show", PAGES), "wait_ms" to waitProp,
@@ -184,8 +186,8 @@ object KirinoAppMcp {
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         val vm = ChatViewModelHolder.get(context.applicationContext as Application)
         return when (name) {
-            "app_screen" -> json(screen(vm))
-            "app_state" -> json(state(vm))
+            "app_screen" -> json(screen(surfaceVm(surfaceOf(args), vm)))
+            "app_state" -> json(state(surfaceVm(surfaceOf(args), vm)))
             "app_navigate" -> navigate(context, vm, args)
             "app_open_settings" -> openSettings(vm, args)
             "app_back" -> back(vm, args)
