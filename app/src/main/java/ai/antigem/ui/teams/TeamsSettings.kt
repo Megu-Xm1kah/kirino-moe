@@ -307,12 +307,14 @@ private fun SafetySettings() {
         SettingsSection.TEAMS, L.teams.settings.workingAtOnce, hint = L.teams.settings.howManyMembersAnswer, keywords = "parallel workers concurrency at once"
     ).padding(top = 16.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (1..4).forEach { n ->
+        (1..6).forEach { n ->
             FilterChip(selected = company.workingAtOnce == n, onClick = { save(company.copy(workingAtOnce = n)) }, label = { Text("$n") })
         }
     }
     Text(L.teams.settings.howManyMembersAnswer,
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (company.workingAtOnce > 4) Text(L.teams.settings.manyAtOnceMayCrash,
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 
     Text(L.teams.settings.fewerQuestionsForAWhile, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.searchableSetting(
         SettingsSection.TEAMS, L.teams.settings.fewerQuestionsForAWhile, hint = L.teams.settings.neverAboveAMembersHighestLevel, keywords = "approval autonomy permission"

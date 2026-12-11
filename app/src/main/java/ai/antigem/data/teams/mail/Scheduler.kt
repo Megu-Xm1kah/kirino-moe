@@ -129,7 +129,7 @@ object Scheduler {
         if (pending.isEmpty()) return
         // battery saver, low battery or a hot phone: one at a time, only what the user asked for
         val low = Power.low(c.app)
-        val limit = if (low) 1 else c.company.value.workingAtOnce.coerceIn(1, 4)
+        val limit = if (low) 1 else c.company.value.workingAtOnce.coerceIn(1, 6)
         val byMember = pending.groupBy { it.to }
         val order = byMember.entries.sortedWith(compareBy({ e -> e.value.minOf { it.priority } }, { e -> e.value.minOf { it.createdAt } }))
         for ((memberId, letters) in order) {
