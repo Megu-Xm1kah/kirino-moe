@@ -1,5 +1,16 @@
 package ai.antigem.ui.teams
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -259,11 +270,23 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
     val lines = remember(chatId, version) { TeamCore.lines(chatId) }
     val itemsByLine = remember(chatId, version) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
-    val activeIds = speakingMap[chatId].orEmpty().toSet()
-    val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
     val queued = queuedMap[chatId].orEmpty()
     val liveMap by TeamCore.liveItems.collectAsState()
     val live = liveMap[chatId].orEmpty()
+    val activeIds = chat.memberIds.filter { it in speakingMap[chatId].orEmpty() || it in live }
+    val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
+    val repeatedTimes = remember(lines) {
+        lines.groupingBy { it.speaker to it.createdAt }.eachCount().filterValues { it > 1 }.keys
+    }
+    val starts = live.mapValues { it.value.firstSeen }
+    val timeline = remember(lines, starts, chatId) {
+        val stored = lines.map { it.speaker to it.createdAt }.toSet()
+        val pending = starts.mapNotNull { (author, firstSeen) ->
+            if ((author to firstSeen) in stored) null
+            else ChatLine(chatId = chatId, speaker = author, text = "", createdAt = firstSeen)
+        }
+        (lines + pending).sortedWith(compareBy({ it.createdAt }, { it.speaker }, { it.seq }))
+    }
     val needs by TeamNeeds.items.collectAsState()
     val chatNeeds = remember(needs, chatId) { TeamNeeds.forChat(chatId) }
     val listState = rememberLazyListState()
@@ -277,19 +300,33 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     }
     // follow new content only while the user stays at the bottom; scrolling up pauses it, scrolling back resumes
     var followTail by remember(chatId) { mutableStateOf(true) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) {
-                val info = listState.layoutInfo
-                val last = info.visibleItemsInfo.lastOrNull()
-                followTail = last == null || last.index >= info.totalItemsCount - 1
+    val drag = remember(chatId, listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) followTail = false
+                return Offset.Zero
             }
         }
     }
-    LaunchedEffect(lines.size, live.size, chatNeeds.size, isVisible) {
-        val extra = (if (live.isNotEmpty()) 1 else 0) + (if (chatNeeds.isNotEmpty()) 1 else 0)
-        val last = lines.size - 1 + extra
-        if (last >= 0 && followTail) listState.animateScrollToItem(last)
+    LaunchedEffect(chatId, listState, isVisible, followTail) {
+        if (!isVisible) return@LaunchedEffect
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()
+            val gap = last?.takeIf { it.key == "tail" }?.let {
+                it.offset + it.size + layout.afterContentPadding - layout.viewportEndOffset
+            }
+            Triple(layout.totalItemsCount, gap, listState.canScrollForward)
+        }.collect { (count, gap, canMove) ->
+            if (!canMove && count > 0 && !followTail && listState.lastScrolledForward) followTail = true
+            else if (followTail && canMove && count > 0) {
+                if (gap != null && gap > 0) listState.animateScrollBy(gap.toFloat(), tween(120))
+                else if (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index == count - 2) listState.animateScrollToItem(count - 1)
+                else listState.scrollToItem(count - 1)
+            }
+        }
+    }
+    LaunchedEffect(chatId, lines.lastOrNull()?.seq, isVisible) {
         if (isVisible) {
             TeamCore.markRead(chatId)
             ai.antigem.data.teams.attention.TeamNotifier.clear(chatId)
@@ -302,51 +339,48 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (lines.isEmpty()) item {
-                Text(
-                    if (chat.kind == ChatKind.TEAM) L.teams.teamChat.theTeamChatWriteToThe
-                    else L.teams.teamChat.writeToStartNameAsksOne,
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp)
-                )
-            }
-            items(lines, key = { it.seq }) { l ->
-                Box(Modifier.animateItem()) {
-                    LineRow(l, lines, itemsByLine[l.seq].orEmpty(), showAll) { replyTo = l }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize().nestedScroll(drag), state = listState, contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (lines.isEmpty()) item {
+                    Text(
+                        if (chat.kind == ChatKind.TEAM) L.teams.teamChat.theTeamChatWriteToThe
+                        else L.teams.teamChat.writeToStartNameAsksOne,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(24.dp)
+                    )
                 }
-            }
-            // one block per member, in the order they first spoke: parallel turns grow without swapping places
-            live.groupBy { it.author }.forEach { (author, items) ->
-                item(key = "live-$author") {
-                    val m = TeamCore.member(author)
-                    Column(Modifier.fillMaxWidth().animateItem()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold, color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
+                items(timeline, key = { line ->
+                    if (line.speaker == "user" || line.speaker == "core" || (line.speaker to line.createdAt) in repeatedTimes) "line-${line.seq}"
+                    else "${line.speaker}:${line.createdAt}"
+                }) { line ->
+                    val running = line.seq == 0L
+                    val items = if (running) live[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
+                    Box(Modifier.animateItem()) {
+                        LineRow(line, lines, items, showAll, running) { replyTo = line }
+                    }
+                }
+                if (chatNeeds.isNotEmpty()) item(key = "needs") {
+                    Column(Modifier.fillMaxWidth()) {
+                        for (need in chatNeeds) Surface(
+                            color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) { NeedRow(need) }
                         }
-                        MemberItems(items.shownMessages(showAll), keyPrefix = "live-$author", live = true)
                     }
                 }
+                item(key = "tail") { Spacer(Modifier.height(1.dp)) }
             }
-            if (chatNeeds.isNotEmpty()) item(key = "needs") {
-                Column(Modifier.fillMaxWidth()) {
-                    for (need in chatNeeds) Surface(
-                        color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                    ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) { NeedRow(need) }
-                    }
-                }
+            if (!followTail) Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
+                shape = RoundedCornerShape(24.dp), tonalElevation = 4.dp) {
+                TextButton(onClick = { followTail = true }) { Text(L.chat.screen.jumpToBottom) }
             }
         }
         // one presence row: overlapping faces (the speaker ringed green), who is answering, the harness
         val present = remember(chat.memberIds, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }
         val shownHarness = speaking ?: TeamCore.member(chat.hostId)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             val faces = present.take(5)
             // offsets overlap the faces inside a box only as wide as the visible stack, so none is clipped
             Box(Modifier.width((22 + 14 * (faces.size - 1).coerceAtLeast(0)).dp).height(22.dp)) {
@@ -357,6 +391,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 }
             }
             Spacer(Modifier.width(6.dp))
+            if (activeIds.isNotEmpty()) TypingDots()
             val busyElsewhere = speaking != null && TeamCore.stateLine(speaking.id).let { it != "in ${chat.title}" && it.startsWith("in ") }
             Text(
                 when {
@@ -368,7 +403,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                     }
                     activeIds.size == 2 -> L.teams.teamChat.namesAreAnswering(
                         activeIds.mapNotNull { TeamCore.member(it)?.name }.joinToString(" and "))
-                    else -> L.teams.teamChat.severalPeopleAreAnswering
+                    else -> L.teams.teamChat.namesAreAnswering(activeIds.take(2).mapNotNull { TeamCore.member(it)?.name }.joinToString(", ") + " +${activeIds.size - 2}")
                 },
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
             )
@@ -448,9 +483,24 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
     else -> TeamCore.member(l.speaker)?.name ?: L.teams.teamChat.aFormerMember
 }
 
+@Composable
+private fun TypingDots() {
+    val phase = rememberInfiniteTransition(label = "Typing").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "Dots"
+    )
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.padding(end = 6.dp).size(20.dp, 12.dp)) {
+        repeat(3) { i ->
+            val wave = (1f + kotlin.math.cos((phase.value * 2 * Math.PI - i * 1.2)).toFloat()) / 2
+            drawCircle(color, 2.dp.toPx(), Offset((3 + i * 6).dp.toPx(), center.y - wave * 2.dp.toPx()), alpha = 0.4f + 0.6f * wave)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, onReply: () -> Unit) {
+private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, live: Boolean, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -478,15 +528,16 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
             val m = TeamCore.member(l.speaker)
             val shown = items.shownMessages(showAll)
             // a pass is the member staying silent: no header, no bubble
-            val silent = shown.isEmpty() && ai.antigem.data.teams.chats.ChatRouter.isPass(l.text)
-            if (!silent) Row(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+            val silent = shown.isEmpty() && (live || ai.antigem.data.teams.chats.ChatRouter.isPass(l.text))
+            var showModel by remember { mutableStateOf(false) }
+            if (!silent) Row(Modifier.fillMaxWidth().combinedClickable(onClick = { showModel = !showModel }, onLongClick = { if (!live) menu = true })) {
                 if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                             color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
-                        if (m != null && m.talk.model.isNotBlank()) {
+                        if (showModel && m != null && m.talk.model.isNotBlank()) {
                             Spacer(Modifier.width(5.dp))
                             // the member's own model, in its harness color and the full provider/model id
                             val accent = m.agentKind.accent()
@@ -507,7 +558,8 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // one card for a run of thoughts, the app's normal bubble for everything else
-                        MemberItems(shown, keyPrefix = "${l.seq}", finalText = l.text, durationMs = l.durationMs)
+                        MemberItems(shown, keyPrefix = "${l.speaker}:${l.createdAt}", live = live, finalText = l.text,
+                            speakerName = m?.name, durationMs = l.durationMs)
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -595,13 +647,6 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
         if (thoughts > 0) add(if (thoughts == 1) "1 thought" else "$thoughts thoughts")
         if (live) add("thinking")
     }.joinToString(" · ")
-    val thoughtPreview = messages.firstNotNullOfOrNull { it.thoughtText }?.lineSequence()?.first()
-    val lastTool = messages.lastOrNull { it.toolCalls.isNotEmpty() }?.toolCalls?.lastOrNull()
-    val preview = when {
-        thoughtPreview != null -> "Thought: $thoughtPreview"
-        lastTool != null -> "Ran: ${lastTool.command.ifBlank { lastTool.name }}"
-        else -> ""
-    }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "stepsChevron")
     Surface(
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
@@ -628,9 +673,6 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
                 messages.forEach { message ->
                     MessageBubble(message = message, showStats = false, showActions = false)
                 }
-            } else if (preview.isNotBlank()) {
-                Text(preview, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -644,7 +686,7 @@ private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
 
 /** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
 @Composable
-private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null, live: Boolean = false, durationMs: Long? = null) {
+private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String?, live: Boolean, speakerName: String?, durationMs: Long?) {
     var openSteps by remember { mutableStateOf(setOf<String>()) }
     var index = 0
     while (index < shown.size) {
@@ -669,8 +711,14 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
         }
     }
     // the line's final words when the items stop at thinking or tools: they are stored on the line, not as an item
-    if (!finalText.isNullOrBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(finalText) &&
-        shown.none { it.content.trim() == finalText.trim() }) {
+    val needsFinalText = remember(shown, finalText, speakerName) {
+        !finalText.isNullOrBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(finalText) &&
+            shown.none { message ->
+                message.role == MessageRole.ASSISTANT && (message.content.trim() == finalText.trim() ||
+                    ai.antigem.data.teams.run.FinalText.ofRaw(message.content).text.removePrefix("[${speakerName}]").trim() == finalText.trim())
+            }
+    }
+    if (needsFinalText && finalText != null) {
         ai.antigem.ui.components.MarkdownContent(content = finalText.trimStart(' ', '\t'))
     }
 }

@@ -167,9 +167,11 @@ object ChatEngine {
             }
             val mentions = ChatRouter.mentions(text, c.members.value, c.teams.value).members
             val seq = c.db.addLine(ChatLine(chatId = chatId, speaker = m.id, text = text, mentions = mentions, digest = digest,
-                level = level, round = round?.userSeq, durationMs = durationMs))
+                level = level, round = round?.userSeq, durationMs = durationMs,
+                createdAt = c.liveItems.value[chatId]?.get(m.id)?.firstSeen ?: System.currentTimeMillis()))
             items.forEach { c.db.addItem(it.copy(lineSeq = seq, chatId = chatId)) }
             c.db.putChat(chat.copy(updatedAt = System.currentTimeMillis()))
+            c.bump()
             ai.antigem.data.teams.attention.TeamNotifier.onLine(chat, m, text, level, seq)
             if (round != null) {
                 round.lines++

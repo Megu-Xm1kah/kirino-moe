@@ -47,6 +47,7 @@ object TurnRunner {
         onSent()
         var seenRunning = false
         var lastSig = ""
+        var displayedSig: String? = null
         var progressAt = startedAt
         var liveAt = 0L
         var idleSince = 0L
@@ -58,12 +59,13 @@ object TurnRunner {
             onProgress(snap)
             if (snap.sig != lastSig) {
                 lastSig = snap.sig; progressAt = now
-                // the feed follows the work: read the messages only when the chat visibly moved, and not too often
-                if (now - liveAt >= timing.liveMs) {
-                    liveAt = now
-                    runCatching { s.messages() }.getOrNull()?.let { msgs ->
-                        onNewMessages(msgs.drop(before.coerceAtMost(msgs.size)))
-                    }
+            }
+            // A change inside the throttle window still needs delivery on the next eligible poll.
+            if (snap.sig != displayedSig && now - liveAt >= timing.liveMs) {
+                liveAt = now
+                runCatching { s.messages() }.getOrNull()?.let { msgs ->
+                    onNewMessages(msgs.drop(before.coerceAtMost(msgs.size)))
+                    displayedSig = snap.sig
                 }
             }
             needsApproval = snap.needsApproval

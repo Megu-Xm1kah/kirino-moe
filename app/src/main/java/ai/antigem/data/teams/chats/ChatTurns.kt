@@ -34,10 +34,7 @@ object ChatTurns {
         val chatId = letters.firstNotNullOfOrNull { it.chatId }
         if (chatId != null) {
             val chat = c.db.chat(chatId) ?: return
-            val r = runCatching { chatTurn(m, chat, letters) }
-                .onFailure { Log.w(TAG, "turn of ${m.name} in ${chat.title}: ${it.message}") }
-            val turn = r.getOrNull() ?: TurnResult(null, null, r.exceptionOrNull()?.message ?: "failed")
-            ChatEngine.onMemberSpoke(chat.id, m, turn.text, turn.digest, letters, turn.error, turn.items)
+            deliverTurn(m, chat, letters)
             return
         }
         // an answer for a place that is not a chat transcript: the member's DM (it continues there)
@@ -45,10 +42,7 @@ object ChatTurns {
         val row = c.db.session(sessionId) ?: return
         if (row.chatId != null) {
             c.db.chat(row.chatId)?.let { chat ->
-                val startedAt = System.currentTimeMillis()
-                val turn = runCatching { chatTurn(m, chat, letters) }.getOrNull()
-                ChatEngine.onMemberSpoke(chat.id, m, turn?.text, turn?.digest, emptyList(), turn?.error ?: "failed",
-                    turn?.items.orEmpty(), durationMs = System.currentTimeMillis() - startedAt)
+                deliverTurn(m, chat, letters, reportLetters = emptyList())
             }
             return
         }
@@ -57,6 +51,21 @@ object ChatTurns {
 
     /** One member turn's result: final words, digest, error, and the items the feed shows. */
     data class TurnResult(val text: String?, val digest: String?, val error: String?, val items: List<ChatItem> = emptyList())
+
+    private suspend fun deliverTurn(m: Member, chat: TeamChat, letters: List<Letter>, reportLetters: List<Letter> = letters) {
+        val startedAt = System.currentTimeMillis()
+        try {
+            val turn = runCatching { chatTurn(m, chat, letters) }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                Log.w(TAG, "turn of ${m.name} in ${chat.title}: ${it.message}")
+                TurnResult(null, null, it.message ?: "failed")
+            }
+            ChatEngine.onMemberSpoke(chat.id, m, turn.text, turn.digest, reportLetters, turn.error, turn.items,
+                durationMs = System.currentTimeMillis() - startedAt)
+        } finally {
+            c.clearLiveItems(chat.id, m.id)
+        }
+    }
 
     private suspend fun chatTurn(m: Member, chat: TeamChat, letters: List<Letter>): TurnResult {
         val h = TeamTurns.healthy(m)
@@ -114,9 +123,8 @@ object ChatTurns {
         c.turnState[sessionId] = 0L
         c.setWorking(m.id, "in ${chat.title}")
         val out = try {
-            TurnRunner.run(session, prompt, onNewMessages = { fresh -> c.setLiveItems(chat.id, chatItemsOf(m.id, chat.id, fresh)) })
+            TurnRunner.run(session, prompt, onNewMessages = { fresh -> c.setLiveItems(chat.id, m.id, chatItemsOf(m.id, chat.id, fresh)) })
         } finally {
-            c.clearLiveItems(chat.id)
             c.turnState[sessionId] = System.currentTimeMillis()
             c.setWorking(m.id, null)
         }
