@@ -42,6 +42,9 @@ object TeamsNav {
     /** The new-member editor (the drawer's Add member row). */
     fun newMember() = show(TeamsRoute.Edit(null))
 
+    /** One member's editor, from the room's workspace sheet. */
+    fun editMember(id: String) = show(TeamsRoute.Edit(id))
+
     fun pageShown() { _pageWanted.value = false }
 
     private val _needs = MutableStateFlow(false)

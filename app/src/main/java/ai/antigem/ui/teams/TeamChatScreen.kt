@@ -143,6 +143,13 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
     val mentionColors = remember(chat, version) {
         chat.memberIds.mapNotNull { TeamCore.member(it) }.associate { it.name to it.accentColor() }
     }
+    // where the room's work lands: the members' own folders (the active project or home when unset)
+    val members = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }
+    val activeProject = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
+    val folders = remember(members, activeProject) { members.map { (it.folder ?: activeProject ?: "~").trimEnd('/') }.distinct() }
+    val workspaceLabel = if (folders.size > 1) L.teams.teamChat.foldersCount(folders.size)
+        else folders.firstOrNull()?.substringAfterLast('/')?.ifBlank { "~" } ?: "~"
+    var showWorkspaces by remember { mutableStateOf(false) }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -199,6 +206,16 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                         Icon(Icons.Default.Menu, contentDescription = L.common.menu)
                     }
                 }) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { showWorkspaces = true }
+                ) {
+                    Text(workspaceLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                }
+                Spacer(Modifier.width(2.dp))
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Outlined.Settings, contentDescription = L.common.settings)
                 }
@@ -233,6 +250,33 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
         text = { Text(L.teams.teamChat.itsLinesAreDeletedTheMembers) },
         confirmButton = { TextButton(onClick = { confirmDelete = false; TeamCore.deleteChat(chatId); onBack() }) { Text(L.teams.teamChat.delete) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(L.teams.teamChat.cancel) } }
+    )
+    if (showWorkspaces) AlertDialog(
+        onDismissRequest = { showWorkspaces = false },
+        title = { Text(L.teams.teamChat.workspaces) },
+        text = {
+            Column {
+                members.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showWorkspaces = false; TeamsNav.editMember(m.id) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MemberFace(m, 26.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.name, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                m.folder?.trimEnd('/')?.substringAfterLast('/') ?: L.teams.teamChat.noFolderSet,
+                                fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showWorkspaces = false }) { Text(L.common.done) } }
     )
 }
 
