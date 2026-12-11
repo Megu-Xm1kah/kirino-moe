@@ -174,7 +174,8 @@ object ChatEngine {
             ai.antigem.data.teams.attention.TeamNotifier.onLine(chat, m, text, level, seq)
             if (round != null) {
                 round.lines++
-                if (chat.kind != ChatKind.SIDE && round.hops < MAX_HOPS) {
+                // @all already addressed everyone: mentions among the answers do not start more turns
+                if (chat.kind != ChatKind.SIDE && !round.everyone && round.hops < MAX_HOPS) {
                     val pulled = ChatRouter.chained(chat, m.id, text, c.members.value, c.teams.value)
                         .filter { id -> round.queue.none { it.first == id } && unavailable(id) == null }
                     if (pulled.isNotEmpty()) {
