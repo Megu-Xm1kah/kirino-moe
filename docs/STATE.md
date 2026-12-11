@@ -35,7 +35,7 @@
 ## Next
 
 1. app_mcp Phase 2 live UI: 2A, 2B and 2C are in (`app_ui_snapshot` with `nodes`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, `app_ui_type`, `app_ui_click`, `app_ui_wait`, `app_ui_find`, `app_ui_click_ref`, `app_ui_set_text_ref`; plan in `docs/live-ui-mcp.md`). 2C needs the accessibility service, and the cursor fix still waits for an install. Next the lock.
-2. One streaming chat per backend: A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
+2. Per-chat actions (A2): plan in `docs/chat_fixes/13-per-chat-actions.md`; approvals, questions and the watchdog get a chat id, OpenCode first. A1 is in (`docs/chat_fixes/12-per-chat-state.md`; OpenCode keeps one transcript per chat and routes every session's events), then A2 (approvals and questions per chat) and shape 2.
 3. Teams sidebar extraction: shared top bar, then the drawer host, then hoist it to MainActivity.
 4. Member model strictness: member model first, backups as fallback, manual override still allowed.
 
