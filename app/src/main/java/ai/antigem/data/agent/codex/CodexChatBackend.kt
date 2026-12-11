@@ -789,6 +789,7 @@ class CodexChatBackend(
 
     private fun conversationOf(t: JsonObject?, archived: Boolean): Conversation? {
         val id = t.str("id") ?: return null
+        ai.antigem.data.agent.HiddenChats.recognizeCodexThread(id, t.str("preview"))
         val cwd = t.str("cwd").orEmpty()
         // the preview is the first message as sent: its hidden blocks (even cut off) never become the title
         val title = t.str("name")?.let { ai.antigem.data.remote.PromptExpansion.cleanTitle(it) }?.takeIf { it.isNotBlank() }
@@ -986,7 +987,7 @@ class CodexChatBackend(
         val clientId = "agm_" + UUID.randomUUID()
         backendScope.launch(worker) {
             if (attachedId != conv.id) switchTo(conv.id)
-            val isNew = conv.id !in createdSnapshot()
+            val isNew = conv.id.startsWith("codex-new-")
             val busy = !isNew && transcript.isTurnActive
             val notes = mutableListOf<String>()
             val inputs = mutableListOf<JsonObject>()
@@ -1483,6 +1484,7 @@ class CodexChatBackend(
         }
         localConversations[conv.id] = conv
         remap(conv.id, tid)
+        if (attachedId == tid) transcript.model = _selectedModelId.value
         return tid
     }
 
