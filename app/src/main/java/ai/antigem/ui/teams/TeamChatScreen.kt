@@ -71,6 +71,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -270,16 +272,19 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val queuedMap by ChatEngine.queued.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
     val queued = queuedMap[chatId].orEmpty()
-    val liveMap by TeamCore.liveItems.collectAsState()
-    val live = liveMap[chatId].orEmpty()
-    val lines = remember(chatId, version, live.keys) { TeamCore.lines(chatId) }
-    val itemsByLine = remember(chatId, version, live.keys) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
-    val activeIds = chat.memberIds.filter { it in speakingMap[chatId].orEmpty() || it in live }
+    val liveState = TeamCore.liveItems.collectAsState()
+    // derived, so a streamed delta only recomposes the row that reads it, not the whole page
+    val liveAuthors by remember(chatId) { derivedStateOf { liveState.value[chatId].orEmpty().keys } }
+    val lines = remember(chatId, version, liveAuthors) { TeamCore.lines(chatId) }
+    val itemsByLine = remember(chatId, version, liveAuthors) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
+    val activeIds by remember(chatId, chat.memberIds) { derivedStateOf {
+        chat.memberIds.filter { it in speakingMap[chatId].orEmpty() || it in liveState.value[chatId].orEmpty() }
+    } }
     val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
     val repeatedTimes = remember(lines) {
         lines.groupingBy { it.speaker to it.createdAt }.eachCount().filterValues { it > 1 }.keys
     }
-    val starts = live.mapValues { it.value.firstSeen }
+    val starts by remember(chatId) { derivedStateOf { liveState.value[chatId].orEmpty().mapValues { it.value.firstSeen } } }
     val timeline = remember(lines, starts, chatId) {
         val stored = lines.map { it.speaker to it.createdAt }.toSet()
         val pending = starts.mapNotNull { (author, firstSeen) ->
@@ -367,7 +372,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                     else "${line.speaker}:${line.createdAt}"
                 }) { line ->
                     val running = line.seq == 0L
-                    val items = if (running) live[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
+                    val items = if (running) liveState.value[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
                     Box(Modifier.animateItem()) {
                         LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
                     }
