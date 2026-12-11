@@ -150,8 +150,16 @@ fun TeamsScreen(vm: ChatViewModel, isVisible: Boolean, onClose: () -> Unit, onSh
                 )
                 is TeamsRoute.Edit -> MemberEditor(
                     vm = vm, memberId = r.id, onDone = { created ->
-                        popIf(r)
-                        if (r.id == null && created != null) stack.add(TeamsRoute.MemberPage(created))
+                        if (r.id == null && created != null) {
+                            // a new member: back to the chat, its drawer lists them, and the editor never reopens on Back
+                            stack.clear(); stack.add(TeamsRoute.Home); onClose()
+                        } else if (r.id == null) {
+                            // cancelled a new member: just leave the editor
+                            if (stack.size > 1) stack.removeAt(stack.lastIndex)
+                            else { stack.clear(); stack.add(TeamsRoute.Home); onClose() }
+                        } else {
+                            popIf(r)
+                        }
                     }
                 )
                 is TeamsRoute.ChatRoute -> TeamChatPage(vm = vm, chatId = r.id, isVisible = isVisible, onBack = { goBack() },
