@@ -589,6 +589,12 @@ object ChatMcp {
                 model = args.optString("model").trim().takeIf { it.isNotBlank() }
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+        // a chat started by another chat (this one) nests under it in the sidebar: display only
+        val parentId = vm.currentConversation.value?.id
+        if (!parentId.isNullOrBlank() && parentId != chatId) {
+            ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
+            ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
+        }
         if (sendsText) prompted.add(chatId)
         val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
             ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }

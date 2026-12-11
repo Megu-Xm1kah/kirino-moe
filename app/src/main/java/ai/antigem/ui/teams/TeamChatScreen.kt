@@ -323,6 +323,14 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     val activeIds by remember(chatId, chat.memberIds) { derivedStateOf {
         chat.memberIds.filter { it in speakingMap[chatId].orEmpty() || it in liveState.value[chatId].orEmpty() }
     } }
+    // mentioned after their own last line and not working: the ping waits on them
+    val pingedIds = remember(lines) {
+        val lastOwn = HashMap<String, Long>()
+        lines.forEach { l -> if (l.speaker != "user" && l.speaker != "core") lastOwn[l.speaker] = l.seq }
+        lines.flatMap { l -> l.mentions.map { id -> id to l.seq } }
+            .filter { (id, seq) -> seq > (lastOwn[id] ?: 0L) }
+            .map { it.first }.toSet()
+    }
     val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
     val repeatedTimes = remember(lines) {
         lines.groupingBy { it.speaker to it.createdAt }.eachCount().filterValues { it > 1 }.keys
@@ -447,6 +455,11 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 faces.forEachIndexed { i, m ->
                     Box(Modifier.offset(x = (14 * i).dp)) {
                         if (m.id in activeIds) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
+                        // pinged, not working yet: a small waiting dot
+                        if (m.id in pingedIds && m.id !in activeIds) Box(
+                            Modifier.align(Alignment.BottomEnd).size(5.dp).clip(RoundedCornerShape(3.dp))
+                                .background(ai.antigem.theme.AppColors.warning)
+                        )
                     }
                 }
             }

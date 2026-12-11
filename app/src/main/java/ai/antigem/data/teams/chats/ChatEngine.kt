@@ -99,7 +99,7 @@ object ChatEngine {
                 pick.everyone -> "The user asked everyone in this chat. Say only what is new compared with what others already said; answer PASS alone if you have nothing to add."
                 replySpeaker == id -> "The user replied to your line."
                 id == chat.hostId && pick.responders.size == 1 && !text.contains("@") -> "You host this chat: answer the user. Pull a colleague in by writing @Name when they own the topic."
-                else -> "The user mentioned you."
+                else -> "The user mentioned you: \"${mentionExcerpt(text, c.member(id)?.name ?: "you")}\". Do the part addressed to you."
             }
             round.queue.addLast(id to why)
         }
@@ -179,7 +179,10 @@ object ChatEngine {
                         .filter { id -> round.queue.none { it.first == id } && unavailable(id) == null }
                     if (pulled.isNotEmpty()) {
                         round.hops++
-                        pulled.forEach { round.queue.addLast(it to "${m.name} mentioned you in this chat.") }
+                        pulled.forEach { id ->
+                            val name = c.member(id)?.name ?: "a colleague"
+                            round.queue.addLast(id to "${m.name} mentioned you: \"${mentionExcerpt(text, name)}\".")
+                        }
                     }
                 }
             }
@@ -281,6 +284,18 @@ object ChatEngine {
         if (c.isPaused(m)) return "paused"
         val h = MemberHealth.check(c.vm, m)
         return if (h.ok) null else h.reason
+    }
+
+    /** The sentence around @Name in [text], for the ping letter (capped when the line has no sentence break). */
+    private fun mentionExcerpt(text: String, name: String): String {
+        val flat = text.replace('\n', ' ').trim()
+        val at = flat.indexOf("@$name", ignoreCase = true)
+        if (at < 0) return flat.take(280)
+        var start = at
+        while (start > 0 && flat[start - 1] !in ".!?") start--
+        var end = (at + name.length + 1).coerceAtMost(flat.length)
+        while (end < flat.length && flat[end] !in ".!?") end++
+        return flat.substring(start, end).trim().take(280)
     }
 
     private fun note(chatId: String, text: String, round: Long?, level: Int = 0) {
