@@ -3077,6 +3077,32 @@ class AgyChatBackend(
         }
     }
 
+    /**
+     * Answers the question of any chat, not only the one on screen: the hub call goes to [chatId], and the screen
+     * (the card, the engine) is touched only for the chat on screen.
+     */
+    suspend fun answerChoicesOf(
+        chatId: String,
+        toolCall: ai.antigem.domain.model.ToolCall,
+        messageId: String,
+        responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>,
+        summaryDisplay: String
+    ): Result<Unit> {
+        if (chatId.isBlank()) return Result.failure(IllegalArgumentException("No chat."))
+        if (chatId == _currentConversation.value?.id) {
+            submitUserChoices(toolCall, messageId, responses, summaryDisplay)
+            return Result.success(Unit)
+        }
+        val stepIndex = toolCall.stepIndex
+            ?: return Result.failure(IllegalStateException("This question has no step."))
+        return agyHubClient.handleAskQuestionInteraction(
+            cascadeId = chatId,
+            stepIndex = stepIndex,
+            trajectoryId = toolCall.trajectoryId ?: "",
+            responses = responses
+        )
+    }
+
     fun skipUserChoices(
         toolCall: ai.antigem.domain.model.ToolCall,
         messageId: String,

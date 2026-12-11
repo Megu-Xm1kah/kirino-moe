@@ -508,6 +508,8 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            conv.agent == AgentKind.AGY -> vm.agyBackend.answerChoicesOf(conv.id, pending.toolCall, pending.messageId, responses, summary)
+                .exceptionOrNull()?.let { return error("Could not answer: ${it.message ?: it.javaClass.simpleName}") }
             else -> return error("A ${conv.agent.name.lowercase()} chat answers its questions only while it is on screen.")
         }
         return json(row(vm, conv).apply {
