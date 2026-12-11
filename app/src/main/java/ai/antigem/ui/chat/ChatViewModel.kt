@@ -103,7 +103,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ChatTails.init(application)
         // an opened card whose output came cut (a preview, an Antigravity step without its detail): the open chat's
         // agent reads it whole
-        ai.antigem.domain.model.ToolDetailRequests.handler = { tc -> backendOf(store.currentConversation.value?.agent).requestToolDetail(tc) }
+        // the first view model keeps it: the floating window has a second one, and it must not take the main's
+        if (ai.antigem.domain.model.ToolDetailRequests.handler == null) {
+            ai.antigem.domain.model.ToolDetailRequests.handler = { tc -> backendOf(store.currentConversation.value?.agent).requestToolDetail(tc) }
+        }
         // the open chat's agent, for the crash report (only when it changes)
         viewModelScope.launch {
             store.currentConversation.map { it?.agent?.name ?: "none" }.distinctUntilChanged()
@@ -661,6 +664,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ai.antigem.data.homescreen.HomeShortcuts.onChatDeleted(getApplication(), id)
         // its kept newest part (shown while a chat opened before loads) goes too, in memory and on disk
         ChatTails.forget(id)
+        // the sidebar's summon tree forgets it too (its summoned children become roots)
+        ai.antigem.data.preferences.SummonedChatLinks.init(getApplication())
+        ai.antigem.data.preferences.SummonedChatLinks.forget(id)
     }
     fun forkConversation(id: String) {
         flushMemoryWait()

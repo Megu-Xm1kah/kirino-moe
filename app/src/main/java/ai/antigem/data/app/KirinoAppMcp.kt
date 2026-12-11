@@ -258,6 +258,10 @@ object KirinoAppMcp {
     private fun surfaceName(surface: ChatViewModel.Surface) =
         if (surface == ChatViewModel.Surface.FLOATING) "floating" else "main"
 
+    /** The view model of the window a request names (the floating window has its own since W4-A). */
+    private fun surfaceVm(surface: ChatViewModel.Surface, main: ChatViewModel): ChatViewModel =
+        if (surface == ChatViewModel.Surface.FLOATING) ChatViewModelHolder.peekFloating() ?: main else main
+
     /** The page a window shows (the floating one publishes its own). */
     private fun shownPage(surface: ChatViewModel.Surface): String =
         if (surface == ChatViewModel.Surface.FLOATING) AppUiState.floatingPage.value else JarvisController.screen.value
@@ -275,9 +279,10 @@ object KirinoAppMcp {
             return error("The Network page needs the Network Interceptor, which is not active.")
         }
         val surface = surfaceOf(args)
+        val target = surfaceVm(surface, vm)
         // a Settings page asked for earlier must not open later, when the window returns to chat
-        vm.consumeRequestedSettingsSection(surface)
-        vm.requestViewMode(page.uppercase(), surface)
+        target.consumeRequestedSettingsSection(surface)
+        target.requestViewMode(page.uppercase(), surface)
         val waited = await(waitMs(args)) { shownPage(surface) == page }
         return json(screen(vm).apply {
             put("requested", page)
@@ -298,8 +303,9 @@ object KirinoAppMcp {
             ?: all.firstOrNull { it.name.lowercase().contains(want) || want.contains(it.name.lowercase()) }
             ?: return error("No Settings page \"$want\". Pages: ${all.joinToString { it.name.lowercase() }}.")
         val surface = surfaceOf(args)
-        vm.requestViewMode("CHAT", surface)
-        vm.requestSettingsSection(section.name, surface)
+        val target = surfaceVm(surface, vm)
+        target.requestViewMode("CHAT", surface)
+        target.requestSettingsSection(section.name, surface)
         // the dialog takes the request and publishes the page it shows: Settings as its own page, or over the chat
         val target = section.name.lowercase()
         val waited = await(waitMs(args)) { AppUiState.settingsSection.value != null }
@@ -308,17 +314,18 @@ object KirinoAppMcp {
             put("requested", target)
             put("surface", surfaceName(surface))
             put("shown", open == target)
-            put("opened", open != null || pendingSettings(vm, surface) == null)
+            put("opened", open != null || pendingSettings(target, surface) == null)
             put("waited_ms", waited)
         })
     }
 
     private fun back(vm: ChatViewModel, args: JSONObject): JSONObject {
         val surface = surfaceOf(args)
+        val target = surfaceVm(surface, vm)
         val before = screen(vm)
-        vm.requestBack(surface)
+        target.requestBack(surface)
         // the window takes the step on the UI thread and resets the counter
-        val counter = if (surface == ChatViewModel.Surface.FLOATING) vm.requestedBackFloating else vm.requestedBack
+        val counter = if (surface == ChatViewModel.Surface.FLOATING) target.requestedBackFloating else target.requestedBack
         val waited = await(waitMs(args)) { counter.value == 0 }
         val after = screen(vm)
         return json(after.apply {
@@ -362,10 +369,11 @@ object KirinoAppMcp {
 
     private fun home(vm: ChatViewModel, args: JSONObject): JSONObject {
         val surface = surfaceOf(args)
-        vm.consumeRequestedSettingsSection(surface)
-        vm.consumeRequestedViewMode(surface)
-        vm.requestViewMode("CHAT", surface)
-        val waited = await(waitMs(args)) { pendingMode(vm, surface) == null && shownPage(surface) == "chat" }
+        val target = surfaceVm(surface, vm)
+        target.consumeRequestedSettingsSection(surface)
+        target.consumeRequestedViewMode(surface)
+        target.requestViewMode("CHAT", surface)
+        val waited = await(waitMs(args)) { pendingMode(target, surface) == null && shownPage(surface) == "chat" }
         return json(screen(vm).apply {
             put("requested", "chat")
             put("surface", surfaceName(surface))

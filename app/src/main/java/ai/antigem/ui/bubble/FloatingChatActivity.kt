@@ -49,7 +49,8 @@ class FloatingChatActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
-    private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
+    // its own view model: a second window can show another chat without moving the main one
+    private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.getFloating(application) }
 
     /** The chat this window was opened on, so a new intent can move it. */
     private var windowChatId: String? = null
