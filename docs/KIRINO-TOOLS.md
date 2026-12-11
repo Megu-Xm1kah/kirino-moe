@@ -4,55 +4,58 @@ Every tool the `kirino` endpoint serves, in two groups. Each tool carries tags i
 (`Reads` or `Writes`), Surface (`App`, `Chats`, `Screen`) and `Private` for sensitive data. An argument in bold is
 required.
 
-## app_mcp: the app itself (16)
+## app_mcp: the app itself (20)
 
-| Tool | Tier | Arguments | Does |
+| Tool | Access | Arguments | Does |
 |---|---|---|---|
-| `app_screen` | R | | Page, Settings page, foreground, overview, pending request |
-| `app_state` | R | | Page, theme, streaming, agents, chat, Settings, overview, foreground |
-| `app_navigate` | W | **page**, wait_ms | Switch page, wait for it, report `shown` |
-| `app_open_settings` | W | **section**, wait_ms | Open a Settings page, report the page it landed on |
-| `app_back` | W | wait_ms | One level back, the Back button's steps |
-| `app_wait` | R | page, section, timeout_ms | Wait for a page or a Settings page |
-| `app_home` | W | wait_ms | Back to the chat page, pending requests dropped |
-| `app_toast` | W | **text** | One short line inside the app |
-| `app_command` | W | **name**, value | `new_chat`, `new_chat_agent` |
-| `app_ui_snapshot` | R | max_width | Picture of the screen plus its size, page, PNG size and `nodes` |
-| `app_ui_tap` | C | **x**, **y** | Tap a pixel of the last snapshot |
-| `app_ui_swipe` | C | **x1**, **y1**, **x2**, **y2**, ms | Swipe across the screen |
-| `app_ui_key` | C | **key** | `back`, `enter` or `home` |
-| `app_ui_find` | R | **query**, limit | Elements by text, with a ref each |
-| `app_ui_click_ref` | C | **ref** | The element's own click, or a tap in its middle |
-| `app_ui_set_text_ref` | C | **ref**, **text** | Put text into the field by `ACTION_SET_TEXT`; empty clears it |
-| `app_ui_type` | C | **text** | Paste into the field the user is in |
-| `app_ui_click` | C | **x**, **y** | Tap, then report whether the page changed |
-| `app_ui_wait` | R | for, timeout_ms | Wait for a page change or a picture change |
-| `app_ui_scroll` | C | **ref**, direction | Scroll the element by its own scroll action, then refs are dropped. Snapshot nodes say `scrollable` |
+| `app_screen` | Reads | | Page, Settings page, foreground, overview, pending request |
+| `app_state` | Reads | | Page, theme, streaming, agents, chat, Settings, overview, foreground |
+| `app_navigate` | Writes | **page**, wait_ms | Switch page, wait for it, report `shown` |
+| `app_open_settings` | Writes | **section**, wait_ms | Open a Settings page, report the page it landed on |
+| `app_back` | Writes | wait_ms | One level back, the Back button's steps |
+| `app_wait` | Reads | page, section, timeout_ms | Wait for a page or a Settings page |
+| `app_home` | Writes | wait_ms | Back to the chat page, pending requests dropped |
+| `app_toast` | Writes | **text** | One short line inside the app |
+| `app_command` | Writes | **name**, value | `new_chat`, `new_chat_agent` |
+| `app_ui_snapshot` | Reads | max_width | Picture of the screen plus its size, page, PNG size and `nodes` |
+| `app_ui_tap` | Controls | **x**, **y** | Tap a pixel of the last snapshot |
+| `app_ui_swipe` | Controls | **x1**, **y1**, **x2**, **y2**, ms | Swipe across the screen |
+| `app_ui_key` | Controls | **key** | `back`, `enter` or `home` |
+| `app_ui_find` | Reads | **query**, limit | Elements by text, with a ref each |
+| `app_ui_click_ref` | Controls | **ref** | The element's own click, or a tap in its middle |
+| `app_ui_set_text_ref` | Controls | **ref**, **text** | Put text into the field by `ACTION_SET_TEXT`; empty clears it |
+| `app_ui_type` | Controls | **text** | Paste into the field the user is in |
+| `app_ui_click` | Controls | **x**, **y** | Tap, then report whether the page changed |
+| `app_ui_wait` | Reads | for, timeout_ms | Wait for a page change or a picture change |
+| `app_ui_scroll` | Controls | **ref**, direction | Scroll the element by its own scroll action, then refs are dropped. Snapshot nodes say `scrollable` |
+
+Every tool also carries its Surface in the picker: `App`, `Chats` or `Screen`, and `Private` when it reads
+sensitive data.
 
 Live tools (`app_ui_*`) need the app in front and a window to copy. The element refs need the accessibility
 service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
 snapshot or find.
 
-## chat_mcp: the chats (15)
+## chat_mcp: the chats (16)
 
-| Tool | Tier | Arguments | Does |
+| Tool | Access | Arguments | Does |
 |---|---|---|---|
-| `chat_list` | R | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals |
-| `chat_search` | R | **query**, limit, offset | Find chats by title or agent |
-| `chat_status` | R | id | Busy, waiting approvals, screen, older messages, streaming |
-| `chat_messages` | R | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked |
-| `chat_new` | W | agent, text, project, model | Start a chat in the background, page stays |
-| `chat_prompt` | W | **text**, id | Send into a chat, on screen or not |
-| `chat_stop` | W | id | Stop a turn, on screen or not |
-| `chat_model` | W | **id**, **model** | Switch a chat's model, report `turn_kept` |
-| `chat_open` | W | **id** | Show a chat; moves the page |
-| `chat_fork` | W | **id** | Copy a chat and show the copy; moves the page |
-| `chat_rename` | W | **id**, **title** | Rename a chat |
-| `chat_archive` | W | **id**, archived | Archive or unarchive |
-| `chat_delete` | W | **id** | Delete a chat for good |
-| `chat_approve` | W | **id**, tool | Approve waiting tool calls, all or one |
-| `chat_answer` | W | **answers**, id, tool | Answer the question a chat waits on, one string per question |
-| `chat_reject` | W | **id**, tool, reason | Reject waiting tool calls |
+| `chat_list` | Reads | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals |
+| `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent |
+| `chat_status` | Reads | id | Busy, waiting approvals, screen, older messages, streaming |
+| `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked |
+| `chat_new` | Writes | agent, text, project, model | Start a chat in the background, page stays |
+| `chat_prompt` | Writes | **text**, id | Send into a chat, on screen or not |
+| `chat_stop` | Writes | id | Stop a turn, on screen or not |
+| `chat_model` | Writes | **id**, **model** | Switch a chat's model, report `turn_kept` |
+| `chat_open` | Writes | **id** | Show a chat; moves the page |
+| `chat_fork` | Writes | **id** | Copy a chat and show the copy; moves the page |
+| `chat_rename` | Writes | **id**, **title** | Rename a chat |
+| `chat_archive` | Writes | **id**, archived | Archive or unarchive |
+| `chat_delete` | Writes | **id** | Delete a chat for good |
+| `chat_approve` | Writes | **id**, tool | Approve waiting tool calls, all or one |
+| `chat_answer` | Writes | **answers**, id, tool | Answer the question a chat waits on, one string per question |
+| `chat_reject` | Writes | **id**, tool, reason | Reject waiting tool calls |
 
 Where a chat is deleted, renamed or switched, its id is required: nothing defaults to the chat on screen.
 
