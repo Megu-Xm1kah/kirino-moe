@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Check
@@ -90,6 +91,7 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ThinkingPreference
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
+import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
@@ -309,7 +311,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                             Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold, color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
                         }
-                        MemberItems(items.shownMessages(showAll), keyPrefix = "live-$author")
+                        MemberItems(items.shownMessages(showAll), keyPrefix = "live-$author", live = true)
                     }
                 }
             }
@@ -564,16 +566,22 @@ private fun ChatMessage.isStepOnly() =
 
 /** A run of a member's steps (thoughts and tool calls) folded into one card, like the normal chat's step pill. */
 @Composable
-private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit) {
+private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, live: Boolean = false) {
     if (messages.isEmpty()) return
     val thoughts = messages.count { it.thoughtText != null }
     val toolCalls = messages.sumOf { it.toolCalls.size }
     val title = buildList {
         if (toolCalls > 0) add(if (toolCalls == 1) "1 tool call" else "$toolCalls tool calls")
         if (thoughts > 0) add(if (thoughts == 1) "1 thought" else "$thoughts thoughts")
+        if (live) add("thinking")
     }.joinToString(" · ")
-    val preview = messages.firstNotNullOfOrNull { it.thoughtText }?.lineSequence()?.first()
-        ?: messages.firstNotNullOfOrNull { m -> m.toolCalls.firstOrNull()?.name }.orEmpty()
+    val thoughtPreview = messages.firstNotNullOfOrNull { it.thoughtText }?.lineSequence()?.first()
+    val lastTool = messages.lastOrNull { it.toolCalls.isNotEmpty() }?.toolCalls?.lastOrNull()
+    val preview = when {
+        thoughtPreview != null -> "Thought: $thoughtPreview"
+        lastTool != null -> "Ran: ${lastTool.command.ifBlank { lastTool.name }}"
+        else -> ""
+    }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "stepsChevron")
     Surface(
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
@@ -583,10 +591,14 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Check, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                if (live) {
+                    // the working dot, like the chat's live step pill
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(ClaudeTerracotta))
+                } else {
+                    Icon(Icons.Default.DoneAll, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
+                }
                 Spacer(Modifier.width(6.dp))
-                Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.weight(1f))
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
@@ -612,7 +624,7 @@ private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
 
 /** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
 @Composable
-private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null) {
+private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String? = null, live: Boolean = false) {
     var openSteps by remember { mutableStateOf(setOf<String>()) }
     var index = 0
     while (index < shown.size) {
@@ -625,7 +637,8 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
                 StepGroupCard(
                     messages = shown.subList(index, end),
                     open = groupKey in openSteps,
-                    onToggle = { openSteps = if (groupKey in openSteps) openSteps - groupKey else openSteps + groupKey }
+                    onToggle = { openSteps = if (groupKey in openSteps) openSteps - groupKey else openSteps + groupKey },
+                    live = live
                 )
             }
             index = end
