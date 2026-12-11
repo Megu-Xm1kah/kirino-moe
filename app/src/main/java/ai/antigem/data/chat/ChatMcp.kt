@@ -92,6 +92,10 @@ object ChatMcp {
             "Show a chat on screen, by id, so the user sees it. It moves the page, and it refuses a chat that " +
                 "has no session yet.",
             listOf("id"), "id" to prop("string", "Chat id (required)")))
+        put(tool("chat_open_window",
+            "Open the floating chat window on one chat, by id, so it is visible beside the main window. Until the " +
+                "windows split their state, both show that chat.",
+            listOf("id"), "id" to prop("string", "Chat id (required)")))
         put(tool("chat_fork",
             "Copy a chat into a new one and show the copy, by id. It moves the page and the other agents are " +
                 "detached from it.",
@@ -161,6 +165,7 @@ object ChatMcp {
             "chat_prompt" -> prompt(vm, args)
             "chat_model" -> model(vm, args)
             "chat_open" -> open(vm, args)
+            "chat_open_window" -> openWindow(context, vm, args)
             "chat_fork" -> fork(vm, args)
             "chat_delete" -> delete(vm, args)
             "chat_rename" -> rename(vm, args)
@@ -349,6 +354,25 @@ object ChatMcp {
             put("opened", shown)
             if (!shown) put("note", "The page did not take it; the chat needs a moment or the app refused it.")
         })
+    }
+
+    private fun openWindow(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat for the window. Nothing opens by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (vm.allConversations.value.none { it.id == conv.id }) {
+            return error("That chat has no session yet, so there is nothing to show. Send it a prompt first.")
+        }
+        return try {
+            context.startActivity(ai.antigem.ui.bubble.FloatingChatActivity.intent(context, conv.id))
+            json(JSONObject().apply {
+                put("launched", true)
+                put("chat_id", conv.id)
+                put("note", "The window opens over the app; until the windows split their state, both show that chat.")
+            })
+        } catch (e: Exception) {
+            error("Could not open the window: ${e.message ?: e.javaClass.simpleName} (Android may block a background launch).")
+        }
     }
 
     private suspend fun fork(vm: ChatViewModel, args: JSONObject): JSONObject {

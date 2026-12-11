@@ -290,7 +290,7 @@
             android:theme="@style/Theme.AntiGem.FloatingTranslucent"
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:excludeFromRecents="true"
-            android:noHistory="true"
+            android:noHistory="false"
             android:autoRemoveFromRecents="true"
             android:launchMode="singleInstance"
             android:taskAffinity=""

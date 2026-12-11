@@ -43,12 +43,13 @@ the page tools take `surface` (`main` by default). The floating window publishes
 `AppUiState.floatingPage`, so `app_navigate` can wait for it. This fixes the races on its own and is worth shipping
 even if shape 2 stops here.
 
-**W2 · A chat id for the window.** `FloatingChatActivity` takes `chat_id` and `surface` extras, handles
-`onNewIntent`, and shows that chat through the shared store until W3. Remove `noHistory` (or decide it stays), and
-keep the scrim dismiss.
+**W2 · A chat id for the window.** Done: `FloatingChatActivity.intent(context, chatId)`, a `chat_id` extra read in
+`onCreate`, `onNewIntent` selecting the new chat, and `noHistory` set to false so an agent's window is not finished
+when the user switches apps. It still shows the chat through the shared store, so both windows follow it until W4.
 
-**W3 · `chat_open_window(id)` in `chat_mcp`.** It starts the floating activity with the id (a `PendingIntent` path
-when launched from the background, like `AntiGemService.kt:263-266`) and reports whether the window came up.
+**W3 · `chat_open_window(id)` in `chat_mcp`.** Done: it starts the floating activity with the id and reports
+`launched`. A background launch can be refused by Android; the tool then says so instead of pretending. A
+`PendingIntent` path like `AntiGemService.kt:263-266` is the fallback if that happens.
 
 **W4 · Separate state.** Two designs:
 

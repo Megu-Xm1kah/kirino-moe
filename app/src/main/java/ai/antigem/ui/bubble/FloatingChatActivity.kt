@@ -39,7 +39,20 @@ import ai.antigem.ui.ide.IdeScreen
 
 class FloatingChatActivity : ComponentActivity() {
 
+    companion object {
+        private const val EXTRA_CHAT_ID = "chat_id"
+
+        /** The window on one chat, from a tool or a notification. */
+        fun intent(context: android.content.Context, chatId: String): Intent =
+            Intent(context, FloatingChatActivity::class.java)
+                .putExtra(EXTRA_CHAT_ID, chatId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
     private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
+
+    /** The chat this window was opened on, so a new intent can move it. */
+    private var windowChatId: String? = null
 
     /** The app text size this window started with (Settings → Appearance → App text size), and the saved one then. */
     private var appFontScale = 1f
@@ -57,9 +70,19 @@ class FloatingChatActivity : ComponentActivity() {
         if (ai.antigem.theme.AppFontScale.read(this) != appFontScaleSaved) recreate()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val id = intent.getStringExtra(EXTRA_CHAT_ID)?.takeIf { it.isNotBlank() && it != windowChatId } ?: return
+        windowChatId = id
+        chatViewModel.selectConversation(id)
+    }
+
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        windowChatId = intent.getStringExtra(EXTRA_CHAT_ID)?.takeIf { it.isNotBlank() }
+        windowChatId?.let { chatViewModel.selectConversation(it) }
         enableEdgeToEdge()
         overridePendingTransition(0, 0)
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
