@@ -573,6 +573,24 @@ object ChatMcp {
         })
     }
 
+    /**
+     * The chat that called this tool. The MCP connection does not say which chat it belongs to (OpenCode and
+     * Antigravity share one connection across all their chats), so it is the chat a window shows, and only when
+     * that is unambiguous: the one working on a turn if exactly one is, else the only one open.
+     */
+    private fun callerChatId(vm: ChatViewModel): String? {
+        val windows = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
+            .ifEmpty { listOf(vm) }
+        val shown = windows.mapNotNull { it.currentConversation.value }.distinctBy { it.id }
+        val running = shown.filter { it.isRunning }
+        return when {
+            running.size == 1 -> running[0].id
+            running.isEmpty() && shown.size == 1 -> shown[0].id
+            // several windows busy or open: never guess the parent
+            else -> null
+        }
+    }
+
     private suspend fun new(vm: ChatViewModel, args: JSONObject): JSONObject {
         val raw = args.optString("agent").trim().lowercase()
         val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
@@ -590,7 +608,7 @@ object ChatMcp {
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
         // a chat started by another chat (this one) nests under it in the sidebar: display only
-        val parentId = vm.currentConversation.value?.id
+        val parentId = callerChatId(vm)
         if (!parentId.isNullOrBlank() && parentId != chatId) {
             ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
             ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)

@@ -768,6 +768,8 @@ private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> = 
 @Composable
 private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String?, live: Boolean, speakerName: String?, durationMs: Long?, collapseSteps: Boolean) {
     var overrides by remember(collapseSteps) { mutableStateOf(mapOf<String, Boolean>()) }
+    // the turn's time belongs to one card, the last step group, not to every group of the turn
+    val lastStepIndex = shown.indexOfLast { it.isStepOnly() }
     var index = 0
     while (index < shown.size) {
         val message = shown[index]
@@ -782,7 +784,7 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
                     open = open,
                     onToggle = { overrides = overrides + (groupKey to !open) },
                     live = live && end == shown.size,
-                    durationMs = durationMs
+                    durationMs = durationMs.takeIf { end > lastStepIndex }
                 )
             }
             index = end
