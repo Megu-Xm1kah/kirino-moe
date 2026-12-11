@@ -123,7 +123,9 @@ object ChatTurns {
         c.turnState[sessionId] = 0L
         c.setWorking(m.id, "in ${chat.title}")
         val out = try {
-            TurnRunner.run(session, prompt, onNewMessages = { fresh -> c.setLiveItems(chat.id, m.id, chatItemsOf(m.id, chat.id, fresh)) })
+            val timing = if (session.agent == ai.antigem.domain.model.AgentKind.AGY) TurnRunner.Timing()
+                else TurnRunner.Timing(pollMs = 200, liveMs = 200)
+            TurnRunner.run(session, prompt, timing, onNewMessages = { fresh -> c.setLiveItems(chat.id, m.id, chatItemsOf(m.id, chat.id, fresh)) })
         } finally {
             c.turnState[sessionId] = System.currentTimeMillis()
             c.setWorking(m.id, null)

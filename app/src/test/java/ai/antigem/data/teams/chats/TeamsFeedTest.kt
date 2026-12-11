@@ -40,4 +40,13 @@ class TeamsFeedTest {
         assertNull(item.media)
         assertTrue(chatItemsOf("raj", "chat-1", listOf(msg(MessageRole.USER, "x"))).isEmpty())
     }
+
+    @Test fun closingReasoningKeepsTheAnswerAndItsIndentation() {
+        for (tag in listOf("thought:streaming", "thought")) {
+            val raw = "<!-- $tag -->\nchecking\n<!-- /thought -->\n\n<!-- tool_call:one -->\n\n    code"
+            val item = chatItemsOf("raj", "room", listOf(msg(MessageRole.ASSISTANT, raw))).single()
+            assertEquals("checking", item.reasoning)
+            assertEquals("    code", item.text)
+        }
+    }
 }

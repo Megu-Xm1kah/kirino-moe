@@ -96,6 +96,13 @@ fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpe
                 }
                 Switch(checked = company.showTeamChatsInList, onCheckedChange = { TeamCore.saveCompany(company.copy(showTeamChatsInList = it)) }, modifier = Modifier.mergedIntoRow())
             }
+            val setCollapse: (Boolean) -> Unit = { TeamCore.saveCompany(company.copy(collapseSteps = it)) }
+            Row(Modifier.searchableSetting(SettingsSection.TEAMS, L.teams.settings.collapseSteps, keywords = "thinking tools fold streaming")
+                .fillMaxWidth().toggleRowSemantics(company.collapseSteps, setCollapse).padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(L.teams.settings.collapseSteps, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = company.collapseSteps, onCheckedChange = setCollapse, modifier = Modifier.mergedIntoRow())
+            }
             SafetySettings()
             GrowthSettings()
             Text(L.teams.settings.freshChats, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.searchableSetting(

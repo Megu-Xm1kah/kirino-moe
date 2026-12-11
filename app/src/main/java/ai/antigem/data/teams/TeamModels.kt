@@ -104,6 +104,7 @@ data class CompanySettings(
     val chiefId: String? = null,
     /** Show member-made team chats in the normal chat list too (power users). */
     val showTeamChatsInList: Boolean = false,
+    val collapseSteps: Boolean = true,
     /** Antigravity / DeepSeek Harness need a global MCP entry: "ask" | "allowed" | "declined" per agent name. */
     val globalTools: Map<String, String> = emptyMap(),
     /**

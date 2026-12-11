@@ -92,7 +92,8 @@ fun MessageBubble(
     showStats: Boolean = true,
     /** The copy and regenerate row under the reply (off where they make no sense, e.g. a Teams room). */
     showActions: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    insetContent: Boolean = true
 ) {
     val context = LocalContext.current
 
@@ -125,8 +126,8 @@ fun MessageBubble(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = 16.dp,
-                end = 16.dp,
+                start = if (insetContent) 16.dp else 0.dp,
+                end = if (insetContent) 16.dp else 0.dp,
                 top = if (isUser) 20.dp else 4.dp,
                 bottom = if (isUser) 6.dp else 10.dp
             ),

@@ -175,6 +175,20 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     fun lastLineSeq(chatId: String): Long =
         readableDatabase.rawQuery("SELECT MAX(seq) FROM lines WHERE chatId = ?", arrayOf(chatId)).use { c -> if (c.moveToNext()) c.getLong(0) else 0L }
 
+    fun addReply(line: ai.antigem.data.teams.ChatLine, items: List<ChatItem>): Long {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val seq = addLine(line)
+            check(seq > 0)
+            for (item in items) check(addItem(item.copy(lineSeq = seq, chatId = line.chatId)) > 0)
+            db.setTransactionSuccessful()
+            return seq
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** Lines for the user (level ≥ 1) after [afterSeq]: the unread count of a chat. */
     fun unreadFor(chatId: String, afterSeq: Long): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM lines WHERE chatId = ? AND seq > ? AND level >= 1 AND speaker != 'user'",

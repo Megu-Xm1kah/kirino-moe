@@ -414,7 +414,7 @@ object TeamCore {
     /** Shows a running turn's items in the chat's feed (replaced on every read, cleared when the turn ends). */
     @Synchronized
     fun setLiveItems(chatId: String, memberId: String, items: List<ChatItem>) {
-        if (items.isEmpty()) return
+        if (items.none { it.text.isNotBlank() || !it.reasoning.isNullOrBlank() || it.toolCalls != null || it.media != null }) return
         val room = _liveItems.value[chatId].orEmpty()
         val firstSeen = room[memberId]?.firstSeen ?: System.currentTimeMillis()
         _liveItems.value += chatId to (room + (memberId to LiveReply(firstSeen, items.takeLast(200))))

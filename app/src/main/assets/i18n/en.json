@@ -10958,6 +10958,7 @@
     "teams.screen.createAMemberFirst": "Create a member first.",
     "teams.settings.teamsSettings": "Teams settings",
     "teams.settings.showTeamChatsInTheChat": "Show team chats in the chat list",
+    "teams.settings.collapseSteps": "Start thinking and tool calls collapsed",
     "teams.settings.chatsMembersMakeThemselvesGroupsTasks": "Chats members make themselves (groups, tasks). Your own chats with members are always listed. They never notify.",
     "teams.settings.freshChats": "Fresh chats",
     "teams.settings.aiProvidersKeepAChatsStart": "AI providers keep a chat's start ready (cached) only for a while, and nobody says exactly how long. After that, continuing a long chat reads the whole history again at full price. Here you decide, per agent, when a member's chat continues in a fresh chat that starts with a summary instead. The member still knows everything through the summary, its memory and its activity.",

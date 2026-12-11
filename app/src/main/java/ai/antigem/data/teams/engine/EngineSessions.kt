@@ -9,6 +9,7 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.ui.chat.ChatViewModel
+import kotlinx.coroutines.flow.first
 
 /**
  * One member session on its agent (docs/teams/02-runtime.md § Sessions): a native chat driven without a screen, the
@@ -48,7 +49,7 @@ abstract class EngineSession(val agent: AgentKind, val nativeId: String) {
 
     protected fun sigOf(msgs: List<ChatMessage>): String {
         val last = msgs.lastOrNull()
-        return "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
+        return "${msgs.size}:${last?.id}:${last?.content.hashCode()}:${last?.thoughtText.hashCode()}:${last?.toolCalls.hashCode()}:${last?.attachments.hashCode()}"
     }
 
     /** Agents report a failed turn as an error card in the reply. */
@@ -75,7 +76,10 @@ class CodexSession(val b: CodexChatBackend, id: String) : EngineSession(AgentKin
         val running = b.isCurrentChatActivelyRunning.value
         return Snapshot(running, b.pendingApprovals.value.isNotEmpty(), b.conversationError.value ?: errorCard(msgs, running), sigOf(msgs), msgs.size)
     }
-    override suspend fun messages() = b.messages.value
+    override suspend fun messages(): List<ChatMessage> {
+        b.isLoadingConversation.first { !it }
+        return b.messages.value
+    }
     override suspend fun send(text: String) = b.sendMessage(text)
     override suspend fun stop() = b.stopStreaming()
     override fun release() = b.stop()

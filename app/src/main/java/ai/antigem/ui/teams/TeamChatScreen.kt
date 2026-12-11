@@ -6,7 +6,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -95,7 +95,7 @@ import ai.antigem.data.teams.ChatKind
 import ai.antigem.data.teams.ChatLine
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.chats.ChatEngine
-import ai.antigem.data.teams.feed.TOOL_CALL_MARKER
+import ai.antigem.data.teams.feed.separateSteps
 import ai.antigem.data.teams.health.MemberHealth
 import ai.antigem.data.teams.safety.TeamNeeds
 import ai.antigem.domain.model.AiModel
@@ -264,15 +264,16 @@ private fun HoldsDialog(chatId: String, onDismiss: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true, modifier: Modifier = Modifier) {
+    val company by TeamCore.company.collectAsState()
     val version by TeamCore.version.collectAsState()
     val speakingMap by ChatEngine.speaking.collectAsState()
     val queuedMap by ChatEngine.queued.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
-    val lines = remember(chatId, version) { TeamCore.lines(chatId) }
-    val itemsByLine = remember(chatId, version) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
     val queued = queuedMap[chatId].orEmpty()
     val liveMap by TeamCore.liveItems.collectAsState()
     val live = liveMap[chatId].orEmpty()
+    val lines = remember(chatId, version, live.keys) { TeamCore.lines(chatId) }
+    val itemsByLine = remember(chatId, version, live.keys) { TeamCore.items(chatId, limit = 3000).groupBy { it.lineSeq } }
     val activeIds = chat.memberIds.filter { it in speakingMap[chatId].orEmpty() || it in live }
     val speaking = activeIds.firstOrNull()?.let { TeamCore.member(it) }
     val repeatedTimes = remember(lines) {
@@ -300,10 +301,24 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
     }
     // follow new content only while the user stays at the bottom; scrolling up pauses it, scrolling back resumes
     var followTail by remember(chatId) { mutableStateOf(true) }
-    val drag = remember(chatId, listState) {
+    val nearBottom = with(LocalDensity.current) { 40.dp.toPx() }
+    val tailHeight = with(LocalDensity.current) { 1.dp.roundToPx() }
+    val drag = remember(chatId, listState, nearBottom, tailHeight) {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) followTail = false
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y != 0f && (source == NestedScrollSource.UserInput || !followTail)) {
+                    val layout = listState.layoutInfo
+                    val last = layout.visibleItemsInfo.lastOrNull() ?: return Offset.Zero
+                    val remaining = when (last.index) {
+                        layout.totalItemsCount - 1 -> 0
+                        layout.totalItemsCount - 2 -> layout.mainAxisItemSpacing + tailHeight
+                        else -> {
+                            followTail = false
+                            return Offset.Zero
+                        }
+                    }
+                    followTail = last.offset + last.size + remaining + layout.afterContentPadding - layout.viewportEndOffset <= nearBottom
+                }
                 return Offset.Zero
             }
         }
@@ -316,13 +331,10 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             val gap = last?.takeIf { it.key == "tail" }?.let {
                 it.offset + it.size + layout.afterContentPadding - layout.viewportEndOffset
             }
-            Triple(layout.totalItemsCount, gap, listState.canScrollForward)
-        }.collect { (count, gap, canMove) ->
-            if (!canMove && count > 0 && !followTail && listState.lastScrolledForward) followTail = true
-            else if (followTail && canMove && count > 0) {
-                if (gap != null && gap > 0) listState.animateScrollBy(gap.toFloat(), tween(120))
-                else if (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index == count - 2) listState.animateScrollToItem(count - 1)
-                else listState.scrollToItem(count - 1)
+            Triple(layout.totalItemsCount, gap, listState.canScrollForward && !listState.isScrollInProgress)
+        }.collect { (count, _, canMove) ->
+            if (followTail && canMove && count > 0) {
+                listState.requestScrollToItem(count - 1)
             }
         }
     }
@@ -357,7 +369,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                     val running = line.seq == 0L
                     val items = if (running) live[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
                     Box(Modifier.animateItem()) {
-                        LineRow(line, lines, items, showAll, running) { replyTo = line }
+                        LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
                     }
                 }
                 if (chatNeeds.isNotEmpty()) item(key = "needs") {
@@ -500,7 +512,7 @@ private fun TypingDots() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, live: Boolean, onReply: () -> Unit) {
+private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, showAll: Boolean, live: Boolean, collapseSteps: Boolean, onReply: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var tellWrong by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -526,7 +538,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
         }
         else -> {
             val m = TeamCore.member(l.speaker)
-            val shown = items.shownMessages(showAll)
+            val shown = remember(items, showAll) { items.shownMessages(showAll) }
             // a pass is the member staying silent: no header, no bubble
             val silent = shown.isEmpty() && (live || ai.antigem.data.teams.chats.ChatRouter.isPass(l.text))
             var showModel by remember { mutableStateOf(false) }
@@ -554,12 +566,12 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                         )
                     }
                     if (shown.isEmpty()) {
-                        if (l.text.isNotBlank()) ai.antigem.ui.components.MarkdownContent(content = l.text.trimStart(' ', '\t'))
+                        if (l.text.isNotBlank()) ai.antigem.ui.components.MarkdownContent(content = l.text)
                         l.digest?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     } else {
                         // one card for a run of thoughts, the app's normal bubble for everything else
                         MemberItems(shown, keyPrefix = "${l.speaker}:${l.createdAt}", live = live, finalText = l.text,
-                            speakerName = m?.name, durationMs = l.durationMs)
+                            speakerName = m?.name, durationMs = l.durationMs, collapseSteps = collapseSteps)
                     }
                     // the user's reaction (quiet feedback for the member's next turn, docs/teams/05-growth.md)
                     l.reactions?.let { r -> Text(if (r == "up") L.teams.teamChat.good else L.teams.teamChat.notGood, style = MaterialTheme.typography.labelSmall,
@@ -612,12 +624,11 @@ private fun LineMenu(open: Boolean, l: ChatLine, onDismiss: () -> Unit, onReply:
 
 /** A stored feed item as the app's shared message type, so the normal bubble can draw it. [showAll] off folds reasoning and tool rows. */
 private fun ChatItem.toChatMessage(showAll: Boolean = true): ChatMessage {
-    val toolOnly = !showAll && text.startsWith(TOOL_CALL_MARKER)
     return ChatMessage(
         id = "team-$id",
         conversationId = chatId,
         role = runCatching { MessageRole.valueOf(role.uppercase()) }.getOrDefault(MessageRole.ASSISTANT),
-        content = if (toolOnly) "" else text.trimStart(' ', '\t'),
+        content = text,
         thoughtText = reasoning.takeIf { showAll },
         toolCalls = if (!showAll) emptyList()
         else toolCalls?.let { runCatching { Json.decodeFromString<List<ToolCall>>(it) }.getOrDefault(emptyList()) }.orEmpty(),
@@ -633,7 +644,7 @@ private fun ChatMessage.hasSomethingToShow() =
 
 /** A step bubble: reasoning or tool calls with no words or media of its own. */
 private fun ChatMessage.isStepOnly() =
-    content.isBlank() && attachments.isEmpty() && (thoughtText != null || toolCalls.isNotEmpty())
+    role == MessageRole.TOOL || (content.isBlank() && attachments.isEmpty() && (thoughtText != null || toolCalls.isNotEmpty()))
 
 /** A run of a member's steps (thoughts and tool calls) folded into one card, like the normal chat's step pill. */
 @Composable
@@ -645,6 +656,7 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
         if (durationMs != null && durationMs > 0) add("Worked ${formatDuration(durationMs)}")
         if (toolCalls > 0) add(if (toolCalls == 1) "1 tool call" else "$toolCalls tool calls")
         if (thoughts > 0) add(if (thoughts == 1) "1 thought" else "$thoughts thoughts")
+        if (thoughts == 0 && toolCalls == 0) add("Tool output")
         if (live) add("thinking")
     }.joinToString(" · ")
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "stepsChevron")
@@ -679,15 +691,22 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
 }
 
 /** The items worth drawing: PASS lines dropped, folded thoughts and tools kept. */
-private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> =
-    map { it.toChatMessage(showAll) }
-        .filter { it.hasSomethingToShow() }
-        .filterNot { ai.antigem.data.teams.chats.ChatRouter.isPass(it.content) }
+private fun List<ChatItem>.shownMessages(showAll: Boolean): List<ChatMessage> = buildList {
+    for (item in this@shownMessages) {
+        val message = item.separateSteps().toChatMessage(showAll)
+        if (message.thoughtText != null || message.toolCalls.isNotEmpty()) {
+            add(message.copy(content = "", attachments = emptyList()))
+        }
+        val body = message.copy(thoughtText = null, toolCalls = emptyList())
+        if (body.hasSomethingToShow() && (showAll || body.role != MessageRole.TOOL) &&
+            !ai.antigem.data.teams.chats.ChatRouter.isPass(body.content)) add(body)
+    }
+}
 
 /** A member's items: runs of thoughts fold into one card, everything else is the normal bubble. */
 @Composable
-private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String?, live: Boolean, speakerName: String?, durationMs: Long?) {
-    var openSteps by remember { mutableStateOf(setOf<String>()) }
+private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: String?, live: Boolean, speakerName: String?, durationMs: Long?, collapseSteps: Boolean) {
+    var overrides by remember(collapseSteps) { mutableStateOf(mapOf<String, Boolean>()) }
     var index = 0
     while (index < shown.size) {
         val message = shown[index]
@@ -696,17 +715,18 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
             while (end < shown.size && shown[end].isStepOnly()) end++
             val groupKey = "$keyPrefix-steps-$index"
             key(groupKey) {
+                val open = overrides[groupKey] ?: (!collapseSteps && live && end == shown.size)
                 StepGroupCard(
                     messages = shown.subList(index, end),
-                    open = groupKey in openSteps,
-                    onToggle = { openSteps = if (groupKey in openSteps) openSteps - groupKey else openSteps + groupKey },
-                    live = live,
+                    open = open,
+                    onToggle = { overrides = overrides + (groupKey to !open) },
+                    live = live && end == shown.size,
                     durationMs = durationMs
                 )
             }
             index = end
         } else {
-            key("$keyPrefix-$index") { MessageBubble(message = message, showStats = false, showActions = false) }
+            key("$keyPrefix-$index") { MessageBubble(message = message, showStats = false, showActions = false, insetContent = false) }
             index++
         }
     }
@@ -715,10 +735,11 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
         !finalText.isNullOrBlank() && !ai.antigem.data.teams.chats.ChatRouter.isPass(finalText) &&
             shown.none { message ->
                 message.role == MessageRole.ASSISTANT && (message.content.trim() == finalText.trim() ||
+                    message.content.trimEnd().endsWith("\n" + finalText.trim()) ||
                     ai.antigem.data.teams.run.FinalText.ofRaw(message.content).text.removePrefix("[${speakerName}]").trim() == finalText.trim())
             }
     }
     if (needsFinalText && finalText != null) {
-        ai.antigem.ui.components.MarkdownContent(content = finalText.trimStart(' ', '\t'))
+        ai.antigem.ui.components.MarkdownContent(content = finalText)
     }
 }
