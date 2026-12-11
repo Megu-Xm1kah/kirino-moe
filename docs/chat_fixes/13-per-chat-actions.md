@@ -38,6 +38,12 @@ That is stated in the tool docs rather than faked.
 
 ## 3. Steps
 
+Done for OpenCode in the first pass: A2.1 (turn clocks and watchdog per chat id), A2.2 (a permission is answered in
+whichever transcript holds it), A2.3 (a form likewise, so `chat_answer` needs no private backend). A2.4 needed no
+change: `fail` already runs for the attached chat of the backend that sent. Still open: A2.5 for Claude, Codex and
+DSH, and `chat_approve` / `chat_reject` for a background chat, because `JarvisController.allPending()` does not scan
+`JarvisDriver`'s private backends yet.
+
 1. A2.1: maps for `turnStartedAt`, `lastActivityAt`, `watchdogJob`; `startWatchdog(id)`, `stopWatchdog(id)`; events update the id's entry.
 2. A2.2: `replyPermission` by request id across transcripts; the MCP `chat_approve` / `chat_reject` path then works on a background chat.
 3. A2.3: `submitChoices` and `cancelChoices` by tool id across transcripts; `chat_answer` then needs no private backend first.

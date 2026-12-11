@@ -252,9 +252,10 @@ class OpenCodeChatBackend(
     private var refreshJob: Job? = null
     private var connected = false
     // when the open chat's turn last started (System.nanoTime), and when its last event came (System.currentTimeMillis)
-    private var turnStartedAt = 0L
-    private var lastActivityAt = 0L
-    private var watchdogJob: Job? = null
+    // per chat id: the turn's clock and its watchdog, so a background chat is retried too
+    private val turnStartedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lastActivityAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val watchdogJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     // retries counted for chats that are not open (the open one counts in its transcript)
     private val retriesBySession = HashMap<String, Int>()
 
@@ -660,9 +661,15 @@ class OpenCodeChatBackend(
         _conversations.value = merged
         // a transcript is kept for chats that are still listed (the attached one always), newest ones over the cap
         val listed = merged.mapTo(HashSet()) { it.id }
-        for (id in transcripts.keys.toList()) if (id != attachedId && id !in listed) transcripts.remove(id)
+        fun drop(id: String) {
+            transcripts.remove(id)
+            watchdogJobs.remove(id)?.cancel()
+            turnStartedAt.remove(id)
+            lastActivityAt.remove(id)
+        }
+        for (id in transcripts.keys.toList()) if (id != attachedId && id !in listed) drop(id)
         while (transcripts.size > maxTranscripts) {
-            transcripts.keys.firstOrNull { it != attachedId }?.let { transcripts.remove(it) } ?: break
+            transcripts.keys.firstOrNull { it != attachedId }?.let { drop(it) } ?: break
         }
     }
 
@@ -813,7 +820,7 @@ class OpenCodeChatBackend(
         if (attachedId != id) return
         // a turn started while this was loading (a message sent right after the last reply): the snapshot is older than
         // what is on screen, and the turn's end loads it again
-        if (!active && transcript.isTurnActive && turnStartedAt > reloadStartedAt) return
+        if (!active && transcript.isTurnActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return
         if (sessionInfo != null) {
             val boundary = sessionInfo.o("revert").str("messageID")
             _stagedUndo.value = if (boundary == null) _stagedUndo.value - id else _stagedUndo.value + (id to boundary)
@@ -846,8 +853,8 @@ class OpenCodeChatBackend(
         }
         if (active) {
             running.add(id)
-            lastActivityAt = System.currentTimeMillis()
-            startWatchdog()
+            lastActivityAt[id] = System.currentTimeMillis()
+            startWatchdog(id)
         } else running.remove(id)
         emitNow()
         refreshContextUsage()
@@ -953,9 +960,9 @@ class OpenCodeChatBackend(
             // images show as previews, other files sent by the app by name; files by path come from the text's list
             val images = atts.filter { it.isImage && !it.base64.isNullOrBlank() }
             transcript.addLocalPrompt(msgId, text, atts.filter { !it.reference && it !in images }.map { it.name }, images)
-            turnStartedAt = System.nanoTime()
-            lastActivityAt = System.currentTimeMillis()
-            startWatchdog()
+            turnStartedAt[conv.id] = System.nanoTime()
+            lastActivityAt[conv.id] = System.currentTimeMillis()
+            startWatchdog(conv.id)
             emitNow()
             val committedUndo = undoLock.withLock {
                 if (conv.id !in _stagedUndo.value) Result.success(Unit)
@@ -1262,13 +1269,26 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ approvals & questions
 
+    /** The chat holding a waiting permission, by request id (a chat that is not attached keeps its own). */
+    private fun transcriptWithPermission(requestId: String): Pair<String, OpenCodeTranscript>? =
+        transcripts.entries.firstNotNullOfOrNull { (id, t) ->
+            if (t.pendingPermissions.containsKey(requestId)) id to t else null
+        }
+
+    /** The chat holding a waiting form, by the tool call it belongs to. */
+    private fun transcriptWithForm(toolCallId: String): Pair<String, OpenCodeTranscript>? =
+        transcripts.entries.firstNotNullOfOrNull { (id, t) ->
+            if (t.pendingForms.values.any { OpenCodeTranscript.formToolId(it.id) == toolCallId }) id to t else null
+        }
+
     /** [decision]: "once", "always" or "reject". */
     fun replyPermission(requestId: String, decision: String, message: String? = null) {
         backendScope.launch(worker) {
-            val perm = transcript.pendingPermissions[requestId]
-            val sid = perm?.sessionId?.ifBlank { null } ?: attachedId ?: return@launch
-            transcript.removePermission(requestId, rejected = decision == "reject")
-            emitNow()
+            val found = transcriptWithPermission(requestId)
+            val perm = found?.second?.pendingPermissions?.get(requestId)
+            val sid = perm?.sessionId?.ifBlank { null } ?: found?.first ?: attachedId ?: return@launch
+            found?.second?.removePermission(requestId, rejected = decision == "reject")
+            if (found == null || sid == attachedId) emitNow()
             client.post("/session/$sid/permission/$requestId/reply", buildJsonObject {
                 put("decision", decision)
                 if (!message.isNullOrBlank()) put("message", message)
@@ -1284,7 +1304,8 @@ class OpenCodeChatBackend(
 
     private fun permissionForTool(toolCallId: String, action: (String) -> Unit) {
         backendScope.launch(worker) {
-            transcript.pendingPermissions.values
+            transcripts.values.asSequence()
+                .flatMap { it.pendingPermissions.values.asSequence() }
                 .firstOrNull { it.toolCallId != null && OpenCodeTranscript.safeId(it.toolCallId) == toolCallId }
                 ?.let { action(it.id) }
         }
@@ -1292,7 +1313,9 @@ class OpenCodeChatBackend(
 
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
-            val form = transcript.pendingForms.values.firstOrNull { OpenCodeTranscript.formToolId(it.id) == toolCall.id } ?: return@launch
+            val found = transcriptWithForm(toolCall.id) ?: return@launch
+            val chatId = found.first
+            val form = found.second.pendingForms.values.firstOrNull { OpenCodeTranscript.formToolId(it.id) == toolCall.id } ?: return@launch
             val answer = buildJsonObject {
                 // the answers come in the order of the questions (two questions may have the same text)
                 val byPosition = responses.size == form.questionKeys.size
@@ -1318,8 +1341,8 @@ class OpenCodeChatBackend(
                     }
                 }
             }
-            transcript.removeForm(form.id)
-            emitNow()
+            found.second.removeForm(form.id)
+            if (chatId == attachedId) emitNow()
             client.post("/session/${form.sessionId}/form/${form.id}/reply", buildJsonObject { put("answer", answer) })
                 .onFailure { e ->
                     _toasts.tryEmit("Could not send the answer: ${e.message}")
@@ -1330,9 +1353,10 @@ class OpenCodeChatBackend(
 
     fun cancelChoices(toolCall: ToolCall) {
         backendScope.launch(worker) {
-            val form = transcript.pendingForms.values.firstOrNull { OpenCodeTranscript.formToolId(it.id) == toolCall.id } ?: return@launch
-            transcript.removeForm(form.id)
-            emitNow()
+            val found = transcriptWithForm(toolCall.id) ?: return@launch
+            val form = found.second.pendingForms.values.firstOrNull { OpenCodeTranscript.formToolId(it.id) == toolCall.id } ?: return@launch
+            found.second.removeForm(form.id)
+            if (found.first == attachedId) emitNow()
             client.api("DELETE", "/session/${form.sessionId}/form/${form.id}")
         }
     }
@@ -1345,40 +1369,46 @@ class OpenCodeChatBackend(
      * `stallTimeoutMs` (90 s by default) the turn is stopped with an error card. Running commands and requests waiting
      * for the user do not count.
      */
-    private fun startWatchdog() {
-        if (watchdogJob?.isActive == true) return
-        watchdogJob = backendScope.launch(worker) {
+    private fun startWatchdog(id: String) {
+        if (watchdogJobs[id]?.isActive == true) return
+        watchdogJobs[id] = backendScope.launch(worker) {
             var noticeShown = false
-            while (isActive && transcript.isTurnActive) {
+            while (isActive && transcriptOf(id).isTurnActive) {
                 delay(5_000)
-                val id = attachedId ?: break
-                if (!transcript.isTurnActive) break
-                val quiet = System.currentTimeMillis() - lastActivityAt
-                if (!transcript.isWaitingOnModel) {
-                    if (noticeShown) { transcript.setNotice(null); noticeShown = false; emitNow() }
+                val chat = transcriptOf(id)
+                if (!chat.isTurnActive) break
+                val quiet = System.currentTimeMillis() - (lastActivityAt[id] ?: 0L)
+                if (!chat.isWaitingOnModel) {
+                    if (noticeShown) {
+                        chat.setNotice(null)
+                        noticeShown = false
+                        if (id == attachedId) emitNow()
+                    }
                     continue
                 }
                 // read every pass: a change in Settings applies to the running turn too
                 val stallMs = prefs.stallTimeoutMs.value
                 when {
                     quiet >= stallMs -> {
-                        val model = _selectedModelId.value.substringAfter('/').ifBlank { L.agent.openCodeChatBackend.theModel }
-                        transcript.addError(
+                        val model = _conversations.value.firstOrNull { it.id == id }?.modelId
+                            ?.substringAfter('/')?.ifBlank { null } ?: L.agent.openCodeChatBackend.theModel
+                        chat.addError(
                             L.agent.openCodeChatBackend.noAnswerFromTheModel,
                             L.agent.openCodeChatBackend.modelDidNotAnswerForSeconds(model, stallMs / 1000)
                         )
-                        transcript.setNotice(null)
-                        emitNow()
+                        chat.setNotice(null)
+                        if (id == attachedId) emitNow()
                         interrupt(id)
                         break
                     }
                     quiet >= STALL_NOTICE_MS -> {
-                        transcript.setNotice(L.agent.openCodeChatBackend.waitingForTheModelToAnswer(quiet / 1000))
+                        chat.setNotice(L.agent.openCodeChatBackend.waitingForTheModelToAnswer(quiet / 1000))
                         noticeShown = true
-                        emitNow()
+                        if (id == attachedId) emitNow()
                     }
                 }
             }
+            watchdogJobs.remove(id)
         }
     }
 
@@ -1505,12 +1535,13 @@ class OpenCodeChatBackend(
         if (sid == null) return
         // every session's events join their own transcript; only the attached chat's reach the screen
         val attached = sid == attachedId
-        if (attached) {
-            lastActivityAt = System.currentTimeMillis()
-            if (type == "session.execution.started") {
-                turnStartedAt = System.nanoTime()
-                startWatchdog()
-            }
+        lastActivityAt[sid] = System.currentTimeMillis()
+        if (type == "session.execution.started") {
+            turnStartedAt[sid] = System.nanoTime()
+            startWatchdog(sid)
+        }
+        if (type == "session.execution.succeeded" || type == "session.execution.failed" || type == "session.execution.interrupted") {
+            watchdogJobs.remove(sid)?.cancel()
         }
         val transcript = transcriptOf(sid)
         val changed = transcript.apply(type, d)
