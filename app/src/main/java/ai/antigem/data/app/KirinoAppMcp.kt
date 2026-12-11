@@ -314,7 +314,7 @@ object KirinoAppMcp {
             put("requested", target)
             put("surface", surfaceName(surface))
             put("shown", open == target)
-            put("opened", open != null || pendingSettings(target, surface) == null)
+            put("opened", open != null || pendingSettings(targetVm, surface) == null)
             put("waited_ms", waited)
         })
     }
