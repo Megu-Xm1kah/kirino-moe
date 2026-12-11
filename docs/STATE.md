@@ -34,6 +34,8 @@
 
 ## Next
 
+0b. Shape 2 plan is in `docs/chat_fixes/15-agent-window.md`: W1 addresses a surface in the request flows, W2 gives the floating window a chat id, W3 adds `chat_open_window`, W4 splits the state (a second view model or per-window sessions). The floating window today shares the whole view model, so both windows move together.
+
 0. AGY per-chat actions: plan in `docs/chat_fixes/14-agy-per-chat-actions.md`. Slices 1 to 3 are written (approvals by id through `resolvePermissionOf` in `chat_approve`/`chat_reject`, questions by id through `answerChoicesOf` in `chat_answer`, and `allPending` adding waiting AGY chats from `AttentionHub`); next the watchdog, which needs a stored last prompt per chat. AGY differs from OpenCode: no per-chat stream, the summary stream already knows every cascade's waiting steps, and the single engine makes any off-screen optimistic update a correctness bug.
 
 1. app_mcp Phase 2 live UI: 2A, 2B and 2C are in (`app_ui_snapshot` with `nodes`, `app_ui_tap`, `app_ui_swipe`, `app_ui_key`, `app_ui_type`, `app_ui_click`, `app_ui_wait`, `app_ui_find`, `app_ui_click_ref`, `app_ui_set_text_ref`; plan in `docs/live-ui-mcp.md`). 2C needs the accessibility service, and the cursor fix still waits for an install. Next the lock.

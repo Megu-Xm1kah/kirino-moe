@@ -1,0 +1,81 @@
+# 15 · Shape 2: the agent window
+
+**Goal:** a second rendered chat the agent owns, visible at the same time as the user's main chat, without moving
+the main window. The floating chat is the host.
+
+**What it is not:** a second app (that is shape 3, a virtual display). It is one more chat surface in the same
+process.
+
+## 1. What the floating window is today
+
+- A translucent `ComponentActivity` (`FloatingChatActivity.kt:40`) that shows the same `ChatScreen` with
+  `isInFloatingWindow = true`, as a 92%-height card with a scrim to dismiss it.
+- It uses the **same** `ChatViewModelHolder` instance as MainActivity (`FloatingChatActivity.kt:42`,
+  `MainActivity.kt:64`), so the same `ChatSessionStore`, the same six backends, the same current chat.
+- It has its own page mode (`FloatingChatActivity.kt:128`), drawer, and a fallback `SettingsWindow`
+  (`SettingsWindow.kt:12-18`), but selecting a chat in either window moves both.
+- Manifest: `singleInstance`, `noHistory`, `taskAffinity=""`, no `onNewIntent`
+  (`AndroidManifest.xml:287-297`). So it dies when the user leaves it, and a new launch intent while it exists is
+  dropped.
+
+## 2. Why a plain second window is not enough
+
+`ChatViewModel` is process-global, so two windows share one input, one attachments list, one selected model, one
+draft map, and one attached chat per backend. Concretely:
+
+- Drafts: both inputs read the same map and write it back (`ChatScreen.kt:1056-1099`); last writer wins.
+- One streaming player: `byAgent` follows the single `currentConversation` (`ChatViewModel.kt:97-99`, `248`).
+- One request slot: `requestedViewMode` and `requestedBack` are consumed only by MainActivity
+  (`MainActivity.kt:268-332`), while `requestedSettingsSection` is consumed by **every** composed `ChatScreen`
+  (`ChatScreen.kt:654-660`), so a request can open two windows or lose the race.
+- One foreground: `AppUiState.foreground` goes false as soon as the floating window covers MainActivity
+  (`MainActivity.kt:1445-1448`), which turns off the live UI tools even though a chat is visible.
+- Globals set once in `ChatViewModel.init` (`:106-111`, `:2049-2062`): `ToolDetailRequests.handler`,
+  `CrashBreadcrumbs.chatAgent`, `ChatTails.init`, every backend start and the network callback. A second view model
+  would take some of them over.
+
+## 3. Plan, smallest first
+
+**W1 · Address a surface, not the app.** Give the three request flows a target: `requestedViewMode`, `requestedBack`
+and `requestedSettingsSection` carry `"main"` or `"floating"`, and each window consumes only its own. MainActivity
+registers itself as `main`, the floating window as `floating`; the app tools take an optional `surface` argument
+(default `main`). This fixes the races on its own and is worth shipping even if shape 2 stops here.
+
+**W2 · A chat id for the window.** `FloatingChatActivity` takes `chat_id` and `surface` extras, handles
+`onNewIntent`, and shows that chat through the shared store until W3. Remove `noHistory` (or decide it stays), and
+keep the scrim dismiss.
+
+**W3 · `chat_open_window(id)` in `chat_mcp`.** It starts the floating activity with the id (a `PendingIntent` path
+when launched from the background, like `AntiGemService.kt:263-266`) and reports whether the window came up.
+
+**W4 · Separate state.** Two designs:
+
+| | A. A second ChatViewModel | B. One VM, per-window sessions |
+|---|---|---|
+| How | a second `ViewModelStore` in `ChatViewModelHolder` (`get(app, "floating")`) | a session object per window (drafts, attachments view, request inbox, target chat) plus backends multiplexed by chat id |
+| Cost | duplicate `init` side effects, duplicate bridge and hub connections, two `AgyChatBackend`s | copy `OpenCodeChatBackend`'s `transcripts` + `attachedId` to every backend, and thread a `CompositionLocal` session through `ChatScreen` |
+| Risk | globals stolen, double network callbacks | large, touches every backend |
+
+I recommend W1 to W3 first, then decide W4 with a running window. B is the end state; A is a shortcut only if the
+duplicate `init` proves harmless in a test.
+
+## 4. Traps to check
+
+- `ToolCallExpansionCache` has one `activeChatId`; a second window on another chat clears the first's open cards.
+- `selectedModelId` is per backend, not per window, so both windows show the same model.
+- `JarvisController.screen` has one writer, MainActivity, so `chat_open`'s `opened` check can time out while only
+  the floating window is alive (`ChatMcp.kt:344-346`).
+- TalkBack: each window announces from its own seen-state; two visible windows can repeat.
+- Focus and IME: one focused activity at a time; the floating window takes focus when it launches.
+
+## 5. Tests
+
+1. Open the floating window while the main chat streams, and confirm the main chat keeps its live view.
+2. `app_navigate` with `surface: "main"` while the floating window is up, and the reverse.
+3. Two different chats visible at once, each with its own draft and attachments (only after W4).
+4. Close the floating window, and the main window is unchanged.
+
+## 6. Out of scope
+
+Shape 3 (virtual display) and the remaining shape 1 work ([14](14-agy-per-chat-actions.md),
+[13](13-per-chat-actions.md)).

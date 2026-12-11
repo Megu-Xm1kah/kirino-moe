@@ -282,7 +282,7 @@ user's screen, and a second chat takes the attached slot. Three shapes, built on
 | Shape | What it gives | Work |
 |---|---|---|
 | 1. Workspace | Chat tools (`chat_list`, `chat_new`, `chat_prompt`, `chat_status`, `chat_messages`, `chat_stop`) and per-chat backend state: the agent works chats, never the page, and a chat keeps streaming while the user reads another. | The tools, then the backend state keyed by chat id. |
-| 2. Window | The agent's own chat window (the floating chat hosts it), visible but separate from the main window. | A second chat wired for real on shared backends. |
+| 2. Window | The agent's own chat window (the floating chat hosts it), visible but separate from the main window. | A second chat wired for real on shared backends. Plan: [15-agent-window.md](chat_fixes/15-agent-window.md). |
 | 3. Display | A virtual display (vscreen or X11) running the app, so the live UI tools drive a screen the user is not on. | The display plus input routing. |
 
 Shape 1 is `chat_mcp`: it ships with the chat tools, and a chat that is not on screen gets its own backend
