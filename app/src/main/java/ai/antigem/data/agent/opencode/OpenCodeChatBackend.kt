@@ -341,13 +341,23 @@ class OpenCodeChatBackend(
                 commandNames = cmdItems.map { it.name }.toSet()
                 skillIds = skillItems.map { it.name }.toSet()
                 // the app's own /context: the context-window dialog (OpenCode has no command for it)
-                val appItems = if (cmdItems.any { it.name.equals("context", ignoreCase = true) }) emptyList() else listOf(
-                    ai.antigem.data.remote.SlashCommandItem(
-                        "context", "/context",
-                        L.remote.slashCommandsCache.contextWindowUsageWhatFills,
-                        type = "app"
+                val appItems = buildList {
+                    if (cmdItems.none { it.name.equals("context", ignoreCase = true) }) add(
+                        ai.antigem.data.remote.SlashCommandItem(
+                            "context", "/context",
+                            L.remote.slashCommandsCache.contextWindowUsageWhatFills,
+                            type = "app"
+                        )
                     )
-                )
+                    // /compact is one of OpenCode's TUI commands, not a session command: the app runs it itself
+                    if (cmdItems.none { it.name.equals("compact", ignoreCase = true) }) add(
+                        ai.antigem.data.remote.SlashCommandItem(
+                            "compact", "/compact",
+                            L.agent.openCodeChatBackend.compactTheChatToFreeContextSpace,
+                            type = "command"
+                        )
+                    )
+                }
                 val sideQuestion = ai.antigem.data.remote.SlashCommandItem(
                     "btw", "/btw", "Ask a question without adding it to the chat", type = "app"
                 )
@@ -1013,6 +1023,16 @@ class OpenCodeChatBackend(
             // stores the command's own prompt as the message, so the typed one is dropped); a skill is attached
             val typed = ai.antigem.data.remote.PromptExpansion.collapse(text).trim()
             val slashName = Regex("^/([A-Za-z0-9_.:-]+)(\\s|$)").find(typed)?.groupValues?.get(1)
+            // /compact is one of OpenCode's TUI commands: the session API has it as an endpoint, not a command
+            if (typed.equals("/compact", ignoreCase = true) && commandNames.none { it.equals("compact", ignoreCase = true) }) {
+                val r = client.post("/session/${conv.id}/compact")
+                if (r.isFailure) fail(msgId, L.agent.openCodeChatBackend.couldNotCompactTheChat, r.exceptionOrNull())
+                else {
+                    transcript.dropLocal(msgId)
+                    emitNow()
+                }
+                return@launch
+            }
             if (slashName != null && slashName in commandNames) {
                 val args = typed.removePrefix("/$slashName").trim()
                 val r = client.post("/session/${conv.id}/command", buildJsonObject {
