@@ -313,13 +313,15 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 )
             }
             items(lines, key = { it.seq }) { l ->
-                LineRow(l, lines, itemsByLine[l.seq].orEmpty(), showAll) { replyTo = l }
+                Box(Modifier.animateItem()) {
+                    LineRow(l, lines, itemsByLine[l.seq].orEmpty(), showAll) { replyTo = l }
+                }
             }
             // one block per member, in the order they first spoke: parallel turns grow without swapping places
             live.groupBy { it.author }.forEach { (author, items) ->
                 item(key = "live-$author") {
                     val m = TeamCore.member(author)
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().animateItem()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (m != null) MemberFace(m, 32.dp) else Spacer(Modifier.size(32.dp))
                             Spacer(Modifier.width(8.dp))
