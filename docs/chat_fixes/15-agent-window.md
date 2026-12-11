@@ -36,10 +36,12 @@ draft map, and one attached chat per backend. Concretely:
 
 ## 3. Plan, smallest first
 
-**W1 · Address a surface, not the app.** Give the three request flows a target: `requestedViewMode`, `requestedBack`
-and `requestedSettingsSection` carry `"main"` or `"floating"`, and each window consumes only its own. MainActivity
-registers itself as `main`, the floating window as `floating`; the app tools take an optional `surface` argument
-(default `main`). This fixes the races on its own and is worth shipping even if shape 2 stops here.
+**W1 · Address a surface, not the app.** Done: `ChatViewModel.Surface` (`MAIN`, `FLOATING`) and a second slot for
+each request (`requestedViewModeFloating`, `requestedBackFloating`, `requestedSettingsSectionFloating`). MainActivity
+consumes the main slots, the floating window consumes its own, `ChatScreen` takes the `surface` it belongs to, and
+the page tools take `surface` (`main` by default). The floating window publishes its page in
+`AppUiState.floatingPage`, so `app_navigate` can wait for it. This fixes the races on its own and is worth shipping
+even if shape 2 stops here.
 
 **W2 · A chat id for the window.** `FloatingChatActivity` takes `chat_id` and `surface` extras, handles
 `onNewIntent`, and shows that chat through the shared store until W3. Remove `noHistory` (or decide it stays), and

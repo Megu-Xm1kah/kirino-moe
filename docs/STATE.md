@@ -34,7 +34,7 @@
 
 ## Next
 
-0b. Shape 2 plan is in `docs/chat_fixes/15-agent-window.md`: W1 addresses a surface in the request flows, W2 gives the floating window a chat id, W3 adds `chat_open_window`, W4 splits the state (a second view model or per-window sessions). The floating window today shares the whole view model, so both windows move together.
+0b. Shape 2: W1 is in (`docs/chat_fixes/15-agent-window.md`): the page, back and Settings requests have a main and a floating slot, the floating window consumes its own and publishes `AppUiState.floatingPage`, `ChatScreen` takes its `surface`, and the app tools take `surface`. Next W2 (a chat id for the window), W3 (`chat_open_window`), W4 (split the state: a second view model or per-window sessions).
 
 0. AGY per-chat actions: plan in `docs/chat_fixes/14-agy-per-chat-actions.md`. Slices 1 to 3 are written (approvals by id through `resolvePermissionOf` in `chat_approve`/`chat_reject`, questions by id through `answerChoicesOf` in `chat_answer`, and `allPending` adding waiting AGY chats from `AttentionHub`); next the watchdog, which needs a stored last prompt per chat. AGY differs from OpenCode: no per-chat stream, the summary stream already knows every cascade's waiting steps, and the single engine makes any off-screen optimistic update a correctness bug.
 

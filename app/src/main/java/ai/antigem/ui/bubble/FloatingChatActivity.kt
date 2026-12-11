@@ -128,6 +128,24 @@ fun FloatingChatWindow(
     var currentViewMode by rememberSaveable { mutableStateOf(AppViewMode.CHAT) }
     var hasEverOpenedTerminal by rememberSaveable { mutableStateOf(false) }
 
+    // its own page and back requests, separate from MainActivity's
+    val floatingMode by viewModel.requestedViewModeFloating.collectAsState()
+    LaunchedEffect(floatingMode) {
+        floatingMode?.let { mode ->
+            currentViewMode = runCatching { AppViewMode.valueOf(mode) }.getOrDefault(AppViewMode.CHAT)
+            viewModel.consumeRequestedViewMode(ChatViewModel.Surface.FLOATING)
+        }
+    }
+    val floatingBack by viewModel.requestedBackFloating.collectAsState()
+    LaunchedEffect(floatingBack) {
+        if (floatingBack == 0) return@LaunchedEffect
+        if (currentViewMode != AppViewMode.CHAT) currentViewMode = AppViewMode.CHAT
+        viewModel.consumeRequestedBack(ChatViewModel.Surface.FLOATING)
+    }
+    LaunchedEffect(currentViewMode) {
+        ai.antigem.data.app.AppUiState.floatingPage.value = currentViewMode.name.lowercase()
+    }
+
     if (currentViewMode == AppViewMode.TERMINAL) {
         hasEverOpenedTerminal = true
     }
@@ -210,6 +228,7 @@ fun FloatingChatWindow(
                         ) {
                             ChatScreen(
                                 viewModel = viewModel,
+                                surface = ChatViewModel.Surface.FLOATING,
                                 isInFloatingWindow = true,
                                 onOpenFullScreen = onOpenFullApp,
                                 onMinimizeWindow = onMinimize,
@@ -263,7 +282,7 @@ fun FloatingChatWindow(
                                     // the drawer's gear: Settings lives on the chat screen
                                     onOpenSettings = {
                                         currentViewMode = AppViewMode.CHAT
-                                        viewModel.requestSettingsSection("TERMINAL")
+                                        viewModel.requestSettingsSection("TERMINAL", ChatViewModel.Surface.FLOATING)
                                     }
                                 )
                             }

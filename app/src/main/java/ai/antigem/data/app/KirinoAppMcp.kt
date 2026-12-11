@@ -91,26 +91,29 @@ object KirinoAppMcp {
                 "whether Settings is the page, the overview, and the window in front."))
         put(tool("app_navigate",
             "Switch the app to a page, then report whether the page is showing. The user sees the change.",
-            listOf("page"), "page" to prop("string", "The page to show", PAGES), "wait_ms" to waitProp))
+            listOf("page"), "page" to prop("string", "The page to show", PAGES), "wait_ms" to waitProp,
+            "surface" to prop("string", "main (default) or floating")))
         put(tool("app_open_settings",
             "Open a Settings page, then report whether it is showing. Goes back to the chat page first, then opens it " +
                 "as a page or over the chat.",
             listOf("section"),
             "section" to prop("string", "Section name, e.g. jarvis, appearance, mcp, themes, terminal, commands, github, agents"),
-            "wait_ms" to waitProp))
+            "wait_ms" to waitProp, "surface" to prop("string", "main (default) or floating")))
         put(tool("app_back",
             "Go back one level, the same step the Back button takes: close the page overview, else step back inside " +
                 "Settings, else leave the page for the one before it or the chat page.",
-            emptyList(), "wait_ms" to waitProp))
+            emptyList(), "wait_ms" to waitProp, "surface" to prop("string", "main (default) or floating")))
         put(tool("app_wait",
             "Wait until a page, a Settings page, or both are the ones showing, then report whether they are. Use it " +
                 "after the app was asked to move elsewhere, or when the page is not known yet.",
             emptyList(),
             "page" to prop("string", "The page to wait for", PAGES + "settings"),
             "section" to prop("string", "The Settings page to wait for, e.g. appearance, mcp, terminal"),
-            "timeout_ms" to prop("number", "How long to wait, in ms (default 2000, at most 10000).")))
+            "timeout_ms" to prop("number", "How long to wait, in ms (default 2000, at most 10000)."),
+            "surface" to prop("string", "main (default) or floating")))
         put(tool("app_home",
-            "Drop any pending page or Settings request and show the chat page, then report whether it is showing."))
+            "Drop any pending page or Settings request and show the chat page, then report whether it is showing.",
+            emptyList(), "surface" to prop("string", "main (default) or floating")))
         put(tool("app_ui_snapshot",
             "A picture of the app's screen now, plus its size, density, the page and the elements (nodes with text, " +
                 "role and a ref). Coordinates for app_ui_tap and app_ui_swipe are this picture's pixels. Fails " +
@@ -223,8 +226,11 @@ object KirinoAppMcp {
         put("foreground", AppUiState.foreground.value)
         put("overview_open", AppUiState.overview.value)
         AppUiState.settingsSection.value?.let { put("settings_section", it) }
+        put("floating_page", AppUiState.floatingPage.value)
         vm.requestedViewMode.value?.let { put("pending_page", it) }
         vm.requestedSettingsSection.value?.let { put("pending_settings", it) }
+        vm.requestedViewModeFloating.value?.let { put("pending_page_floating", it) }
+        vm.requestedSettingsSectionFloating.value?.let { put("pending_settings_floating", it) }
     }
 
     private fun state(vm: ChatViewModel) = JSONObject().apply {
@@ -245,19 +251,38 @@ object KirinoAppMcp {
         })
     }
 
+    private fun surfaceOf(args: JSONObject): ChatViewModel.Surface =
+        if (args.optString("surface").trim().lowercase() == "floating") ChatViewModel.Surface.FLOATING
+        else ChatViewModel.Surface.MAIN
+
+    private fun surfaceName(surface: ChatViewModel.Surface) =
+        if (surface == ChatViewModel.Surface.FLOATING) "floating" else "main"
+
+    /** The page a window shows (the floating one publishes its own). */
+    private fun shownPage(surface: ChatViewModel.Surface): String =
+        if (surface == ChatViewModel.Surface.FLOATING) AppUiState.floatingPage.value else JarvisController.screen.value
+
+    private fun pendingMode(vm: ChatViewModel, surface: ChatViewModel.Surface): String? =
+        if (surface == ChatViewModel.Surface.FLOATING) vm.requestedViewModeFloating.value else vm.requestedViewMode.value
+
+    private fun pendingSettings(vm: ChatViewModel, surface: ChatViewModel.Surface): String? =
+        if (surface == ChatViewModel.Surface.FLOATING) vm.requestedSettingsSectionFloating.value else vm.requestedSettingsSection.value
+
     private fun navigate(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
         val page = args.optString("page").trim().lowercase()
         if (page !in PAGES) return error("Unknown page \"$page\". Pages: ${PAGES.joinToString()}.")
         if (page == "network" && !NetcapFeature.isActive(context)) {
             return error("The Network page needs the Network Interceptor, which is not active.")
         }
-        // a Settings page asked for earlier must not open later, when the app returns to chat
-        vm.consumeRequestedSettingsSection()
-        vm.requestViewMode(page.uppercase())
-        val waited = await(waitMs(args)) { JarvisController.screen.value == page }
+        val surface = surfaceOf(args)
+        // a Settings page asked for earlier must not open later, when the window returns to chat
+        vm.consumeRequestedSettingsSection(surface)
+        vm.requestViewMode(page.uppercase(), surface)
+        val waited = await(waitMs(args)) { shownPage(surface) == page }
         return json(screen(vm).apply {
             put("requested", page)
-            put("shown", JarvisController.screen.value == page)
+            put("surface", surfaceName(surface))
+            put("shown", shownPage(surface) == page)
             put("waited_ms", waited)
         })
     }
@@ -272,28 +297,33 @@ object KirinoAppMcp {
             ?: all.firstOrNull { it.title.lowercase().contains(want.replace('_', ' ')) }
             ?: all.firstOrNull { it.name.lowercase().contains(want) || want.contains(it.name.lowercase()) }
             ?: return error("No Settings page \"$want\". Pages: ${all.joinToString { it.name.lowercase() }}.")
-        vm.requestViewMode("CHAT")
-        vm.requestSettingsSection(section.name)
+        val surface = surfaceOf(args)
+        vm.requestViewMode("CHAT", surface)
+        vm.requestSettingsSection(section.name, surface)
         // the dialog takes the request and publishes the page it shows: Settings as its own page, or over the chat
         val target = section.name.lowercase()
         val waited = await(waitMs(args)) { AppUiState.settingsSection.value != null }
         val open = AppUiState.settingsSection.value
         return json(screen(vm).apply {
             put("requested", target)
+            put("surface", surfaceName(surface))
             put("shown", open == target)
-            put("opened", open != null || vm.requestedSettingsSection.value == null)
+            put("opened", open != null || pendingSettings(vm, surface) == null)
             put("waited_ms", waited)
         })
     }
 
     private fun back(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val surface = surfaceOf(args)
         val before = screen(vm)
-        vm.requestBack()
-        // MainActivity takes the step on the UI thread and resets the counter
-        val waited = await(waitMs(args)) { vm.requestedBack.value == 0 }
+        vm.requestBack(surface)
+        // the window takes the step on the UI thread and resets the counter
+        val counter = if (surface == ChatViewModel.Surface.FLOATING) vm.requestedBackFloating else vm.requestedBack
+        val waited = await(waitMs(args)) { counter.value == 0 }
         val after = screen(vm)
         return json(after.apply {
-            put("handled", vm.requestedBack.value == 0)
+            put("surface", surfaceName(surface))
+            put("handled", counter.value == 0)
             put("popped", !sameStep(before, after))
             put("waited_ms", waited)
         })
@@ -302,10 +332,13 @@ object KirinoAppMcp {
     /** Two screen reads that show the same level: the page, the overview, and what is still pending. */
     private fun sameStep(a: JSONObject, b: JSONObject) =
         a.optString("page") == b.optString("page") &&
+            a.optString("floating_page") == b.optString("floating_page") &&
             a.optBoolean("overview_open") == b.optBoolean("overview_open") &&
             a.optString("settings_section") == b.optString("settings_section") &&
             a.optString("pending_settings") == b.optString("pending_settings") &&
-            a.optString("pending_page") == b.optString("pending_page")
+            a.optString("pending_page") == b.optString("pending_page") &&
+            a.optString("pending_settings_floating") == b.optString("pending_settings_floating") &&
+            a.optString("pending_page_floating") == b.optString("pending_page_floating")
 
     private fun waitFor(vm: ChatViewModel, args: JSONObject): JSONObject {
         val page = args.optString("page").trim().lowercase()
@@ -315,7 +348,8 @@ object KirinoAppMcp {
             return error("Unknown page \"$page\". Pages: ${(PAGES + "settings").joinToString()}.")
         }
         val timeout = args.optLong("timeout_ms", 2_000L).coerceIn(0L, 10_000L)
-        val pageShows = { page.isBlank() || JarvisController.screen.value == page }
+        val surface = surfaceOf(args)
+        val pageShows = { page.isBlank() || shownPage(surface) == page }
         val sectionShows = { section.isBlank() || AppUiState.settingsSection.value == section }
         val waited = await(timeout) { pageShows() && sectionShows() }
         return json(screen(vm).apply {
@@ -327,15 +361,15 @@ object KirinoAppMcp {
     }
 
     private fun home(vm: ChatViewModel, args: JSONObject): JSONObject {
-        vm.consumeRequestedSettingsSection()
-        vm.consumeRequestedViewMode()
-        vm.requestViewMode("CHAT")
-        val waited = await(waitMs(args)) {
-            vm.requestedViewMode.value == null && JarvisController.screen.value == "chat"
-        }
+        val surface = surfaceOf(args)
+        vm.consumeRequestedSettingsSection(surface)
+        vm.consumeRequestedViewMode(surface)
+        vm.requestViewMode("CHAT", surface)
+        val waited = await(waitMs(args)) { pendingMode(vm, surface) == null && shownPage(surface) == "chat" }
         return json(screen(vm).apply {
             put("requested", "chat")
-            put("shown", JarvisController.screen.value == "chat")
+            put("surface", surfaceName(surface))
+            put("shown", shownPage(surface) == "chat")
             put("waited_ms", waited)
         })
     }

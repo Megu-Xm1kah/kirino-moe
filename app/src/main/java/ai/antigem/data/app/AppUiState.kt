@@ -16,4 +16,7 @@ object AppUiState {
 
     /** The Settings page showing in the dialog (a [SettingsSection] name), null while it is closed. */
     val settingsSection = MutableStateFlow<String?>(null)
+
+    /** The page the floating chat window shows (its own, separate from MainActivity's). */
+    val floatingPage = MutableStateFlow("chat")
 }

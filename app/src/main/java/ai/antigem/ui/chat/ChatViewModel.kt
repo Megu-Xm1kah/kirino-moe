@@ -1176,36 +1176,43 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _incomingMarkdownPreview = MutableStateFlow<Pair<String, String>?>(null)
     val incomingMarkdownPreview: StateFlow<Pair<String, String>?> = _incomingMarkdownPreview.asStateFlow()
 
-    val requestedViewMode = MutableStateFlow<String?>(null)
+    /** Which window a request is for: the main activity or the floating chat. Each consumes only its own. */
+    enum class Surface { MAIN, FLOATING }
 
-    fun requestViewMode(mode: String) {
-        requestedViewMode.value = mode
+    val requestedViewMode = MutableStateFlow<String?>(null)
+    /** The floating window's page request; the main one keeps [requestedViewMode]. */
+    val requestedViewModeFloating = MutableStateFlow<String?>(null)
+
+    fun requestViewMode(mode: String, surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedViewModeFloating.value = mode else requestedViewMode.value = mode
     }
 
-    fun consumeRequestedViewMode() {
-        requestedViewMode.value = null
+    fun consumeRequestedViewMode(surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedViewModeFloating.value = null else requestedViewMode.value = null
     }
 
     /** A settings page another screen wants shown (a SettingsSection name, e.g. the terminal drawer's gear); ChatScreen opens it. */
     val requestedSettingsSection = MutableStateFlow<String?>(null)
+    val requestedSettingsSectionFloating = MutableStateFlow<String?>(null)
 
-    fun requestSettingsSection(section: String) {
-        requestedSettingsSection.value = section
+    fun requestSettingsSection(section: String, surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedSettingsSectionFloating.value = section else requestedSettingsSection.value = section
     }
 
-    fun consumeRequestedSettingsSection() {
-        requestedSettingsSection.value = null
+    fun consumeRequestedSettingsSection(surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedSettingsSectionFloating.value = null else requestedSettingsSection.value = null
     }
 
-    /** app_mcp's app_back: one level back, the same steps the Back button takes. MainActivity does them and resets to 0. */
+    /** app_mcp's app_back: one level back, the same steps the Back button takes. The window does them and resets to 0. */
     val requestedBack = MutableStateFlow(0)
+    val requestedBackFloating = MutableStateFlow(0)
 
-    fun requestBack() {
-        requestedBack.value += 1
+    fun requestBack(surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedBackFloating.value += 1 else requestedBack.value += 1
     }
 
-    fun consumeRequestedBack() {
-        requestedBack.value = 0
+    fun consumeRequestedBack(surface: Surface = Surface.MAIN) {
+        if (surface == Surface.FLOATING) requestedBackFloating.value = 0 else requestedBack.value = 0
     }
 
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */

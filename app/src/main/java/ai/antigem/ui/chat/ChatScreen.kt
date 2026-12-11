@@ -338,6 +338,8 @@ private fun ChatJumpButton(
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel = viewModel(),
+    // which window this is: the main activity or the floating chat, so each takes only its own requests
+    surface: ChatViewModel.Surface = ChatViewModel.Surface.MAIN,
     isInFloatingWindow: Boolean = false,
     onOpenFullScreen: () -> Unit = {},
     onMinimizeWindow: () -> Unit = {},
@@ -650,13 +652,14 @@ fun ChatScreen(
         showSettingsDialog = true
         ai.antigem.data.jarvis.JarvisController.consumeSettingsRequest()
     }
-    // another screen asked to show a settings page (the terminal drawer's gear: Settings → Terminal)
-    val screenSettingsRequest by viewModel.requestedSettingsSection.collectAsState()
+    // another screen asked to show a settings page (the terminal drawer's gear: Settings → Terminal) in this window
+    val settingsRequest = if (surface == ChatViewModel.Surface.FLOATING) viewModel.requestedSettingsSectionFloating else viewModel.requestedSettingsSection
+    val screenSettingsRequest by settingsRequest.collectAsState()
     LaunchedEffect(screenSettingsRequest) {
         val name = screenSettingsRequest ?: return@LaunchedEffect
         requestedSettingsSection = runCatching { ai.antigem.ui.settings.SettingsSection.valueOf(name) }.getOrNull()
         showSettingsDialog = true
-        viewModel.consumeRequestedSettingsSection()
+        viewModel.consumeRequestedSettingsSection(surface)
     }
     // the screen restarted for a new app text size from Settings → Appearance: back on that page
     LaunchedEffect(Unit) {
@@ -3159,10 +3162,11 @@ fun ChatScreen(
                     }
 
                     // a Claude command that needs no argument runs on tap (when nothing else is typed and no turn runs);
-                    // Antigravity's /compact too (its other commands list no arguments, yet most take a task)
+                    // Antigravity's /compact and OpenCode's too (OpenCode's compact is not one of its session commands)
                     val slashRunsOnTap: (ai.antigem.data.remote.SlashCommandItem) -> Boolean = { item ->
                         (isClaudeChat || ((isCodexChat || ai.antigem.ui.dsh.dshChatOnScreenNow()) && item.type == "command") ||
-                            (isAgyChat && item.type == "command" && item.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true))) &&
+                            (isAgyChat && item.type == "command" && item.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true)) ||
+                            (isOpenCodeChat && item.type == "command" && item.name.equals(ai.antigem.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true))) &&
                             item.type != "app" && item.type != "plugin" && item.type != "custom" && item.argumentHint.isBlank() &&
                             !panelOpen && slash?.nothingBefore == true && !isActivelyRunning && attachments.isEmpty()
                     }
