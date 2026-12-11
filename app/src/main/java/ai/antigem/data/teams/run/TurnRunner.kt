@@ -43,6 +43,8 @@ object TurnRunner {
     ): Outcome {
         val startedAt = System.currentTimeMillis()
         val before = runCatching { s.messages().size }.getOrDefault(s.snapshot().messageCount)
+        // the turn starts after this message: anything after it in the list is new, even if its clock is old
+        val startId = runCatching { s.messages().lastOrNull()?.id }.getOrNull()
         s.send(text)
         onSent()
         var seenRunning = false
@@ -64,7 +66,7 @@ object TurnRunner {
             if (snap.sig != displayedSig && now - liveAt >= timing.liveMs) {
                 liveAt = now
                 runCatching { s.messages() }.getOrNull()?.let { msgs ->
-                    onNewMessages(freshAfter(msgs, before, startedAt))
+                    onNewMessages(freshAfter(msgs, startId, before, startedAt))
                     displayedSig = snap.sig
                 }
             }
@@ -81,25 +83,25 @@ object TurnRunner {
                     if (s.approveTeamTools()) continue
                     if (now - startedAt > timing.maxMs) {
                         runCatching { s.stop() }
-                        return finish(s, before, "timeout", startedAt, true, "No progress for ${(now - progressAt) / 60_000} min")
+                        return finish(s, before, startId, "timeout", startedAt, true, "No progress for ${(now - progressAt) / 60_000} min")
                     }
                 }
                 TurnPhase.STALLED -> {
                     runCatching { s.stop() }
-                    return finish(s, before, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
+                    return finish(s, before, startId, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
                 }
                 TurnPhase.RUNNING -> {
                     seenRunning = true
                     idleSince = 0L
                     if (now - startedAt > timing.maxMs) {
                         runCatching { s.stop() }
-                        return finish(s, before, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
+                        return finish(s, before, startId, "timeout", startedAt, needsApproval, "No progress for ${(now - progressAt) / 60_000} min")
                     }
                 }
                 TurnPhase.SETTLING -> if (idleSince == 0L) idleSince = now
                 TurnPhase.DONE -> {
                     // some agents finish before the watcher ever sees them running: a reply after the message counts
-                    val r = finish(s, before, "done", startedAt, false, snap.error)
+                    val r = finish(s, before, startId, "done", startedAt, false, snap.error)
                     return if (!seenRunning && r.text.isBlank() && r.error == null)
                         r.copy(status = "failed", error = "The agent never started the turn") else r
                 }
@@ -108,9 +110,9 @@ object TurnRunner {
         }
     }
 
-    private suspend fun finish(s: EngineSession, before: Int, status: String, startedAt: Long, needsApproval: Boolean, error: String?): Outcome {
+    private suspend fun finish(s: EngineSession, before: Int, startId: String?, status: String, startedAt: Long, needsApproval: Boolean, error: String?): Outcome {
         val msgs = runCatching { s.messages() }.getOrDefault(emptyList())
-        val fresh = freshAfter(msgs, before, startedAt)
+        val fresh = freshAfter(msgs, startId, before, startedAt)
         val ft = FinalText.of(fresh, 0)
         val err = error ?: ft.error
         val st = if (status == "done" && err != null && ft.text.isBlank()) "failed" else status
@@ -120,9 +122,13 @@ object TurnRunner {
 
     /**
      * The messages this turn made. The count taken before sending is not always reliable (a harness
-     * that restarts during the turn reports its whole history afterwards), so anything older than
-     * the turn start is history, not new work.
+     * that restarts during the turn reports its whole history afterwards), so the id of the last
+     * message at the start is the real marker; a timestamp guard is only the fallback.
      */
-    private fun freshAfter(msgs: List<ChatMessage>, before: Int, startedAt: Long): List<ChatMessage> =
-        msgs.drop(before.coerceAtMost(msgs.size)).filter { it.createdAt == 0L || it.createdAt >= startedAt - 60_000 }
+    private fun freshAfter(msgs: List<ChatMessage>, startId: String?, before: Int, startedAt: Long): List<ChatMessage> {
+        val at = startId?.let { id -> msgs.indexOfLast { it.id == id } } ?: -1
+        if (at >= 0) return msgs.drop(at + 1)
+        return msgs.drop(before.coerceAtMost(msgs.size))
+            .filter { it.createdAt == 0L || it.createdAt >= startedAt - 600_000 }
+    }
 }
