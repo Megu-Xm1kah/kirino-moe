@@ -191,8 +191,17 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                             ) ->
                                 Result.failure(IllegalStateException(L.settings.kirinoMcp.existingOtherServer))
                             existing?.config.str("url") == url &&
-                                existing?.config.o("headers").str(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER) == key ->
-                                backend.client.setMcpEnabled(name, true)
+                                existing?.config.o("headers").str(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER) == key -> when {
+                                // off: the new grants stay saved and apply when it is turned on
+                                existing?.status == "disabled" -> Result.success(Unit)
+                                // on but working: reconnecting would pull tools from under a running turn
+                                ai.antigem.data.jarvis.JarvisController.vm.isAnyGenerationOrTaskActive.value -> Result.success(Unit)
+                                // on: reconnect so the running server lists the new grants
+                                else -> backend.client.setMcpEnabled(name, false).fold(
+                                    onSuccess = { backend.client.setMcpEnabled(name, true) },
+                                    onFailure = { Result.failure(it) }
+                                )
+                            }
                             else -> backend.client.addRemoteMcp(name, url, mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key))
                         }
                     },

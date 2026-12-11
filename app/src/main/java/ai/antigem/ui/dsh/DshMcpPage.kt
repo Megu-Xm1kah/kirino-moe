@@ -298,11 +298,14 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
                 ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
             connect = { url, key ->
                 suspendCancellableCoroutine { cont ->
+                    val name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME
                     val server = DshMcpServer(
-                        name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME,
+                        name = name,
                         transport = DSH_MCP_HTTP,
                         url = url,
-                        headers = mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key)
+                        headers = mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key),
+                        // off stays off: the grants are kept for when the user turns it on
+                        disabled = servers.firstOrNull { it.name == name }?.disabled ?: false
                     )
                     putServer(server, null) { err ->
                         cont.resume(if (err == null) Result.success(Unit) else Result.failure(IllegalStateException(err)))

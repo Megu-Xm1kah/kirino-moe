@@ -243,7 +243,8 @@ Kirino Ultra Max shows first on every agent as one hero card (`KirinoUltraMaxHer
 chip, and the tools it has on. The free tool picker is now offered on OpenCode, Codex, DSH and AGY, each with its
 own grant profile (`/kirino/opencode`, `/kirino/codex`, `/kirino/dsh`, `/kirino/agy`). AGY still lists its servers
 with one shared `McpServerRow` (name, transport, status, switch, Edit, Remove, Refresh, and a details expand;
-AGY's URL, headers, cwd, error and tools accordion live in that slot). The picker marks each tool R, W, C or S,
+AGY's URL, headers, cwd, error and tools accordion live in that slot). Saving grants reconnects a running OpenCode server so it lists them, unless a turn is active or the server is off (then they apply when it is turned on).
+The picker marks each tool R, W, C or S,
 counts tiers per group, and the Read only and App control presets show their counts.
 
 
