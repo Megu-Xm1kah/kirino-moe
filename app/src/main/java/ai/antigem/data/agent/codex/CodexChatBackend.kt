@@ -329,7 +329,8 @@ class CodexChatBackend(
     private val subagentChats = java.util.concurrent.ConcurrentHashMap<String, List<Conversation>>()
     /** Last bridge event sequence number seen (-1: none yet). */
     private var lastSeq = -1L
-    private var turnStartedAt = 0L
+    // when each chat's turn started (System.nanoTime), by chat id: a chat opened later reads its own, not another's
+    private val turnStartedAt = HashMap<String, Long>()
     private var loopJob: Job? = null
     private var eventsJob: Job? = null
     private var emitJob: Job? = null
@@ -935,7 +936,7 @@ class CodexChatBackend(
         if (!merge) charsLoaded[id] = size
         val active = read.o("status").str("type") == "active"
         // a turn started while this was loading: the snapshot is older than what is on screen, its end reloads again
-        if (!active && transcript.isTurnActive && turnStartedAt > reloadStartedAt) return
+        if (!active && transcript.isTurnActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return
         // each turn's model and token use: Codex's record on disk (history has neither)
         val meta = client.turnsMeta(id).getOrNull()
         if (attachedId != id || wantedId != id) return
@@ -1013,7 +1014,7 @@ class CodexChatBackend(
             transcript.addLocalPrompt(
                 clientId, text, atts.filter { !it.reference && it !in images }.map { it.name }, startsTurn = true, images = images
             )
-            turnStartedAt = System.nanoTime()
+            turnStartedAt[conv.id] = System.nanoTime()
             _isStreaming.value = true
             emitNow()
             var threadId = conv.id
@@ -1110,6 +1111,7 @@ class CodexChatBackend(
             transcript.threadId = threadId
         }
         if (wantedId == tempId) wantedId = threadId
+        turnStartedAt.remove(tempId)?.let { turnStartedAt[threadId] = it }
         val cur = store.currentConversation.value
         if (cur?.id == tempId) store.currentConversation.value = cur.copy(id = threadId, sessionId = threadId)
         localConversations[threadId] = (local ?: cur ?: Conversation(id = threadId, agent = AgentKind.CODEX)).copy(id = threadId, sessionId = threadId)
@@ -1134,6 +1136,7 @@ class CodexChatBackend(
         if (wantedId == oldId) wantedId = newId
         shadows.remove(oldId)?.let { shadows[newId] = it }
         if (sentTo.remove(oldId)) sentTo.add(newId)
+        turnStartedAt.remove(oldId)?.let { turnStartedAt[newId] = it }
         if (running.remove(oldId)) running.add(newId)
         if (olderNotLoaded.remove(oldId)) olderNotLoaded.add(newId)
         val cur = store.currentConversation.value
@@ -1884,7 +1887,7 @@ class CodexChatBackend(
         }
         if (tid == null) return
         when (method) {
-            "turn/started" -> { turnStartedAt = System.nanoTime(); _notice.value = null }
+            "turn/started" -> { turnStartedAt[tid] = System.nanoTime(); _notice.value = null }
             "error" -> if (p.str("willRetry") == "true") _notice.value = L.agent.codexChatBackend.reconnectingO(p.o("error").str("message").orEmpty().take(140))
         }
         val changed = transcript.apply(method, p)
