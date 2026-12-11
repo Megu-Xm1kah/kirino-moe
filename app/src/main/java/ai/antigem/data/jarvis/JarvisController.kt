@@ -2405,6 +2405,36 @@ object JarvisController {
             onScreen != null && JarvisManagers.isTextManager(onScreen.id) -> screenList.map { it.withSource("manager", onScreen.id) }
             else -> screenList
         })
+        // every AGY chat the summary stream says is waiting: no trajectory poll, no open chat needed. The stream
+        // carries the step index and the trajectory, so the answer can go straight to that cascade.
+        val covered = buildSet {
+            onScreen?.id?.let { add(it) }
+            addAll(JarvisTasks.activeTasks().map { it.id })
+            addAll(JarvisManagers.textKeys())
+            if (jarvisId.isNotBlank()) add(jarvisId)
+        }
+        val agy = vm.agyBackend
+        for ((chatId, state) in ai.antigem.data.attention.AttentionHub.chats.value) {
+            if (state.agent != AgentKind.AGY || chatId in covered || state.waiting.isEmpty() || state.trajectoryId.isBlank()) continue
+            for (item in state.waiting) {
+                if (item.kind != ai.antigem.data.attention.AttentionHub.APPROVAL) continue
+                val stepIndex = item.id.toIntOrNull() ?: continue
+                val call = ToolCall(
+                    name = item.tool.ifBlank { "tool" },
+                    command = item.whole,
+                    status = "PENDING_APPROVAL",
+                    stepIndex = stepIndex,
+                    trajectoryId = state.trajectoryId
+                )
+                val key = "attention:$chatId:$stepIndex"
+                out.putIfAbsent(key, Perm(
+                    key = key, source = "attention", chatId = chatId, tool = call.name,
+                    summary = agySummary(call), risk = agyRisk(call),
+                    approve = { scope.launch { agy.resolvePermissionOf(chatId, call, allow = true) } },
+                    reject = { why -> scope.launch { agy.resolvePermissionOf(chatId, call, allow = false, reason = why) } }
+                ))
+            }
+        }
         return out.values.toList()
     }
 

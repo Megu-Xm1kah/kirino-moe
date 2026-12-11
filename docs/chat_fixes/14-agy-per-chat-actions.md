@@ -40,6 +40,8 @@ So detection is global and answering is what is missing.
 
 Slice 1 is done: `AgyChatBackend.resolvePermissionOf(chatId, toolCall, allow, scope, reason)` sends the hub call to that chat, keeps the on-screen path for the chat on screen, and `chat_approve` / `chat_reject` fall back to it for an AGY chat the pending list does not scan (the waiting call is read from the chat's messages). It refuses when the call has no trajectory id yet.
 
+Slice 3 is done: `allPending()` now adds a waiting AGY chat from `AttentionHub`'s summary rows (step index and trajectory id included) when no other source already covers it, so an approval of a merely listed chat is offered without polling its trajectory.
+
 Slice 2 is done: `AgyChatBackend.answerChoicesOf(chatId, toolCall, messageId, responses, summary)` answers through the hub for a chat that is not on screen (the on-screen path is unchanged), and `chat_answer` uses it, so an AGY question no longer needs the chat to be open.
 
 
