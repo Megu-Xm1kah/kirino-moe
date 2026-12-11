@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -66,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -273,11 +275,21 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
         if (isVisible) TeamsNav.viewing(chatId)
         onDispose { TeamsNav.notViewing(chatId) }
     }
+    // follow new content only while the user stays at the bottom; scrolling up pauses it, scrolling back resumes
+    var followTail by remember(chatId) { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) {
+                val info = listState.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()
+                followTail = last == null || last.index >= info.totalItemsCount - 1
+            }
+        }
+    }
     LaunchedEffect(lines.size, live.size, chatNeeds.size, isVisible) {
         val extra = (if (live.isNotEmpty()) 1 else 0) + (if (chatNeeds.isNotEmpty()) 1 else 0)
         val last = lines.size - 1 + extra
-        // live items arrive every second: follow them only while the user is at the bottom
-        if (last >= 0 && (extra == 0 || !listState.canScrollForward)) listState.animateScrollToItem(last)
+        if (last >= 0 && followTail) listState.animateScrollToItem(last)
         if (isVisible) {
             TeamCore.markRead(chatId)
             ai.antigem.data.teams.attention.TeamNotifier.clear(chatId)
@@ -333,9 +345,11 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
         val present = remember(chat.memberIds, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }
         val shownHarness = speaking ?: TeamCore.member(chat.hostId)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.widthIn(max = 80.dp)) {
-                present.take(5).forEachIndexed { i, m ->
-                    Box(Modifier.offset(x = (-8 * i).dp)) {
+            val faces = present.take(5)
+            // offsets overlap the faces inside a box only as wide as the visible stack, so none is clipped
+            Box(Modifier.width((22 + 14 * (faces.size - 1).coerceAtLeast(0)).dp).height(22.dp)) {
+                faces.forEachIndexed { i, m ->
+                    Box(Modifier.offset(x = (14 * i).dp)) {
                         if (m.id in activeIds) MemberFace(m, 22.dp, FaceState.WORKING) else MemberFace(m, 22.dp)
                     }
                 }
