@@ -36,7 +36,7 @@ Live tools (`app_ui_*`) need the app in front and a window to copy. The element 
 service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
 snapshot or find.
 
-## chat_mcp: the chats (16)
+## chat_mcp: the chats (17)
 
 | Tool | Access | Arguments | Does |
 |---|---|---|---|
@@ -49,6 +49,7 @@ snapshot or find.
 | `chat_stop` | Writes | id | Stop a turn, on screen or not |
 | `chat_model` | Writes | **id**, **model** | Switch a chat's model, report `turn_kept` |
 | `chat_open` | Writes | **id** | Show a chat; moves the page |
+| `chat_open_window` | Writes | **id** | Open the floating window on that chat; both windows show it until W4 |
 | `chat_fork` | Writes | **id** | Copy a chat and show the copy; moves the page |
 | `chat_rename` | Writes | **id**, **title** | Rename a chat |
 | `chat_archive` | Writes | **id**, archived | Archive or unarchive |
