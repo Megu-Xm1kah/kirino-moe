@@ -189,6 +189,9 @@ object ChatEngine {
             }
         } else if (error != null) {
             note(chatId, "${m.name} could not answer: ${error.take(160)}", round?.userSeq)
+        } else if (pass) {
+            // a quiet line, so a pinged member does not just vanish
+            note(chatId, "${m.name} had nothing to add.", round?.userSeq)
         }
         // a side-chat question: the answer resumes the asker where it asked
         for (l in letters) {
