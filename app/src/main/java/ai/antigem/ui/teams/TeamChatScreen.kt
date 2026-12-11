@@ -72,7 +72,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -417,7 +416,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 }) { line ->
                     val running = line.seq == 0L
                     val items = if (running) liveState.value[line.speaker]?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
-                    Box(Modifier.animateItem()) {
+                    Box(if (running) Modifier.animateItem(fadeOutSpec = null) else Modifier.animateItem()) {
                         LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
                     }
                 }
@@ -764,7 +763,7 @@ private fun MemberItems(shown: List<ChatMessage>, keyPrefix: String, finalText: 
             while (end < shown.size && shown[end].isStepOnly()) end++
             val groupKey = "$keyPrefix-steps-$index"
             key(groupKey) {
-                val open = overrides[groupKey] ?: (!collapseSteps && live && end == shown.size)
+                val open = overrides[groupKey] ?: (!collapseSteps && end == shown.size)
                 StepGroupCard(
                     messages = shown.subList(index, end),
                     open = open,
