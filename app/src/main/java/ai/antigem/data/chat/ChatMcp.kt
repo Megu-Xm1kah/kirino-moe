@@ -1443,15 +1443,13 @@ object ChatMcp {
             if (name == "running" || name == "waiting") sawTurn = true
             val elapsed = System.currentTimeMillis() - start
             // a turn seen working, then settled: its end. A turn that ended before a poll: the grace below.
-            if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
+            if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, requestedAt); return }
             if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
-                // a callback sent after this watch was asked for (a replacement during a send) already reported it
-                if ((callbackDeliveredAt["$target->$replyTo"] ?: 0L) >= requestedAt) return
                 // a chat the list does not know yet may still be starting: give its first turn a minute
                 val listed = vm.allConversations.value.any { it.id == target }
-                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
+                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, requestedAt); return }
             }
-            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard); return }
+            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard, requestedAt); return }
             delay(CALLBACK_POLL_MS)
         }
     }
@@ -1462,19 +1460,19 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
+        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, requestedAt: Long
     ) {
         val key = "$target->$replyTo"
         val text = callbackText(vm, target, replyTo, timedOut)
         // the send is under the pair's lock: a replacement watch registers only after it, never beside it
-        if (guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text) }) return
+        if (guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text, requestedAt) }) return
         // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), then try once more
         val deadline = System.currentTimeMillis() + 60_000
         while (watches[key] == token && JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) {
             delay(2_000)
         }
         if (watches[key] != token || JarvisDriver.isBusy(replyTo)) return
-        guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text) }
+        guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text, requestedAt) }
     }
 
     /** The callback prompt: what the watched chat did and what it waits on. */
@@ -1515,9 +1513,13 @@ object ChatMcp {
     }
 
     /** One send under the pair's lock; true when it went. */
-    private suspend fun deliverCallbackLocked(target: String, replyTo: String, token: Long, key: String, text: String): Boolean {
+    private suspend fun deliverCallbackLocked(
+        target: String, replyTo: String, token: Long, key: String, text: String, requestedAt: Long
+    ): Boolean {
         // a newer watch for the same pair replaced this one: it reports, not both
         if (watches[key] != token) return false
+        // a callback sent after this watch was asked for (a replacement during a send) already reported it
+        if ((callbackDeliveredAt[key] ?: 0L) >= requestedAt) return false
         val now = System.currentTimeMillis()
         // old entries are only a loop guard: let them go
         callbackWoken.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v) }

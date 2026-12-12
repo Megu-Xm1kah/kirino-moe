@@ -998,12 +998,12 @@ class CodexChatBackend(
         store.currentConversation.value = updated
         _conversationError.value = null
         val clientId = "agm_" + UUID.randomUUID()
+        // the chat can be switched while the server answers: this turn keeps the mode, model and effort it started with
+        val turnModel = _selectedModelId.value
+        val turnEffort = _effort.value
+        val turnPlanMode = _planMode.value
         backendScope.launch(worker) {
             if (attachedId != conv.id) switchTo(conv.id)
-            // the chat can be switched while the server answers: this turn keeps the mode, model and effort it started with
-            val turnModel = _selectedModelId.value
-            val turnEffort = _effort.value
-            val turnPlanMode = _planMode.value
             val isNew = conv.id.startsWith("codex-new-")
             val busy = !isNew && transcript.isTurnActive
             val notes = mutableListOf<String>()
