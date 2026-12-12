@@ -113,43 +113,48 @@ object JarvisDriver {
         ai.antigem.data.agent.dsh.DshBridgeClient(), rememberChoices = false
     ).also { it.start() }
 
+    /** The prompt carries the chat's own id, hidden, so it can name itself as a parent in chat_new. */
+    private fun identified(chatId: String, text: String): String =
+        ai.antigem.data.remote.PromptExpansion.chatIdentity(chatId)?.let { "$text\n\n$it" } ?: text
+
     /**
      * Sends [text] to the chat. On screen (and nothing attached in the input) it goes through the screen's backend so
      * the user sees it at once; otherwise through the chat's own backend.
      */
     suspend fun send(id: String, text: String): Result<Unit> = runCatching {
         val agent = agentOf(id)
+        val prompt = identified(id, text)
         val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent && vm.attachments.value.isEmpty()
         when (agent) {
-            AgentKind.LOCAL -> if (screenFree) vm.localBackend.sendMessage(text) else error("Open the on-device chat first: it only runs while it is on screen.")
-            AgentKind.DSH -> if (screenFree) vm.dshBackend.sendMessage(text) else {
+            AgentKind.LOCAL -> if (screenFree) vm.localBackend.sendMessage(prompt) else error("Open the on-device chat first: it only runs while it is on screen.")
+            AgentKind.DSH -> if (screenFree) vm.dshBackend.sendMessage(prompt) else {
                 val fresh = !dsh.containsKey(id)
                 val b = dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(text)
+                b.sendMessage(prompt)
             }
-            AgentKind.CLAUDE -> if (screenFree) vm.claudeBackend.sendMessage(text) else {
+            AgentKind.CLAUDE -> if (screenFree) vm.claudeBackend.sendMessage(prompt) else {
                 val fresh = !claude.containsKey(id)
                 val b = claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
                 // a backend that was just attached loads the chat first
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(text)
+                b.sendMessage(prompt)
             }
-            AgentKind.OPENCODE -> if (screenFree) vm.openCodeBackend.sendMessage(text) else {
+            AgentKind.OPENCODE -> if (screenFree) vm.openCodeBackend.sendMessage(prompt) else {
                 val fresh = !openCode.containsKey(id)
                 val b = openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(text)
+                b.sendMessage(prompt)
             }
-            AgentKind.AGY -> if (screenFree) vm.agyBackend.sendMessage(text) else {
+            AgentKind.AGY -> if (screenFree) vm.agyBackend.sendMessage(prompt) else {
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(id))
-                hub.sendUserPrompt(id, text, enum).getOrThrow()
+                hub.sendUserPrompt(id, prompt, enum).getOrThrow()
             }
-            AgentKind.CODEX -> if (screenFree) vm.codexBackend.sendMessage(text) else {
+            AgentKind.CODEX -> if (screenFree) vm.codexBackend.sendMessage(prompt) else {
                 val fresh = !codex.containsKey(id)
                 val b = codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(text)
+                b.sendMessage(prompt)
             }
         }
     }
@@ -160,9 +165,6 @@ object JarvisDriver {
      * [prompt] goes in at once when given, and the backend is released after it has been idle for a while.
      */
     suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null): String {
-        // the prompt carries the new chat's own id, hidden, so it can name itself as a parent in chat_new
-        fun identified(chatId: String, text: String): String =
-            ai.antigem.data.remote.PromptExpansion.chatIdentity(chatId)?.let { "$text\n\n$it" } ?: text
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {

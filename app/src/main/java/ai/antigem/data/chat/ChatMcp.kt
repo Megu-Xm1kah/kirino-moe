@@ -149,10 +149,11 @@ object ChatMcp {
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
         put(tool("chat_new",
             "Start a new chat on an agent in the background and return its id. The page does not move; the chat joins " +
-                "the list in a few seconds. Give text to prompt it right away.",
-            emptyList(),
+                "the list in a few seconds. Give text to prompt it right away. Every chat started this way nests " +
+                "under the chat that started it.",
+            listOf("parent"),
             "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
-            "parent" to prop("string", "The chat that started it: your own chat id, from the hidden line in your messages (default: the chat working on the call, when it can be told)"),
+            "parent" to prop("string", "Required: the chat that started it. Pass your own chat id from the hidden line \"Your chat id: ...\" in your messages."),
             "text" to prop("string", "The first prompt (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)")))
@@ -575,31 +576,25 @@ object ChatMcp {
         })
     }
 
-    /**
-     * The chat that called this tool. The MCP connection does not say which chat it belongs to (OpenCode and
-     * Antigravity share one connection across all their chats), so it is the chat working on a turn if exactly
-     * one is, else the only chat open. Several turns at once: null, never a guess.
-     */
-    private fun callerChatId(vm: ChatViewModel): String? {
-        val windows = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
-            .ifEmpty { listOf(vm) }
-        // every chat working right now, in either window: the caller is one of them, even in the background
-        val running = windows.flatMap { it.allConversations.value }
-            .filter { it.isRunning }
-            .distinctBy { it.id }
-        if (running.size == 1) return running[0].id
-        // several turns at once: never guess
-        if (running.isNotEmpty()) return null
-        // nothing running: only a single open chat is sure enough
-        return windows.mapNotNull { it.currentConversation.value }.distinctBy { it.id }.singleOrNull()?.id
-    }
-
     private suspend fun new(vm: ChatViewModel, args: JSONObject): JSONObject {
         val raw = args.optString("agent").trim().lowercase()
         val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
             ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
+        }
+        // Every chat an agent starts nests under the chat that started it: only the New Chat button makes
+        // roots. The parent is required and must be a real chat, checked before anything is created; a
+        // missing or made-up id is refused, never guessed.
+        val parentId = args.optString("parent").trim()
+        if (parentId.isBlank()) {
+            return error("parent is required: pass your own chat id from the hidden line \"Your chat id: ...\" in your messages.")
+        }
+        val knownParent = vm.allConversations.value.any { it.id == parentId } ||
+            vm.jarvisConversations.value.any { it.id == parentId } ||
+            created.containsKey(parentId)
+        if (!knownParent) {
+            return error("No chat with id \"$parentId\": parent must be your own chat id from the hidden line in your messages.")
         }
         val sendsText = args.optString("text").trim().isNotBlank()
         val chatId = runCatching {
@@ -610,11 +605,8 @@ object ChatMcp {
                 model = args.optString("model").trim().takeIf { it.isNotBlank() }
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
-        // a chat started by another chat (this one) nests under it in the sidebar: display only.
-        // The agent's own id (the hidden line in its messages) is exact; the fallback never guesses.
-        val explicitParent = args.optString("parent").trim().takeIf { it.isNotBlank() && it != chatId }
-        val parentId = explicitParent ?: callerChatId(vm)
-        if (!parentId.isNullOrBlank() && parentId != chatId) {
+        // the edge is display only: the sidebar nests the child under the parent
+        if (parentId != chatId) {
             ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
             ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
         }
@@ -623,6 +615,7 @@ object ChatMcp {
             ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
         return json(row(vm, conv).apply {
             put("started", true)
+            put("parent", parentId)
             put("on_screen", chatId == vm.currentConversation.value?.id)
             put("listed", conv.title.isNotBlank())
             put("note", "The chat runs in the background; the page did not move, and the chat joins the list in a few seconds.")

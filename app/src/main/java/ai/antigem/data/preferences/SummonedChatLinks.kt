@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 object SummonedChatLinks {
     // v2: the first key held guessed parents (the chat on screen), so it is dropped instead of migrated
     private const val KEY = "links_v2"
+    // one-time: the repair pass (SummonedChatRepair) matched old edges exactly, so it need not run again
+    private const val REPAIRED = "repaired_v1"
     private var sp: SharedPreferences? = null
     private val _links = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -48,6 +50,13 @@ object SummonedChatLinks {
         if (next == _links.value) return
         _links.value = next
         save(next)
+    }
+
+    /** True until the one-time repair pass has run on this install. */
+    fun needsRepair(): Boolean = sp?.getBoolean(REPAIRED, false) != true
+
+    fun markRepaired() {
+        sp?.edit()?.putBoolean(REPAIRED, true)?.apply()
     }
 
     private fun save(links: Map<String, String>) {

@@ -265,6 +265,21 @@ fun ChatHistoryDrawer(
         }
     }
 
+    // one-time repair of old summon edges: each parent's chat_new output holds the child's id, so a
+    // leaked child is matched exactly (see SummonedChatRepair). Runs once the list has synced.
+    LaunchedEffect(hasReceivedInitialSync) {
+        if (!hasReceivedInitialSync ||
+            !ai.antigem.data.preferences.SummonedChatLinks.needsRepair()
+        ) return@LaunchedEffect
+        runCatching {
+            ai.antigem.data.chat.SummonedChatRepair.repair(
+                conversations = conversations + jarvisConversations,
+                linked = ai.antigem.data.preferences.SummonedChatLinks.links.value
+            ) { id -> ai.antigem.data.jarvis.JarvisController.readChat(id) }
+        }
+        ai.antigem.data.preferences.SummonedChatLinks.markRepaired()
+    }
+
     // filters live in a shared holder so moving between the chat drawer and the Teams room keeps them
     val filterState = DrawerFilterSelection
     var showFilterDialog by remember { mutableStateOf(false) }
