@@ -240,22 +240,23 @@ object McpManagerMcp {
         }
     }
 
-    /** Masks URL userinfo and the values of secret-looking query parameters. */
+    /** Masks URL userinfo, every query parameter value and the whole fragment: a credential there never prints. */
     private fun redactUrl(raw: String): String {
         if (raw.isBlank()) return raw
         var out = Regex("(?i)(://)[^/@\\s]+@").replace(raw) { m -> m.groupValues[1] + "<redacted>@" }
-        val queryStart = out.indexOf('?')
-        if (queryStart >= 0) {
-            val head = out.substring(0, queryStart)
-            val tail = out.substring(queryStart + 1)
-            val fragmentAt = tail.indexOf('#')
-            val fragment = if (fragmentAt >= 0) tail.substring(fragmentAt) else ""
-            val query = if (fragmentAt >= 0) tail.substring(0, fragmentAt) else tail
-            out = head + "?" + query.split('&').joinToString("&") { part ->
+        val hash = out.indexOf('#')
+        val withoutFragment = if (hash >= 0) out.substring(0, hash) else out
+        val queryStart = withoutFragment.indexOf('?')
+        val base = if (queryStart >= 0) withoutFragment.substring(0, queryStart) else withoutFragment
+        val query = if (queryStart >= 0) withoutFragment.substring(queryStart + 1) else ""
+        val cleanQuery = if (queryStart >= 0) {
+            "?" + query.split('&').joinToString("&") { part ->
                 val key = part.substringBefore('=')
-                if (key.isNotBlank() && SECRET_NAME.containsMatchIn(key)) "$key=<redacted>" else part
-            } + fragment
-        }
+                if (part.contains('=')) "$key=<redacted>" else part
+            }
+        } else ""
+        out = base + cleanQuery
+        if (hash >= 0) out += "#<redacted>"
         return out
     }
 
@@ -332,6 +333,13 @@ object McpManagerMcp {
     }
 
     private fun agyServers(config: JSONObject): JSONObject = config.optJSONObject("mcpServers") ?: JSONObject()
+
+    /** The servers object of a write: a malformed `mcpServers` is an error, never replaced by an empty one. */
+    private fun agyServersForWrite(config: JSONObject): JSONObject {
+        if (!config.has("mcpServers")) return JSONObject().also { config.put("mcpServers", it) }
+        return config.opt("mcpServers") as? JSONObject
+            ?: error("AGY's mcp_config.json has a malformed \"mcpServers\" field (not an object); nothing was changed.")
+    }
 
     private suspend fun agyList(): JSONArray {
         val live: List<ai.antigem.domain.model.McpServerState> =
@@ -505,7 +513,7 @@ object McpManagerMcp {
 
     private suspend fun agyUpsert(spec: Spec): JSONObject {
         val config = readAgyConfigForWrite()
-        val servers = config.optJSONObject("mcpServers") ?: JSONObject().also { config.put("mcpServers", it) }
+        val servers = agyServersForWrite(config)
         val existed = servers.has(spec.name)
         val entry = JSONObject()
         if (spec.remote) {
@@ -625,7 +633,7 @@ object McpManagerMcp {
 
     private suspend fun agyToggle(name: String, enabled: Boolean): JSONObject {
         val config = readAgyConfigForWrite()
-        val servers = agyServers(config)
+        val servers = agyServersForWrite(config)
         val entry = servers.optJSONObject(name) ?: error("No AGY MCP server named '$name'")
         if (enabled) entry.remove("disabled") else entry.put("disabled", true)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
@@ -666,7 +674,7 @@ object McpManagerMcp {
 
     private suspend fun agyDelete(name: String): JSONObject {
         val config = readAgyConfigForWrite()
-        val servers = agyServers(config)
+        val servers = agyServersForWrite(config)
         if (!servers.has(name)) error("No AGY MCP server named '$name'")
         servers.remove(name)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
@@ -808,6 +816,13 @@ object McpManagerMcp {
             next = presets[preset] ?: return failure("Unknown preset '$preset'. Use ${presets.keys.joinToString()}.")
         }
         for (group in args.stringArray("add_groups")) {
+            if (group in KirinoMcpAccess.OPT_IN_SERVERS) {
+                val ids = tools.filter { it.server == group }.map { it.id }
+                return failure(
+                    "'$group' is strictly opt-in: use add_tools with explicit tool ids" +
+                        (if (ids.isEmpty()) "" else " (${ids.joinToString()})") + " instead of add_groups."
+                )
+            }
             val ids = tools.filter { it.server == group }.map { it.id }.toSet()
             if (ids.isEmpty()) return failure("No Kirino group named '$group' is available right now.")
             next = next + ids

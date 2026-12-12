@@ -321,7 +321,12 @@ internal fun KirinoMcpPicker(
                                 },
                                 onGroupToggle = { on ->
                                     val ids = group.tools.map { it.id }.toSet()
-                                    selected = if (on) selected + ids else selected - ids
+                                    if (on && group.server in KirinoMcpAccess.OPT_IN_SERVERS) {
+                                        // strictly opt-in: the group switch opens the group, it never grants all its tools
+                                        expanded = expanded + group.server
+                                    } else {
+                                        selected = if (on) selected + ids else selected - ids
+                                    }
                                 },
                                 onToolToggle = { id, on ->
                                     selected = if (on) selected + id else selected - id
