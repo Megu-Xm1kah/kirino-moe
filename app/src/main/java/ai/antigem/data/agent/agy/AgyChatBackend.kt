@@ -2237,36 +2237,44 @@ class AgyChatBackend(
     private suspend fun retryMedia(
         atts: List<ChatAttachment>,
         hubUrl: String
-    ): List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem> = withContext(Dispatchers.IO) {
-        atts.mapNotNull { att ->
+    ): Result<List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem>> = withContext(Dispatchers.IO) {
+        val media = mutableListOf<ai.antigem.data.remote.AgyHubClient.AgyMediaItem>()
+        for (att in atts) {
             val mime = att.mimeType ?: when {
                 att.isAudio -> "audio/mp4"
                 att.isImage -> "image/jpeg"
                 else -> ""
             }
-            if (!mime.startsWith("image/") && !mime.startsWith("audio/")) return@mapNotNull null
-            val bytes = when {
-                !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.NO_WRAP)
-                att.path.isNotBlank() -> mediaBytes(att.path, hubUrl)
-                !att.localUri.isNullOrBlank() -> mediaBytes(att.localUri, hubUrl)
-                else -> null
-            } ?: return@mapNotNull null
+            if (!mime.startsWith("image/") && !mime.startsWith("audio/")) continue
+            // its own data, or the file by path, or the copy the app already cached: every source is tried
+            val bytes = att.base64?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }
+                ?: mediaBytes(att.path, hubUrl)
+                ?: mediaBytes(att.localUri, hubUrl)
+            if (bytes == null) {
+                val name = att.name.ifBlank { att.path.ifBlank { att.localUri.orEmpty() } }.ifBlank { "media" }
+                return@withContext Result.failure(
+                    IllegalStateException("Could not read the attachment \"$name\" for the retry.")
+                )
+            }
             val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
+            media.add(ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
                 mimeType = mime,
                 base64 = b64,
                 durationSeconds = att.durationSeconds,
                 description = att.name.ifBlank { if (att.isAudio) "Voice note" else "Image" },
                 thumbnail = if (att.isImage) b64 else null
-            )
+            ))
         }
+        Result.success(media)
     }
 
     /**
      * The bytes of a retried attachment's source: on this phone when it is there, else fetched once through the hub
      * or the bridge by [ai.antigem.data.remote.HubMediaResolver] (a path on the agent's machine is not local).
      */
-    private suspend fun mediaBytes(source: String, hubUrl: String): ByteArray? {
+    private suspend fun mediaBytes(source: String?, hubUrl: String): ByteArray? {
+        if (source.isNullOrBlank()) return null
         val resolved = ai.antigem.data.remote.HubMediaResolver.resolveMediaUri(application, source, agyHubClient, hubUrl)
         return when {
             resolved.startsWith("file://") -> java.io.File(resolved.removePrefix("file://")).takeIf { it.isFile }?.readBytes()
@@ -2279,12 +2287,17 @@ class AgyChatBackend(
         }
     }
 
+    /** One retry at a time: the media loads off the main thread, so another retry could otherwise start meanwhile. */
+    private val retryInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun retryMessage(messageId: String) {
         if (_isStreaming.value) return
         val conv = _currentConversation.value ?: return
         val current = _messages.value
         val index = current.indexOfFirst { it.id == messageId }
         if (index < 0) return
+        // claimed before launching, so two taps cannot both load media and cut the history
+        if (!retryInFlight.compareAndSet(false, true)) return
 
         val targetMsg = current[index]
         // the prompt this retry sends again: the message itself, or the user message before a reply
@@ -2292,16 +2305,30 @@ class AgyChatBackend(
             else current.take(index).lastOrNull { it.role == MessageRole.USER }
         val hubUrl = AuthPreferences.currentHubUrl
         backendScope.launch {
-            // its attachments ride along, instead of being dropped from the resent message; remote files are
-            // fetched first, so the history is only cut once the media is ready
-            val media = promptMsg?.attachments?.let { retryMedia(it, hubUrl) }.orEmpty()
-            val now = _messages.value
-            val idx = now.indexOfFirst { it.id == messageId }
-            if (idx < 0) return@launch
-            // Truncate following assistant responses and re-stream (an assistant retry drops the reply itself)
-            val truncated = if (now[idx].role == MessageRole.USER) now.take(idx + 1) else now.take(idx)
-            _messages.value = truncated
-            executeStream(conv, truncated, mediaItems = media)
+            try {
+                // its attachments ride along, instead of being dropped from the resent message; remote files are
+                // fetched first, so the history is only cut once the media is ready
+                val media = promptMsg?.attachments?.let { retryMedia(it, hubUrl) }
+                if (media != null && media.isFailure) {
+                    val why = media.exceptionOrNull()?.message ?: "unknown error"
+                    Log.w("ChatViewModel", "Retry aborted: $why")
+                    withContext(Dispatchers.Main) {
+                        android.widget.Toast.makeText(application, "Retry stopped: $why", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return@launch
+                }
+                // the media took a while: another turn or a chat switch may have started meanwhile
+                if (_isStreaming.value || isPromptInFlight || _currentConversation.value?.id != conv.id) return@launch
+                val now = _messages.value
+                val idx = now.indexOfFirst { it.id == messageId }
+                if (idx < 0) return@launch
+                // Truncate following assistant responses and re-stream (an assistant retry drops the reply itself)
+                val truncated = if (now[idx].role == MessageRole.USER) now.take(idx + 1) else now.take(idx)
+                _messages.value = truncated
+                executeStream(conv, truncated, mediaItems = media?.getOrNull().orEmpty())
+            } finally {
+                retryInFlight.set(false)
+            }
         }
     }
 
