@@ -1977,8 +1977,8 @@ object JarvisController {
         return emptyList()
     }
 
-    /** Messages a live connection in the app already holds for chat [id] (a task's, a Jarvis chat's), if any. */
-    private fun liveMessagesOf(id: String): List<ChatMessage>? =
+    /** Messages a live connection in the app already holds for chat [id] (a task's, a Jarvis chat's), if any. No agent load. */
+    fun liveMessagesOf(id: String): List<ChatMessage>? =
         sequenceOf(
             JarvisTasks.backendOf(id)?.messages?.value,
             JarvisTasks.openCodeBackendOf(id)?.messages?.value,

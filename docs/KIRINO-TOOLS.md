@@ -40,7 +40,7 @@ snapshot or find.
 
 | Tool | Access | Arguments | Does |
 |---|---|---|---|
-| `chat_list` | Reads | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals |
+| `chat_list` | Reads | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals, `waiting_question` |
 | `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent |
 | `chat_status` | Reads | id | Busy, waiting approvals and questions (prompt, options), screen, older messages, streaming |
 | `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked; a waiting question's prompt and options with `include_tools` |

@@ -221,7 +221,7 @@ does), so nothing here moves what the user is looking at.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, open approvals |
+| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, open approvals, `waiting_question` |
 | `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages |
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |

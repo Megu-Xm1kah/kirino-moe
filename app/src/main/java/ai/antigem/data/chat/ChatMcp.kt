@@ -664,6 +664,17 @@ object ChatMcp {
         put("on_screen", vm.currentConversation.value?.id == c.id)
         val waiting = JarvisController.allPending().count { it.chatId == c.id }
         if (waiting > 0) put("waiting", waiting)
+        // only what a live backend already holds: an idle chat is not scanned for this
+        if (hasWaitingQuestion(vm, c.id)) put("waiting_question", true)
+    }
+
+    /** Whether a choice question waits in chat [id], read from messages already in memory (no agent load). */
+    private fun hasWaitingQuestion(vm: ChatViewModel, id: String): Boolean {
+        val msgs = if (vm.currentConversation.value?.id == id) vm.messages.value
+            else JarvisController.liveMessagesOf(id) ?: return false
+        return msgs.asReversed().any { m ->
+            m.toolCalls.any { it.status == "AWAITING_CHOICE" && it.questionnaire?.questions?.isNotEmpty() == true }
+        }
     }
 
     private fun paged(key: String, items: List<JSONObject>, args: JSONObject): JSONObject {
