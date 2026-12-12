@@ -251,6 +251,19 @@ fun ChatHistoryDrawer(
     // cross-harness summons (display only): a chat started by another chat nests under it
     remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
+    // chats waiting on the user (a question or an approval). allPending() is a pull over every backend
+    // (screen, tasks, summoned chats), so a light ticker is the one source that covers them all.
+    var pendingByChat by remember {
+        mutableStateOf<Map<String, List<ai.antigem.data.jarvis.JarvisController.Perm>>>(emptyMap())
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            pendingByChat = runCatching { ai.antigem.data.jarvis.JarvisController.allPending() }
+                .getOrDefault(emptyList())
+                .groupBy { it.chatId }
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
 
     // filters live in a shared holder so moving between the chat drawer and the Teams room keeps them
     val filterState = DrawerFilterSelection
@@ -321,6 +334,16 @@ fun ChatHistoryDrawer(
                 if (parent != null) put(id, parent)
             }
         }
+    }
+
+    // Every chat above a waiting one: a collapsed parent shows a dot, so a waiting child is never hidden.
+    val pendingBelowIds = remember(pendingByChat, effectiveParentById) {
+        val out = HashSet<String>()
+        for (id in pendingByChat.keys) {
+            var parent = effectiveParentById[id]
+            while (parent != null && out.add(parent)) parent = effectiveParentById[parent]
+        }
+        out
     }
 
     // Map parent id -> List<Conversation> (subagents and summoned chats)
@@ -1253,6 +1276,8 @@ fun ChatHistoryDrawer(
                                         isCrossHarness = item.isCrossHarness,
                                         crossHarnessCount = item.crossHarnessCount,
                                         descendantCount = item.descendantCount,
+                                        pending = pendingByChat[conv.id].orEmpty(),
+                                        hasPendingBelow = conv.id in pendingBelowIds,
                                         displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
                                             ?: conv.title else conv.title,
                                         subagents = item.subagents,
@@ -1376,6 +1401,8 @@ fun ChatHistoryDrawer(
                                             isCrossHarness = item.isCrossHarness,
                                             crossHarnessCount = item.crossHarnessCount,
                                             descendantCount = item.descendantCount,
+                                            pending = pendingByChat[conv.id].orEmpty(),
+                                            hasPendingBelow = conv.id in pendingBelowIds,
                                             displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
                                                 ?: conv.title else conv.title,
                                             subagents = item.subagents,
@@ -1694,6 +1721,34 @@ fun ChatHistoryDrawer(
     }
 }
 
+/** Tool names that ask the user a question rather than for an approval. */
+private val QUESTION_TOOLS = listOf("question", "askuserquestion", "ask_user", "ask choice", "userinput")
+
+/**
+ * A chat waiting on the user: an amber `?` for a question, `!` for an approval, red when it is risky.
+ * The count is how many things wait in that chat.
+ */
+@Composable
+private fun PendingBadge(pending: List<ai.antigem.data.jarvis.JarvisController.Perm>) {
+    if (pending.isEmpty()) return
+    val risky = pending.any { it.risk == ai.antigem.data.jarvis.JarvisController.Risk.RISKY }
+    val asked = pending.any { p -> QUESTION_TOOLS.any { p.tool.contains(it, ignoreCase = true) } }
+    val tint = if (risky) MaterialTheme.colorScheme.error else ai.antigem.theme.AppColors.warning
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = tint.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
+    ) {
+        Text(
+            text = (if (asked) "?" else "!") + if (pending.size > 1) " ${pending.size}" else "",
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = tint,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+        )
+    }
+}
+
 private fun formatRelativeTime(timestampMillis: Long): String {
     if (timestampMillis <= 0L) return ""
     val now = System.currentTimeMillis()
@@ -1872,6 +1927,10 @@ private fun ChatHistoryItemRow(
     crossHarnessCount: Int = 0,
     /** All chats underneath, at any depth, for the pill. */
     descendantCount: Int = 0,
+    /** Waiting on the user in this chat: a question or an approval. */
+    pending: List<ai.antigem.data.jarvis.JarvisController.Perm> = emptyList(),
+    /** A chat below this one is waiting: a small dot, even when the child is collapsed. */
+    hasPendingBelow: Boolean = false,
     displayName: String = conv.title,
     subagents: List<Conversation> = emptyList(),
     isSubagentsExpanded: Boolean = false,
@@ -2088,6 +2147,15 @@ private fun ChatHistoryItemRow(
                         contentDescription = L.drawer.chatHistoryDrawer.pinned,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                         modifier = Modifier.size(12.dp)
+                    )
+                }
+                PendingBadge(pending)
+                if (hasPendingBelow && pending.isEmpty()) {
+                    // a collapsed child waits: the dot says so, the exact badge lives on that chat
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(ai.antigem.theme.AppColors.warning.copy(alpha = 0.7f), CircleShape)
                     )
                 }
                 val timeStr = formatRelativeTime(conv.updatedAt)
