@@ -802,6 +802,8 @@ fun SettingsDialog(
                         isLocalToolsInstalled = isLocalToolsInstalled,
                         cardBg = cardBg,
                         scrollState = mainMenuScrollState,
+                        devSectionExpanded = devSectionExpanded,
+                        onToggleDevSection = { devSectionExpanded = !devSectionExpanded },
                         enabledAgents = enabledAgents,
                         claude = claude,
                         openCode = openCode,
@@ -1272,6 +1274,8 @@ private fun MainSettingsMenu(
     isLocalToolsInstalled: Boolean = false,
     cardBg: Color,
     scrollState: androidx.compose.foundation.ScrollState,
+    devSectionExpanded: Boolean = false,
+    onToggleDevSection: () -> Unit = {},
     claude: ai.antigem.ui.claude.ClaudeSettingsDeps? = null,
     openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
@@ -1501,7 +1505,7 @@ private fun MainSettingsMenu(
                 initiallyExpanded = false,
                 collapsedSummary = "${devItems.size}",
                 expanded = devSectionExpanded,
-                onToggleExpanded = { devSectionExpanded = !devSectionExpanded }
+                onToggleExpanded = onToggleDevSection
             ),
             SettingsSectionSpec(
                 title = L.settings.dialog.dataAbout,
