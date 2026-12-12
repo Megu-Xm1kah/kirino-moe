@@ -1057,6 +1057,8 @@ class CodexChatBackend(
                 localConversations[conv.id] = updated
                 publishConversations()
                 val mode = prefs.permissionMode.value
+                // the chat may be switched while the server answers: keep this thread's mode, read now
+                val planMode = _planMode.value
                 val r = client.rpc("thread/start", buildJsonObject {
                     workspacePath(updated)?.let { put("cwd", it) }
                     _selectedModelId.value.takeIf { it.isNotBlank() }?.let { put("model", it) }
@@ -1071,7 +1073,7 @@ class CodexChatBackend(
                     return@launch
                 }
                 threadId = tid
-                remap(conv.id, tid)
+                remap(conv.id, tid, planMode)
             }
             running.add(threadId)
             sentTo.add(threadId)

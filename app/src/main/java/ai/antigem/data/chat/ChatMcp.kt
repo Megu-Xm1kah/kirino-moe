@@ -1411,12 +1411,11 @@ object ChatMcp {
     private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String) {
         val key = "$target->$replyTo"
         val token = watchSeq.incrementAndGet()
+        // reserved now, in call order: a coroutine that starts late can never register over a newer watch
+        watches[key] = token
         JarvisController.scopeForDrivers.launch {
             val guard = keepGuard(key)
             try {
-                // registered under the same lock delivery takes: a replacement cannot slip in during a send,
-                // and an older watch that starts later never replaces a newer one
-                guard.lock.withLock { if ((watches[key] ?: 0L) < token) watches[key] = token }
                 watchLoop(vm, target, replyTo, token, guard)
             } finally {
                 watches.remove(key, token)
@@ -1467,7 +1466,7 @@ object ChatMcp {
     }
 
     /** The callback prompt: what the watched chat did and what it waits on. */
-    private fun callbackText(vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean): String {
+    private suspend fun callbackText(vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean): String {
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)

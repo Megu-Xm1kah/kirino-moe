@@ -989,11 +989,11 @@ class AgyChatBackend(
                         val byId = synchronized(summariesLock) {
                             val map = _conversations.value.associateBy { it.id }.toMutableMap()
                             for (id in update.removedIds) {
+                                // a confirmed deletion drops its model even while the chat stays open
+                                if (id in update.deletedIds) chatModels.remove(id)
                                 if (map[id]?.isCloud == true && (id != activeId || _messages.value.isEmpty())) {
                                     map.remove(id)
                                     knownDaemonCascadeIds.remove(id)
-                                    // an empty session is removed from the list too: only a deleted chat drops its model
-                                    if (id in update.deletedIds) chatModels.remove(id)
                                 }
                             }
                             for (c in update.updated) {
@@ -1053,10 +1053,10 @@ class AgyChatBackend(
 
                             // Remove empty, deleted, or abandoned sessions
                             for (delId in update.removedIds) {
+                                // a confirmed deletion drops its model even while the chat stays open
+                                if (delId in update.deletedIds) chatModels.remove(delId)
                                 if (delId != activeId || _messages.value.isEmpty()) {
                                     currentMap.remove(delId)
-                                    // an empty session is removed from the list too: only a deleted chat drops its model
-                                    if (delId in update.deletedIds) chatModels.remove(delId)
                                     // the open chat stays known: one with only a voice call has no steps, so the hub lists
                                     // it as empty, but it exists there and starting it again fails ("already exists")
                                     if (delId != activeId) knownDaemonCascadeIds.remove(delId)
