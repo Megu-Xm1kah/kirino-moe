@@ -21,7 +21,8 @@ object AutomationMcp {
         "background chat) or a shell command with at (once), every (an interval) or cron (5 fields); schedule_list " +
         "shows the pending jobs and schedule_cancel removes one. routine_trigger runs a Teams routine now. " +
         "attention_post shows the user a banner (and with notify a notification). Jobs run while Kirino runs; " +
-        "a time missed while it was closed is skipped. Only the user's own device: nothing here reaches another phone."
+        "a job that came due while it was closed runs once when it next starts. Only the user's own device: " +
+        "nothing here reaches another phone."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type)
@@ -43,8 +44,9 @@ object AutomationMcp {
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("schedule_create",
             "Schedule a prompt or a shell command to run later, on an interval, or on a cron. Jobs run while Kirino " +
-                "runs (like Teams routines); a time missed while it was closed is skipped. A prompt goes into the chat " +
-                "named by chat_id, or starts a new background chat on agent. Returns the job with its id and next time.",
+                "runs (like Teams routines); a job that came due while it was closed runs once when it next starts. " +
+                "A prompt goes into the chat named by chat_id, or starts a new background chat on agent. Returns the " +
+                "job with its id and next time.",
             listOf("action"),
             "action" to prop("string", "What runs: prompt (send text to a chat) or command (run a shell command)", listOf("prompt", "command")),
             "prompt" to prop("string", "The text to send (action=prompt)"),

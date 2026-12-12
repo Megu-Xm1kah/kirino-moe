@@ -188,8 +188,10 @@ Implemented (`automation_mcp`, `/automation`): `schedule_create`, `schedule_list
 | `attention_post` | W | Post an in-app banner, and with `notify` a notification; an optional `chat_id` makes a tap open that chat |
 
 Jobs run while Kirino runs, like Teams routines: exact alarms when Android allows them, otherwise inexact,
-and a time missed while Kirino was closed is skipped, never replayed. `schedule_create` adds no runner of its own:
-a prompt rides `JarvisDriver` (the chat backend) and a command the app's Linux environment
+and a job that came due while Kirino was closed runs once when it next starts (further missed occurrences are
+skipped, never replayed one by one). Each run is taken under a lock: a one-shot is consumed before it runs and a
+recurring job gets a lease, so an alarm can never run the same job twice. `schedule_create` adds no runner of its
+own: a prompt rides `JarvisDriver` (the chat backend) and a command the app's Linux environment
 (`LocalEnvironmentManager`). Mini apps never reach the group (`callMcpInProcess` skips it and it is in
 `MiniAppMcpAccess.BLOCKED`).
 

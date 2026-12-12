@@ -1,13 +1,15 @@
 package ai.antigem.data.automation
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** The cron and time parsing behind automation_mcp's schedule_* tools. */
+/** The cron and time parsing, and the due/lease rules, behind automation_mcp's schedule_* tools. */
 class AutomationSchedulerTest {
     private val utc = ZoneId.of("UTC")
     private val now = Instant.parse("2026-12-12T10:30:00Z").toEpochMilli()
@@ -57,6 +59,16 @@ class AutomationSchedulerTest {
     }
 
     @Test
+    fun cronMalformedStepIsRejectedNotEveryMinute() {
+        // "*/foo" used to fall back to step 1, i.e. every minute
+        assertNull(AutomationScheduler.Cron.parse("*/foo * * * *"))
+        assertNull(AutomationScheduler.Cron.parse("*/0 * * * *"))
+        assertNull(next("*/foo * * * *"))
+        val why = AutomationScheduler.Cron.errorOf("*/foo * * * *")
+        assertTrue(why != null && why.contains("step"))
+    }
+
+    @Test
     fun cronRespectsTheZone() {
         val cron = AutomationScheduler.Cron.parse("0 9 * * *")!!
         val shanghai = ZoneId.of("Asia/Shanghai")
@@ -80,7 +92,36 @@ class AutomationSchedulerTest {
         assertEquals(5 * 60_000L, AutomationScheduler.parseEvery("5 minutes"))
         assertEquals(90_000L, AutomationScheduler.parseEvery("90 seconds"))
         assertEquals(2 * 3_600_000L, AutomationScheduler.parseEvery("2h"))
+        assertEquals(3_600_000L, AutomationScheduler.parseEvery("1 hour"))
         assertNull(AutomationScheduler.parseEvery("30 seconds")) // under a minute
         assertNull(AutomationScheduler.parseEvery("soon"))
+    }
+
+    @Test
+    fun unitsAreExact() {
+        // "month" starts with m but is not a minute; unknown units are refused, not guessed
+        assertNull(AutomationScheduler.parseEvery("1 month"))
+        assertNull(AutomationScheduler.parseEvery("1mo"))
+        assertNull(AutomationScheduler.parseAt("in 1 month", utc, now))
+        assertNull(AutomationScheduler.parseAt("in 1 year", utc, now))
+        assertEquals(now + 86_400_000L, AutomationScheduler.parseAt("in 1 day", utc, now))
+    }
+
+    @Test
+    fun aJobIsNeverDueEarly() {
+        // the old 5 s window ran a one-shot before its time, then rescheduled it to the same time
+        assertFalse(AutomationScheduler.isDue(now + 1, now))
+        assertFalse(AutomationScheduler.isDue(now + 5_000, now))
+        assertTrue(AutomationScheduler.isDue(now, now))
+        assertTrue(AutomationScheduler.isDue(now - 1, now))
+    }
+
+    @Test
+    fun aLeasedJobWakesAtTheEndOfItsLease() {
+        val lease = AutomationScheduler.LEASE_MS
+        assertEquals(now, AutomationScheduler.wakeAt(now, 0))
+        assertEquals(now + lease, AutomationScheduler.wakeAt(now, now))
+        // a stale lease is already past: the alarm fires at once and the job is taken over
+        assertTrue(AutomationScheduler.wakeAt(now, now - lease - 1) <= now)
     }
 }

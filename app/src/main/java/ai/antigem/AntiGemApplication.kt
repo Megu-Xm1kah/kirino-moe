@@ -130,8 +130,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         PluginUpdateCheckWorker.schedule(this)
         // mini app reminders and exact-time tasks: alarms again (Android may have dropped them), off the main thread
         ai.antigem.data.miniapps.MiniAppScheduler.rearmAsync(this)
-        // automation_mcp's scheduled prompts and commands: one alarm at the earliest job, set again off the main thread
-        Thread { ai.antigem.data.automation.AutomationScheduler.rearm(this) }.start()
+        // automation_mcp's scheduled prompts and commands: stored deadlines kept, overdue ones run, off the main thread
+        Thread { ai.antigem.data.automation.AutomationScheduler.start(this) }.start()
         Thread { ai.antigem.ui.miniapps.MiniAppShortcuts.migrate(this) }.start()
         // Reconnects adb when Wireless debugging turns back on (it gets a new port every time)
         AdbConnectManager.init(this)
