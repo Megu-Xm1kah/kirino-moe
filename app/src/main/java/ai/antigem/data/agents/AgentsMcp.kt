@@ -362,7 +362,9 @@ object AgentsMcp {
         val kind = chat.agent
         val onScreen = chat.id == screen?.id
         // a background chat's own model is the only truth: never borrow the on-screen one
-        val model = chat.modelId.takeIf { it.isNotBlank() } ?: selectedModelOf(vm, kind).takeIf { onScreen }
+        val model = chat.modelId.takeIf { it.isNotBlank() }
+            ?: (if (kind == AgentKind.AGY) vm.agyBackend.recordedModelOfChat(chat.id) else null)
+            ?: selectedModelOf(vm, kind).takeIf { onScreen }
         val levels = if (model == null) {
             Result.failure(IllegalArgumentException("That chat's model is not known; open it once first."))
         } else {

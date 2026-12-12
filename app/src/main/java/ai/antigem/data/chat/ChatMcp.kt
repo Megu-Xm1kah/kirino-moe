@@ -743,7 +743,9 @@ object ChatMcp {
 
     private fun currentMode(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): String? = when (kind) {
         AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.agent?.value
-        AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
+        // an idle chat has no backend: the mode saved for its thread is what it will run with
+        AgentKind.CODEX -> ((if (onScreen) vm.codexBackend else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id))
+            ?.planMode?.value ?: vm.codexPrefs.planModeOf(id))?.let { if (it) "plan" else "default" }
         AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.permissionMode?.value
         AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
         else -> null
@@ -761,9 +763,9 @@ object ChatMcp {
             }
             AgentKind.CODEX -> {
                 val mode = ChatModes.resolve(AgentKind.CODEX, rawMode) ?: return "No Codex mode \"$rawMode\". Modes: default, plan."
-                val b = if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id)
-                    ?: return "That Codex chat is not open; its mode needs a running backend."
-                b.setPlanMode(mode == "plan")
+                val b = if (onScreen) vm.codexBackend else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id)
+                // an idle chat keeps the mode for its thread, applied when it next runs or opens
+                if (b != null) b.setPlanMode(mode == "plan") else vm.codexPrefs.setPlanModeOf(id, mode == "plan")
             }
             AgentKind.CLAUDE -> {
                 val mode = ChatModes.resolve(AgentKind.CLAUDE, rawMode) ?: return "No Claude mode \"$rawMode\". Modes: default, plan."

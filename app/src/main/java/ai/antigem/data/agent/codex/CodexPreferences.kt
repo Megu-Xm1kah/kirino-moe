@@ -48,7 +48,21 @@ class CodexPreferences(context: Context) {
         _permissionMode.value = mode
     }
 
+    /** The plan mode saved for a thread, null when none was: an idle chat keeps the mode it was given. */
+    fun planModeOf(threadId: String): Boolean? =
+        if (prefs.contains(KEY_PLAN_PREFIX + threadId)) prefs.getBoolean(KEY_PLAN_PREFIX + threadId, false) else null
+
+    /** Saves a thread's plan mode, so it applies when the chat next runs or opens, on screen or not. */
+    fun setPlanModeOf(threadId: String, on: Boolean) {
+        prefs.edit().putBoolean(KEY_PLAN_PREFIX + threadId, on).apply()
+    }
+
+    fun clearPlanModeOf(threadId: String) {
+        prefs.edit().remove(KEY_PLAN_PREFIX + threadId).apply()
+    }
+
     companion object {
+        private const val KEY_PLAN_PREFIX = "plan_mode_"
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
         private const val KEY_MODE = "permission_mode"

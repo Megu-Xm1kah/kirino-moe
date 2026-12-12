@@ -1701,6 +1701,7 @@ class AgyChatBackend(
         backendScope.launch {
             _conversations.value = _conversations.value.filter { it.id != id }
             knownDaemonCascadeIds.remove(id)
+            chatModels.remove(id)
             val hubUrl = AuthPreferences.currentHubUrl
             agyHubClient.deleteCascadeTrajectory(id, hubUrl)
             if (_currentConversation.value?.id == id) {
@@ -1855,6 +1856,9 @@ class AgyChatBackend(
 
     /** The model a message to [chatId] should use: the one set for that chat, else the picker's. */
     fun modelOfChat(chatId: String): String = chatModels[chatId] ?: _selectedModelId.value
+
+    /** The model recorded for [chatId] (spawned, switched or last opened), null when none: never the picker's. */
+    fun recordedModelOfChat(chatId: String): String? = chatModels[chatId]
 
     /**
      * The model of [baseId]'s thinking-level group at [level] ("low", "medium", "high", "xhigh", "max", or a tier

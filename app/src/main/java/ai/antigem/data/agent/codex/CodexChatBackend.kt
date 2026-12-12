@@ -866,7 +866,8 @@ class CodexChatBackend(
             ?: Conversation(id = id, title = L.agent.codexChatBackend.codexChat, sessionId = id, agent = AgentKind.CODEX)
         store.currentConversation.value = conv
         if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
-        _planMode.value = false
+        // the mode saved for this thread (chat_mode off-screen, or Codex's own app): it applies to its next turn
+        _planMode.value = prefs.planModeOf(id) ?: false
         wantedId = id
         // opened again: its newest turns only, as on a first open
         charsWanted.remove(id)
@@ -1221,6 +1222,7 @@ class CodexChatBackend(
                     return@launch
                 }
             }
+            prefs.clearPlanModeOf(id)
             backendScope.launch(worker) {
                 localConversations.remove(id)
                 lastServerList = lastServerList.filter { it.id != id }
@@ -1348,9 +1350,11 @@ class CodexChatBackend(
     /** The effort [modelId] uses by default, null when not known. */
     fun defaultEffortOf(modelId: String): String? = modelDefaultEffort[modelId]?.takeIf { it.isNotBlank() }
 
-    /** Plan mode on / off for the chat's next messages. */
+    /** Plan mode on / off for the chat's next messages; saved for the thread, so an idle chat keeps it too. */
     fun setPlanMode(on: Boolean) {
         _planMode.value = on
+        store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
+            ?.let { prefs.setPlanModeOf(it, on) }
     }
 
     /** `collaborationMode` of a turn (plan or default), or null when the model is not known yet. */
