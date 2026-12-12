@@ -44,6 +44,8 @@ class AndroidLocalBridgeServer private constructor() {
         PET("pet_mcp"),
         /** The XFCE/LXQt desktop on Termux:X11: control, desktop apps, display preferences and the AI lock overlay. */
         X11("x11_mcp"),
+        /** The MCP servers of every harness and the Kirino Ultra Max grants: strictly opt-in, never for mini apps. */
+        MCP_MANAGER("mcp_mcp"),
         /** Teams' member tools. In Ultra Max as an opt-in group; never for mini apps (see [callMcpInProcess]). */
         TEAM("team_mcp")
     }
@@ -297,6 +299,7 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/language" -> handleMcpHttp(McpEndpoint.LANGUAGE, method, body, out)
                     path == "/pet" -> handleMcpHttp(McpEndpoint.PET, method, body, out)
                     path == "/x11" -> handleMcpHttp(McpEndpoint.X11, method, body, out)
+                    path == "/mcp" -> handleMcpHttp(McpEndpoint.MCP_MANAGER, method, body, out)
                     path == "/mini_app_developer" -> handleMcpHttp(McpEndpoint.MINI_APP_DEVELOPER, method, body, out)
                     // Teams' member tools: /team (shared entry), /team/s/<token> (a member's own), /team/admin (debug builds)
                     path == "/team" || path.startsWith("/team/") -> {
@@ -339,7 +342,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
+                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/mcp" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
                         val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -529,12 +532,13 @@ class AndroidLocalBridgeServer private constructor() {
         // chat_mcp reaches every chat, sends prompts, approves tools and deletes chats;
         // Teams' tools act as a member of the user's company; agents_mcp reads the user's agent accounts and answers approvals;
         // automation_mcp schedules prompts and commands and posts attention; files_mcp restores project files;
-        // x11_mcp runs programs on the desktop and can lock the screen: never for a mini app
+        // x11_mcp runs programs on the desktop and can lock the screen; mcp_mcp rewrites the MCP configs of every
+        // harness and the Kirino grants: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
             it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
                 it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER &&
                 it != McpEndpoint.TEAM && it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES &&
-                it != McpEndpoint.X11
+                it != McpEndpoint.X11 && it != McpEndpoint.MCP_MANAGER
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)
@@ -636,6 +640,7 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.LANGUAGE) put("instructions", ai.antigem.i18n.LanguageMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.PET) put("instructions", ai.antigem.ui.components.pet.pack.PetMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.X11) put("instructions", ai.antigem.data.x11.X11Mcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.MCP_MANAGER) put("instructions", McpManagerMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) put("instructions", ai.antigem.ui.miniapps.MiniAppDevMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.TEAM) put("instructions", ai.antigem.data.teams.mcp.TeamMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS + (appContext?.let { ai.antigem.data.rea.ReaManager.browserMcpNote(it) } ?: ""))
@@ -699,6 +704,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.LANGUAGE) return ai.antigem.i18n.LanguageMcp.tools()
         if (endpoint == McpEndpoint.PET) return ai.antigem.ui.components.pet.pack.PetMcp.tools()
         if (endpoint == McpEndpoint.X11) return ai.antigem.data.x11.X11Mcp.tools()
+        if (endpoint == McpEndpoint.MCP_MANAGER) return McpManagerMcp.tools()
         if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) return ai.antigem.ui.miniapps.MiniAppDevMcp.tools()
         if (endpoint == McpEndpoint.BROWSER) return ai.antigem.ui.browser.mcp.BrowserMcp.tools()
         // the member tools only: team_admin_* is served on /team/admin in debug builds, never through Ultra Max
@@ -824,6 +830,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("language_")) return ai.antigem.i18n.LanguageMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("pet_")) return ai.antigem.ui.components.pet.pack.PetMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("x11_")) return ai.antigem.data.x11.X11Mcp.call(appContext!!, toolName, args)
+        if (toolName.startsWith("mcp_")) return McpManagerMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("miniapp_")) return ai.antigem.ui.miniapps.MiniAppDevMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("browser_")) return ai.antigem.ui.browser.mcp.BrowserMcp.call(appContext!!, toolName, args)
 

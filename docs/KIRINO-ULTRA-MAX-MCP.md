@@ -67,6 +67,7 @@ The picker shows one expandable section per group with a checkbox per tool.
 | **Privacy** (new) | Private space, hidden chats, safe clipboard, confirmations | none | See 5.6 |
 | **Automation** (new) | Scheduled prompts, routines, attention | timers only | See 5.7 |
 | **X11 desktop** (new) | XFCE/LXQt on Termux:X11, desktop apps, Chromium CDP, display preferences, AI lock | `x11_mcp` (10 tools) | Screenshots, window management, input injection |
+| **MCP Manager** (new) | MCP servers of agy, opencode, codex and dsh; Ultra Max grants per harness | `mcp_mcp` (7 tools) | Marketplace installs, server logs, per-tool toggles on the harness itself |
 | **System** (new) | Chroot, backups, updates, SSH, PC, X11, virtual screen, REA, EGM, plugins, skills, commands, MCP config, settings, logs | partly in Jarvis | See 5.8 |
 
 ### 5.1 App control (`app_mcp`, proposed)
@@ -290,6 +291,22 @@ Implemented (`x11_mcp`, `/x11`): the XFCE/LXQt desktop on Termux:X11 (display :0
 | `x11_unlock` | W | Release the AI lock overlay |
 
 The overlay is a plain Android window over Termux:X11: without the "draw over other apps" permission the lock is still tracked (the agent can work), but `x11_lock` reports `overlay_visible: false, needs_overlay_permission: true`. Tapping **Take control** unlocks at once, so the user always keeps the screen.
+
+### 5.12 MCP Manager (`mcp_mcp`)
+
+Implemented (`mcp_mcp`, `/mcp`): the MCP servers of Kirino's harnesses (`agy`, `opencode`, `codex`, `dsh`) and the Kirino Ultra Max grants. It is an opt-in Ultra Max group (not in the Orchestrator bundle), classified sensitive, and never reachable from a mini app. It writes each harness through the same APIs its settings page uses, and prints header/environment values redacted (`Authorization`, `X-Api-Key`, `*token*`, `*secret*`, `*key*`, …).
+
+| Tool | Tier | Description |
+|---|---|---|
+| `mcp_list` | R | Servers of one harness or all: name, transport (`stdio`/`http`/`sse`), enabled, status, command/args or URL, tool count where known, redacted headers/env |
+| `mcp_upsert` | S | Create or replace a server: `command` (+`args`, `env`) or `url` (+`headers`); transport inferred, `enabled` optional |
+| `mcp_toggle` | S | Turn a server on or off. Refuses `kirino`/`mcp_mcp` without `force_self=true` |
+| `mcp_delete` | S | Delete a server. Refuses `kirino`/`mcp_mcp` without `force_self=true` |
+| `mcp_refresh` | S | Reload a harness (AGY daemon, Codex MCP reload) and report the current servers; OpenCode and dsh re-read their config |
+| `mcp_kirino_groups` | R | Groups of the Kirino profile with enabled/total counts, whether all are on, and the presets (`orchestrator`, `read_only`, `app_control`, `all`, `none`) |
+| `mcp_kirino_set` | S | Apply a preset, add/remove groups, add/remove tools. Dropping `mcp_mcp` needs `force_self=true` |
+
+The `orchestrator` preset is the same bundle as the picker's: `chat_mcp`, `agents_mcp`, `automation_mcp`, `files_mcp`. `read_only` and `app_control` skip strictly opt-in groups (`mcp_mcp`), and `app_control` skips every sensitive tool, so `mcp_mcp` stays strictly opt-in. Claude is not a Kirino Ultra Max profile: it manages its own MCP settings.
 
 ## 6. Picker UX
 

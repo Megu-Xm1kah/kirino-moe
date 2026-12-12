@@ -15,6 +15,15 @@ internal object KirinoMcpAccess {
     const val MCP_NAME = "kirino_ultra_max"
     const val TOKEN_HEADER = "X-Kirino-Mcp-Key"
 
+    /** The servers of the featured Orchestrator template: chats, agents, automation and files working together. */
+    val ORCHESTRATOR_SERVERS = setOf("chat_mcp", "agents_mcp", "automation_mcp", "files_mcp")
+
+    /**
+     * Groups that are strictly opt-in: no bulk preset (Read only, App control, Orchestrator) turns them on, each
+     * tool has to be picked by name. mcp_mcp rewrites the MCP configs of every harness and the Kirino grants.
+     */
+    val OPT_IN_SERVERS = setOf("mcp_mcp")
+
     fun profileFor(path: String): Profile? = Profile.entries.firstOrNull { path == "/kirino/${it.route}" }
 
     fun url(profile: Profile): String =

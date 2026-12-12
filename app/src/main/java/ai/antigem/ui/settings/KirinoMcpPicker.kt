@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Hub
@@ -101,6 +102,7 @@ private fun iconFor(server: String): ImageVector = when (server) {
     "automation_mcp" -> Icons.Outlined.Schedule
     "agents_mcp" -> Icons.Outlined.SmartToy
     "x11_mcp" -> Icons.Outlined.DesktopWindows
+    "mcp_mcp" -> Icons.Outlined.Extension
     else -> Icons.Outlined.Hub
 }
 
@@ -114,6 +116,7 @@ internal fun kirinoGroupTitle(server: String, sectionTitles: Map<String, String>
         "agents_mcp" -> L.settings.dialog.agents
         "automation_mcp" -> L.settings.kirinoMcp.automationGroup
         "x11_mcp" -> L.settings.kirinoMcp.x11Group
+        "mcp_mcp" -> L.settings.kirinoMcp.mcpManagerGroup
         else -> server
     }
 
@@ -125,9 +128,6 @@ internal fun activeKirinoGroups(allowed: Set<String>, sectionTitles: Map<String,
 
 private val TierRead = ai.antigem.theme.AppColors.accentTeal
 private val TierWrite = ai.antigem.theme.AppColors.warning
-
-/** The servers of the featured Orchestrator template: chats, agents, automation and files working together. */
-private val ORCHESTRATOR_SERVERS = setOf("chat_mcp", "agents_mcp", "automation_mcp", "files_mcp")
 
 /** One idea, one colored pill: what a tool does, where, and whether it is private. */
 @Composable
@@ -195,10 +195,10 @@ internal fun KirinoMcpPicker(
     val allTools = catalog?.tools.orEmpty()
     val groups = remember(catalog) { allTools.groupBy { it.server } }
     val visibleIds = remember(catalog) { allTools.map { it.id }.toSet() }
-    val readOnlyIds = remember(catalog) { allTools.filter { it.readOnly }.map { it.id }.toSet() }
+    val readOnlyIds = remember(catalog) { allTools.filter { it.readOnly && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet() }
     val appControlIds = remember(catalog) { allTools.filter { !it.sensitive }.map { it.id }.toSet() }
     val orchestratorIds = remember(catalog) {
-        allTools.filter { it.server in ORCHESTRATOR_SERVERS }.map { it.id }.toSet()
+        allTools.filter { it.server in KirinoMcpAccess.ORCHESTRATOR_SERVERS }.map { it.id }.toSet()
     }
     fun matches(tool: KirinoMcpAccess.Tool) = query.isBlank() ||
         tool.name.contains(query, ignoreCase = true) || tool.description.contains(query, ignoreCase = true)
