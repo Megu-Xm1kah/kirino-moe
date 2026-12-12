@@ -1125,6 +1125,8 @@ class CodexChatBackend(
             transcript.threadId = threadId
         }
         if (wantedId == tempId) wantedId = threadId
+        // plan mode picked before the first message had only the temporary id: save it under the thread's
+        if (_planMode.value) prefs.setPlanModeOf(threadId, true)
         turnStartedAt.remove(tempId)?.let { turnStartedAt[threadId] = it }
         val cur = store.currentConversation.value
         if (cur?.id == tempId) store.currentConversation.value = cur.copy(id = threadId, sessionId = threadId)
@@ -1148,6 +1150,14 @@ class CodexChatBackend(
             transcript.threadId = newId
         }
         if (wantedId == oldId) wantedId = newId
+        // the saved mode moves with the thread; the old id is never used again
+        val savedMode = prefs.planModeOf(oldId)
+        if (savedMode != null) {
+            prefs.setPlanModeOf(newId, savedMode)
+            prefs.clearPlanModeOf(oldId)
+        } else if (_planMode.value) {
+            prefs.setPlanModeOf(newId, true)
+        }
         shadows.remove(oldId)?.let { shadows[newId] = it }
         if (sentTo.remove(oldId)) sentTo.add(newId)
         turnStartedAt.remove(oldId)?.let { turnStartedAt[newId] = it }

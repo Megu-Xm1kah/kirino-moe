@@ -5,6 +5,7 @@ import android.content.Context
 import ai.antigem.data.agent.ChatModes
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
+import ai.antigem.data.jarvis.JarvisPreferences
 import ai.antigem.data.jarvis.JarvisTasks
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.AgentKind
@@ -18,6 +19,8 @@ import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -763,9 +766,18 @@ object ChatMcp {
             }
             AgentKind.CODEX -> {
                 val mode = ChatModes.resolve(AgentKind.CODEX, rawMode) ?: return "No Codex mode \"$rawMode\". Modes: default, plan."
-                val b = if (onScreen) vm.codexBackend else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id)
+                // every backend attached to this thread gets it: a stale one would send its next turn in the old mode
+                val backends = buildList {
+                    if (onScreen) add(vm.codexBackend)
+                    JarvisTasks.codexBackendOf(id)?.let { add(it) }
+                    JarvisDriver.codexOf(id)?.let { add(it) }
+                    if (JarvisPreferences.currentChatId.value == id &&
+                        JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name
+                    ) add(JarvisController.jarvisCodex)
+                }.distinct()
                 // an idle chat keeps the mode for its thread, applied when it next runs or opens
-                if (b != null) b.setPlanMode(mode == "plan") else vm.codexPrefs.setPlanModeOf(id, mode == "plan")
+                vm.codexPrefs.setPlanModeOf(id, mode == "plan")
+                backends.forEach { it.setPlanMode(mode == "plan") }
             }
             AgentKind.CLAUDE -> {
                 val mode = ChatModes.resolve(AgentKind.CLAUDE, rawMode) ?: return "No Claude mode \"$rawMode\". Modes: default, plan."
@@ -1135,6 +1147,17 @@ object ChatMcp {
         })
     }
 
+    /** A waiting request's identity: its chat and step or tool-call id, so two requests of one tool stay apart. */
+    private fun waitingKey(chatId: String, step: Int?, id: String): String = "$chatId|${step ?: id}"
+
+    /** [waitingKey] for a pending approval: its key is unique per request, and an AGY key ends in its step. */
+    private fun waitingKey(p: JarvisController.Perm): String {
+        val prefix = "agy:${p.chatId}:"
+        val step = p.key.removePrefix(prefix).toIntOrNull()
+        return if (p.key.startsWith(prefix) && step != null) waitingKey(p.chatId, step, p.key)
+        else "${p.chatId}|${p.key}"
+    }
+
     /** Every approval and waiting question in a chat's subtree. */
     private suspend fun pending(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
@@ -1144,7 +1167,7 @@ object ChatMcp {
         val approvals = JSONArray()
         val approvalKeys = HashSet<String>()
         JarvisController.allPending().filter { it.chatId in known }.forEach { p ->
-            approvalKeys.add("${p.chatId}|${p.tool}")
+            approvalKeys.add(waitingKey(p))
             approvals.put(JSONObject().put("chat_id", p.chatId).put("tool", p.tool)
                 .put("risk", p.risk.name.lowercase()).put("summary", p.summary))
         }
@@ -1162,7 +1185,7 @@ object ChatMcp {
             msgs.forEach { m ->
                 m.toolCalls.filter { it.status == "PENDING_APPROVAL" && it.toolType != ai.antigem.domain.model.ToolType.ASK_CHOICE }
                     .forEach { t ->
-                        if (approvalKeys.add("$chatId|${t.name}")) {
+                        if (approvalKeys.add(waitingKey(chatId, t.stepIndex, t.id))) {
                             approvals.put(JSONObject().put("chat_id", chatId).put("tool", t.name)
                                 .put("risk", "unknown").put("summary", t.command.ifBlank { t.output }.take(200)))
                         }
@@ -1324,11 +1347,11 @@ object ChatMcp {
     private fun waitingJson(vm: ChatViewModel, id: String): JSONArray = JSONArray().apply {
         val seen = HashSet<String>()
         JarvisController.allPending().filter { it.chatId == id }.forEach {
-            seen.add(it.tool)
+            seen.add(waitingKey(it))
             put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary))
         }
         waitingQuestions(liveMessages(vm, id).orEmpty()).forEach { t ->
-            seen.add(t.name)
+            seen.add(waitingKey(id, t.stepIndex, t.id))
             put(JSONObject().put("tool", t.name).put("kind", "question").apply {
                 // the prompts and options a callback or chat_results may quote
                 questionsJson(t.questionnaire, QUESTION_CHARS)?.let { put("questions", it) }
@@ -1336,9 +1359,11 @@ object ChatMcp {
         }
         // an off-screen AGY chat's waiting steps: what the drawer's badge shows
         ai.antigem.data.attention.AttentionHub.chats.value[id]?.waiting.orEmpty().forEach { w ->
-            if (seen.add(w.tool)) put(JSONObject().put("tool", w.tool)
-                .put("kind", if (w.kind == ai.antigem.data.attention.AttentionHub.QUESTION) "question" else "approval")
-                .put("summary", w.text))
+            if (seen.add(waitingKey(id, w.id.toIntOrNull(), w.id.ifBlank { "hub:${w.tool}" }))) {
+                put(JSONObject().put("tool", w.tool)
+                    .put("kind", if (w.kind == ai.antigem.data.attention.AttentionHub.QUESTION) "question" else "approval")
+                    .put("summary", w.text))
+            }
         }
     }
 
@@ -1350,6 +1375,9 @@ object ChatMcp {
 
     /** The chat a callback last prompted, and when: a callback is not answered by a callback back into it too soon. */
     private val callbackWoken = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** One delivery at a time per target/reply pair: a replacement watch cannot send alongside the one it replaced. */
+    private val callbackLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
     /** Watches [target] and, when it settles, prompts [replyTo] with what happened. One callback per watch. */
     private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String) {
@@ -1393,8 +1421,18 @@ object ChatMcp {
     private suspend fun deliverCallback(
         vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long
     ) {
+        val key = "$target->$replyTo"
+        // one at a time: the token checks and the send inside cannot interleave with a replacement watch
+        callbackLocks.getOrPut(key) { Mutex() }.withLock {
+            deliverCallbackLocked(vm, target, replyTo, timedOut, token, key)
+        }
+    }
+
+    private suspend fun deliverCallbackLocked(
+        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, key: String
+    ) {
         // a newer watch for the same pair replaced this one: it reports, not both
-        if (watches["$target->$replyTo"] != token) return
+        if (watches[key] != token) return
         val now = System.currentTimeMillis()
         // old entries are only a loop guard: let them go
         callbackWoken.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v) }
@@ -1434,17 +1472,17 @@ object ChatMcp {
             append("; continue: chat_prompt with id ").append(target).append(".")
         }
         // the watch may have been replaced while the reply was read: only the current one sends
-        if (watches["$target->$replyTo"] != token) return
+        if (watches[key] != token) return
         if (JarvisDriver.send(replyTo, text).isSuccess) {
             callbackWoken[replyTo] = target to System.currentTimeMillis()
             return
         }
         // replyTo may be mid-turn with no queue: wait for it to go idle, then try once more
         val deadline = System.currentTimeMillis() + 60_000
-        while (watches["$target->$replyTo"] == token && JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) {
+        while (watches[key] == token && JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) {
             delay(2_000)
         }
-        if (watches["$target->$replyTo"] != token || JarvisDriver.isBusy(replyTo)) return
+        if (watches[key] != token || JarvisDriver.isBusy(replyTo)) return
         JarvisDriver.send(replyTo, text)
             .onSuccess { callbackWoken[replyTo] = target to System.currentTimeMillis() }
     }
