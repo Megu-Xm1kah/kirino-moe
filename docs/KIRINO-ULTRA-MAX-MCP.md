@@ -224,9 +224,11 @@ does), so nothing here moves what the user is looking at.
 | `chat_list` | R | Chats newest first: id, title, agent, running, model, project, parent, child count, open approvals, `waiting_question` |
 | `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages, context used and limit when the backend has them |
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
-| `chat_prompt` | W | Send a prompt into a chat, on screen or not |
+| `chat_models` | R | The harnesses and the models each offers now, the selected one marked |
+| `chat_kv` | W | A tree-scoped blackboard: get, set, list or delete one entry for handoffs across a chat tree |
+| `chat_prompt` | W | Send a prompt into a chat, on screen or not; it carries `[from <agent> chat <id>]` and can ask for a `reply_to` callback |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
-| `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
+| `chat_new` | W | Start a chat in the background under `parent`, prompt it at once, page stays; `reply_to` calls back when it settles. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_reparent` | W | Move one chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
 | `chat_stop_tree` | W | Stop a chat and every running chat under it |
 | `chat_compact` | W | Compact one chat's context through its live backend |

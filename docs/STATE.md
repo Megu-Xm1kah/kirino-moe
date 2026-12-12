@@ -5,6 +5,7 @@
 
 ## Recent changes
 
+- chat_mcp wave: `chat_prompt` now requires `from` (the sender's chat id, like `parent` on `chat_new`) and the delivered prompt starts with `[from <agent> chat <id>]`; `chat_new` and `chat_prompt` take `reply_to`, which watches the target and sends one callback prompt (status, latest reply, waiting info) when it settles, one watch per pair and a ping-pong guard; new `chat_models` lists each harness's models and `chat_kv` is a tree-scoped blackboard (`ChatKv`, persisted) for handoffs. The hidden identity line now mentions `from`.
 - app_mcp (kirino MCP, `/kirino/opencode`): the page-moving tools now wait for the UI and report `shown` / `opened` / `waited_ms` instead of claiming success. New `app_back` (same step as Back, through the Settings dialog's `SettingsBackGuard`) and `app_wait` (a page, a Settings page, or both). `app_screen` and `app_state` gained `foreground`, `overview_open` and `settings_section`, `app_state` also `settings_open`, published by the new `data/app/AppUiState.kt` from MainActivity and from `SettingsDialog` (`currentSection`).
 - Teams drawer: group rows only expand and highlight like an active chat, one "Group chat history" row per group opens the chat, member DM topics load only when expanded, child lines use a drawn 90 degree arrow, and the history row long press renames the chat (blank title shows "Untitled group").
 - Teams room: the 3-dot menu anchors to its button, and a member's final words are drawn when the turn items stop at thinking.
@@ -13,6 +14,7 @@
 
 ## Validation pending
 
+- chat_mcp `from` / `reply_to` / `chat_models` / `chat_kv`: written, not run on the phone yet; CI is the compile check.
 - `app_toast` (a short line inside the app) and `app_command` (`new_chat`, `new_chat_agent`): the first closes the visible half of the app tools, the second is Phase 1's command registry; both report whether they applied.
 - chat_mcp lifecycle (tested live on 2026-12-10): `chat_delete`, `chat_rename` and `chat_archive` work by id; `chat_search` finds chats; `chat_model` switches a chat's model and back without the screen moving; `chat_approve` on a chat with nothing waiting says so. A chat started with no prompt (an empty `chat_new`) is not in the list yet, so the lifecycle tools cannot resolve it until its first turn.
 - Delete recovery (2026-12-10): deleting a chat left the page on "Unable to Load Chat · Session not found" when the app was pointing at it (the user tapped the deleted row, or the selection lagged). `chat_delete` now starts a new chat of that agent when the app still points at the deleted id; `app_command(new_chat)` recovered the page at the time.

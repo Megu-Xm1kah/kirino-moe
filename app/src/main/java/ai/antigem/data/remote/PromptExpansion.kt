@@ -89,9 +89,9 @@ object PromptExpansion {
     /** Instructions for the model that the chat never shows (the block collapses to nothing for display). */
     fun hidden(body: String) = block("", body)
 
-    /** The hidden line that tells an agent which chat it runs in: chat_new requires it as a started chat's parent. */
+    /** The hidden line that tells an agent which chat it runs in: chat_new requires it as a started chat's parent, chat_prompt as the sender. */
     fun chatIdentity(chatId: String?) = chatId?.takeIf { it.isNotBlank() }?.let {
-        hidden("Your chat id: $it - pass it as parent to chat_new; parent is required, and a chat you start is never a root.")
+        hidden("Your chat id: $it - pass it as parent to chat_new and as from to chat_prompt; parent is required, and a chat you start is never a root.")
     }
 
     /** [body] goes to the model, the chat shows only [label] in its place (e.g. a one-line summary of Jarvis' events). */

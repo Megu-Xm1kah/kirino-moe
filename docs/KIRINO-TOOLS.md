@@ -36,7 +36,7 @@ Live tools (`app_ui_*`) need the app in front and a window to copy. The element 
 service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
 snapshot or find.
 
-## chat_mcp: the chats (23)
+## chat_mcp: the chats (25)
 
 | Tool | Access | Arguments | Does |
 |---|---|---|---|
@@ -44,14 +44,16 @@ snapshot or find.
 | `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent; rows carry `parent` and `child_count` |
 | `chat_status` | Reads | id | Busy, waiting approvals and questions (prompt, options), screen, older messages, streaming, `context_used` / `context_limit` when the live backend has them |
 | `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked; a waiting question's prompt and options with `include_tools` |
-| `chat_new` | Writes | agent, parent, text, project, model | Start a chat in the background under `parent`, page stays; refuses a tree deeper than 4 or over 30 chats |
+| `chat_new` | Writes | agent, **parent**, text, project, model, reply_to | Start a chat in the background under `parent`, page stays; refuses a tree deeper than 4 or over 30 chats |
 | `chat_reparent` | Writes | **id**, parent | Move a chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
 | `chat_stop_tree` | Writes | **id** | Stop a chat and every running chat under it |
 | `chat_compact` | Writes | **id** | Compact a chat's context through its live backend |
 | `chat_pending` | Reads | id | Every approval and waiting question in a chat's subtree, in one call |
 | `chat_results` | Reads | **ids**, max_chars | The latest assistant message plus busy/waiting state, for several chats |
 | `chat_wait` | Reads | **ids**, timeout | Wait until any chat goes idle or starts waiting (at most 20 s) |
-| `chat_prompt` | Writes | **text**, id | Send into a chat, on screen or not |
+| `chat_models` | Reads | agent, limit | The harnesses and the models each offers now, the selected one marked |
+| `chat_kv` | Writes | **op**, key, value, root | A blackboard shared by a chat tree: get, set, list or delete one entry |
+| `chat_prompt` | Writes | **text**, **from**, id, reply_to | Send into a chat, on screen or not; the prompt carries `[from <agent> chat <id>]` |
 | `chat_stop` | Writes | id | Stop a turn, on screen or not |
 | `chat_model` | Writes | **id**, **model** | Switch a chat's model, report `turn_kept` |
 | `chat_open` | Writes | **id** | Show a chat; moves the page |
@@ -66,13 +68,27 @@ snapshot or find.
 
 Where a chat is deleted, renamed or switched, its id is required: nothing defaults to the chat on screen.
 
+`from` (chat_prompt) and `parent` (chat_new) are the sender's own chat id, from the hidden line in its messages,
+and a delivered prompt starts with `[from <agent> chat <id>]`. `reply_to` on either tool watches the chat and,
+when it settles (idle, or waiting on an approval or a question), delivers one compact callback prompt into
+`reply_to`: status, latest reply and what it waits on. The watch is in memory, one per target/reply_to pair,
+and a callback is never answered by a callback back into the chat that just prompted it.
+
 ## Recipes
 
 **Open Settings, MCP servers, kirino.** `app_open_settings({section: "mcp"})`, `app_ui_snapshot({max_width: 800})`, then
 `app_ui_tap` on the row from the picture, and `app_ui_wait({for: "screen"})` to confirm.
 
-**Work two chats at once.** `chat_new({agent: "opencode", model: "savant/subq-savant-1.4", text: "..."})`, then
-`chat_prompt({id, text: "..."})` while another chat is open, `chat_status({id})`, `chat_messages({id})`.
+**Work two chats at once.** `chat_new({agent: "opencode", parent: me, model: "savant/subq-savant-1.4", text: "..."})`, then
+`chat_prompt({id, from: me, text: "..."})` while another chat is open, `chat_status({id})`, `chat_messages({id})`.
+`me` is your own chat id from the hidden line in your messages.
+
+**Get called back when a chat settles.** `chat_prompt({id, from: me, text: "...", reply_to: me})`: the callback
+arrives in your chat with the child's status, latest reply and waiting info, so you do not have to poll.
+
+**Hand a note down the tree.** `chat_kv({op: "set", key: "plan", value: "{\"step\": 2}"})` in the parent, then
+`chat_kv({op: "get", key: "plan"})` from any chat in the same tree (its root scopes the store); a JSON value comes
+back as `value` text and as `json`.
 
 **Switch a chat's model without the page.** `chat_status({id})` first, then `chat_model({id, model})` and read
 `turn_kept` when it was busy.
