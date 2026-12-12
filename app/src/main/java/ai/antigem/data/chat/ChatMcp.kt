@@ -1443,7 +1443,13 @@ object ChatMcp {
         while (watches["$target->$replyTo"] == token) {
             val state = stateOf(vm, target)
             val name = state.optString("state")
-            if (name == "running" || name == "waiting") sawTurn = true
+            if (name == "running") {
+                sawTurn = true
+                // a new busy turn: a delivery from before it cannot be the same state
+                callbackDelivered.remove("$target->$replyTo")
+            } else if (name == "waiting") {
+                sawTurn = true
+            }
             val elapsed = System.currentTimeMillis() - start
             // a turn seen working, then settled: its end. A turn that ended before a poll: the grace below.
             if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
@@ -1486,6 +1492,9 @@ object ChatMcp {
         val title = conv?.title?.takeIf { it.isNotBlank() } ?: target
         val reply = runCatching { JarvisDriver.lastReply(target) }.getOrDefault("").trim()
         val waiting = waitingJson(vm, target)
+        // the turn that produced the state: two turns with the same reply text never share an identity
+        val messages = liveMessages(vm, target).orEmpty()
+        val last = messages.lastOrNull()
         // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
         val identity = buildString {
             append(if (timedOut) "timeout" else "settled")
@@ -1496,6 +1505,9 @@ object ChatMcp {
             append('|').append(reply)
             append('|').append(conv?.updatedAt ?: 0L)
             append('|').append(conv?.stepCount ?: 0)
+            append('|').append(messages.size)
+            append('|').append(last?.id.orEmpty())
+            append('|').append(last?.createdAt ?: 0L)
         }
         val text = buildString {
             append(senderTag(agent, target))
