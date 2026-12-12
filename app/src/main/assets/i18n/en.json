@@ -966,6 +966,7 @@
     "chat.screen.openDrawer": "Open Drawer",
     "chat.screen.minimizeToBubble": "Minimize to Bubble",
     "chat.screen.openFullScreen": "Open Full Screen",
+    "chat.screen.openInFloatingWindow": "Open in floating window",
     "chat.screen.chatTelemetryTokens": "Chat Telemetry & Tokens",
     "chat.screen.unableToLoadChat": "Unable to Load Chat",
     "chat.screen.failedToLoadConversationMessages": "Failed to load conversation messages.",

@@ -2334,6 +2334,28 @@ fun ChatScreen(
                                     onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) }
                                 )
                             }
+                            // the floating window: one tap from any chat, hidden inside the window itself
+                            val floatingChatId = currentConv?.id
+                            if (!isInFloatingWindow && !floatingChatId.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            context.startActivity(FloatingChatActivity.intent(context, floatingChatId))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PictureInPictureAlt,
+                                        contentDescription = L.chat.screen.openInFloatingWindow,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
                             // shortcut icons chosen in Settings > Appearance > Chat Header Icons (default: just New chat)
                             val headerShortcuts = chatHeaderItems.filter { id ->
                                 when (id) {
