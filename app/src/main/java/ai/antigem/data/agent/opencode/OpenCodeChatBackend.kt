@@ -1350,10 +1350,11 @@ class OpenCodeChatBackend(
         // the session's own agent before the switch: the shown one, or what the server has for a background chat
         val previous = shown?.let { _agent.value }
             ?: client.get("/session/$sessionId").getOrNull()?.obj()?.o("data")?.str("agent")
+            ?: return Result.failure(IllegalStateException("Could not read $sessionId's current agent; nothing was changed."))
         if (shown != null) _agent.value = agentId
         val switched = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) })
         if (switched.isFailure) {
-            if (shown != null && previous != null) _agent.value = previous
+            if (shown != null) _agent.value = previous
             return switched.map { }
         }
         // the same rules selectAgent writes: the agent's own, under the approval mode the user already chose
@@ -1362,9 +1363,13 @@ class OpenCodeChatBackend(
         })
         if (rules.isFailure) {
             // half a switch is worse than none: put the agent back, on the screen and on the session
-            if (shown != null && previous != null) _agent.value = previous
-            previous?.let { client.post("/session/$sessionId/agent", buildJsonObject { put("agent", it) }) }
-            return rules.map { }
+            if (shown != null) _agent.value = previous
+            val back = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", previous) })
+            val reason = rules.exceptionOrNull()?.message ?: "the permission update failed"
+            return Result.failure(IllegalStateException(
+                if (back.isFailure) "$reason; putting the agent back also failed: ${back.exceptionOrNull()?.message ?: back.exceptionOrNull()?.javaClass?.simpleName}"
+                else reason
+            ))
         }
         return switched.map { }
     }

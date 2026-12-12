@@ -2040,7 +2040,6 @@ object JarvisController {
                     val trajectory = ai.antigem.data.remote.services.AgyConversationService.instance.trajectoryIdOf(id)
                         ?: engine.trajectoryId.takeIf { it.isNotBlank() }
                     if (trajectory.isNullOrBlank()) loaded else {
-                        engine.trajectoryId = trajectory
                         loaded.map { m ->
                             m.copy(toolCalls = m.toolCalls.map { t ->
                                 if (t.trajectoryId.isNullOrBlank()) t.copy(trajectoryId = trajectory) else t
