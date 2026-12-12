@@ -54,7 +54,8 @@ internal object KirinoMcpAccess {
     private val READ_ONLY_TOOLS = setOf(
         "app_screen", "app_state", "app_wait", "app_ui_snapshot", "app_ui_find", "app_ui_wait",
         "chat_list", "chat_status", "chat_messages", "chat_search", "chat_models",
-        "agent_list", "model_quota"
+        "agent_list", "model_quota",
+        "schedule_list"
     )
 
     /** The part of the app a tool works: the app itself, its chats, or the screen. */

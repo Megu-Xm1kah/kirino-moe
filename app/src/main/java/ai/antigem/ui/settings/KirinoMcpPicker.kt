@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ private fun iconFor(server: String): ImageVector = when (server) {
     "language_mcp" -> Icons.Outlined.Translate
     "pet_mcp" -> Icons.Outlined.Pets
     "team_mcp" -> Icons.Outlined.Groups
+    "automation_mcp" -> Icons.Outlined.Schedule
     else -> Icons.Outlined.Hub
 }
 

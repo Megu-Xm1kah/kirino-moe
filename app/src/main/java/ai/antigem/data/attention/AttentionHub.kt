@@ -313,4 +313,8 @@ object AttentionHub {
         vm.requestViewMode("CHAT")
         vm.openChatFromOutside(chatId, agent)
     }
+
+    /** A banner (and with [notify] a notification) for something that is not a chat event: automation_mcp's attention_post. */
+    fun post(title: String, text: String, notify: Boolean = false, chatId: String? = null): Boolean =
+        AgentNotifier.post(title, text, notify, chatId)
 }

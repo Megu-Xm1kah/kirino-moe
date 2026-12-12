@@ -93,7 +93,8 @@ private fun BannerCard(b: AgentNotifier.Banner) {
     val scope = rememberCoroutineScope()
     val open = {
         AgentNotifier.dismissBanner()
-        AttentionHub.openInApp(b.chatId, b.agent)
+        // an attention_post without a chat has nothing to open
+        if (b.chatId.isNotBlank()) AttentionHub.openInApp(b.chatId, b.agent)
     }
     fun act(action: String, answer: String? = null) {
         val item = b.item ?: return

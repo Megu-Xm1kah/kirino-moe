@@ -51,6 +51,7 @@ object AgentNotifier {
     private const val NOTIF_ID = 7802
     private const val TAG_NEEDS = "needs:"
     private const val TAG_DONE = "done:"
+    private const val TAG_POST = "post:"
 
     private lateinit var app: Application
     private var vm: ChatViewModel? = null
@@ -227,6 +228,7 @@ object AgentNotifier {
     private val announced = HashSet<String>()
     private val endSeen = HashMap<String, Long>()
     private var bannerKey = 0L
+    private var postKey = 0L
 
     @Synchronized
     fun start(application: Application, viewModel: ChatViewModel) {
@@ -416,6 +418,38 @@ object AgentNotifier {
         val text = if (item != null) describe(item) else endedText(c)
         val k = ++bannerKey
         _banner.value = Banner(c.id, c.agent, title, kind, text, item, item != null && AttentionHub.canAnswerOutside(c, item), k)
+    }
+
+    /**
+     * A banner (and with [notification] a notification) posted on purpose, not for a chat event: automation_mcp's
+     * attention_post. [chatId] ties it to a chat so a tap opens it. Returns whether it was queued for showing.
+     * Runs on AttentionHub's thread like every other change here.
+     */
+    fun post(title: String, text: String, notification: Boolean, chatId: String?): Boolean {
+        if (!started) return false
+        if (!(_on.value && _bannerOn.value) && !(notification && canPost())) return false
+        AttentionHub.scope.launch {
+            val agent = chatId?.let { id -> vm?.allConversations?.value?.firstOrNull { it.id == id }?.agent }
+                ?: ai.antigem.domain.model.AgentKind.LOCAL
+            if (_on.value && _bannerOn.value) {
+                _banner.value = Banner(chatId.orEmpty(), agent, title, BannerKind.NEEDS, text, null, false, ++bannerKey)
+            }
+            if (notification && canPost()) {
+                ensureChannels()
+                val builder = NotificationCompat.Builder(app, CH_NEEDS)
+                    .setSmallIcon(R.drawable.ic_notif_attention)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicVersion(CH_NEEDS, "Kirino"))
+                if (chatId != null) builder.setContentIntent(openIntent(chatId, agent))
+                notify(TAG_POST + (++postKey), builder.build())
+            }
+        }
+        return true
     }
 
     // ------------------------------------------------------------------ notifications

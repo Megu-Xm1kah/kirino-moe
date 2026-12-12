@@ -107,7 +107,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/adb` · `DeviceAccess.kt` Selects device access through ADB, root, or Shizuku.
 - `data/admin` · `AntiGemDeviceAdminReceiver.kt` Receives Android device admin callbacks.
 - `data/androiddev` · `AndroidDevManager.kt` Manages the Android development tool environment.
-- `data/automation` · `AndroidAutomation.kt` Handles Android automation via the accessibility service.
+- `data/automation` · `AndroidAutomation.kt` Handles Android automation via the accessibility service; `AutomationMcp.kt` serves automation_mcp (scheduled prompts and commands, routine trigger, attention posts); `AutomationScheduler.kt` stores those jobs and fires them with one alarm.
 - `data/file` · `FileToolExecutor.kt` Executes file operations requested by tools.
 - `data/files` · `AntiGemDocumentsProvider.kt` Exposes app files through Android's Storage Access Framework.
 - `data/checkpoint` · `ProjectCheckpoints.kt` Creates and restores project checkpoints.

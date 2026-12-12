@@ -36,6 +36,7 @@ class AndroidLocalBridgeServer private constructor() {
         APP("app_mcp"),
         CHAT("chat_mcp"),
         AGENTS("agents_mcp"),
+        AUTOMATION("automation_mcp"),
         THEME("theme_mcp"),
         LANGUAGE("language_mcp"),
         MINI_APP_DEVELOPER("mini_app_developer_mcp"),
@@ -287,6 +288,7 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/app" -> handleMcpHttp(McpEndpoint.APP, method, body, out)
                     path == "/chat" -> handleMcpHttp(McpEndpoint.CHAT, method, body, out)
                     path == "/agents" -> handleMcpHttp(McpEndpoint.AGENTS, method, body, out)
+                    path == "/automation" -> handleMcpHttp(McpEndpoint.AUTOMATION, method, body, out)
                     path == "/theme" -> handleMcpHttp(McpEndpoint.THEME, method, body, out)
                     path == "/language" -> handleMcpHttp(McpEndpoint.LANGUAGE, method, body, out)
                     path == "/pet" -> handleMcpHttp(McpEndpoint.PET, method, body, out)
@@ -332,7 +334,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/theme" || path == "/mini_app_developer" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
+                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/theme" || path == "/mini_app_developer" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
                         val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -515,12 +517,12 @@ class AndroidLocalBridgeServer private constructor() {
      */
     suspend fun callMcpInProcess(context: Context, serverName: String, request: JSONObject): JSONObject? {
         // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself;
-        // Teams' tools act as a member of the user's company; agents_mcp reads the user's agent accounts and answers approvals:
-        // never for a mini app
+        // Teams' tools act as a member of the user's company; agents_mcp reads the user's agent accounts and answers approvals;
+        // automation_mcp schedules prompts and commands and posts attention: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
             it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
                 it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER && it != McpEndpoint.TEAM &&
-                it != McpEndpoint.AGENTS
+                it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)
@@ -616,6 +618,7 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.APP) put("instructions", ai.antigem.data.app.KirinoAppMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.CHAT) put("instructions", ai.antigem.data.chat.ChatMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.AGENTS) put("instructions", ai.antigem.data.agents.AgentsMcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.AUTOMATION) put("instructions", ai.antigem.data.automation.AutomationMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.THEME) put("instructions", ai.antigem.theme.ThemeMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LANGUAGE) put("instructions", ai.antigem.i18n.LanguageMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.PET) put("instructions", ai.antigem.ui.components.pet.pack.PetMcp.INSTRUCTIONS)
@@ -676,6 +679,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.APP) return ai.antigem.data.app.KirinoAppMcp.tools()
         if (endpoint == McpEndpoint.CHAT) return ai.antigem.data.chat.ChatMcp.tools()
         if (endpoint == McpEndpoint.AGENTS) return ai.antigem.data.agents.AgentsMcp.tools()
+        if (endpoint == McpEndpoint.AUTOMATION) return ai.antigem.data.automation.AutomationMcp.tools()
         if (endpoint == McpEndpoint.THEME) return ai.antigem.theme.ThemeMcp.tools()
         if (endpoint == McpEndpoint.LANGUAGE) return ai.antigem.i18n.LanguageMcp.tools()
         if (endpoint == McpEndpoint.PET) return ai.antigem.ui.components.pet.pack.PetMcp.tools()
@@ -798,6 +802,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("app_")) return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("chat_")) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("agent_") || toolName.startsWith("model_")) return ai.antigem.data.agents.AgentsMcp.call(appContext!!, toolName, args)
+        if (toolName.startsWith("schedule_") || toolName.startsWith("routine_") || toolName.startsWith("attention_")) return ai.antigem.data.automation.AutomationMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("theme_")) return ai.antigem.theme.ThemeMcp.call(toolName, args)
         if (toolName.startsWith("language_")) return ai.antigem.i18n.LanguageMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("pet_")) return ai.antigem.ui.components.pet.pack.PetMcp.call(appContext!!, toolName, args)

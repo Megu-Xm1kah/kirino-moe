@@ -179,15 +179,24 @@ Still planned for this group: `provider_list`, `provider_config`, `local_model_l
 
 Never exposed: provider keys, passwords, private space keys.
 
-### 5.7 Automation (`automation_mcp`, proposed)
+### 5.7 Automation (`automation_mcp`)
+
+Implemented (`automation_mcp`, `/automation`): `schedule_create`, `schedule_list`, `schedule_cancel`,
+`routine_trigger` and `attention_post`.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `schedule_create` | W | Run a prompt or command later or on a cron |
-| `schedule_list` | R | Pending jobs |
-| `schedule_cancel` | W | Remove a job |
-| `routine_trigger` | W | Run a team routine now |
-| `attention_post` | W | Post a banner or notification |
+| `schedule_create` | W | Schedule a prompt (into a chat, or a new background chat) or a shell command with `at` (once), `every` (an interval) or `cron` (5 fields) |
+| `schedule_list` | R | Pending jobs, soonest first, with the current time and each next run |
+| `schedule_cancel` | W | Remove a job by id |
+| `routine_trigger` | W | Run a Teams routine now (by id or title), like its Run now button |
+| `attention_post` | W | Post an in-app banner, and with `notify` a notification; an optional `chat_id` makes a tap open that chat |
+
+Jobs run while Kirino runs, like Teams routines: exact alarms when Android allows them, otherwise inexact,
+and a time missed while Kirino was closed is skipped, never replayed. `schedule_create` adds no runner of its own:
+a prompt rides `JarvisDriver` (the chat backend) and a command the app's Linux environment
+(`LocalEnvironmentManager`). Mini apps never reach the group (`callMcpInProcess` skips it and it is in
+`MiniAppMcpAccess.BLOCKED`).
 
 ### 5.8 System (`system_mcp`, proposed)
 

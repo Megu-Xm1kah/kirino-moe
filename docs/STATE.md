@@ -5,6 +5,7 @@
 
 ## Recent changes
 
+- automation_mcp (kirino MCP, `/automation`): new Automation group with `schedule_create` / `schedule_list` / `schedule_cancel` (persisted jobs: a prompt into a chat or a new background chat, or a shell command, on `at` / `every` / 5-field `cron`, one AlarmManager alarm at the earliest, rearmed on boot and clock changes), `routine_trigger` (Teams `Routines.runNow`, by id or title) and `attention_post` (in-app banner plus optional notification through `AttentionHub` → `AgentNotifier`). Mini apps are blocked from it; docs § 5.7 updated.
 - chat_mcp wave: `chat_prompt` now requires `from` (the sender's chat id, like `parent` on `chat_new`) and the delivered prompt starts with `[from <agent> chat <id>]`; `chat_new` and `chat_prompt` take `reply_to`, which watches the target and sends one callback prompt (status, latest reply, waiting info) when it settles, one watch per pair and a ping-pong guard; new `chat_models` lists each harness's models and `chat_kv` is a tree-scoped blackboard (`ChatKv`, persisted) for handoffs. The hidden identity line now mentions `from`.
 - app_mcp (kirino MCP, `/kirino/opencode`): the page-moving tools now wait for the UI and report `shown` / `opened` / `waited_ms` instead of claiming success. New `app_back` (same step as Back, through the Settings dialog's `SettingsBackGuard`) and `app_wait` (a page, a Settings page, or both). `app_screen` and `app_state` gained `foreground`, `overview_open` and `settings_section`, `app_state` also `settings_open`, published by the new `data/app/AppUiState.kt` from MainActivity and from `SettingsDialog` (`currentSection`).
 - Teams drawer: group rows only expand and highlight like an active chat, one "Group chat history" row per group opens the chat, member DM topics load only when expanded, child lines use a drawn 90 degree arrow, and the history row long press renames the chat (blank title shows "Untitled group").
@@ -14,6 +15,7 @@
 
 ## Validation pending
 
+- automation_mcp: written, not run on the phone yet; CI is the compile check. `AutomationSchedulerTest` covers the cron parser and the time/interval parsing. The alarm only fires while Kirino runs (like Teams routines); a prompt into a chat needs the app's chats attached, a command the Linux environment.
 - chat_mcp `from` / `reply_to` / `chat_models` / `chat_kv`: written, not run on the phone yet; CI is the compile check.
 - `app_toast` (a short line inside the app) and `app_command` (`new_chat`, `new_chat_agent`): the first closes the visible half of the app tools, the second is Phase 1's command registry; both report whether they applied.
 - chat_mcp lifecycle (tested live on 2026-12-10): `chat_delete`, `chat_rename` and `chat_archive` work by id; `chat_search` finds chats; `chat_model` switches a chat's model and back without the screen moving; `chat_approve` on a chat with nothing waiting says so. A chat started with no prompt (an empty `chat_new`) is not in the list yet, so the lifecycle tools cannot resolve it until its first turn.
