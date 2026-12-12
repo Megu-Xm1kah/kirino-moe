@@ -124,7 +124,9 @@ class AgyHubClient {
 
     data class SummariesUpdate(
         val updated: List<Conversation>,
-        val removedIds: Set<String>
+        val removedIds: Set<String>,
+        /** The removed ones confirmed gone: a deleted chat, not an empty or abandoned session. */
+        val deletedIds: Set<String> = emptySet()
     )
 
     /** [cloud]: the Antigravity cloud chats (Remote Agents) instead of the hub's own. */

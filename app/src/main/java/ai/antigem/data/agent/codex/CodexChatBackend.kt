@@ -1038,6 +1038,8 @@ class CodexChatBackend(
             val threadModel = transcript.model.orEmpty()
             if (!isNew && (codexProviderOf(sel) != codexProviderOf(threadModel) || (threadModel.isBlank() && codexProviderOf(sel).isNotEmpty()))) {
                 _notice.value = L.codex.providers.movingTheChatToValue(modelLabel(sel))
+                // the chat may be switched while the server answers: keep this thread's mode, read now
+                val planModeBeforeSwitch = _planMode.value
                 val sw = client.switchThread(conv.id, sel)
                 _notice.value = null
                 val newId = sw.getOrNull()?.threadId
@@ -1046,7 +1048,7 @@ class CodexChatBackend(
                     return@launch
                 }
                 if (newId != conv.id) {
-                    rekey(conv.id, newId)
+                    rekey(conv.id, newId, planModeBeforeSwitch)
                     threadId = newId
                     scheduleRefresh()
                 }
@@ -1117,7 +1119,7 @@ class CodexChatBackend(
     }
 
     /** A new chat got its thread id: the app's temporary id is replaced everywhere (on [worker]). */
-    private fun remap(tempId: String, threadId: String) {
+    private fun remap(tempId: String, threadId: String, planMode: Boolean) {
         synchronized(created) { created.add(threadId) }
         val local = localConversations.remove(tempId)
         if (attachedId == tempId) {
@@ -1126,7 +1128,7 @@ class CodexChatBackend(
         }
         if (wantedId == tempId) wantedId = threadId
         // plan mode picked before the first message had only the temporary id: save it under the thread's
-        if (_planMode.value) prefs.setPlanModeOf(threadId, true)
+        if (planMode) prefs.setPlanModeOf(threadId, true)
         turnStartedAt.remove(tempId)?.let { turnStartedAt[threadId] = it }
         val cur = store.currentConversation.value
         if (cur?.id == tempId) store.currentConversation.value = cur.copy(id = threadId, sessionId = threadId)
@@ -1143,7 +1145,7 @@ class CodexChatBackend(
     }
 
     /** The chat on screen continues as thread [newId] (moved to another provider); its old id is replaced (on [worker]). */
-    private fun rekey(oldId: String, newId: String) {
+    private fun rekey(oldId: String, newId: String, planMode: Boolean) {
         synchronized(created) { created.add(newId) }
         if (attachedId == oldId) {
             attachedId = newId
@@ -1155,7 +1157,7 @@ class CodexChatBackend(
         if (savedMode != null) {
             prefs.setPlanModeOf(newId, savedMode)
             prefs.clearPlanModeOf(oldId)
-        } else if (_planMode.value) {
+        } else if (planMode) {
             prefs.setPlanModeOf(newId, true)
         }
         shadows.remove(oldId)?.let { shadows[newId] = it }
@@ -1497,6 +1499,8 @@ class CodexChatBackend(
     /** Creates the thread of the fresh chat [conv] now (on [worker]); its id, or null after a toast. */
     private suspend fun createThread(conv: Conversation): String? {
         val mode = prefs.permissionMode.value
+        // the chat may be switched while the server answers: keep this thread's mode, read now
+        val planMode = _planMode.value
         val r = client.rpc("thread/start", buildJsonObject {
             workspacePath(conv)?.let { put("cwd", it) }
             _selectedModelId.value.takeIf { it.isNotBlank() }?.let { put("model", it) }
@@ -1511,7 +1515,7 @@ class CodexChatBackend(
             return null
         }
         localConversations[conv.id] = conv
-        remap(conv.id, tid)
+        remap(conv.id, tid, planMode)
         if (attachedId == tid) transcript.model = _selectedModelId.value
         return tid
     }

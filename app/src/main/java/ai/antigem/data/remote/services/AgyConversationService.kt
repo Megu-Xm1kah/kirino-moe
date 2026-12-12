@@ -65,6 +65,8 @@ class AgyConversationService {
                 try {
                     val frameList = mutableListOf<Conversation>()
                     val removedIds = response.deletes.toMutableSet()
+                    // an empty session is removed from the list too, but it is not a deleted chat
+                    val deletedIds = response.deletes.toMutableSet()
 
                     for ((cid, summaryObj) in response.updates) {
                         // what the chat waits for and the step it is on, for notifications (idle chats: one map read)
@@ -82,6 +84,7 @@ class AgyConversationService {
                         val hasContent = (annTitle != null || rawSummary != null || stepCount > 0) && !isDeleted
                         if (!hasContent) {
                             removedIds.add(cid)
+                            if (isDeleted) deletedIds.add(cid)
                             continue
                         }
 
@@ -148,7 +151,7 @@ class AgyConversationService {
                     }
                     if (!cloud) ai.antigem.data.attention.AttentionHub.onAgyRemoved(removedIds)
                     removedIds.forEach { trajectoryIds.remove(it) }
-                    emit(SummariesUpdate(frameList, removedIds))
+                    emit(SummariesUpdate(frameList, removedIds, deletedIds))
                 } catch (e: Exception) {
                     Log.e(TAG, "Error processing conversation updates: ${e.message}", e)
                 }

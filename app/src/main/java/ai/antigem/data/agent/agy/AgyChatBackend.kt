@@ -992,7 +992,8 @@ class AgyChatBackend(
                                 if (map[id]?.isCloud == true && (id != activeId || _messages.value.isEmpty())) {
                                     map.remove(id)
                                     knownDaemonCascadeIds.remove(id)
-                                    chatModels.remove(id)
+                                    // an empty session is removed from the list too: only a deleted chat drops its model
+                                    if (id in update.deletedIds) chatModels.remove(id)
                                 }
                             }
                             for (c in update.updated) {
@@ -1054,7 +1055,8 @@ class AgyChatBackend(
                             for (delId in update.removedIds) {
                                 if (delId != activeId || _messages.value.isEmpty()) {
                                     currentMap.remove(delId)
-                                    chatModels.remove(delId)
+                                    // an empty session is removed from the list too: only a deleted chat drops its model
+                                    if (delId in update.deletedIds) chatModels.remove(delId)
                                     // the open chat stays known: one with only a voice call has no steps, so the hub lists
                                     // it as empty, but it exists there and starting it again fails ("already exists")
                                     if (delId != activeId) knownDaemonCascadeIds.remove(delId)
