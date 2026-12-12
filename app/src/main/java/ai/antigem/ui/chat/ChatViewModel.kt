@@ -2281,6 +2281,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _conversationDrafts.remove(conversationId)
     }
 
+    /**
+     * A chat got its real id (or started again with another agent): its saved draft and parked chips follow it and
+     * the old key is dropped. Anything already saved under the new key wins.
+     */
+    fun moveComposerState(from: String, to: String) {
+        if (from == to) return
+        _conversationDrafts.remove(from)?.let { draft ->
+            val existing = _conversationDrafts[to]
+            if (existing == null || existing.text.isEmpty()) _conversationDrafts[to] = draft
+        }
+        parkedAttachments.remove(from)?.let { parked ->
+            if (parkedAttachments[to].isNullOrEmpty()) parkedAttachments[to] = parked
+        }
+    }
+
     fun searchConversations(query: String) {
         _searchQuery.value = query
     }

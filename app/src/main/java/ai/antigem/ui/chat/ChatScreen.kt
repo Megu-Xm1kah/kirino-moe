@@ -1085,6 +1085,13 @@ fun ChatScreen(
         }
     }
     var activeConversationKey by remember { mutableStateOf(currentConv?.id ?: "new") }
+    // Lock off: the box's content can float to the chat opened next while that chat's own parked draft stays saved.
+    var carryingFloatingDraft by remember { mutableStateOf(false) }
+    // True while the chat-switch effect moves the key, text and chips together: the sync below must not step in.
+    var syncingComposer by remember { mutableStateOf(false) }
+    var wasComposerLocked by remember { mutableStateOf(composerLocked) }
+    // A send or clear of a floating draft must not wipe the chat's own parked draft.
+    val clearDraftIfOwn = { if (!carryingFloatingDraft) viewModel.clearDraft(activeConversationKey) }
     // The keyboard edits this buffer directly (like a native EditText). Holding the text as a TextFieldValue here made
     // every key press round-trip through this screen; with long text that lagged and some keyboards (e.g. Samsung)
     // lost track of the word being typed, merging words ("I a" -> "Ia").
@@ -1097,42 +1104,99 @@ fun ChatScreen(
 
     LaunchedEffect(currentConv?.id, composerLocked) {
         val newKey = currentConv?.id ?: "new"
+        val justLocked = composerLocked && !wasComposerLocked
+        wasComposerLocked = composerLocked
         if (newKey != activeConversationKey) {
             // Into a new chat only: a switch that ends up in an existing chat keeps that chat's own draft. With Lock
             // off the box's text and attachments carry to whatever chat opens next; with it on they stay per chat
             // (a chat that just got its id is the same chat, not another one).
             val gainedId = activeConversationKey == "new" && newKey != "new"
-            val carry = gainedId || !composerLocked || (carryDraftToNewChat[0] && currentConv?.title == "New Chat")
+            val carryToNewChat = carryDraftToNewChat[0] && currentConv?.title == "New Chat"
             carryDraftToNewChat[0] = false
-            if (carry) {
-                // the new chat started again with another agent: the text stays in the box and becomes this chat's
-                // draft (the left chat is gone, so is its copy)
-                viewModel.clearDraft(activeConversationKey)
-                // the chips carry over: drop the left chat's parked copy so opening it again cannot bring sent files back
-                viewModel.dropParkedComposerAttachments(activeConversationKey)
-                activeConversationKey = newKey
-            } else {
-                viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))
-                // Locked: this chat keeps its attachments for when it opens again, and the target gets its own
-                viewModel.parkComposerAttachments(activeConversationKey)
-                activeConversationKey = newKey
-                viewModel.restoreComposerAttachments(newKey)
-                val draft = viewModel.getDraft(newKey)
-                inputState.edit {
-                    replace(0, length, draft.text)
-                    selection = draft.selection
+            val hasContent = inputState.text.isNotEmpty() || viewModel.attachments.value.isNotEmpty()
+            syncingComposer = true
+            try {
+                when {
+                    gainedId || carryToNewChat -> {
+                        // the new chat started again with another agent: the text stays in the box and becomes this
+                        // chat's draft (the left chat is gone, so is its copy)
+                        if (carryingFloatingDraft) {
+                            // what was parked under the old key is this same chat's: move it instead of losing it
+                            viewModel.moveComposerState(activeConversationKey, newKey)
+                        } else {
+                            viewModel.clearDraft(activeConversationKey)
+                            // the chips carry over: drop the left chat's parked copy so opening it again cannot bring sent files back
+                            viewModel.dropParkedComposerAttachments(activeConversationKey)
+                        }
+                        activeConversationKey = newKey
+                    }
+                    !composerLocked && hasContent -> {
+                        // The content floats on to the next chat. That chat's parked draft and chips stay saved,
+                        // and the sync below keeps its hands off them until the box is empty, locked or edited.
+                        if (!carryingFloatingDraft) {
+                            // the content came from the chat being left: it has nothing parked any more
+                            viewModel.clearDraft(activeConversationKey)
+                            viewModel.dropParkedComposerAttachments(activeConversationKey)
+                        }
+                        carryingFloatingDraft = true
+                        activeConversationKey = newKey
+                    }
+                    !composerLocked -> {
+                        // An empty box never carries emptiness over the next chat: restore what that chat saved.
+                        carryingFloatingDraft = false
+                        activeConversationKey = newKey
+                        viewModel.restoreComposerAttachments(newKey)
+                        val draft = viewModel.getDraft(newKey)
+                        inputState.edit {
+                            replace(0, length, draft.text)
+                            selection = draft.selection
+                        }
+                    }
+                    else -> {
+                        // Locked: this chat keeps its text and attachments for when it opens again, and the target
+                        // gets its own.
+                        carryingFloatingDraft = false
+                        viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))
+                        viewModel.parkComposerAttachments(activeConversationKey)
+                        activeConversationKey = newKey
+                        viewModel.restoreComposerAttachments(newKey)
+                        val draft = viewModel.getDraft(newKey)
+                        inputState.edit {
+                            replace(0, length, draft.text)
+                            selection = draft.selection
+                        }
+                    }
                 }
+            } finally {
+                syncingComposer = false
             }
             inputExpanded = false
             ToolCallExpansionCache.setChat(newKey)
             CodeBlockExpansionCache.setChat(newKey)
+        } else if (justLocked) {
+            // Lock turned on in place: what the box shows (a floating draft included) becomes this chat's saved
+            // draft and chips.
+            carryingFloatingDraft = false
+            viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))
+            viewModel.parkComposerAttachments(activeConversationKey)
         }
     }
     // Keep the open chat's draft in step with the input, after each frame rather than inside the key press
     LaunchedEffect(inputState) {
-        snapshotFlow { activeConversationKey to TextFieldValue(inputState.text.toString(), inputState.selection) }
-            .collect { (key, value) ->
-                viewModel.setDraft(key, value)
+        snapshotFlow {
+            Triple(
+                activeConversationKey,
+                TextFieldValue(inputState.text.toString(), inputState.selection),
+                attachments.isEmpty()
+            )
+        }
+            .collect { (key, value, noAttachments) ->
+                if (!syncingComposer) {
+                    // A floating draft is not this chat's own: while it is in the box, the chat's parked draft stays.
+                    if (composerLocked || !carryingFloatingDraft) viewModel.setDraft(key, value)
+                    // Sent or cleared: the floating draft is over (an empty box writes nothing over the parked one).
+                    if (value.text.isEmpty() && noAttachments) carryingFloatingDraft = false
+                }
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
     }
@@ -3011,6 +3075,7 @@ fun ChatScreen(
                                                         if (willDeleteOutput) {
                                                             pendingMessageAction = PendingMessageAction(MessageActionType.EDIT, targetMsg)
                                                         } else {
+                                                            carryingFloatingDraft = false
                                                             viewModel.revertAndEditLastUserMessage(targetMsg) { restoredText ->
                                                                 inputState.setTextAndPlaceCursorAtEnd(restoredText)
                                                             }
@@ -3323,7 +3388,7 @@ fun ChatScreen(
                                         // e.g. /compact: Claude Code runs a command sent as a message
                                         viewModel.sendMessage(item.command)
                                         userSentMessageTrigger++
-                                        viewModel.clearDraft(activeConversationKey)
+                                        clearDraftIfOwn()
                                         inputState.clearText()
                                         focusManager.clearFocus(force = true)
                                         keyboardController?.hide()
@@ -3791,7 +3856,7 @@ fun ChatScreen(
                         slashPicker.search = null
                         // dsh's "/model", "/settings"…: the app's screens
                         if (attachments.isEmpty() && ai.antigem.ui.dsh.runDshAppCommand(text) { showModelSelector = true }) {
-                            viewModel.clearDraft(activeConversationKey)
+                            clearDraftIfOwn()
                             inputState.clearText()
                             inputExpanded = false
                             return@ChatInputBar
@@ -3800,7 +3865,7 @@ fun ChatScreen(
                         val codexCmd = if (isCodexChat && attachments.isEmpty()) viewModel.codexBackend.appCommand(text) else null
                         if (codexCmd != null) {
                             handleCodexCommand(codexCmd)
-                            viewModel.clearDraft(activeConversationKey)
+                            clearDraftIfOwn()
                             inputState.clearText()
                             inputExpanded = false
                             return@ChatInputBar
@@ -3808,7 +3873,7 @@ fun ChatScreen(
                         val trimmed = text.trim()
                         if (isOpenCodeChat && attachments.isEmpty() && (trimmed == "/btw" || trimmed.startsWith("/btw "))) {
                             openCodeSideQuestion = trimmed.removePrefix("/btw").trim()
-                            viewModel.clearDraft(activeConversationKey)
+                            clearDraftIfOwn()
                             inputState.clearText()
                             inputExpanded = false
                             return@ChatInputBar
@@ -3816,7 +3881,7 @@ fun ChatScreen(
                         // OpenCode's /context is the app's dialog too (OpenCode's own lives in its TUI, not in its sessions)
                         if (isOpenCodeChat && attachments.isEmpty() && text.trim().equals("/${ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT}", ignoreCase = true)) {
                             showOpenCodeContext = true
-                            viewModel.clearDraft(activeConversationKey)
+                            clearDraftIfOwn()
                             inputState.clearText()
                             inputExpanded = false
                             return@ChatInputBar
@@ -3825,7 +3890,7 @@ fun ChatScreen(
                         if (isAgyChat && attachments.isEmpty() && text.trim().equals("/${ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT}", ignoreCase = true) &&
                             !ai.antigem.data.remote.SlashCommandsCache.isHubCommand(ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT)) {
                             showAgyContext = true
-                            viewModel.clearDraft(activeConversationKey)
+                            clearDraftIfOwn()
                             inputState.clearText()
                             inputExpanded = false
                             return@ChatInputBar
@@ -3856,7 +3921,7 @@ fun ChatScreen(
                             viewModel.sendMessage(text)
                             userSentMessageTrigger++
                         }
-                        viewModel.clearDraft(activeConversationKey)
+                        clearDraftIfOwn()
                         inputState.clearText()
                         inputExpanded = false
                     },
@@ -4105,6 +4170,7 @@ fun ChatScreen(
                 onDismiss = { restoreSheetFor = null },
                 onRestoreChat = if (isReadOnlyChat) null else {
                     {
+                        carryingFloatingDraft = false
                         viewModel.revertAndEditLastUserMessage(msg) { restoredText ->
                             inputState.setTextAndPlaceCursorAtEnd(restoredText)
                         }
@@ -4207,6 +4273,7 @@ fun ChatScreen(
                 TextButton(
                     onClick = {
                         val target = action.message
+                        if (action.type == MessageActionType.EDIT) carryingFloatingDraft = false
                         if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
                             viewModel.restoreAttachmentsForEdit(target)
                             viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
