@@ -1385,8 +1385,11 @@ object ChatMcp {
     /** The chat a callback last prompted, and when: a callback is not answered by a callback back into it too soon. */
     private val callbackWoken = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
-    /** When a callback was last sent per pair: a replacement does not report the same settle again. */
-    private val callbackDeliveredAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** The state a callback last reported per pair, and when: a replacement does not report the same settle again. */
+    private val callbackDelivered = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** One callback prompt and the identity of the state it reports (for the duplicate check). */
+    private data class CallbackPrompt(val text: String, val identity: String)
 
     /** What one target/reply pair shares: the lock that orders watch registration and callback delivery. */
     private class CallbackGuard {
@@ -1414,17 +1417,17 @@ object ChatMcp {
     private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String) {
         val key = "$target->$replyTo"
         val token = watchSeq.incrementAndGet()
-        val requestedAt = System.currentTimeMillis()
         // reserved now and atomically (merge keeps the max): concurrent watches never overwrite a newer token
         watches.merge(key, token) { a, b -> if (a >= b) a else b }
         // old entries are only a short-lived guard: let them go
-        callbackDeliveredAt.forEach { (k, v) -> if (requestedAt - v > CALLBACK_LOOP_WINDOW_MS) callbackDeliveredAt.remove(k, v) }
+        val now = System.currentTimeMillis()
+        callbackDelivered.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v) }
         JarvisController.scopeForDrivers.launch {
             val guard = keepGuard(key)
             try {
                 // a coroutine that starts late, after a newer watch came and went, never runs
                 if (watches[key] != token) return@launch
-                watchLoop(vm, target, replyTo, token, guard, requestedAt)
+                watchLoop(vm, target, replyTo, token, guard)
             } finally {
                 watches.remove(key, token)
                 dropGuard(key, guard)
@@ -1433,7 +1436,7 @@ object ChatMcp {
     }
 
     private suspend fun watchLoop(
-        vm: ChatViewModel, target: String, replyTo: String, token: Long, guard: CallbackGuard, requestedAt: Long
+        vm: ChatViewModel, target: String, replyTo: String, token: Long, guard: CallbackGuard
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
@@ -1443,13 +1446,13 @@ object ChatMcp {
             if (name == "running" || name == "waiting") sawTurn = true
             val elapsed = System.currentTimeMillis() - start
             // a turn seen working, then settled: its end. A turn that ended before a poll: the grace below.
-            if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, requestedAt); return }
+            if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
             if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
                 // a chat the list does not know yet may still be starting: give its first turn a minute
                 val listed = vm.allConversations.value.any { it.id == target }
-                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard, requestedAt); return }
+                if (listed || elapsed >= CALLBACK_START_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
             }
-            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard, requestedAt); return }
+            if (elapsed >= CALLBACK_TIMEOUT_MS) { deliverCallback(vm, target, replyTo, timedOut = true, token, guard); return }
             delay(CALLBACK_POLL_MS)
         }
     }
@@ -1460,30 +1463,41 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard, requestedAt: Long
+        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
     ) {
         val key = "$target->$replyTo"
-        val text = callbackText(vm, target, replyTo, timedOut)
+        val prompt = callbackPrompt(vm, target, replyTo, timedOut)
         // the send is under the pair's lock: a replacement watch registers only after it, never beside it
-        if (guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text, requestedAt) }) return
+        if (guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, prompt) }) return
         // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), then try once more
         val deadline = System.currentTimeMillis() + 60_000
         while (watches[key] == token && JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) {
             delay(2_000)
         }
         if (watches[key] != token || JarvisDriver.isBusy(replyTo)) return
-        guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, text, requestedAt) }
+        guard.lock.withLock { deliverCallbackLocked(target, replyTo, token, key, prompt) }
     }
 
-    /** The callback prompt: what the watched chat did and what it waits on. */
-    private suspend fun callbackText(vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean): String {
+    /** The callback prompt: what the watched chat did and what it waits on, with the identity of that state. */
+    private suspend fun callbackPrompt(vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)
         val title = conv?.title?.takeIf { it.isNotBlank() } ?: target
         val reply = runCatching { JarvisDriver.lastReply(target) }.getOrDefault("").trim()
         val waiting = waitingJson(vm, target)
-        return buildString {
+        // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
+        val identity = buildString {
+            append(if (timedOut) "timeout" else "settled")
+            append('|').append(state.optString("state"))
+            append('|').append(state.optInt("waiting_approval"))
+            append('|').append(state.optInt("waiting_question"))
+            append('|').append(waiting)
+            append('|').append(reply)
+            append('|').append(conv?.updatedAt ?: 0L)
+            append('|').append(conv?.stepCount ?: 0)
+        }
+        val text = buildString {
             append(senderTag(agent, target))
             append(" [callback] ")
             append(if (timedOut) "still busy after ${callbackCap()}: " else "settled: ")
@@ -1510,24 +1524,26 @@ object ChatMcp {
             append("\nDetails: chat_status with id ").append(target)
             append("; continue: chat_prompt with id ").append(target).append(".")
         }
+        return CallbackPrompt(text, identity)
     }
 
     /** One send under the pair's lock; true when it went. */
     private suspend fun deliverCallbackLocked(
-        target: String, replyTo: String, token: Long, key: String, text: String, requestedAt: Long
+        target: String, replyTo: String, token: Long, key: String, prompt: CallbackPrompt
     ): Boolean {
         // a newer watch for the same pair replaced this one: it reports, not both
         if (watches[key] != token) return false
-        // a callback sent after this watch was asked for (a replacement during a send) already reported it
-        if ((callbackDeliveredAt[key] ?: 0L) >= requestedAt) return false
+        // the exact same settle/waiting state was already reported for this pair: a replacement does not report it again
+        if (callbackDelivered[key]?.first == prompt.identity) return false
         val now = System.currentTimeMillis()
         // old entries are only a loop guard: let them go
         callbackWoken.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v) }
+        callbackDelivered.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v) }
         val woken = callbackWoken[target]
         if (woken != null && woken.first == replyTo && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return false
-        if (JarvisDriver.send(replyTo, text).isSuccess) {
-            callbackWoken[replyTo] = target to System.currentTimeMillis()
-            callbackDeliveredAt[key] = System.currentTimeMillis()
+        if (JarvisDriver.send(replyTo, prompt.text).isSuccess) {
+            callbackWoken[replyTo] = target to now
+            callbackDelivered[key] = prompt.identity to now
             return true
         }
         return false
