@@ -58,8 +58,9 @@ object AgentsMcp {
 
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("agent_list",
-            "Who is signed in on each harness (agy, claude, opencode, codex, dsh), whether it is healthy, and how " +
-                "many of its chats run now. Reads the app's own state; it changes nothing.",
+            "Who is signed in on each harness (agy, claude, opencode, codex, dsh), whether it is healthy, how many " +
+                "of its chats run now, and the app's workspaces (name, path, active, and the project value " +
+                "chat_new takes). Reads the app's own state; it changes nothing.",
             emptyList(),
             "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh")))
         put(tool("model_quota",
@@ -105,7 +106,30 @@ object AgentsMcp {
             put("harnesses", JSONArray().apply {
                 HARNESSES.filter { only == null || it == only }.forEach { put(agentRow(vm, it, running[it] ?: 0)) }
             })
+            put("workspaces", workspacesJson())
         })
+    }
+
+    /**
+     * The workspaces the app knows, as chat_new's project argument takes them: the configured projects plus the
+     * active one (the default folder when none is configured), each with its exact path.
+     */
+    private fun workspacesJson(): JSONArray {
+        val active = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value
+        val list = (ai.antigem.data.daemon.IdeDaemonManager.projects.value + listOfNotNull(active))
+            .distinctBy { it.path }
+            .filter { it.path.isNotBlank() }
+            .ifEmpty { listOfNotNull(ai.antigem.data.daemon.IdeDaemonManager.defaultProject()) }
+        return JSONArray().apply {
+            list.forEach { p ->
+                put(JSONObject().apply {
+                    put("name", p.name.ifBlank { p.path.substringAfterLast('/') })
+                    put("path", p.path)
+                    put("active", p.path == active?.path)
+                    put("project", p.path)
+                })
+            }
+        }
     }
 
     private fun agentRow(vm: ChatViewModel, kind: AgentKind, runningChats: Int): JSONObject = JSONObject().apply {
