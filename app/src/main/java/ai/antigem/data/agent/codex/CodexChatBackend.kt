@@ -1245,6 +1245,8 @@ class CodexChatBackend(
     }
 
     fun renameConversation(id: String, title: String) {
+        // a name the user or a caller chose: the automatic title never replaces it
+        if (title.isBlank()) customTitles.remove(id) else customTitles.add(id)
         backendScope.launch {
             if (id !in createdSnapshot()) {
                 backendScope.launch(worker) {
@@ -1931,6 +1933,8 @@ class CodexChatBackend(
     private val titleAnswers = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Chats already asked for a title in this run of the app. */
     private val titleAsked = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
+    private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * Codex's app-server never names a chat: its own terminal app does, after the first message, by running one turn in
@@ -1939,7 +1943,7 @@ class CodexChatBackend(
      * history: only the title instructions and the first message (plus the tool text every Codex thread carries).
      */
     private fun requestTitleOnce(threadId: String) {
-        if (threadId !in createdSnapshot()) return
+        if (threadId !in createdSnapshot() || threadId in customTitles) return
         val prompts = transcript.prompts()
         if (prompts.size != 1 || !titleAsked.add(threadId)) return
         val raw = prompts.first()

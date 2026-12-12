@@ -1167,6 +1167,8 @@ class OpenCodeChatBackend(
 
     /** Chats already checked for a title in this run of the app. */
     private val titleChecked = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
+    private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * OpenCode names a new chat itself right after the first message, but only when its title call works: when it fails
@@ -1175,6 +1177,7 @@ class OpenCodeChatBackend(
      * first message, no chat context) and saved as the chat's title.
      */
     private fun titleIfMissing(sessionId: String) {
+        if (sessionId in customTitles) return
         val prompts = transcript.userPrompts()
         if (prompts.size != 1 || !titleChecked.add(sessionId)) return
         val raw = prompts.first()
@@ -1215,6 +1218,8 @@ class OpenCodeChatBackend(
     }
 
     fun renameConversation(id: String, title: String) {
+        // a name the user or a caller chose: the automatic title never replaces it
+        if (title.isBlank()) customTitles.remove(id) else customTitles.add(id)
         backendScope.launch {
             client.api("PATCH", "/session/$id", buildJsonObject { put("title", title) })
                 .onSuccess { refreshSessions() }

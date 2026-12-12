@@ -986,7 +986,10 @@ class ClaudeChatBackend(
     }
 
     fun renameConversation(id: String, title: String) {
-        val clean = title.trim().ifBlank { return }
+        val clean = title.trim()
+        if (clean.isBlank()) { customTitles.remove(id); return }
+        // a name the user or a caller chose: the automatic title never replaces it
+        customTitles.add(id)
         // a subagent is listed under its role, which is its title
         fun renamed(c: Conversation) = c.copy(title = clean, subagentRole = c.subagentRole?.let { clean })
         _conversations.value = _conversations.value.map { if (it.id == id) renamed(it) else it }
@@ -1283,6 +1286,8 @@ class ClaudeChatBackend(
 
     /** Chats already asked for a title in this run of the app. */
     private val titleAsked = HashSet<String>()
+    /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
+    private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /**
      * Claude Code names a chat only when its client asks (the VS Code extension does; a chat run through the bridge never
@@ -1291,6 +1296,7 @@ class ClaudeChatBackend(
      */
     private fun requestTitleOnce() {
         val id = attachedId ?: return
+        if (id in customTitles) return
         val prompts = _messages.value.filter { it.role == ai.antigem.domain.model.MessageRole.USER }
         if (prompts.size != 1 || !titleAsked.add(id)) return
         val first = prompts.first()

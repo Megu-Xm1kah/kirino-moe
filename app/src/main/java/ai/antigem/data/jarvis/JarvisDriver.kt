@@ -163,10 +163,12 @@ object JarvisDriver {
      * Starts a chat on [agent] without touching the chat on screen: its own backend stays attached to it, the way a
      * task's is, so the page does not move and nothing the user has open is detached. Returns the new chat's id.
      * [prompt] goes in at once when given, [effort] is the chat's reasoning effort (AGY: the thinking-level model),
-     * and the backend is released after it has been idle for a while.
+     * [title] names it before the first turn (so auto-titling keeps it), and the backend is released after it has been
+     * idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
+        val name = title?.trim()?.takeIf { it.isNotBlank() }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
@@ -180,6 +182,7 @@ object JarvisDriver {
                     ?: ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path ?: home
                 hub.startCascade(chatId, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
                 vm.agyBackend.rememberChatModel(chatId, chosen)
+                name?.let { vm.agyBackend.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()
                 JarvisController.scopeForDrivers.launch {
                     delay(2500)
@@ -200,6 +203,7 @@ object JarvisDriver {
                     require(l in levels) { "No effort \"$l\" for this Claude model. It supports: ${levels.joinToString()}." }
                     b.setEffort(l)
                 }
+                name?.let { b.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 claude[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -216,6 +220,7 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                name?.let { b.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -234,6 +239,7 @@ object JarvisDriver {
                     // keep it with the thread too, so it survives this backend being released before the first turn
                     runCatching { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l) }
                 }
+                name?.let { b.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -250,6 +256,7 @@ object JarvisDriver {
                     require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}." }
                     b.selectEffort(l)
                 }
+                name?.let { b.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 dsh[chatId] = b
                 JarvisController.scopeForDrivers.launch {

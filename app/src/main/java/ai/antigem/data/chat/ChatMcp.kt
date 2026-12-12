@@ -185,6 +185,7 @@ object ChatMcp {
             "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
             "parent" to prop("string", "Required: the chat that started it. Pass your own chat id from the hidden line \"Your chat id: ...\" in your messages."),
             "text" to prop("string", "The first prompt (optional)"),
+            "title" to prop("string", "A name for the chat, set at once instead of renaming it later (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, or an Antigravity thinking level (agy picks that level's model) (optional)"),
@@ -795,6 +796,7 @@ object ChatMcp {
         if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.DSH)) {
             return error("effort is not supported for ${agent.name.lowercase()} chats.")
         }
+        val title = args.optString("title").trim().takeIf { it.isNotBlank() }
         // Every chat an agent starts nests under the chat that started it: only the New Chat button makes
         // roots. The parent is required and must be a real chat, checked before anything is created; a
         // missing or made-up id is refused, never guessed.
@@ -824,7 +826,8 @@ object ChatMcp {
                     prompt = args.optString("text").trim().takeIf { it.isNotBlank() },
                     project = args.optString("project").trim().takeIf { it.isNotBlank() },
                     model = args.optString("model").trim().takeIf { it.isNotBlank() },
-                    effort = effort
+                    effort = effort,
+                    title = title
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             // the edge is display only: the sidebar nests the child under the parent
@@ -834,13 +837,16 @@ object ChatMcp {
             }
             if (sendsText) prompted.add(chatId)
             if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
-            val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
-                ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
+            val listed = vm.allConversations.value.firstOrNull { it.id == chatId }
+            val conv = listed
+                ?: Conversation(id = chatId, title = title.orEmpty(), sessionId = chatId, agent = agent).also { created[chatId] = it }
             return json(row(vm, conv).apply {
                 put("started", true)
                 put("parent", parentId)
                 put("on_screen", chatId == vm.currentConversation.value?.id)
-                put("listed", conv.title.isNotBlank())
+                put("listed", listed != null)
+                // the name the caller gave it (the backends apply it in the background; row() has the live one)
+                if (title != null) put("title", title)
                 if (replyTo != null) {
                     put("reply_to", replyTo)
                     put("watching", sendsText)
