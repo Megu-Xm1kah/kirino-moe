@@ -123,22 +123,21 @@ Phase 2.
 | `git_stage` | W | Stage or unstage paths |
 | `git_commit` | W | Commit staged paths (confirm) |
 
-### 5.3 Models and agents (`agents_mcp`, proposed)
+### 5.3 Models and agents (`agents_mcp`)
+
+Implemented (`agents_mcp`, `/agents`): `agent_list`, `model_quota`, `model_reasoning` and `agent_approvals`.
+`model_list` is not repeated here: `chat_models` (5.9) already lists each harness's models, and `model_set` is
+`chat_model`.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `model_list` | R | Models per agent and provider |
-| `model_set` | W | Set the chat's model |
-| `model_reasoning` | W | Effort and thinking |
-| `provider_list` | R | Providers and endpoints |
-| `provider_config` | W | Change a provider |
-| `model_quota` | R | Remaining quota |
-| `local_model_load` | W | Load or unload a local model |
-| `agent_list` | R | Agents, accounts, status |
-| `agent_approvals` | R/W | List and resolve pending approvals |
-| `agent_mcp_config` | R/W | MCP servers of one agent |
-| `agent_skills` | R/W | List and install skills |
-| `agent_plugins` | R/W | List and install plugins |
+| `agent_list` | R | Harnesses (agy, claude, opencode, codex, dsh): enabled, account/login, health, running chats |
+| `model_quota` | R | Remaining usage per harness/account where Kirino tracks it: AGY quota groups and credits, Claude 5h/7d limits, Codex rate limits |
+| `model_reasoning` | W | Get or set a chat's (or harness's) reasoning effort; Claude's thinking switch too |
+| `agent_approvals` | R/W | List every pending approval across harnesses; approve or reject one chat's through `chat_approve` / `chat_reject` |
+
+Still planned for this group: `provider_list`, `provider_config`, `local_model_load`, `agent_mcp_config`,
+`agent_skills`, `agent_plugins`.
 
 ### 5.4 Memory and context (`memory_mcp`, proposed)
 
@@ -300,8 +299,9 @@ One broken group never breaks the whole thing:
 - Sensitive groups (terminal, Android, browser, app control live, privacy) require explicit grants.
 - Hardware-backed secrets stay out of reach: the agent can request, the user authenticates.
 - Destructive actions need a confirmation round trip.
-- Mini apps never reach Jarvis, app control, developer servers, or Teams: `team_mcp` is skipped by `callMcpInProcess`
-  and listed in `MiniAppMcpAccess.BLOCKED` (with the member-session names `team` and `antigem_team`).
+- Mini apps never reach Jarvis, app control, developer servers, Teams, or the agent accounts: `team_mcp` and
+  `agents_mcp` are skipped by `callMcpInProcess` and listed in `MiniAppMcpAccess.BLOCKED` (Teams also under the
+  member-session names `team` and `antigem_team`).
 - Teams tools still check the caller on every call: the path token, `me`, or OpenCode's `_meta` session id must name a
   member, and only while that member's turn runs. A grant in Ultra Max is not an identity.
 
