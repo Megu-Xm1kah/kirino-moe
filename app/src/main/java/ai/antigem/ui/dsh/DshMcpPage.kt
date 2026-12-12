@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Delete
@@ -30,16 +29,12 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RecordVoiceOver
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -69,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.dsh.DshMcpServer
 import ai.antigem.data.rea.ReaManager
 import ai.antigem.i18n.L
+import ai.antigem.ui.settings.McpHeaderContent
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.theme.AppColors
@@ -289,8 +285,7 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
         DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
-        DshMcpPreset("REA", L.codex.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, AppColors.accentPink, null, rea = true),
-        DshMcpPreset(L.codex.mcp.customServer, L.codex.mcp.anyRemoteHttpOrLocalCommand, Icons.Outlined.Add, DshAccent, DshMcpDraft())
+        DshMcpPreset("REA", L.codex.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, AppColors.accentPink, null, rea = true)
     )
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
@@ -359,25 +354,31 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         ClaudeCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(L.dsh.mcp.toolsDeepseekHarnessCanCall, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(
-                        L.dsh.mcp.serversAddedHereAreMountedInto,
-                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = DshAccent)
-                else IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Outlined.Refresh, L.common.refresh) }
-            }
-            Spacer(Modifier.height(10.dp))
+            McpHeaderContent(
+                accent = DshAccent,
+                title = L.dsh.mcp.toolsDeepseekHarnessCanCall,
+                configPath = "~/.local/share/dsh/config.json",
+                description = L.dsh.mcp.serversAddedHereAreMountedInto,
+                loading = loading,
+                onRefresh = { scope.launch { reload() } },
+                onAdd = { draft = DshMcpDraft() },
+                addEnabled = loaded && busy == null,
+                refreshModifier = Modifier.searchableSetting(
+                    SettingsSection.DSH_PAGE, L.common.refresh, keywords = "reload reconnect servers tools", page = "MCP"
+                ),
+                addModifier = Modifier.searchableSetting(
+                    SettingsSection.DSH_PAGE, L.settings.dialog.addServer, keywords = "new mcp stdio remote url", page = "MCP"
+                )
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 L.common.quickPresets, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                 modifier = Modifier.searchableSetting(
                     SettingsSection.DSH_PAGE, L.common.quickPresets, keywords = "add mcp server browser terminal", page = "MCP"
                 )
             )
-            Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ai.antigem.ui.settings.KirinoUltraMaxHero(
                     accent = DshAccent,
@@ -429,7 +430,7 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
             }
         }
 
-        ClaudeCard {
+        Column {
             Text(L.codex.mcp.serversCount(servers.size), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             if (restartPending) {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -445,8 +446,7 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
             if (loaded && servers.isEmpty()) {
                 Text(L.codex.mcp.noneYetAddOneFromThe, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp))
             }
-            servers.forEachIndexed { i, srv ->
-                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            servers.forEach { srv ->
                 val isLocal = srv.transport == DSH_MCP_STDIO
                 val where = if (isLocal) (listOf(srv.command) + srv.args).joinToString(" ") else srv.url
                 val offColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
@@ -454,7 +454,7 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
                     name = srv.name,
                     accent = if (srv.disabled) offColor else DshAccent,
                     detail = where,
-                    status = if (isLocal) L.codex.mcp.localCommand else L.codex.mcp.remoteHttp,
+                    status = if (srv.disabled) L.common.disabled else if (isLocal) L.codex.mcp.localCommand else L.codex.mcp.remoteHttp,
                     statusColor = if (srv.disabled) offColor else DshAccent,
                     badges = listOf(if (isLocal) "STDIO" else "HTTP"),
                     error = if (srv.disabled) L.dsh.mcp.offNoChatGetsItsTools else null,
