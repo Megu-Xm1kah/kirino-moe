@@ -65,7 +65,7 @@ object X11DesktopManager {
     private const val FORK_APK_URL = "https://github.com/$FORK_REPO/releases/latest/download/antigem-termux-x11-sharedUid.apk"
     private const val FORK_RELEASE_API = "https://api.github.com/repos/$FORK_REPO/releases/latest"
 
-    private const val DISPLAY = ":0"
+    const val DISPLAY = ":0"
 
     /**
      * The xtradeb/apps PPA: Chromium and Firefox as real .deb packages for Ubuntu (arm64 too). Ubuntu's own packages of
@@ -235,7 +235,7 @@ object X11DesktopManager {
         return status
     }
 
-    private suspend fun refreshNow(force: Boolean = false) {
+    suspend fun refreshNow(force: Boolean = false) {
         val ctx = appContext
         val install = chroot
         if (install != null) {
@@ -689,6 +689,30 @@ object X11DesktopManager {
         } finally {
             stopRequested = false
         }
+    }
+
+    // ---------------- running desktop programs ----------------
+
+    /** One command's result on the desktop's display. */
+    data class DisplayCommandResult(val ok: Boolean, val exitCode: Int, val output: String)
+
+    /**
+     * Runs [command] on the desktop's display (:0) in the runtime the desktop runs in: the Ubuntu chroot as its
+     * user, or the terminal. Detached (the default) starts it in the background with nohup, so it keeps running
+     * after this returns.
+     */
+    suspend fun runOnDisplay(command: String, detached: Boolean = true, timeoutSeconds: Long = 30): DisplayCommandResult {
+        val prefix = if (chroot != null) {
+            "export DISPLAY=$DISPLAY; d=/tmp/runtime-\$(id -u); mkdir -p \$d && chmod 700 \$d; export XDG_RUNTIME_DIR=\$d; "
+        } else "export DISPLAY=$DISPLAY; "
+        val line = prefix + if (detached) "nohup $command >/dev/null 2>&1 < /dev/null & echo started" else command
+        val install = chroot
+        if (install != null) {
+            val r = ChrootSetup.asUser(appContext, install, line, timeoutMs = timeoutSeconds * 1000)
+            return DisplayCommandResult(r.ok, r.exitCode, (r.out + r.message()).joinToString("\n"))
+        }
+        val r = shell(line, timeoutSeconds)
+        return DisplayCommandResult(r.exitCode == 0, r.exitCode, r.output)
     }
 
     // ---------------- optional: Android's child process limit ----------------
