@@ -178,8 +178,8 @@ object ChatMcp {
             "reason" to prop("string", "What to tell the agent (optional)")))
         put(tool("chat_answer",
             "Answer the question a chat is waiting on: one string per question (an option's text or id, or a written " +
-                "answer). For a chat that is not on screen it needs a live backend, so prompt it first. " +
-                "AGY chats answer only on screen.",
+                "answer). AGY questions can be answered on screen or off. Another agent's chat that is not on screen " +
+                "needs a live backend, so prompt it first.",
             listOf("answers"),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "answers" to JSONObject().put("type", "array").put("description", "One answer per question, in order")
@@ -1134,25 +1134,37 @@ object ChatMcp {
     }
 
     /** Every approval and waiting question in a chat's subtree. */
-    private fun pending(vm: ChatViewModel, args: JSONObject): JSONObject {
+    private suspend fun pending(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val tree = chatTree(vm)
         val ids = (listOf(conv.id) + tree.subtree(conv.id)).distinct()
         val known = ids.toSet()
         val approvals = JSONArray()
+        val approvalKeys = HashSet<String>()
         JarvisController.allPending().filter { it.chatId in known }.forEach { p ->
+            approvalKeys.add("${p.chatId}|${p.tool}")
             approvals.put(JSONObject().put("chat_id", p.chatId).put("tool", p.tool)
                 .put("risk", p.risk.name.lowercase()).put("summary", p.summary))
         }
         val questions = JSONArray()
         var live = 0
         ids.forEach { chatId ->
-            val msgs = liveMessages(vm, chatId) ?: return@forEach
+            val msgs = pendingMessages(vm, chatId) ?: return@forEach
             live++
             waitingQuestions(msgs).forEach { t ->
                 questionsJson(t.questionnaire, QUESTION_CHARS)?.let { qs ->
                     questions.put(JSONObject().put("chat_id", chatId).put("tool", t.name).put("id", t.id).put("questions", qs))
                 }
+            }
+            // an off-screen AGY approval the pending list has not scanned
+            msgs.forEach { m ->
+                m.toolCalls.filter { it.status == "PENDING_APPROVAL" && it.toolType != ai.antigem.domain.model.ToolType.ASK_CHOICE }
+                    .forEach { t ->
+                        if (approvalKeys.add("$chatId|${t.name}")) {
+                            approvals.put(JSONObject().put("chat_id", chatId).put("tool", t.name)
+                                .put("risk", "unknown").put("summary", t.command.ifBlank { t.output }.take(200)))
+                        }
+                    }
             }
         }
         return json(JSONObject().apply {
@@ -1161,8 +1173,20 @@ object ChatMcp {
             put("live_scanned", live)
             put("approvals", approvals)
             put("questions", questions)
-            put("note", "Questions come from chats already live in the app; an idle chat is not loaded for them.")
+            put("note", "Questions come from live chats, and from AGY chats that are running or waiting; an idle chat is not loaded for them.")
         })
+    }
+
+    /**
+     * Messages a chat in the pending tree can be scanned from: the live ones, or an off-screen AGY chat only while it
+     * runs or waits (its hub/drawer state says so), so an unrelated idle chat is never loaded.
+     */
+    private suspend fun pendingMessages(vm: ChatViewModel, chatId: String): List<ChatMessage>? {
+        liveMessages(vm, chatId)?.let { return it }
+        val conv = vm.allConversations.value.firstOrNull { it.id == chatId } ?: created[chatId] ?: return null
+        val hubWaiting = ai.antigem.data.attention.AttentionHub.chats.value[chatId]?.isWaiting == true
+        if (conv.agent != AgentKind.AGY || !(conv.isRunning || conv.notFullyIdle || hubWaiting)) return null
+        return runCatching { JarvisController.readChat(chatId) }.getOrNull()
     }
 
     /** The tree blackboard: get, set, list or delete one entry, scoped to the root of the named chat's tree. */
@@ -1271,8 +1295,14 @@ object ChatMcp {
     /** One chat's state right now, from what is already in memory. */
     private fun stateOf(vm: ChatViewModel, id: String): JSONObject {
         val conv = vm.allConversations.value.firstOrNull { it.id == id } ?: created[id]
-        val approvals = JarvisController.allPending().count { it.chatId == id }
-        val questions = waitingQuestions(liveMessages(vm, id).orEmpty()).size
+        val pending = JarvisController.allPending().filter { it.chatId == id }
+        val liveQuestions = waitingQuestions(liveMessages(vm, id).orEmpty())
+        // the hub/drawer state knows what an off-screen AGY chat waits on (its steps are not loaded here)
+        val hubWaiting = ai.antigem.data.attention.AttentionHub.chats.value[id]?.waiting.orEmpty()
+        val pendingTools = pending.map { it.tool }.toSet()
+        val questionTools = liveQuestions.map { it.name }.toSet()
+        val approvals = pending.size + hubWaiting.count { it.kind != ai.antigem.data.attention.AttentionHub.QUESTION && it.tool !in pendingTools }
+        val questions = liveQuestions.size + hubWaiting.count { it.kind == ai.antigem.data.attention.AttentionHub.QUESTION && it.tool !in questionTools }
         val busy = JarvisDriver.isBusy(id) || conv?.isRunning == true || conv?.notFullyIdle == true
         return JSONObject().apply {
             put("id", id)
@@ -1288,16 +1318,25 @@ object ChatMcp {
         }
     }
 
-    /** What a chat waits on now: approvals and choice questions (questions from live messages only). */
+    /** What a chat waits on now: approvals and choice questions, live or from the hub/drawer state. */
     private fun waitingJson(vm: ChatViewModel, id: String): JSONArray = JSONArray().apply {
+        val seen = HashSet<String>()
         JarvisController.allPending().filter { it.chatId == id }.forEach {
+            seen.add(it.tool)
             put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary))
         }
         waitingQuestions(liveMessages(vm, id).orEmpty()).forEach { t ->
+            seen.add(t.name)
             put(JSONObject().put("tool", t.name).put("kind", "question").apply {
                 // the prompts and options a callback or chat_results may quote
                 questionsJson(t.questionnaire, QUESTION_CHARS)?.let { put("questions", it) }
             })
+        }
+        // an off-screen AGY chat's waiting steps: what the drawer's badge shows
+        ai.antigem.data.attention.AttentionHub.chats.value[id]?.waiting.orEmpty().forEach { w ->
+            if (seen.add(w.tool)) put(JSONObject().put("tool", w.tool)
+                .put("kind", if (w.kind == ai.antigem.data.attention.AttentionHub.QUESTION) "question" else "approval")
+                .put("summary", w.text))
         }
     }
 
