@@ -3062,10 +3062,32 @@ class AgyChatBackend(
         summaryDisplay: String
     ) {
         val conv = _currentConversation.value ?: return
-        val stepIndex = toolCall.stepIndex
+        applyChoiceOptimistic(conv.id, toolCall, messageId, summaryDisplay)
+        val stepIndex = toolCall.stepIndex ?: return
+        backendScope.launch {
+            val res = agyHubClient.handleAskQuestionInteraction(
+                cascadeId = conv.id,
+                stepIndex = stepIndex,
+                trajectoryId = toolCall.trajectoryId ?: "",
+                responses = responses,
+                hubUrl = AuthPreferences.currentHubUrl
+            )
+            if (res.isFailure) {
+                Log.e("ChatViewModel", "handleAskQuestionInteraction failed: ${res.exceptionOrNull()}")
+                revertChoiceOptimistic(conv.id, toolCall, messageId)
+            }
+        }
+    }
 
-        if (stepIndex != null) {
-            updateEngineNow(conv.id) {
+    /** Marks the question answered in the engine and the card, before the hub confirms it. */
+    private fun applyChoiceOptimistic(
+        chatId: String,
+        toolCall: ai.antigem.domain.model.ToolCall,
+        messageId: String,
+        summaryDisplay: String
+    ) {
+        toolCall.stepIndex?.let { stepIndex ->
+            updateEngineNow(chatId) {
                 trajectoryEngine.markStepResponded(stepIndex)
                 trajectoryEngine.optimisticUpdateStepStatus(
                     stepIndex = stepIndex,
@@ -3074,39 +3096,37 @@ class AgyChatBackend(
                 )
             }
         }
-
-        val msg = _messages.value.find { it.id == messageId }
-        val completedToolCall = toolCall.copy(
-            status = "SUCCESS",
-            output = summaryDisplay
+        val msg = _messages.value.find { it.id == messageId } ?: return
+        val answered = toolCall.copy(status = "SUCCESS", output = summaryDisplay)
+        val updatedToolCalls = msg.toolCalls.map { if (it.stepIndex != null && it.stepIndex == toolCall.stepIndex) answered else it }
+        updateAssistantMessage(
+            msgId = messageId,
+            content = msg.content,
+            thought = msg.thoughtText ?: "",
+            thoughtDuration = msg.thoughtDurationMs,
+            toolCalls = updatedToolCalls,
+            isStreaming = true
         )
-        if (msg != null) {
-            val updatedToolCalls = msg.toolCalls.map { if (it.stepIndex != null && it.stepIndex == toolCall.stepIndex) completedToolCall else it }
-            updateAssistantMessage(
-                msgId = messageId,
-                content = msg.content,
-                thought = msg.thoughtText ?: "",
-                thoughtDuration = msg.thoughtDurationMs,
-                toolCalls = updatedToolCalls,
-                isStreaming = true
-            )
-        }
+    }
 
-        backendScope.launch {
-            val hubUrl = AuthPreferences.currentHubUrl
-            if (stepIndex != null) {
-                val res = agyHubClient.handleAskQuestionInteraction(
-                    cascadeId = conv.id,
-                    stepIndex = stepIndex,
-                    trajectoryId = toolCall.trajectoryId ?: "",
-                    responses = responses,
-                    hubUrl = hubUrl
-                )
-                if (res.isFailure) {
-                    Log.e("ChatViewModel", "handleAskQuestionInteraction failed: ${res.exceptionOrNull()}")
-                }
+    /** Puts the question back when the hub refused the answer. */
+    private fun revertChoiceOptimistic(chatId: String, toolCall: ai.antigem.domain.model.ToolCall, messageId: String) {
+        toolCall.stepIndex?.let { stepIndex ->
+            updateEngineNow(chatId) {
+                trajectoryEngine.unmarkStepResponded(stepIndex)
+                trajectoryEngine.optimisticUpdateStepStatus(stepIndex, ai.antigem.data.remote.dto.CortexStepStatuses.WAITING)
             }
         }
+        val msg = _messages.value.find { it.id == messageId } ?: return
+        val restored = msg.toolCalls.map { if (it.stepIndex != null && it.stepIndex == toolCall.stepIndex) toolCall else it }
+        updateAssistantMessage(
+            msgId = messageId,
+            content = msg.content,
+            thought = msg.thoughtText ?: "",
+            thoughtDuration = msg.thoughtDurationMs,
+            toolCalls = restored,
+            isStreaming = true
+        )
     }
 
     /**
@@ -3121,19 +3141,64 @@ class AgyChatBackend(
         summaryDisplay: String
     ): Result<Unit> {
         if (chatId.isBlank()) return Result.failure(IllegalArgumentException("No chat."))
-        if (chatId == _currentConversation.value?.id) {
-            submitUserChoices(toolCall, messageId, responses, summaryDisplay)
-            return Result.success(Unit)
+        val onScreen = chatId == _currentConversation.value?.id
+        val hubUrl = AuthPreferences.currentHubUrl
+        // the live step: the call's own, the screen's trajectory, or a fresh read of the chat
+        var stepIndex = toolCall.stepIndex
+        var trajectoryId = toolCall.trajectoryId?.takeIf { it.isNotBlank() }
+            ?: if (onScreen) trajectoryEngine.trajectoryId.takeIf { it.isNotBlank() } else null
+        if (stepIndex == null || trajectoryId == null) {
+            hydrateQuestion(chatId, toolCall)?.let { live ->
+                stepIndex = stepIndex ?: live.stepIndex
+                trajectoryId = trajectoryId ?: live.trajectoryId?.takeIf { it.isNotBlank() }
+            }
         }
-        val stepIndex = toolCall.stepIndex
-            ?: return Result.failure(IllegalStateException("This question has no step."))
-        return agyHubClient.handleAskQuestionInteraction(
+        if (stepIndex == null) return Result.failure(IllegalStateException("This question has no step."))
+
+        if (onScreen) applyChoiceOptimistic(chatId, toolCall, messageId, summaryDisplay)
+        var res = agyHubClient.handleAskQuestionInteraction(
             cascadeId = chatId,
             stepIndex = stepIndex,
-            trajectoryId = toolCall.trajectoryId ?: "",
-            responses = responses
+            trajectoryId = trajectoryId ?: "",
+            responses = responses,
+            hubUrl = hubUrl
         )
+        // an off-screen step can have moved since it was read: read it again and retry once
+        if (res.isFailure && !onScreen && isInputNotRegistered(res)) {
+            hydrateQuestion(chatId, toolCall)?.let { live ->
+                val liveStep = live.stepIndex
+                if (liveStep != null) {
+                    res = agyHubClient.handleAskQuestionInteraction(
+                        cascadeId = chatId,
+                        stepIndex = liveStep,
+                        trajectoryId = live.trajectoryId?.takeIf { it.isNotBlank() } ?: trajectoryId ?: "",
+                        responses = responses,
+                        hubUrl = hubUrl
+                    )
+                }
+            }
+        }
+        if (onScreen && res.isFailure) revertChoiceOptimistic(chatId, toolCall, messageId)
+        return res
     }
+
+    /** The same question as a fresh read of chat [chatId] has it (live trajectory and step), or null. */
+    private suspend fun hydrateQuestion(chatId: String, toolCall: ai.antigem.domain.model.ToolCall): ai.antigem.domain.model.ToolCall? {
+        val messages = ai.antigem.data.jarvis.JarvisController.readChat(chatId)
+        if (messages.isEmpty()) return null
+        val prompts = toolCall.questionnaire?.questions?.map { it.prompt }.orEmpty()
+        return messages.asReversed().asSequence()
+            .flatMap { m -> m.toolCalls.asReversed().asSequence() }
+            .filter { it.toolType == ai.antigem.domain.model.ToolType.ASK_CHOICE }
+            .firstOrNull { t ->
+                (toolCall.stepIndex != null && t.stepIndex == toolCall.stepIndex) ||
+                    (prompts.isNotEmpty() && t.questionnaire?.questions?.map { q -> q.prompt } == prompts) ||
+                    (t.name == toolCall.name && t.output == toolCall.output)
+            }
+    }
+
+    private fun isInputNotRegistered(res: Result<Unit>): Boolean =
+        res.exceptionOrNull()?.message?.contains("not registered", ignoreCase = true) == true
 
     fun skipUserChoices(
         toolCall: ai.antigem.domain.model.ToolCall,
