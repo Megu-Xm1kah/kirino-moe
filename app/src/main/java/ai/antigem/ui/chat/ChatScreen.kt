@@ -391,7 +391,22 @@ fun ChatScreen(
     val jarvisEnabled by ai.antigem.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
     val currentConv by viewModel.currentConversation.collectAsState()
     // a Claude Code subagent's transcript: it can only be read
-    val isReadOnlyChat = currentConv?.readOnly == true
+    val isSubagentReadOnly = currentConv?.readOnly == true
+    // an orchestrator-managed viewer chat: the composer folds into a strip until the user takes it over
+    remember(context) { ai.antigem.data.chat.ChatReadOnly.init(context) }
+    val readOnlyIds by ai.antigem.data.chat.ChatReadOnly.readOnlyIds.collectAsState()
+    val isManagedReadOnly = currentConv?.id?.let { it in readOnlyIds } == true
+    val isReadOnlyChat = isSubagentReadOnly || isManagedReadOnly
+    // the chat above a managed one, for the strip (its agent's own parent first, then a summon link)
+    remember(context) { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
+    val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
+    val readOnlyParentTitle = remember(currentConv?.id, currentConv?.parentConversationId, conversations, jarvisConversations, summonedLinks) {
+        val known = conversations + jarvisConversations
+        // the same rule as the sidebar tree: the agent's own parent when it is listed, else a summon link
+        val native = currentConv?.parentConversationId?.takeIf { pid -> known.any { it.id == pid } }
+        val parentId = native ?: currentConv?.id?.let { summonedLinks[it] }
+        parentId?.let { pid -> known.firstOrNull { it.id == pid }?.title?.takeIf { it.isNotBlank() } }
+    }
     // subagents of the chat on screen (and theirs), newest first: the agents chip of the Claude strip
     val chatSubagents = remember(conversations, currentConv?.id) {
         val root = currentConv?.id
@@ -3806,8 +3821,18 @@ fun ChatScreen(
                 }
 
                 // a subagent's chat can only be read: a note instead of the input
-                if (isReadOnlyChat) {
+                if (isSubagentReadOnly) {
                     ai.antigem.ui.claude.ReadOnlySubagentNote(currentConv?.subagentTypeName)
+                }
+
+                // an orchestrator-managed chat: one compact line instead of the tall composer
+                if (isManagedReadOnly) {
+                    ReadOnlyViewerBar(
+                        parentTitle = readOnlyParentTitle,
+                        busy = isActivelyRunning,
+                        onStop = { showStopConfirmDialog = true },
+                        onTakeOver = { currentConv?.id?.let { ai.antigem.data.chat.ChatReadOnly.setReadOnly(it, false) } }
+                    )
                 }
 
                 // Chat Input Bar with Bottom Model & Thinking Selector Pills (Claude Android Style)

@@ -101,6 +101,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // chats opened before show their kept newest part at once while their agent loads them (see messages)
         ChatTails.init(application)
+        // chats an orchestrator marked read-only: the viewer bar reads it, chat_mcp writes it
+        ai.antigem.data.chat.ChatReadOnly.init(application)
         // an opened card whose output came cut (a preview, an Antigravity step without its detail): the open chat's
         // agent reads it whole
         // the first view model keeps it: the floating window has a second one, and it must not take the main's
@@ -667,6 +669,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // the sidebar's summon tree forgets it too (its summoned children become roots)
         ai.antigem.data.preferences.SummonedChatLinks.init(getApplication())
         ai.antigem.data.preferences.SummonedChatLinks.forget(id)
+        // a read-only mark goes with the chat it was put on
+        ai.antigem.data.chat.ChatReadOnly.forget(id)
     }
     fun forkConversation(id: String) {
         flushMemoryWait()

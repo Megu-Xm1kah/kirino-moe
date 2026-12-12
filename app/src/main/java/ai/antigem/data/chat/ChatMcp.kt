@@ -90,8 +90,8 @@ object ChatMcp {
 
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("chat_list",
-            "List the app's chats, newest first: id, title, agent, whether it is running, the model, the project, " +
-                "how long ago it changed, and the open approvals in it.",
+            "List the app's chats, newest first: id, title, agent, whether it is running, whether it is read-only, " +
+                "the model, the project, how long ago it changed, and the open approvals in it.",
             emptyList(),
             "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
@@ -101,8 +101,8 @@ object ChatMcp {
             "limit" to prop("number", "How many to return (default 15, at most 50)"),
             "offset" to prop("number", "How many to skip (default 0)")))
         put(tool("chat_status",
-            "One chat's state: whether it is the one on screen, whether it is running, the approvals and questions " +
-                "waiting in it, and whether older messages are not loaded. Without an id, the chat on screen.",
+            "One chat's state: whether it is the one on screen, whether it is running or read-only, the approvals and " +
+                "questions waiting in it, and whether older messages are not loaded. Without an id, the chat on screen.",
             emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
         put(tool("chat_messages",
             "Read a chat's messages, newest first by default, with tool calls left out unless asked. Without an id, " +
@@ -128,7 +128,8 @@ object ChatMcp {
                 .put("items", JSONObject().put("type", "string")),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "from" to prop("string", "Required: your own chat id from the hidden line \"Your chat id: ...\" in your messages; the delivered prompt says who sent it."),
-            "reply_to" to prop("string", "Chat id to call back once this chat settles (finishes, or waits on an approval or a question); one callback per prompt (optional)")))
+            "reply_to" to prop("string", "Chat id to call back once this chat settles (finishes, or waits on an approval or a question); one callback per prompt (optional)"),
+            "read_only" to prop("boolean", "Mark the chat read-only (true: the user sees a compact viewer bar instead of the input, with a Take over button) or clear it (false); omitted leaves it unchanged. A read-only chat still takes prompts from you")))
         put(tool("chat_model",
             "Change one chat's model, by id (never the chat on screen by default: naming the chat is required). " +
                 "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
@@ -220,7 +221,8 @@ object ChatMcp {
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
-            "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)")))
+            "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
+            "read_only" to prop("boolean", "Start it read-only: the user sees a compact viewer bar instead of the input until they take it over; you can still prompt it (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
                 "The move is refused when it would make a chat its own parent or a loop. Display only: the " +
@@ -945,6 +947,11 @@ object ChatMcp {
         val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
+        // read-only never blocks the orchestrator: it is a viewer lock for the human, set or cleared only when asked
+        if (args.has("read_only")) {
+            ChatReadOnly.init(vm.getApplication())
+            ChatReadOnly.setReadOnly(conv.id, args.optBoolean("read_only"))
+        }
         // the agent answers in that chat, whether or not the user is looking at it
         await(1_500) { JarvisDriver.isBusy(conv.id) }
         if (replyTo != null) watchCallback(vm, conv.id, replyTo)
@@ -1020,6 +1027,11 @@ object ChatMcp {
                     mode = mode
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+            // a chat started in viewer mode: its id may be temporary (Codex remaps it), and the mark moves with it
+            if (args.has("read_only")) {
+                ChatReadOnly.init(vm.getApplication())
+                ChatReadOnly.setReadOnly(chatId, args.optBoolean("read_only"))
+            }
             // the edge is display only: the sidebar nests the child under the parent
             if (parentId != chatId) {
                 ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
@@ -1658,6 +1670,7 @@ object ChatMcp {
         put("updated", ago(c.updatedAt))
         put("archived", c.archived)
         put("pinned", isPinned(vm, c.id))
+        put("read_only", ChatReadOnly.isReadOnly(c.id))
         tree.parentOf[c.id]?.let { put("parent", it) }
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)

@@ -1164,6 +1164,9 @@ class CodexChatBackend(
         }
         // files copied for the first message were kept under the temporary id
         ai.antigem.data.files.AttachedFiles.moveCopies(application, tempId, threadId)
+        // a read-only mark follows the chat to its permanent id
+        ai.antigem.data.chat.ChatReadOnly.init(application)
+        ai.antigem.data.chat.ChatReadOnly.remap(tempId, threadId)
         publishConversations()
     }
 
@@ -1198,6 +1201,9 @@ class CodexChatBackend(
         val gc = ai.antigem.data.context.GlobalContext
         gc.markSent(newId, gc.fingerprint())
         ai.antigem.data.files.AttachedFiles.moveCopies(application, oldId, newId)
+        // a read-only mark follows the chat to its new id
+        ai.antigem.data.chat.ChatReadOnly.init(application)
+        ai.antigem.data.chat.ChatReadOnly.remap(oldId, newId)
         publishConversations()
     }
 
