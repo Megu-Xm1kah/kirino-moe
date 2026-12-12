@@ -3086,6 +3086,8 @@ class AgyChatBackend(
         messageId: String,
         summaryDisplay: String
     ) {
+        // the user may switch chats while the hub answers: never touch another chat's state
+        if (_currentConversation.value?.id != chatId) return
         toolCall.stepIndex?.let { stepIndex ->
             updateEngineNow(chatId) {
                 trajectoryEngine.markStepResponded(stepIndex)
@@ -3096,6 +3098,7 @@ class AgyChatBackend(
                 )
             }
         }
+        if (_currentConversation.value?.id != chatId) return
         val msg = _messages.value.find { it.id == messageId } ?: return
         val answered = toolCall.copy(status = "SUCCESS", output = summaryDisplay)
         val updatedToolCalls = msg.toolCalls.map { if (it.stepIndex != null && it.stepIndex == toolCall.stepIndex) answered else it }
@@ -3109,14 +3112,16 @@ class AgyChatBackend(
         )
     }
 
-    /** Puts the question back when the hub refused the answer. */
+    /** Puts the question back when the hub refused the answer (only if its chat is still on screen). */
     private fun revertChoiceOptimistic(chatId: String, toolCall: ai.antigem.domain.model.ToolCall, messageId: String) {
+        if (_currentConversation.value?.id != chatId) return
         toolCall.stepIndex?.let { stepIndex ->
             updateEngineNow(chatId) {
                 trajectoryEngine.unmarkStepResponded(stepIndex)
                 trajectoryEngine.optimisticUpdateStepStatus(stepIndex, ai.antigem.data.remote.dto.CortexStepStatuses.WAITING)
             }
         }
+        if (_currentConversation.value?.id != chatId) return
         val msg = _messages.value.find { it.id == messageId } ?: return
         val restored = msg.toolCalls.map { if (it.stepIndex != null && it.stepIndex == toolCall.stepIndex) toolCall else it }
         updateAssistantMessage(
@@ -3153,12 +3158,13 @@ class AgyChatBackend(
                 trajectoryId = trajectoryId ?: live.trajectoryId?.takeIf { it.isNotBlank() }
             }
         }
-        if (stepIndex == null) return Result.failure(IllegalStateException("This question has no step."))
+        // a var set inside a lambda cannot be smart cast: take the value once
+        val resolvedStep = stepIndex ?: return Result.failure(IllegalStateException("This question has no step."))
 
         if (onScreen) applyChoiceOptimistic(chatId, toolCall, messageId, summaryDisplay)
         var res = agyHubClient.handleAskQuestionInteraction(
             cascadeId = chatId,
-            stepIndex = stepIndex,
+            stepIndex = resolvedStep,
             trajectoryId = trajectoryId ?: "",
             responses = responses,
             hubUrl = hubUrl
@@ -3182,19 +3188,34 @@ class AgyChatBackend(
         return res
     }
 
-    /** The same question as a fresh read of chat [chatId] has it (live trajectory and step), or null. */
+    /** The same waiting question as a fresh read of chat [chatId] has it (live trajectory and step), or null. */
     private suspend fun hydrateQuestion(chatId: String, toolCall: ai.antigem.domain.model.ToolCall): ai.antigem.domain.model.ToolCall? {
         val messages = ai.antigem.data.jarvis.JarvisController.readChat(chatId)
         if (messages.isEmpty()) return null
-        val prompts = toolCall.questionnaire?.questions?.map { it.prompt }.orEmpty()
+        val wanted = questionSignature(toolCall.questionnaire)
         return messages.asReversed().asSequence()
             .flatMap { m -> m.toolCalls.asReversed().asSequence() }
-            .filter { it.toolType == ai.antigem.domain.model.ToolType.ASK_CHOICE }
+            .filter { it.toolType == ai.antigem.domain.model.ToolType.ASK_CHOICE && isWaitingQuestion(it) }
             .firstOrNull { t ->
-                (toolCall.stepIndex != null && t.stepIndex == toolCall.stepIndex) ||
-                    (prompts.isNotEmpty() && t.questionnaire?.questions?.map { q -> q.prompt } == prompts) ||
-                    (t.name == toolCall.name && t.output == toolCall.output)
+                // the question itself (text and options) first: a step number can have moved; never name/output alone
+                when {
+                    wanted.isNotEmpty() -> questionSignature(t.questionnaire) == wanted
+                    toolCall.stepIndex != null -> t.stepIndex == toolCall.stepIndex
+                    else -> false
+                }
             }
+    }
+
+    /** One line per question: its text and the options it offers, for matching the same question across reads. */
+    private fun questionSignature(q: ai.antigem.domain.model.ChoiceQuestionnaire?): List<String> =
+        q?.questions.orEmpty().map { question ->
+            question.prompt + "|" + question.options.joinToString(",") { "${it.id}:${it.label}" }
+        }
+
+    /** A question still waiting for an answer (not one already answered or cancelled). */
+    private fun isWaitingQuestion(t: ai.antigem.domain.model.ToolCall): Boolean {
+        val status = t.status.uppercase()
+        return status == "AWAITING_CHOICE" || status == "PENDING_APPROVAL" || status.contains("WAIT")
     }
 
     private fun isInputNotRegistered(res: Result<Unit>): Boolean =

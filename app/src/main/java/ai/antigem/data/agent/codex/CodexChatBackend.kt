@@ -1943,7 +1943,7 @@ class CodexChatBackend(
      * history: only the title instructions and the first message (plus the tool text every Codex thread carries).
      */
     private fun requestTitleOnce(threadId: String) {
-        if (threadId !in createdSnapshot() || threadId in customTitles) return
+        if (threadId !in createdSnapshot() || customTitles.containsKey(threadId)) return
         val prompts = transcript.prompts()
         if (prompts.size != 1 || !titleAsked.add(threadId)) return
         val raw = prompts.first()
@@ -1990,7 +1990,7 @@ class CodexChatBackend(
                     ?.let { ai.antigem.data.remote.PromptExpansion.cleanTitle(it).trim().take(60) }
                     ?.takeIf { it.isNotBlank() } ?: return@launch
                 // a rename while the title was being made wins
-                if (threadId in customTitles) return@launch
+                if (customTitles.containsKey(threadId)) return@launch
                 client.rpc("thread/name/set", buildJsonObject { put("threadId", threadId); put("name", title) })
                     .onSuccess {
                         // and one that landed while this was saving is put back

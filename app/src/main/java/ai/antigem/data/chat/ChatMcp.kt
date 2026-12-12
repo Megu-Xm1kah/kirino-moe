@@ -1368,10 +1368,6 @@ object ChatMcp {
             append("\nchat: ").append(target)
             append("\nstatus: ").append(state.optString("state"))
             if (state.optBoolean("busy")) append(" (busy)")
-            if (reply.isNotBlank()) {
-                append("\nlatest reply: ").append(reply.take(CALLBACK_REPLY_CHARS))
-                if (reply.length > CALLBACK_REPLY_CHARS) append("…")
-            }
             if (waiting.length() > 0) {
                 append("\nwaiting: ")
                 append((0 until waiting.length()).joinToString("; ") { i ->
@@ -1383,6 +1379,10 @@ object ChatMcp {
                             ?.let { append(" - ").append(it.take(200)) }
                     }
                 })
+            }
+            if (reply.isNotBlank()) {
+                append("\nlatest reply: ").append(reply.take(CALLBACK_REPLY_CHARS))
+                if (reply.length > CALLBACK_REPLY_CHARS) append("…")
             }
             append("\nDetails: chat_status with id ").append(target)
             append("; continue: chat_prompt with id ").append(target).append(".")

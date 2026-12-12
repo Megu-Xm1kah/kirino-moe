@@ -1355,9 +1355,17 @@ class OpenCodeChatBackend(
             return switched.map { }
         }
         // the same rules selectAgent writes: the agent's own, under the approval mode the user already chose
-        client.api("PATCH", "/session/$sessionId", buildJsonObject {
+        val rules = client.api("PATCH", "/session/$sessionId", buildJsonObject {
             put("permissions", sessionRules(prefs.permissionMode.value, agentId) ?: JsonArray(emptyList()))
-        }).onFailure { _toasts.tryEmit("Could not apply $agentId's permissions: ${it.message}") }
+        })
+        if (rules.isFailure) {
+            // half a switch is worse than none: put the agent back, here and on the session
+            if (shown != null) {
+                _agent.value = previous
+                client.post("/session/$sessionId/agent", buildJsonObject { put("agent", previous) })
+            }
+            return rules.map { }
+        }
         return switched.map { }
     }
 

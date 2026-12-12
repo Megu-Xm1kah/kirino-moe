@@ -1296,7 +1296,7 @@ class ClaudeChatBackend(
      */
     private fun requestTitleOnce() {
         val id = attachedId ?: return
-        if (id in customTitles) return
+        if (customTitles.containsKey(id)) return
         val prompts = _messages.value.filter { it.role == ai.antigem.domain.model.MessageRole.USER }
         if (prompts.size != 1 || !titleAsked.add(id)) return
         val first = prompts.first()

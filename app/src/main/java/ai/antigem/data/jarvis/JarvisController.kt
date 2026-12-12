@@ -1965,10 +1965,9 @@ object JarvisController {
                 when {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name -> jarvisClaude.selectModel(modelId)
                     task != null -> task.selectModel(modelId)
-                    else -> {
-                        val b = opsClaude
-                        if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                        b.selectModel(modelId)
+                    else -> opsClaudeLock.withLock {
+                        if (opsClaude.currentConversation.value?.id != id) { opsClaude.selectConversation(id); delay(900) }
+                        opsClaude.selectModel(modelId)
                     }
                 }
             }
@@ -2002,10 +2001,9 @@ object JarvisController {
                 when {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name -> jarvisClaude.stopStreaming()
                     vm.currentConversation.value?.id == id -> vm.claudeBackend.stopStreaming()
-                    else -> {
-                        val b = opsClaude
-                        if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(700) }
-                        b.stopStreaming()
+                    else -> opsClaudeLock.withLock {
+                        if (opsClaude.currentConversation.value?.id != id) { opsClaude.selectConversation(id); delay(700) }
+                        opsClaude.stopStreaming()
                     }
                 }
                 "Stopped."
@@ -2036,7 +2034,15 @@ object JarvisController {
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
-                    ai.antigem.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, id)
+                    val engine = ai.antigem.domain.chat.TrajectoryEngine()
+                    val loaded = engine.ingestStepsDirect(steps, id)
+                    // the steps' trajectory id stays on the tool calls, so a question can be answered with it
+                    val trajectory = engine.trajectoryId
+                    if (trajectory.isBlank()) loaded else loaded.map { m ->
+                        m.copy(toolCalls = m.toolCalls.map { t ->
+                            if (t.trajectoryId.isNullOrBlank()) t.copy(trajectoryId = trajectory) else t
+                        })
+                    }
                 }
             }
         }.getOrDefault(emptyList())
