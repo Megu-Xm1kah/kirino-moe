@@ -454,13 +454,17 @@ class AndroidLocalBridgeServer private constructor() {
         return KirinoMcpAccess.Catalog(tools, unavailable)
     }
 
-    private fun describeKirinoTool(server: String, tool: JSONObject) = KirinoMcpAccess.Tool(
-        server, tool.getString("name"), tool.optString("description"),
-        ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool),
-        ai.antigem.data.miniapps.MiniAppMcpAccess.isSensitiveTool(server, tool.optString("name")),
-        surface = tool.optString("x-kirino-surface").takeIf { it.isNotBlank() }
-            ?: KirinoMcpAccess.surfaceOf(tool.optString("name")),
-    )
+    private fun describeKirinoTool(server: String, tool: JSONObject): KirinoMcpAccess.Tool {
+        val name = tool.optString("name")
+        return KirinoMcpAccess.Tool(
+            server, name, tool.optString("description"),
+            ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool),
+            // a mini app's rule, plus the tools the picker must never hand out in App control
+            ai.antigem.data.miniapps.MiniAppMcpAccess.isSensitiveTool(server, name) || name in KirinoMcpAccess.SENSITIVE_TOOLS,
+            surface = tool.optString("x-kirino-surface").takeIf { it.isNotBlank() }
+                ?: KirinoMcpAccess.surfaceOf(name),
+        )
+    }
 
     private suspend fun handleKirinoMcp(request: JSONObject, profile: KirinoMcpAccess.Profile, session: String?): JSONObject {
         val context = checkNotNull(appContext)
@@ -519,12 +523,13 @@ class AndroidLocalBridgeServer private constructor() {
      */
     suspend fun callMcpInProcess(context: Context, serverName: String, request: JSONObject): JSONObject? {
         // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself;
+        // chat_mcp reaches every chat, sends prompts, approves tools and deletes chats;
         // Teams' tools act as a member of the user's company; agents_mcp reads the user's agent accounts and answers approvals;
         // automation_mcp schedules prompts and commands and posts attention; files_mcp restores project files: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
             it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
-                it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER && it != McpEndpoint.TEAM &&
-                it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES
+                it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER &&
+                it != McpEndpoint.TEAM && it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)

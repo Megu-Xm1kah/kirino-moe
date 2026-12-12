@@ -11615,6 +11615,7 @@
     "settings.kirinoMcp.recommended": "Recommended",
     "settings.kirinoMcp.toolsOn": "{count} tools on",
     "settings.kirinoMcp.chatGroup": "Chats",
+    "settings.kirinoMcp.automationGroup": "Automation",
     "settings.kirinoMcp.individualServers": "Individual Kirino servers",
     "settings.kirinoMcp.individualServersHint": "The same tools as Ultra Max, one server at a time",
     "settings.kirinoMcp.individualServersAdded": "{count} already added"

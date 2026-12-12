@@ -473,6 +473,39 @@ object ChatMcp {
     /** Of those, the ones that already got a prompt, so they have a session and can be opened or copied. */
     private val prompted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** The spawn caps are checked and reserved under this lock; the count is per tree root. */
+    private val spawnLock = Any()
+    private val spawnReserved = HashMap<String, Int>()
+
+    /**
+     * Reserves one place under [parentId]'s tree and returns its root, or the error JSON when the caps refuse it.
+     * The reservation counts as a chat until it is released, so two chat_new calls at once cannot both pass the check.
+     */
+    private fun reserveSpawn(vm: ChatViewModel, parentId: String): Pair<String?, JSONObject?> = synchronized(spawnLock) {
+        val tree = chatTree(vm)
+        val depth = tree.depth(parentId) + 1
+        if (depth > MAX_TREE_DEPTH) {
+            return@synchronized null to error("That would nest $depth levels deep; a chat tree is at most $MAX_TREE_DEPTH levels. Use a parent nearer the top.")
+        }
+        val root = tree.rootOf(parentId)
+        val held = spawnReserved[root] ?: 0
+        val descendants = tree.subtree(root).size + held
+        if (descendants >= MAX_TREE_DESCENDANTS) {
+            return@synchronized null to error("The tree under \"$root\" already has $descendants chats; the limit is $MAX_TREE_DESCENDANTS.")
+        }
+        spawnReserved[root] = held + 1
+        root to null
+    }
+
+    /** Lets a reserved place go: once the new chat is in the tree, or when starting it failed. */
+    private fun releaseSpawn(root: String?) {
+        if (root == null) return
+        synchronized(spawnLock) {
+            val held = spawnReserved[root] ?: return
+            if (held <= 1) spawnReserved.remove(root) else spawnReserved[root] = held - 1
+        }
+    }
+
     /** The agent an id belongs to, when the chat itself is not listed (a subagent's chat, a fresh one). */
     private fun agentOfId(id: String): AgentKind? = when {
         id.startsWith("ses_") -> AgentKind.OPENCODE
@@ -770,51 +803,48 @@ object ChatMcp {
         if (!knownParent) {
             return error("No chat with id \"$parentId\": parent must be your own chat id from the hidden line in your messages.")
         }
-        // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end
-        val tree = chatTree(vm)
-        val depth = tree.depth(parentId) + 1
-        if (depth > MAX_TREE_DEPTH) {
-            return error("That would nest $depth levels deep; a chat tree is at most $MAX_TREE_DEPTH levels. Use a parent nearer the top.")
-        }
-        val root = tree.rootOf(parentId)
-        val descendants = tree.subtree(root).size
-        if (descendants >= MAX_TREE_DESCENDANTS) {
-            return error("The tree under \"$root\" already has $descendants chats; the limit is $MAX_TREE_DESCENDANTS.")
-        }
-        val sendsText = args.optString("text").trim().isNotBlank()
-        val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }
-        if (replyTo != null && knownChat(vm, replyTo) == null) {
-            return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
-        }
-        val chatId = runCatching {
-            JarvisDriver.create(
-                agent,
-                prompt = args.optString("text").trim().takeIf { it.isNotBlank() },
-                project = args.optString("project").trim().takeIf { it.isNotBlank() },
-                model = args.optString("model").trim().takeIf { it.isNotBlank() }
-            )
-        }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
-        // the edge is display only: the sidebar nests the child under the parent
-        if (parentId != chatId) {
-            ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
-            ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
-        }
-        if (sendsText) prompted.add(chatId)
-        if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
-        val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
-            ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
-        return json(row(vm, conv).apply {
-            put("started", true)
-            put("parent", parentId)
-            put("on_screen", chatId == vm.currentConversation.value?.id)
-            put("listed", conv.title.isNotBlank())
-            if (replyTo != null) {
-                put("reply_to", replyTo)
-                put("watching", sendsText)
-                if (!sendsText) put("reply_to_note", "No turn was started, so nothing is watched; pass reply_to to chat_prompt when the chat gets one.")
+        // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
+        // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
+        val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
+        if (refusal != null) return refusal
+        try {
+            val sendsText = args.optString("text").trim().isNotBlank()
+            val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }
+            if (replyTo != null && knownChat(vm, replyTo) == null) {
+                return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
             }
-            put("note", "The chat runs in the background; the page did not move, and the chat joins the list in a few seconds.")
-        })
+            val chatId = runCatching {
+                JarvisDriver.create(
+                    agent,
+                    prompt = args.optString("text").trim().takeIf { it.isNotBlank() },
+                    project = args.optString("project").trim().takeIf { it.isNotBlank() },
+                    model = args.optString("model").trim().takeIf { it.isNotBlank() }
+                )
+            }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+            // the edge is display only: the sidebar nests the child under the parent
+            if (parentId != chatId) {
+                ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
+                ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
+            }
+            if (sendsText) prompted.add(chatId)
+            if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
+            val conv = vm.allConversations.value.firstOrNull { it.id == chatId }
+                ?: Conversation(id = chatId, title = "", sessionId = chatId, agent = agent).also { created[chatId] = it }
+            return json(row(vm, conv).apply {
+                put("started", true)
+                put("parent", parentId)
+                put("on_screen", chatId == vm.currentConversation.value?.id)
+                put("listed", conv.title.isNotBlank())
+                if (replyTo != null) {
+                    put("reply_to", replyTo)
+                    put("watching", sendsText)
+                    if (!sendsText) put("reply_to_note", "No turn was started, so nothing is watched; pass reply_to to chat_prompt when the chat gets one.")
+                }
+                put("note", "The chat runs in the background; the page did not move, and the chat joins the list in a few seconds.")
+            })
+        } finally {
+            releaseSpawn(reservedRoot)
+        }
     }
 
     /** Moves a chat under another in the sidebar tree (the summon links), or detaches it back to a root. */
@@ -1092,7 +1122,10 @@ object ChatMcp {
             put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary))
         }
         waitingQuestions(liveMessages(vm, id).orEmpty()).forEach { t ->
-            put(JSONObject().put("tool", t.name).put("kind", "question"))
+            put(JSONObject().put("tool", t.name).put("kind", "question").apply {
+                // the prompts and options a callback or chat_results may quote
+                questionsJson(t.questionnaire, QUESTION_CHARS)?.let { put("questions", it) }
+            })
         }
     }
 
@@ -1183,14 +1216,20 @@ object ChatMcp {
             append("\nDetails: chat_status with id ").append(target)
             append("; continue: chat_prompt with id ").append(target).append(".")
         }
-        callbackWoken[replyTo] = target to System.currentTimeMillis()
-        val first = runCatching { JarvisDriver.send(replyTo, text) }
-        if (first.isFailure) {
-            // replyTo may be mid-turn with no queue: wait for it to go idle, then try once more
-            val deadline = System.currentTimeMillis() + 60_000
-            while (JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) delay(2_000)
-            if (!JarvisDriver.isBusy(replyTo)) runCatching { JarvisDriver.send(replyTo, text) }
+        // the watch may have been replaced while the reply was read: only the current one sends
+        if (watches["$target->$replyTo"] != token) return
+        if (JarvisDriver.send(replyTo, text).isSuccess) {
+            callbackWoken[replyTo] = target to System.currentTimeMillis()
+            return
         }
+        // replyTo may be mid-turn with no queue: wait for it to go idle, then try once more
+        val deadline = System.currentTimeMillis() + 60_000
+        while (watches["$target->$replyTo"] == token && JarvisDriver.isBusy(replyTo) && System.currentTimeMillis() < deadline) {
+            delay(2_000)
+        }
+        if (watches["$target->$replyTo"] != token || JarvisDriver.isBusy(replyTo)) return
+        JarvisDriver.send(replyTo, text)
+            .onSuccess { callbackWoken[replyTo] = target to System.currentTimeMillis() }
     }
 
     /** The chat [args] names, else the chat on screen (null: neither). */

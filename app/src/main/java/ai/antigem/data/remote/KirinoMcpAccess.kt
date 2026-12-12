@@ -58,6 +58,13 @@ internal object KirinoMcpAccess {
         "schedule_list"
     )
 
+    /**
+     * Tools that act on the user's chats or projects beyond changing a page: approving or rejecting tool calls,
+     * deleting a chat, scheduling work and restoring checkpoints. Marked sensitive, so the App control preset never
+     * grants them and each one has to be picked by name.
+     */
+    val SENSITIVE_TOOLS = setOf("schedule_create", "checkpoint_restore", "chat_approve", "chat_reject", "chat_delete")
+
     /** The part of the app a tool works: the app itself, its chats, or the screen. */
     fun surfaceOf(name: String): String = when {
         name.startsWith("app_ui_") -> "screen"

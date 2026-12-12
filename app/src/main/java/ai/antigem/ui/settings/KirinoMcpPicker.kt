@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
@@ -91,6 +92,7 @@ private fun iconFor(server: String): ImageVector = when (server) {
     "pet_mcp" -> Icons.Outlined.Pets
     "team_mcp" -> Icons.Outlined.Groups
     "automation_mcp" -> Icons.Outlined.Schedule
+    "agents_mcp" -> Icons.Outlined.SmartToy
     else -> Icons.Outlined.Hub
 }
 
@@ -101,6 +103,8 @@ internal fun kirinoGroupTitle(server: String, sectionTitles: Map<String, String>
         "app_mcp" -> L.settings.kirinoMcp.appGroup
         "files_mcp" -> L.common.files
         "team_mcp" -> L.common.teams
+        "agents_mcp" -> L.settings.dialog.agents
+        "automation_mcp" -> L.settings.kirinoMcp.automationGroup
         else -> server
     }
 
