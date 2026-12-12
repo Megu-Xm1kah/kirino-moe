@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Extension
@@ -34,7 +36,9 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -352,6 +356,7 @@ fun OpenCodeSideQuestionDialog(backend: OpenCodeChatBackend, initialQuestion: St
 @Composable
 fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
     val usage by backend.contextUsage.collectAsState()
+    val compacting by backend.isCompacting.collectAsState()
     LaunchedEffect(Unit) { backend.refreshContextUsage() }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -385,6 +390,20 @@ fun OpenCodeContextDialog(backend: OpenCodeChatBackend, onDismiss: () -> Unit) {
                             )
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = { backend.compactNow() },
+                    enabled = !compacting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (compacting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp)
+                    else Icon(Icons.Outlined.Compress, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (compacting) L.agent.openCodeChatBackend.compactingTheConversation
+                        else L.opencode.chatUi.compactNow
+                    )
                 }
             }
         },

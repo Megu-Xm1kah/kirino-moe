@@ -98,6 +98,9 @@ class OpenCodeChatBackend(
     /** How full the open chat's context window is and what fills it (null until OpenCode answers). */
     val contextUsage: StateFlow<OpenCodeContextUsage?> = _contextUsage.asStateFlow()
     private var contextJob: Job? = null
+    private val _isCompacting = MutableStateFlow(false)
+    /** The chat on screen is compacting (OpenCode is summarizing its history). */
+    val isCompacting: StateFlow<Boolean> = _isCompacting.asStateFlow()
 
     /** A turn of the chat on screen is running (also while it waits for an approval). */
     val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
@@ -295,6 +298,22 @@ class OpenCodeChatBackend(
                     .filter { it.tokens > 0 && it.id.isNotBlank() }
                     .sortedByDescending { it.tokens }
             )
+        }
+    }
+
+    /**
+     * Compacts the chat on screen now (the context dialog's Compact Now): OpenCode summarizes the history and the
+     * window frees up. It does not stop a running reply, so it is refused while a turn is active.
+     */
+    fun compactNow() {
+        val conv = currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
+        backendScope.launch(worker) {
+            if (transcripts[conv.id]?.isTurnActive == true) {
+                _toasts.tryEmit(L.agent.openCodeChatBackend.waitForTheReplyToFinish)
+                return@launch
+            }
+            client.post("/session/${conv.id}/compact")
+                .onFailure { _toasts.tryEmit(L.agent.openCodeChatBackend.couldNotCompactTheChat) }
         }
     }
 
@@ -1592,6 +1611,8 @@ class OpenCodeChatBackend(
                 }
                 return
             }
+            // the window freed up: the chip and the dialog read the new size
+            "session.compaction.ended", "session.compaction.failed" -> refreshContextUsage()
             "session.model.selected" -> OpenCodeTranscript.modelRef(d.o("model"))?.let {
                 _selectedModelId.value = it
                 _variant.value = d.o("model").str("variant")
@@ -1625,6 +1646,7 @@ class OpenCodeChatBackend(
         _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
         _pendingPermissions.value = transcript.pendingPermissions.values.toList()
         _isStreaming.value = transcript.isTurnActive
+        _isCompacting.value = transcript.compacting
         _notice.value = when {
             transcript.compacting -> L.agent.openCodeChatBackend.compactingTheConversation
             else -> transcript.retryNotice
