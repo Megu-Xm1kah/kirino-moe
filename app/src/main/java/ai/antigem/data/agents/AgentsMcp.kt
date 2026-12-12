@@ -445,7 +445,8 @@ object AgentsMcp {
         }
         val model = b?.selectedModelId?.value.orEmpty()
             .ifBlank { chat?.modelId.orEmpty() }
-            .ifBlank { vm.openCodeBackend.selectedModelId.value }
+            .ifBlank { if (chat == null) vm.openCodeBackend.selectedModelId.value else "" }
+        if (model.isBlank()) return "That chat's model is not known; open it once first."
         val variants = b?.variantsOf(model) ?: vm.openCodeBackend.variantsOf(model)
         if (!enabled && variants.isNotEmpty() && "none" !in variants) {
             return "This OpenCode model always thinks; it cannot be turned off."

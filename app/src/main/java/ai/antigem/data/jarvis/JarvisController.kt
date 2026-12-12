@@ -1926,7 +1926,8 @@ object JarvisController {
                     }
                     b.setVariant(level)
                 } else {
-                    val model = listed?.modelId.orEmpty().ifBlank { vm.openCodeBackend.selectedModelId.value }
+                    // never guess the model: the variant belongs to it
+                    val model = listed?.modelId.orEmpty()
                     if (model.isBlank()) return "That chat's model is not known; open it once first."
                     val variants = vm.openCodeBackend.variantsOf(model)
                     if (level != null && variants.isNotEmpty() && level !in variants) {
