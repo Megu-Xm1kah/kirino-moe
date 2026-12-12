@@ -163,15 +163,17 @@ object JarvisDriver {
      * Starts a chat on [agent] without touching the chat on screen: its own backend stays attached to it, the way a
      * task's is, so the page does not move and nothing the user has open is detached. Returns the new chat's id.
      * [prompt] goes in at once when given, [effort] is the chat's reasoning effort (AGY: the thinking-level model),
-     * [title] names it before the first turn (so auto-titling keeps it), and the backend is released after it has been
-     * idle for a while.
+     * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
+     * agent, Codex plan, Claude plan / accept edits), and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
+        val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
+                if (chatMode != null) error("Antigravity has no chat mode in Kirino.")
                 val chatId = java.util.UUID.randomUUID().toString()
                 val base = model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
                 // Antigravity has one model per thinking level: the level picks the model
@@ -204,6 +206,7 @@ object JarvisDriver {
                     b.setEffort(l)
                 }
                 name?.let { b.renameConversation(chatId, it) }
+                chatMode?.let { b.setPermissionMode(ai.antigem.data.agent.ChatModes.resolve(AgentKind.CLAUDE, it) ?: it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 claude[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -227,6 +230,11 @@ object JarvisDriver {
                     b.setVariant(l)
                 }
                 name?.let { b.renameConversation(chatId, it) }
+                chatMode?.let { m ->
+                    val known = b.agents.value.map { it.id }
+                    require(known.isEmpty() || m in known) { "No OpenCode agent \"$m\". It has: ${known.joinToString()}." }
+                    b.selectAgent(m)
+                }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -246,6 +254,11 @@ object JarvisDriver {
                     runCatching { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l) }
                 }
                 name?.let { b.renameConversation(chatId, it) }
+                chatMode?.let { m ->
+                    val mode = ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, m)
+                        ?: error("No Codex mode \"$m\". Modes: default, plan.")
+                    b.setPlanMode(mode == "plan")
+                }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -255,6 +268,7 @@ object JarvisDriver {
                 chatId
             }
             AgentKind.DSH -> {
+                if (chatMode != null) error("Use chat_mode after creating the chat: DeepSeek Harness switches plan mode with a command in the chat.")
                 val b = newDsh()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
                 level?.let { l ->

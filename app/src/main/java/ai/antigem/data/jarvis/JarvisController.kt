@@ -1790,6 +1790,23 @@ object JarvisController {
             ?: vm.allConversations.value.find { it.id == id }?.agent
             ?: if (JarvisPreferences.isJarvisChat(id) && JarvisPreferences.currentChatId.value == id) (JarvisPreferences.agentKind ?: AgentKind.AGY) else AgentKind.AGY
 
+    /**
+     * A chat with its own background backend but in no list yet (chat_new starts one before its first turn):
+     * enough for the chat-level controls, which go through that backend.
+     */
+    fun attachedConversation(id: String): Conversation? {
+        if (!JarvisDriver.isAttached(id)) return null
+        val agent = JarvisDriver.agentOf(id)
+        val model = when (agent) {
+            AgentKind.CLAUDE -> JarvisDriver.claudeOf(id)?.selectedModelId?.value
+            AgentKind.OPENCODE -> JarvisDriver.openCodeOf(id)?.selectedModelId?.value
+            AgentKind.CODEX -> JarvisDriver.codexOf(id)?.selectedModelId?.value
+            AgentKind.DSH -> JarvisDriver.dshOf(id)?.selectedModelId?.value
+            else -> null
+        }.orEmpty()
+        return Conversation(id = id, title = "", sessionId = id, agent = agent, modelId = model)
+    }
+
     /** Sends [text] to an existing chat by id; the chat becomes a watched task. Does not change the chat on screen. */
     suspend fun sendToChat(id: String, text: String, owner: String = JarvisManagers.VOICE): String {
         if (id == JarvisPreferences.currentChatId.value) return "That is the Jarvis chat itself."

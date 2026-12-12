@@ -233,7 +233,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_kv` | W | A tree-scoped blackboard: get, set, list or delete one entry for handoffs across a chat tree |
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not; it carries `[from <agent> chat <id>]` and can ask for a `reply_to` callback |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
-| `chat_new` | W | Start a chat in the background under `parent`, prompt it at once, page stays; `title` names it at once (auto-titling keeps it), `reply_to` calls back when it settles. With no prompt it is local until its first turn, so it is not in the list yet |
+| `chat_new` | W | Start a chat in the background under `parent`, prompt it at once, page stays; `title` names it at once (auto-titling keeps it), `effort` starts it at a reasoning level, `mode` in a chat mode, `reply_to` calls back when it settles. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_reparent` | W | Move one chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
 | `chat_stop_tree` | W | Stop a chat and every running chat under it |
 | `chat_compact` | W | Compact one chat's context through its live backend |
@@ -241,6 +241,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_results` | R | The latest assistant message and state of several chats |
 | `chat_wait` | R | Wait until any of several chats goes idle or starts waiting (at most 20 s) |
 | `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
+| `chat_mode` | W | Read a chat's or harness's modes and the current one (OpenCode agent, Codex/DSH plan, Claude plan / accept edits / manual), or switch a chat's mode; approval policies are never modes |
 | `chat_open` | W | Show one chat by id (it moves the page) |
 | `chat_fork` | W | Copy one chat by id and show the copy (it moves the page) |
 | `chat_delete` | W | Delete one chat by id (the id is required) |

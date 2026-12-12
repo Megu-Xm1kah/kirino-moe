@@ -2,6 +2,7 @@ package ai.antigem.data.chat
 
 import android.app.Application
 import android.content.Context
+import ai.antigem.data.agent.ChatModes
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
 import ai.antigem.data.jarvis.JarvisTasks
@@ -153,6 +154,14 @@ object ChatMcp {
             listOf("id"),
             "id" to prop("string", "Chat id (required)"),
             "pinned" to prop("boolean", "Pin (default true) or unpin (false)")))
+        put(tool("chat_mode",
+            "Read the chat modes a chat or harness offers and the one in use, or switch a chat's mode. Modes are the " +
+                "harness's own pills (OpenCode's agent, Codex/DSH plan, Claude plan / accept edits / manual); approval " +
+                "and autonomy policies are never modes.",
+            emptyList(),
+            "id" to prop("string", "Chat id (default: the chat on screen)"),
+            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh) when no chat is named"),
+            "mode" to prop("string", "Switch the chat to this mode (needs a chat: id or the one on screen)")))
         put(tool("chat_approve",
             "Approve the tool calls a chat is waiting on, optionally only one tool by name. chat_status lists " +
                 "what is waiting. Without an id, the chat on screen.",
@@ -196,6 +205,7 @@ object ChatMcp {
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
+            "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex/DSH plan or default, Claude plan, acceptEdits or default (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -259,6 +269,7 @@ object ChatMcp {
             "chat_rename" -> rename(vm, args)
             "chat_archive" -> archive(vm, args)
             "chat_pin" -> pin(vm, args)
+            "chat_mode" -> chatMode(vm, args)
             "chat_approve" -> respond(vm, args, approve = true)
             "chat_reject" -> respond(vm, args, approve = false)
             "chat_answer" -> answer(vm, args)
@@ -665,6 +676,111 @@ object ChatMcp {
         })
     }
 
+    /** Reads the chat modes of a chat or harness, and switches a chat's mode when `mode` is given. */
+    private suspend fun chatMode(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        val rawAgent = args.optString("agent").trim().lowercase()
+        val wanted = if (rawAgent.isBlank()) null else agentOf(rawAgent)
+            ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh.")
+        val rawMode = args.optString("mode").trim().takeIf { it.isNotBlank() }
+        val screen = vm.currentConversation.value
+        val chat = when {
+            id.isNotBlank() -> resolve(vm, args) ?: JarvisController.attachedConversation(id)
+                ?: return error("No chat with that id. chat_list gives the ids.")
+            wanted != null -> screen?.takeIf { it.agent == wanted }
+            else -> screen
+        }
+        if (chat == null) {
+            if (wanted == null) return error("No chat on screen. Pass id, or agent to read a harness.")
+            if (rawMode != null) return error("Pass id (or open a chat of that harness): a harness alone is read only.")
+            val options = modesOf(vm, "", wanted, onScreen = true)
+            return json(JSONObject().apply {
+                put("agent", rawAgent)
+                put("modes", modesJson(options))
+                harnessMode(vm, wanted)?.let { put("current", it) }
+                if (options.isEmpty()) put("note", "No chat mode is exposed for $rawAgent.")
+            })
+        }
+        val kind = chat.agent
+        val onScreen = chat.id == screen?.id
+        if (rawMode != null) setMode(vm, chat.id, kind, rawMode, onScreen)?.let { return error(it) }
+        val options = modesOf(vm, chat.id, kind, onScreen)
+        return json(JSONObject().apply {
+            put("chat_id", chat.id)
+            put("agent", kind.name.lowercase())
+            put("on_screen", onScreen)
+            put("modes", modesJson(options))
+            currentMode(vm, chat.id, kind, onScreen)?.let { put("current", it) }
+            if (options.isEmpty()) put("note", "No chat mode is exposed for ${kind.name.lowercase()}.")
+            if (rawMode != null) put("applied", true)
+        })
+    }
+
+    private fun modesJson(options: List<ChatModes.Option>) = JSONArray().apply {
+        options.forEach { o ->
+            put(JSONObject().put("id", o.id).put("name", o.name).apply { if (o.description.isNotBlank()) put("description", o.description) })
+        }
+    }
+
+    /** OpenCode's agents (Build, Plan, the user's own), or the fixed modes of the other harnesses. */
+    private fun modesOf(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): List<ChatModes.Option> = when (kind) {
+        AgentKind.OPENCODE -> {
+            val agents = (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.agents?.value.orEmpty()
+            if (agents.isEmpty()) ChatModes.OPEN_CODE_FALLBACK
+            else agents.map { ChatModes.Option(it.id, it.name.ifBlank { it.id }, it.description) }
+        }
+        else -> ChatModes.optionsFor(kind)
+    }
+
+    private fun harnessMode(vm: ChatViewModel, kind: AgentKind): String? = when (kind) {
+        AgentKind.OPENCODE -> vm.openCodeBackend.agent.value
+        AgentKind.CODEX -> if (vm.codexBackend.planMode.value) "plan" else "default"
+        AgentKind.CLAUDE -> vm.claudeBackend.permissionMode.value
+        AgentKind.DSH -> if (vm.dshBackend.planMode.value) "plan" else "default"
+        else -> null
+    }
+
+    private fun currentMode(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): String? = when (kind) {
+        AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.agent?.value
+        AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
+        AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.permissionMode?.value
+        AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
+        else -> null
+    }
+
+    /** Switches the mode; an error text, or null when it was set. */
+    private suspend fun setMode(vm: ChatViewModel, id: String, kind: AgentKind, rawMode: String, onScreen: Boolean): String? {
+        when (kind) {
+            AgentKind.OPENCODE -> {
+                val b = (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id)) ?: vm.openCodeBackend
+                val known = b.agents.value.map { it.id }
+                if (known.isNotEmpty() && rawMode !in known) return "No OpenCode agent \"$rawMode\". It has: ${known.joinToString()}."
+                b.setAgentOf(id, rawMode).exceptionOrNull()
+                    ?.let { return "Could not switch the mode: ${it.message ?: it.javaClass.simpleName}" }
+            }
+            AgentKind.CODEX -> {
+                val mode = ChatModes.resolve(AgentKind.CODEX, rawMode) ?: return "No Codex mode \"$rawMode\". Modes: default, plan."
+                val b = if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id)
+                    ?: return "That Codex chat is not open; its mode needs a running backend."
+                b.setPlanMode(mode == "plan")
+            }
+            AgentKind.CLAUDE -> {
+                val mode = ChatModes.resolve(AgentKind.CLAUDE, rawMode) ?: return "No Claude mode \"$rawMode\". Modes: default, acceptEdits, plan."
+                val b = if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id)
+                    ?: return "That Claude chat is not open; its mode needs a running backend."
+                b.setPermissionMode(mode)
+            }
+            AgentKind.DSH -> {
+                val mode = ChatModes.resolve(AgentKind.DSH, rawMode) ?: return "No DeepSeek Harness mode \"$rawMode\". Modes: default, plan."
+                val b = if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id)
+                    ?: return "That DeepSeek Harness chat is not open; its mode needs a running backend."
+                b.setPlanMode(mode == "plan")
+            }
+            else -> return "${kind.name.lowercase()} has no chat mode in Kirino."
+        }
+        return null
+    }
+
     /** Answers the tool calls a chat is waiting on: one by name, or all of them. */
     private suspend fun respond(vm: ChatViewModel, args: JSONObject, approve: Boolean): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
@@ -826,6 +942,18 @@ object ChatMcp {
             return error("effort is not supported for ${agent.name.lowercase()} chats.")
         }
         val title = args.optString("title").trim().takeIf { it.isNotBlank() }
+        val mode = args.optString("mode").trim().takeIf { it.isNotBlank() }
+        if (mode != null) {
+            when (agent) {
+                AgentKind.OPENCODE -> Unit // its own agent list is checked when the chat starts
+                AgentKind.CODEX, AgentKind.CLAUDE ->
+                    if (ChatModes.resolve(agent, mode) == null) {
+                        return error("No ${agent.name.lowercase()} mode \"$mode\". Modes: ${ChatModes.optionsFor(agent).joinToString { it.id }}.")
+                    }
+                AgentKind.DSH -> return error("Use chat_mode after creating the chat: DeepSeek Harness switches plan mode with a command in the chat.")
+                else -> return error("mode is not supported for ${agent.name.lowercase()} chats; use chat_mode after creating it.")
+            }
+        }
         // Every chat an agent starts nests under the chat that started it: only the New Chat button makes
         // roots. The parent is required and must be a real chat, checked before anything is created; a
         // missing or made-up id is refused, never guessed.
@@ -856,7 +984,8 @@ object ChatMcp {
                     project = args.optString("project").trim().takeIf { it.isNotBlank() },
                     model = args.optString("model").trim().takeIf { it.isNotBlank() },
                     effort = effort,
-                    title = title
+                    title = title,
+                    mode = mode
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             // the edge is display only: the sidebar nests the child under the parent

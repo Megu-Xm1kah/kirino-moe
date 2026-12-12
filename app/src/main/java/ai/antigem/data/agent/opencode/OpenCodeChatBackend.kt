@@ -1318,6 +1318,15 @@ class OpenCodeChatBackend(
     /** The thinking variants [modelId] offers ("none", "low", "high"…), empty until the models are loaded. */
     fun variantsOf(modelId: String): List<String> = _modelVariants.value[modelId].orEmpty()
 
+    /**
+     * Switches the agent (Build, Plan, or one of the user's) of any chat, open or not, without touching its approval
+     * policy; applies to its next message.
+     */
+    suspend fun setAgentOf(sessionId: String, agentId: String): Result<Unit> {
+        if (store.currentConversation.value?.id == sessionId) _agent.value = agentId
+        return client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) }).map { }
+    }
+
     fun selectAgent(agentId: String) {
         _agent.value = agentId
         if (rememberChoices) prefs.setAgent(agentId)
