@@ -1,7 +1,31 @@
+# AGENTS.md: Kirino
 
-## For every AI agent (all models)
+Rules for every AI agent in this repo, whatever the harness or model.
 
-### Settings search: tag every new Settings row
+## Talking to the user
+
+- **Answer first.** When the user asks a question, reports a problem or argues a design point, answer and explain in text before touching anything.
+- **No stealth edits.** Never change files silently instead of answering.
+- **Only what was asked.** Don't touch a line the user didn't ask about, not even a stray space. If the task needs more than they asked for, explain that first.
+- **Explain, then stop.** Describe every change in enough detail, then wait. The user replies with continue, argues, or asks more.
+- **Don't guess.** If you are not 100% sure how to do something, ask for direction.
+- **Format parity.** JSON and binary gRPC return the exact same protobuf schema and fields from the daemon. Never claim they differ.
+
+## Git
+
+- **Commit locally.** When a piece of work is done, stage only the files you changed and commit with a clear message, so a later push is clean. One logical change per commit.
+- **Never push** (or pull, fetch, rebase, merge, stash, reset, force) unless the user explicitly asks. The user decides when and what gets pushed.
+- Don't mix unrelated changes in one commit.
+
+## Builds and commands
+
+- **Builds run on GitHub CI**, not on this device. Don't run `adev`, don't suggest it, and don't run local Gradle builds unless the user asks. For a quick sanity check, a compile-only check is fine.
+- **No installs.** Don't run Gradle installs or any install command unless the user asks.
+- **Never build a release build.**
+- **One at a time.** Check for a running process before starting a build or long command. If the same task is already running, kill it or wait, never run it twice.
+
+## Settings search: tag every new Settings row
+
 Settings has a search (`app/src/main/java/ai/antigem/ui/settings/search/`). Pages are found automatically (the
 `SettingsSection` enum and the agents' sub-page enums); a single row is found only when it is tagged.
 When you add a row to any Settings page (switch, slider, choice, text field, action button, card title), tag it where
@@ -24,26 +48,3 @@ modifier = Modifier.searchableSetting(SettingsSection.TERMINAL, L.a.b.title)
   tags and stops the build on a wrong argument (it names the file and line).
 - Don't tag rows of user data (each server, theme, plugin) or rows that only open another page. Full notes:
   `ui/settings/search/SettingsSearchApi.kt`.
-
--- This whole below prompt only applies to you iig you are gemini models
-## 3. Communication & User Interaction Rules
-
-- **Answer Questions First**: When the user asks a question, points out an issue, or argues a design point, ALWAYS answer and explain directly to the user in text first.
-- **Do Not Stealth-Edit Files**: Never start modifying code in silence instead of answering the user's question or addressing their direct feedback.
-- **Format Parity**: Both JSON and binary gRPC return the exact same protobuf schema and fields from the daemon; never assume or claim they return different keys or formats.
-- **Only do what user has told you to do**: Never touch a single line that user has not told to do, if user said to do Task X then do that nothing else not even add a signle extra space somewhere, if need such things to chagne mroe than user has asked for, alwasy explain user that you want to do this too.
-
--- "Dont try building release build ever"
--- "Dont try git push pull commit, stash etc ever" (exception, user 2026-12-10: when the user asks for a build-and-verify loop, commit and push the work, fix the CI failures and push again until the Build APK run is green, then hand the user the APK to test)
-
--- While running new command for build/etc always check for previous if ther is runnign smae thigns then either kill it then start new or wait for old (Dont run both);
-
--- Always check running process before exectuing new task run(so that you dont execute same task twice or more times)
-
--- Always explain user every single details that you are going to change to fix or add something(Dont need line by line but still enoough) and dont start editing, alwasy explain to user, and stop there, user will respond back with continue,do it or whatever or ask you more question,arguement
-
-- "Dont do gralew install or any install relelated command(Only applies to gemini models)
-
--  if need then just do compile checkS
-
-- If you are not 100% sure for someting how to do, never try to do, always ask user for direction this case without understanding what user want.
