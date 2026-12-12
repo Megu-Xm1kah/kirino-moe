@@ -111,6 +111,30 @@ class ClaudeAccountManager(
         _statusError.value = L.agent.claudeAccountManager.theBridgeIsNotRunning
     }
 
+    /** Ends every running Claude chat; they stay stopped (also across restarts) until [startServer]. */
+    fun stopServer() {
+        scope.launch {
+            client.stopAll().onFailure { _messages.tryEmit(it.message ?: "Could not stop Claude Code") }
+            refreshStatus()
+        }
+    }
+
+    /** Allows new Claude chats again (each spawns on its next message). */
+    fun startServer() {
+        scope.launch {
+            client.startAll().onFailure { _messages.tryEmit(it.message ?: "Could not start Claude Code") }
+            refreshStatus()
+        }
+    }
+
+    /** Ends every running Claude chat and allows new ones right away. */
+    fun restartServer() {
+        scope.launch {
+            client.restartAll().onFailure { _messages.tryEmit(it.message ?: "Could not restart Claude Code") }
+            refreshStatus()
+        }
+    }
+
     private fun classify(error: Throwable): ClaudeStatus = when {
         error is ClaudeBridgeOutdatedException -> ClaudeStatus.BRIDGE_OUTDATED
         error.isBridgeUnreachable() -> ClaudeStatus.BRIDGE_OFFLINE

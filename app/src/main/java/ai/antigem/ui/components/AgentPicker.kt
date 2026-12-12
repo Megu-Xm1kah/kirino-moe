@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +91,9 @@ fun AgentPicker(
     modifier: Modifier = Modifier,
     agents: Collection<AgentKind> = AgentKind.entries,
     statusColors: Map<AgentKind, Color> = emptyMap(),
-    statusLabels: Map<AgentKind, String> = emptyMap()
+    statusLabels: Map<AgentKind, String> = emptyMap(),
+    /** Harnesses the user stopped: their badge shows a power icon instead of the status dot. */
+    stoppedAgents: Set<AgentKind> = emptySet()
 ) {
     if (agents.size < 2) return
     Row(
@@ -108,6 +112,7 @@ fun AgentPicker(
                 isSelected = agent == selected,
                 statusColor = statusColors[agent],
                 statusLabel = statusLabels[agent],
+                stopped = agent in stoppedAgents,
                 onClick = { onSelect(agent) }
             )
         }
@@ -150,6 +155,7 @@ private fun AgentBadge(
     isSelected: Boolean,
     statusColor: Color?,
     statusLabel: String?,
+    stopped: Boolean,
     onClick: () -> Unit
 ) {
     val accent = agent.accent()
@@ -173,8 +179,28 @@ private fun AgentBadge(
                 .clearAndSetSemantics {}
                 .then(if (isSelected) Modifier.border(2.dp, accent, CircleShape) else Modifier)
         ) {
-            // the harness mark itself, with the status dot when there is one
-            AgentMark(agent, size = 44.dp, statusColor = statusColor)
+            // the harness mark itself, with the status dot when there is one (a power badge when stopped)
+            AgentMark(agent, size = 44.dp, statusColor = if (stopped) null else statusColor)
+            if (stopped) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(17.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.PowerSettingsNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -187,6 +213,40 @@ private fun AgentBadge(
             maxLines = 2,
             modifier = Modifier.clearAndSetSemantics {}
         )
+    }
+}
+
+/** Shown above the picker when the chosen harness is stopped by the user: nothing starts it until they do. */
+@Composable
+fun HarnessStoppedCard(agent: AgentKind, onStart: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = agent.accent()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(accent.copy(alpha = 0.08f))
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AgentMark(agent, size = 30.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                L.agents.agentStatusUi.harnessIsStopped(agent.label()),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                L.agents.agentStatusUi.startItToChat,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+        TextButton(onClick = onStart) {
+            Text(L.common.start, color = accent, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

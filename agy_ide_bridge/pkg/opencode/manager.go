@@ -31,11 +31,15 @@ import (
 	"sync"
 	"time"
 
+	"gemini-server/pkg/harnesslatch"
 	"gemini-server/pkg/procgroup"
 )
 
 // startTimeout: how long a cold `opencode serve` may take to answer (it is a ~250 MB Bun binary; a phone is slow).
 const startTimeout = 45 * time.Second
+
+// errStoppedByUser: the user stopped OpenCode, so nothing starts it again until Start.
+var errStoppedByUser = errors.New("OpenCode is stopped. Start it first.")
 
 // Manager owns the OpenCode server process and serves /api/opencode/.
 type Manager struct {
@@ -79,6 +83,14 @@ func NewManager(homeDir, workspaceDir, binPath string) *Manager {
 
 // dataDir holds the bridge's OpenCode files (custom providers and the generated config).
 func (m *Manager) dataDir() string { return filepath.Join(m.HomeDir, ".antigem_bridge", "opencode") }
+
+// stoppedLatch: the user pressed Stop, so nothing starts the server again until Start.
+func (m *Manager) stoppedLatch() harnesslatch.Latch {
+	if m.HomeDir == "" {
+		return harnesslatch.Latch{}
+	}
+	return harnesslatch.Latch{Path: filepath.Join(m.dataDir(), "stopped_by_user")}
+}
 
 func (m *Manager) configPath() string { return filepath.Join(m.dataDir(), "opencode.json") }
 
@@ -287,6 +299,10 @@ func (m *Manager) recentLogs(n int) []string {
 
 // Ensure starts the server when it is not running and waits until it answers.
 func (m *Manager) Ensure(ctx context.Context) error {
+	// stopped by the user: nothing starts it again until Start
+	if m.stoppedLatch().Stopped() {
+		return errStoppedByUser
+	}
 	for {
 		m.mu.Lock()
 		if m.starting != nil {
@@ -473,7 +489,8 @@ func (m *Manager) Call(ctx context.Context, method, path string, body interface{
 // ServeHTTP routes /api/opencode/.
 //
 //	GET  /api/opencode/status             installed? version, binary, server running, recent log lines
-//	POST /api/opencode/start              start the server (no-op when running)
+//	POST /api/opencode/start              start the server (no-op when running; a user Stop stays until Restart)
+//	POST /api/opencode/stop               stop the server and keep it stopped until Start
 //	POST /api/opencode/restart            restart the server (reloads providers and config)
 //	GET|POST /api/opencode/custom-providers, PUT|DELETE /api/opencode/custom-providers/{id}
 //	POST /api/opencode/oauth-callback {"url"}    finishes a browser sign-in that came back to 127.0.0.1 (server mode)
@@ -490,12 +507,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
+		// a user Stop stays: only Restart (or the app's Start, which calls it) clears it
 		if err := m.Ensure(r.Context()); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/stop" && r.Method == http.MethodPost:
+		// stays stopped (also across restarts) until Start
+		m.stoppedLatch().Set(true)
+		m.Stop()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	case path == "/restart" && r.Method == http.MethodPost:
+		m.stoppedLatch().Set(false)
 		m.Stop()
 		if err := m.Ensure(r.Context()); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
@@ -546,6 +570,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	resp["running"] = running
 	resp["starting"] = starting
+	resp["stopped_by_user"] = m.stoppedLatch().Stopped()
 	resp["logs"] = m.recentLogs(20)
 	writeJSON(w, http.StatusOK, resp)
 }

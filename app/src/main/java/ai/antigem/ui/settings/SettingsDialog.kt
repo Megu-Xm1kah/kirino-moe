@@ -966,7 +966,7 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onStopServer = {
-                            LocalServerManager.stopServer()
+                            LocalServerManager.stopServer(context)
                         }
                     )
 

@@ -30,7 +30,8 @@ var upgrader = websocket.Upgrader{
 
 // ServeHTTP routes everything under /api/claude/.
 //
-//	GET    /api/claude/status                   CLI installed? version, `claude auth status --json`
+//	GET    /api/claude/status                   CLI installed? version, `claude auth status --json`, stopped_by_user
+//	POST   /api/claude/stop | /start | /restart  end every running chat and keep it stopped until Start
 //	GET    /api/claude/info[?refresh=1]         `initialize` response (models, commands, account)
 //	POST   /api/claude/auth/logout              `claude auth logout`
 //	GET    /api/claude/sessions                 session list for the sidebar
@@ -86,6 +87,18 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleSandbox(w, r)
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w, r)
+	case path == "/stop" && r.Method == http.MethodPost:
+		// every running chat ends, and no new one starts (also across restarts) until Start
+		m.stoppedLatch().Set(true)
+		m.StopAll()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/start" && r.Method == http.MethodPost:
+		m.stoppedLatch().Set(false)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/restart" && r.Method == http.MethodPost:
+		m.stoppedLatch().Set(false)
+		m.StopAll()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	case path == "/info" && r.Method == http.MethodGet:
 		m.handleInfo(w, r)
 	case path == "/auth/logout" && r.Method == http.MethodPost:
@@ -451,7 +464,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "installed": false, "error": err.Error()})
 		return
 	}
-	resp := map[string]interface{}{"success": true, "installed": true, "bin_path": bin}
+	resp := map[string]interface{}{"success": true, "installed": true, "bin_path": bin, "stopped_by_user": m.stoppedLatch().Stopped()}
 	// both start a node process; on a phone that takes seconds, so run them side by side
 	version := make(chan string, 1)
 	go func() {

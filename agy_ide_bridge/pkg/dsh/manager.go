@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"gemini-server/pkg/attention"
+	"gemini-server/pkg/harnesslatch"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -341,9 +342,24 @@ func (m *Manager) stale(p *process) bool {
 	return p.fingerprint != m.fingerprint(m.cfg.load())
 }
 
+// errStoppedByUser: the user stopped dsh, so nothing starts it again until Start.
+var errStoppedByUser = errors.New("DeepSeek Harness is stopped. Start it first.")
+
+// stoppedLatch: the user pressed Stop, so nothing starts dsh again until Start.
+func (m *Manager) stoppedLatch() harnesslatch.Latch {
+	if m.HomeDir == "" {
+		return harnesslatch.Latch{}
+	}
+	return harnesslatch.Latch{Path: filepath.Join(m.HomeDir, ".antigem_bridge", "dsh", "stopped_by_user")}
+}
+
 // Ensure starts dsh when it is not running and waits until it is initialized. A dsh started with settings that have
 // changed since is restarted first, unless it is busy (then the new settings apply at its next idle start).
 func (m *Manager) Ensure(ctx context.Context) (*process, error) {
+	// stopped by the user: nothing starts it again until Start
+	if m.stoppedLatch().Stopped() {
+		return nil, errStoppedByUser
+	}
 	m.reaperOnce.Do(func() { go m.reaper() })
 	m.touch()
 	for {

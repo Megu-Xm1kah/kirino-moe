@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"gemini-server/pkg/attention"
+	"gemini-server/pkg/harnesslatch"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -360,8 +361,23 @@ func (m *Manager) recentLogs(n int) []string {
 	return append([]string(nil), m.logs[len(m.logs)-n:]...)
 }
 
+// errStoppedByUser: the user stopped Codex, so nothing starts it again until Start.
+var errStoppedByUser = errors.New("Codex is stopped. Start it first.")
+
+// stoppedLatch: the user pressed Stop, so nothing starts app-server again until Start.
+func (m *Manager) stoppedLatch() harnesslatch.Latch {
+	if m.HomeDir == "" {
+		return harnesslatch.Latch{}
+	}
+	return harnesslatch.Latch{Path: filepath.Join(m.HomeDir, ".antigem_bridge", "codex", "stopped_by_user")}
+}
+
 // Ensure starts app-server when it is not running and waits until it is initialized.
 func (m *Manager) Ensure(ctx context.Context) (*process, error) {
+	// stopped by the user: nothing starts it again until Start
+	if m.stoppedLatch().Stopped() {
+		return nil, errStoppedByUser
+	}
 	m.reaperOnce.Do(func() { go m.reaper() })
 	for {
 		m.mu.Lock()

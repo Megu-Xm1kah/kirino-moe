@@ -238,6 +238,15 @@ class ClaudeBridgeClient(
     /** Stops the chat's process (when idle); its next message starts one with the current settings. */
     suspend fun restartSession(id: String): Result<BridgeSimpleResponse> = post("/sessions/$id/restart")
 
+    /** Ends every running chat and keeps new ones from starting until [startAll]. */
+    suspend fun stopAll(): Result<BridgeSimpleResponse> = post("/stop")
+
+    /** Allows new chats again (they spawn on their next message). */
+    suspend fun startAll(): Result<BridgeSimpleResponse> = post("/start")
+
+    /** Ends every running chat and allows new ones right away. */
+    suspend fun restartAll(): Result<BridgeSimpleResponse> = post("/restart")
+
     /** Restarts the idle running chats of provider [id]. */
     suspend fun restartProviderSessions(id: String): Result<ClaudeRestartProviderResponse> = post("/providers/$id/restart-sessions")
 

@@ -30,6 +30,8 @@ data class OpenCodeStatus(
     val installed: Boolean = false,
     val running: Boolean = false,
     val starting: Boolean = false,
+    /** The user pressed Stop: nothing starts it again until Start. */
+    val stopped_by_user: Boolean = false,
     val binary: String? = null,
     val version: String? = null,
     val error: String? = null,
@@ -215,6 +217,12 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
     suspend fun restart(): Result<Unit> = runCatching {
         val r = OpenCodeJson.decodeFromString<SimpleResponse>(execute(Request.Builder().url(url("/restart")).post("{}".toRequestBody(jsonType)).build()))
         if (!r.success) error(r.error ?: "OpenCode did not restart")
+    }
+
+    /** Stops the server; it stays stopped (also across restarts) until a start or restart. */
+    suspend fun stop(): Result<Unit> = runCatching {
+        val r = OpenCodeJson.decodeFromString<SimpleResponse>(execute(Request.Builder().url(url("/stop")).post("{}".toRequestBody(jsonType)).build()))
+        if (!r.success) error(r.error ?: "OpenCode did not stop")
     }
 
     /** Starts installing ("install") or updating ("update") OpenCode on the server. */

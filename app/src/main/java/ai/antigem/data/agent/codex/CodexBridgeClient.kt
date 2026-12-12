@@ -45,6 +45,8 @@ data class CodexStatus(
     val installed: Boolean = false,
     val running: Boolean = false,
     val starting: Boolean = false,
+    /** The user pressed Stop: nothing starts it again until Start. */
+    val stopped_by_user: Boolean = false,
     val binary: String? = null,
     val version: String? = null,
     val error: String? = null,
@@ -235,6 +237,12 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     suspend fun restart(): Result<Unit> = runCatching {
         val r = CodexJson.decodeFromString<SimpleResponse>(execute(post("/restart", JsonObject(emptyMap()))))
         if (!r.success) error(r.error ?: "Codex did not restart")
+    }
+
+    /** Stops app-server; it stays stopped (also across restarts) until a start or restart. */
+    suspend fun stop(): Result<Unit> = runCatching {
+        val r = CodexJson.decodeFromString<SimpleResponse>(execute(post("/stop", JsonObject(emptyMap()))))
+        if (!r.success) error(r.error ?: "Codex did not stop")
     }
 
     /** Starts installing ("install") or updating ("update") Codex on the server. */

@@ -463,6 +463,8 @@ data class ClaudeCliStatus(
     val version: String? = null,
     val bin_path: String? = null,
     val auth: ClaudeAuthStatus? = null,
+    /** The user pressed Stop: no new Claude chat process starts until Start. */
+    val stopped_by_user: Boolean = false,
     /** `claude auth status` failed without printing a status. */
     val auth_error: String? = null,
     val error: String? = null

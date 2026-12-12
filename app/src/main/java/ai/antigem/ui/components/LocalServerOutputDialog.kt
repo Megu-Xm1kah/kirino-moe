@@ -214,7 +214,7 @@ fun LocalServerOutputDialog(
                         // Stop Button (Ctrl+C / terminate child processes)
                         if (status is LocalServerStatus.Running || status is LocalServerStatus.Starting) {
                             IconButton(
-                                onClick = { LocalServerManager.stopServer() },
+                                onClick = { LocalServerManager.stopServer(context) },
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(

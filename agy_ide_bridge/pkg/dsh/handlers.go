@@ -27,7 +27,7 @@ var upgrader = websocket.Upgrader{
 // ServeHTTP routes /api/dsh/.
 //
 //	GET  /api/dsh/status                     install, versions, Node/ripgrep, running, recent log, pending, statuses
-//	POST /api/dsh/start | /restart | /stop   control the dsh process (running turns end on restart/stop)
+//	POST /api/dsh/start | /restart | /stop   control the dsh process (running turns end on restart/stop; a Stop stays until Restart)
 //	POST /api/dsh/rpc {"method","params","timeout_ms"?}   one SDK call → {"success","result"|"error"}
 //	GET  /api/dsh/requests                   approvals / questions waiting for an answer
 //	POST /api/dsh/requests/{key}/reply {"result"} | {"error":{"code","message"}}
@@ -66,11 +66,15 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/requests/") && strings.HasSuffix(path, "/reply") && r.Method == http.MethodPost:
 		m.handleReply(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/requests/"), "/reply"))
 	case path == "/start" && r.Method == http.MethodPost:
+		// a user Stop stays: only Restart clears it
 		m.respondStart(w, r)
 	case path == "/restart" && r.Method == http.MethodPost:
+		m.stoppedLatch().Set(false)
 		m.Stop()
 		m.respondStart(w, r)
 	case path == "/stop" && r.Method == http.MethodPost:
+		// stays stopped (also across restarts) until Start
+		m.stoppedLatch().Set(true)
 		m.Stop()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	case path == "/config":
@@ -185,6 +189,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Unlock()
 	resp["running"] = running
+	resp["stopped_by_user"] = m.stoppedLatch().Stopped()
 	if proc != nil {
 		// settings changed since dsh started: they apply when it restarts (on its next idle use)
 		resp["restart_pending"] = m.stale(proc)

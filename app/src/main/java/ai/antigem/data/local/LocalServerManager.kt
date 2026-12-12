@@ -34,6 +34,20 @@ object LocalServerManager {
     private val _status = MutableStateFlow<LocalServerStatus>(LocalServerStatus.Idle)
     val status: StateFlow<LocalServerStatus> = _status.asStateFlow()
 
+    /** The user stopped the server: it stays stopped (also across launches) until Start or Restart. */
+    private val _stoppedByUser = MutableStateFlow(false)
+    val stoppedByUser: StateFlow<Boolean> = _stoppedByUser.asStateFlow()
+
+    fun isStoppedByUser(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_STOPPED_BY_USER, false)
+
+    fun setStoppedByUser(context: Context, stopped: Boolean) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_STOPPED_BY_USER, stopped).apply()
+        _stoppedByUser.value = stopped
+    }
+
     /** The SSH-managed remote server reports through the same status flow, so the existing UI needs no change. */
     internal fun publishRemoteStatus(status: LocalServerStatus) {
         _status.value = status
@@ -51,6 +65,8 @@ object LocalServerManager {
 
     private const val PREFS_NAME = "local_server_prefs"
     private const val KEY_BRIDGE_LAST_UPDATE_TIME = "bridge_last_update_time"
+    /** The user stopped the server: don't auto-start it (also after a relaunch) until they start it. */
+    private const val KEY_STOPPED_BY_USER = "stopped_by_user"
     /** The command the Ubuntu chroot's bridge was last started with (a running one is reused only with the same). */
     private const val KEY_CHROOT_BRIDGE_COMMAND = "chroot_bridge_command"
 
@@ -349,6 +365,9 @@ object LocalServerManager {
 
     @Synchronized
     fun autoStartOnAppLaunch(context: Context) {
+        _stoppedByUser.value = isStoppedByUser(context)
+        // the user stopped the server: it stays stopped until they start it
+        if (_stoppedByUser.value) return
         if (AuthPreferences.currentRemoteMode) {
             // The server is another machine managed over SSH: no local bootstrap needed
             if (hasInitialAutoStarted) return
@@ -382,6 +401,7 @@ object LocalServerManager {
     }
 
     fun startServer(context: Context, forceRestart: Boolean = false) {
+        setStoppedByUser(context, false)
         if (AuthPreferences.currentRemoteMode) {
             hasInitialAutoStarted = true
             ai.antigem.data.remote.RemoteServerManager.start(context, forceRestart)
@@ -637,7 +657,8 @@ object LocalServerManager {
         true
     }
 
-    fun stopServer() {
+    fun stopServer(context: Context) {
+        setStoppedByUser(context, true)
         if (AuthPreferences.currentRemoteMode) {
             ai.antigem.data.remote.RemoteServerManager.stop()
             return
@@ -700,6 +721,7 @@ object LocalServerManager {
 
     /** Restarts the server and waits until it is starting again (agent selection changed). */
     suspend fun restartServerAndWait(context: Context) {
+        setStoppedByUser(context, false)
         if (AuthPreferences.currentRemoteMode) {
             hasInitialAutoStarted = true
             ai.antigem.data.remote.RemoteServerManager.restartAndWait(context)
@@ -736,6 +758,7 @@ object LocalServerManager {
     }
 
     fun restartServer(context: Context) {
+        setStoppedByUser(context, false)
         if (AuthPreferences.currentRemoteMode) {
             hasInitialAutoStarted = true
             ai.antigem.data.remote.RemoteServerManager.restart(context)

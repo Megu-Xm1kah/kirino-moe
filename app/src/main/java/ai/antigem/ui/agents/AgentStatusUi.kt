@@ -24,16 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,7 +87,14 @@ data class AgentStatusEntry(
     /** Transitional (starting, checking, signing in): the dot pulses. */
     val pending: Boolean = false,
     val isReady: Boolean = false,
-    val isSignedOut: Boolean = false
+    val isSignedOut: Boolean = false,
+    /** Its process is up: Restart and Stop apply. */
+    val running: Boolean = false,
+    /** The user pressed Stop: only Start applies, and it stays stopped until then. */
+    val stoppedByUser: Boolean = false,
+    val onStart: (() -> Unit)? = null,
+    val onRestart: (() -> Unit)? = null,
+    val onStop: (() -> Unit)? = null
 )
 
 class AgentStatusAction(val label: String, val onClick: () -> Unit)
@@ -98,13 +111,27 @@ fun agyStatusEntry(
     onRestartServer: () -> Unit,
     /** The hub could not start because agy is not installed (see [agyNotInstalled]). */
     notInstalled: Boolean = false,
-    onInstall: () -> Unit = {}
+    onInstall: () -> Unit = {},
+    /** The user stopped the server: it stays stopped until Start. */
+    stoppedByUser: Boolean = false,
+    onStop: (() -> Unit)? = null
 ): AgentStatusEntry {
     val status = state.status
+    val latched = stoppedByUser && status != SystemStatus.READY && !serverRestarting
     fun entry(label: String, color: Color = status.dotColor, detail: String? = null, action: AgentStatusAction? = null, pending: Boolean = false) =
-        AgentStatusEntry(AgentKind.AGY, label, color, detail, action, pending, isReady = status == SystemStatus.READY && !isAuthBusy)
+        AgentStatusEntry(
+            AgentKind.AGY, label, color, detail, action, pending,
+            isReady = status == SystemStatus.READY && !isAuthBusy,
+            running = status == SystemStatus.READY && !isAuthBusy,
+            stoppedByUser = latched,
+            onStart = onRestartServer,
+            onRestart = onRestartServer,
+            onStop = onStop
+        )
     return when {
         serverRestarting -> entry(L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
+        // stopped by the user: it stays stopped until Start
+        latched -> entry(L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart)
         // like Claude Code, OpenCode and Codex: an Install button, not the hub's "agy is not installed at <path>…"
         notInstalled -> entry(L.common.notInstalled, detail = L.agents.agentStatusUi.antigravityAgyIsNotInstalledYet, action = AgentStatusAction(L.common.install, onInstall))
         isAuthBusy -> entry(L.agents.agentStatusUi.signingIn, SystemStatus.ACQUIRING_CSRF.dotColor, L.agents.agentStatusUi.finishSigningInWithGoogleIn, AgentStatusAction(L.common.check, onCheckAuth), pending = true)
@@ -156,17 +183,31 @@ fun claudeStatusEntry(
     onSignIn: () -> Unit,
     onSetup: () -> Unit,
     onRestartServer: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
 ): AgentStatusEntry {
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.CLAUDE, L.common.restarting, ClaudeStatus.CHECKING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
+    }
+    // stopped by the user: it stays stopped until Start
+    if (status?.stopped_by_user == true) {
+        return AgentStatusEntry(
+            AgentKind.CLAUDE, L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart,
+            stoppedByUser = true, onStart = onStart, onRestart = onRestart, onStop = onStop
+        )
     }
     val auth = status?.auth
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.CLAUDE, state.label, state.dotColor, detail, action,
         pending = state == ClaudeStatus.CHECKING || state == ClaudeStatus.SIGNING_IN,
         isReady = state == ClaudeStatus.READY,
-        isSignedOut = state == ClaudeStatus.SIGNED_OUT
+        isSignedOut = state == ClaudeStatus.SIGNED_OUT,
+        running = status?.installed == true,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
     )
     return when (state) {
         ClaudeStatus.CHECKING -> entry(L.agents.agentStatusUi.lookingForTheClaudeCodeCli)
@@ -189,7 +230,10 @@ fun openCodeStatusEntry(
     serverRestarting: Boolean,
     onSetup: () -> Unit,
     onRestartServer: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
 ): AgentStatusEntry {
     val color = when (state) {
         OpenCodeState.READY -> SystemStatus.READY.dotColor
@@ -200,10 +244,21 @@ fun openCodeStatusEntry(
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.OPENCODE, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
     }
+    // stopped by the user: it stays stopped until Start
+    if (status?.stopped_by_user == true) {
+        return AgentStatusEntry(
+            AgentKind.OPENCODE, L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart,
+            stoppedByUser = true, onStart = onStart, onRestart = onRestart, onStop = onStop
+        )
+    }
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.OPENCODE, state.label, color, detail, action,
         pending = state == OpenCodeState.CHECKING,
-        isReady = state == OpenCodeState.READY
+        isReady = state == OpenCodeState.READY,
+        running = status?.running == true && state == OpenCodeState.READY,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
     )
     return when (state) {
         OpenCodeState.CHECKING -> entry(L.agents.agentStatusUi.startingWaitingForTheServer)
@@ -224,7 +279,10 @@ fun codexStatusEntry(
     onSetup: () -> Unit,
     onSignIn: () -> Unit,
     onRestartServer: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
 ): AgentStatusEntry {
     val color = when (state) {
         CodexState.READY -> SystemStatus.READY.dotColor
@@ -236,11 +294,22 @@ fun codexStatusEntry(
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.CODEX, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
     }
+    // stopped by the user: it stays stopped until Start
+    if (status?.stopped_by_user == true) {
+        return AgentStatusEntry(
+            AgentKind.CODEX, L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart,
+            stoppedByUser = true, onStart = onStart, onRestart = onRestart, onStop = onStop
+        )
+    }
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.CODEX, state.label, color, detail, action,
         pending = state == CodexState.CHECKING,
         isReady = state == CodexState.READY,
-        isSignedOut = state == CodexState.SIGNED_OUT
+        isSignedOut = state == CodexState.SIGNED_OUT,
+        running = status?.running == true && state == CodexState.READY,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
     )
     return when (state) {
         CodexState.CHECKING -> entry(L.agents.agentStatusUi.startingWaitingForTheServer)
@@ -267,7 +336,10 @@ fun dshStatusEntry(
     serverRestarting: Boolean,
     onSetup: () -> Unit,
     onRestartServer: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
 ): AgentStatusEntry {
     val color = when (state) {
         ai.antigem.data.agent.dsh.DshState.READY -> SystemStatus.READY.dotColor
@@ -278,10 +350,21 @@ fun dshStatusEntry(
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.DSH, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
     }
+    // stopped by the user: it stays stopped until Start
+    if (status?.stopped_by_user == true) {
+        return AgentStatusEntry(
+            AgentKind.DSH, L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart,
+            stoppedByUser = true, onStart = onStart, onRestart = onRestart, onStop = onStop
+        )
+    }
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.DSH, state.label, color, detail, action,
         pending = state == ai.antigem.data.agent.dsh.DshState.CHECKING,
-        isReady = state == ai.antigem.data.agent.dsh.DshState.READY
+        isReady = state == ai.antigem.data.agent.dsh.DshState.READY,
+        running = status?.running == true && state == ai.antigem.data.agent.dsh.DshState.READY,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
     )
     return when (state) {
         ai.antigem.data.agent.dsh.DshState.CHECKING -> entry(L.agents.agentStatusUi.startingWaitingForTheServer)
@@ -373,7 +456,12 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
 
 /** One agent row: mark, name, state, detail and its action. */
 @Composable
-fun AgentStatusRow(entry: AgentStatusEntry, modifier: Modifier = Modifier, onActionDone: () -> Unit = {}) {
+fun AgentStatusRow(
+    entry: AgentStatusEntry,
+    modifier: Modifier = Modifier,
+    onActionDone: () -> Unit = {},
+    onStopRequest: (AgentStatusEntry) -> Unit = {}
+) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AgentMark(entry.agent, size = 34.dp, statusColor = entry.color)
         Spacer(Modifier.width(10.dp))
@@ -394,18 +482,49 @@ fun AgentStatusRow(entry: AgentStatusEntry, modifier: Modifier = Modifier, onAct
                 )
             }
         }
-        entry.action?.let { action ->
-            Spacer(Modifier.width(8.dp))
-            AgentActionPill(
-                text = action.label,
-                color = entry.agent.accent(),
-                onClick = {
-                    action.onClick()
-                    onActionDone()
-                },
-                spokenLabel = "${entry.agent.label()}, ${action.label}"
-            )
+        val name = entry.agent.label()
+        val start = entry.onStart
+        val restart = entry.onRestart
+        val stop = entry.onStop
+        val action = entry.action
+        when {
+            // stopped by the user: one Start
+            entry.stoppedByUser && start != null -> {
+                Spacer(Modifier.width(6.dp))
+                AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", start)
+            }
+            // not ready for another reason (install, sign in, start): its pill
+            action != null -> {
+                Spacer(Modifier.width(8.dp))
+                AgentActionPill(
+                    text = action.label,
+                    color = entry.agent.accent(),
+                    onClick = {
+                        action.onClick()
+                        onActionDone()
+                    },
+                    spokenLabel = "$name, ${action.label}"
+                )
+            }
+            // running: restart or stop it
+            entry.running && restart != null && stop != null -> {
+                AgentControlIcon(Icons.Outlined.RestartAlt, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), "${L.common.restart} $name", restart)
+                AgentControlIcon(Icons.Filled.Stop, MaterialTheme.colorScheme.error, "${L.common.stop} $name") { onStopRequest(entry) }
+            }
+            // installed but not running: start it
+            restart != null -> {
+                Spacer(Modifier.width(6.dp))
+                AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", restart)
+            }
         }
+    }
+}
+
+/** One small icon button of a harness row (start, restart, stop). */
+@Composable
+private fun AgentControlIcon(icon: ImageVector, tint: Color, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(30.dp)) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -484,6 +603,7 @@ fun AgentStatusMenu(
     onOpenServerLogs: () -> Unit,
     onRestartServer: (() -> Unit)? = null
 ) {
+    var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -504,7 +624,12 @@ fun AgentStatusMenu(
                 .semantics { heading() }
         )
         Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            entries.forEach { AgentStatusRow(it) { onDismiss() } }
+            entries.forEach {
+                AgentStatusRow(it, onActionDone = { onDismiss() }, onStopRequest = { e ->
+                    onDismiss()
+                    stopEntry = e
+                })
+            }
         }
         HorizontalDivider(
             Modifier.padding(top = 12.dp),
@@ -541,6 +666,30 @@ fun AgentStatusMenu(
                 Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             }
         }
+    }
+    stopEntry?.let { e ->
+        AlertDialog(
+            onDismissRequest = { stopEntry = null },
+            title = { Text(L.agents.agentStatusUi.stopHarnessTitle(e.agent.label())) },
+            text = {
+                Text(
+                    when (e.agent) {
+                        AgentKind.AGY -> L.agents.agentStatusUi.stopServerText
+                        AgentKind.CLAUDE -> L.agents.agentStatusUi.stopClaudeText
+                        else -> L.agents.agentStatusUi.stopHarnessText
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    stopEntry = null
+                    e.onStop?.invoke()
+                }) { Text(L.common.stop, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { stopEntry = null }) { Text(L.common.cancel) }
+            }
+        )
     }
 }
 

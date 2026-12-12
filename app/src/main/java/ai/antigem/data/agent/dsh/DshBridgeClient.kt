@@ -74,6 +74,8 @@ data class DshStatus(
     val ripgrep_ok: Boolean? = null,
     val starting: Boolean = false,
     val running: Boolean = false,
+    /** The user pressed Stop: nothing starts it again until Start. */
+    val stopped_by_user: Boolean = false,
     val error: String? = null,
     val uptime_seconds: Long? = null,
     val route: String? = null,

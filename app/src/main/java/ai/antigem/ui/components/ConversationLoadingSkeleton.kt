@@ -557,7 +557,8 @@ fun NewChatCheckingAuthPromptCard(
  */
 @Composable
 fun ServerStoppedPromptCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStart: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -600,6 +601,12 @@ fun ServerStoppedPromptCard(
             textAlign = TextAlign.Center,
             lineHeight = 20.sp
         )
+
+        val start = onStart
+        if (start != null) {
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = start) { Text(L.agents.agentStatusUi.startTheServer) }
+        }
     }
 }
 

@@ -432,6 +432,8 @@ class DshChatBackend(
 
     /** Starts dsh in the background when it is not running (a dsh chat was opened): the first message is faster then. */
     private fun ensureStarted() {
+        // stopped by the user: it stays stopped until they start it
+        if (_status.value?.stopped_by_user == true) return
         if (_state.value != DshState.READY || startJob?.isActive == true) return
         if (_status.value?.running == true) {
             if (_models.value.isEmpty()) startJob = backendScope.launch { refreshModelsNow(start = false) }

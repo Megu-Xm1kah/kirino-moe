@@ -23,7 +23,8 @@ var upgrader = websocket.Upgrader{
 //
 //	GET  /api/codex/status                  installed? version, binary, app-server running, recent log lines
 //	GET  /api/codex/doctor                  run Codex's redacted CLI diagnostics
-//	POST /api/codex/start                   start app-server (no-op when running)
+//	POST /api/codex/start                   start app-server (no-op when running; a user Stop stays until Restart)
+//	POST /api/codex/stop                    stop app-server and keep it stopped until Start
 //	POST /api/codex/restart                 restart app-server (running turns end)
 //	POST /api/codex/rpc {"method","params","timeout_ms"?}   one app-server request → {"success","result"|"error"}
 //	GET  /api/codex/requests                server→client requests waiting for an answer (approvals, questions)
@@ -50,12 +51,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/turns-meta" && r.Method == http.MethodGet:
 		m.handleTurnsMeta(w, r)
 	case path == "/start" && r.Method == http.MethodPost:
+		// a user Stop stays: only Restart clears it
 		if _, err := m.Ensure(r.Context()); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/stop" && r.Method == http.MethodPost:
+		// stays stopped (also across restarts) until Start
+		m.stoppedLatch().Set(true)
+		m.Stop()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	case path == "/restart" && r.Method == http.MethodPost:
+		m.stoppedLatch().Set(false)
 		m.Stop()
 		if _, err := m.Ensure(r.Context()); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
@@ -122,6 +130,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Unlock()
 	resp["running"] = running
+	resp["stopped_by_user"] = m.stoppedLatch().Stopped()
 	m.evMu.Lock()
 	resp["pending_requests"] = len(m.pending)
 	resp["subscribed_threads"] = len(m.threads)

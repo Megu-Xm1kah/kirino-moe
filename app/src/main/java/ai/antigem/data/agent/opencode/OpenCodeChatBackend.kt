@@ -542,6 +542,15 @@ class OpenCodeChatBackend(
         }
     }
 
+    /** Stops OpenCode; it stays stopped (also across restarts) until the user starts it. */
+    fun stopServer(onDone: (String?) -> Unit = {}) {
+        backendScope.launch {
+            val r = client.stop()
+            refreshStatus()
+            onDone(r.exceptionOrNull()?.message)
+        }
+    }
+
     // ------------------------------------------------------------------ models, agents, sessions
 
     fun refreshModels() {

@@ -826,6 +826,7 @@ fun ChatScreen(
     }
     val serverRestarting = serverStatus is ai.antigem.data.local.LocalServerStatus.Starting ||
         serverStatus is ai.antigem.data.local.LocalServerStatus.Stopping
+    val hubStopped by ai.antigem.data.local.LocalServerManager.stoppedByUser.collectAsState()
     val restartLocalServer = {
         ai.antigem.ui.components.AppToastHelper.showToast(if (AuthPreferences.currentRemoteMode) L.chat.screen.restartingTheServerOverSsh else L.chat.screen.restartingTheLocalServer, ai.antigem.ui.components.ChatToastType.INFO)
         ai.antigem.data.local.LocalServerManager.restartServer(context)
@@ -858,7 +859,9 @@ fun ChatScreen(
             },
             onRestartServer = restartLocalServer,
             notInstalled = agyNotInstalled,
-            onInstall = installAgy
+            onInstall = installAgy,
+            stoppedByUser = hubStopped,
+            onStop = { ai.antigem.data.local.LocalServerManager.stopServer(context) }
         )
     } else null
     val claudeEntry = if (ai.antigem.domain.model.AgentKind.CLAUDE in enabledAgents) {
@@ -870,7 +873,10 @@ fun ChatScreen(
             onSignIn = { showClaudeLogin = true },
             onSetup = openClaudeSetup,
             onRestartServer = restartLocalServer,
-            onRetry = recheckClaude
+            onRetry = recheckClaude,
+            onStart = { viewModel.claudeAccount.startServer() },
+            onRestart = { viewModel.claudeAccount.restartServer() },
+            onStop = { viewModel.claudeAccount.stopServer() }
         )
     } else null
     val openCodeEntry = if (ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents) {
@@ -885,7 +891,10 @@ fun ChatScreen(
                 showSettingsDialog = true
             },
             onRestartServer = restartLocalServer,
-            onRetry = { viewModel.openCodeBackend.retryConnections() }
+            onRetry = { viewModel.openCodeBackend.retryConnections() },
+            onStart = { viewModel.openCodeBackend.restartServer() },
+            onRestart = { viewModel.openCodeBackend.restartServer() },
+            onStop = { viewModel.openCodeBackend.stopServer() }
         )
     } else null
     val codexEntry = if (ai.antigem.domain.model.AgentKind.CODEX in enabledAgents) {
@@ -907,7 +916,10 @@ fun ChatScreen(
                 showSettingsDialog = true
             },
             onRestartServer = restartLocalServer,
-            onRetry = { codexBackend.retryConnections() }
+            onRetry = { codexBackend.retryConnections() },
+            onStart = { codexBackend.restartServer() },
+            onRestart = { codexBackend.restartServer() },
+            onStop = { codexBackend.stopServer() }
         )
     } else null
     val dshEntry = if (ai.antigem.domain.model.AgentKind.DSH in enabledAgents) {
@@ -918,10 +930,18 @@ fun ChatScreen(
             // asks first (6 minutes, 1.1 GB) on Settings → DeepSeek Harness → Install & server
             onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
             onRestartServer = restartLocalServer,
-            onRetry = { viewModel.dshBackend.retryConnections() }
+            onRetry = { viewModel.dshBackend.retryConnections() },
+            onStart = { viewModel.dshBackend.restartServer() },
+            onRestart = { viewModel.dshBackend.restartServer() },
+            onStop = { viewModel.dshBackend.stopServer() }
         )
     } else null
     val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry)
+    // harnesses the user stopped: the picker marks them and nothing starts them until they do
+    val stoppedAgents = agentEntries.filter { it.stoppedByUser }.map { it.agent }.toSet()
+    val startAgent: (ai.antigem.domain.model.AgentKind) -> Unit = { a ->
+        agentEntries.firstOrNull { it.agent == a }?.onStart?.invoke()
+    }
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (ai.antigem.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -2578,7 +2598,18 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = ai.antigem.ui.components.CenteredAbovePinnedLast
                             ) {
-                                ai.antigem.ui.components.ServerStoppedPromptCard()
+                                ai.antigem.ui.components.ServerStoppedPromptCard(
+                                    onStart = { ai.antigem.data.local.LocalServerManager.startServer(context) }
+                                )
+                                val stoppedAgent = (currentConv?.agent ?: newChatAgent)
+                                    .takeIf { it in stoppedAgents && !(it == ai.antigem.domain.model.AgentKind.AGY && isServerStopped) }
+                                stoppedAgent?.let { sa ->
+                                    ai.antigem.ui.components.HarnessStoppedCard(
+                                        agent = sa,
+                                        onStart = { startAgent(sa) },
+                                        modifier = Modifier.padding(top = 12.dp)
+                                    )
+                                }
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (isFreshNewChat) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2588,7 +2619,8 @@ fun ChatScreen(
                                                 modifier = Modifier.padding(top = 16.dp),
                                                 agents = enabledAgents,
                                                 statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label }
+                                                statusLabels = agentEntries.associate { it.agent to it.label },
+                                                stoppedAgents = stoppedAgents
                                             )
                                             // Teams: this empty chat can be a team member's new chat instead
                                             if (!isInFloatingWindow) ai.antigem.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(top = 12.dp))
@@ -2622,7 +2654,8 @@ fun ChatScreen(
                                         modifier = Modifier.padding(top = 16.dp),
                                         agents = enabledAgents,
                                         statusColors = agentEntries.associate { it.agent to it.color },
-                                        statusLabels = agentEntries.associate { it.agent to it.label }
+                                        statusLabels = agentEntries.associate { it.agent to it.label },
+                                        stoppedAgents = stoppedAgents
                                     )
                                 }
                             }
@@ -2827,7 +2860,8 @@ fun ChatScreen(
                                                 modifier = Modifier.padding(top = 16.dp),
                                                 agents = enabledAgents,
                                                 statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label }
+                                                statusLabels = agentEntries.associate { it.agent to it.label },
+                                                stoppedAgents = stoppedAgents
                                             )
                                             // Teams: this empty chat can be a team member's new chat instead
                                             if (!isInFloatingWindow) ai.antigem.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(top = 12.dp))
@@ -3778,6 +3812,15 @@ fun ChatScreen(
                         if (appCmd != null) {
                             handleClaudeCommand(appCmd)
                         } else {
+                            // a harness the user stopped stays stopped: say so instead of starting it silently
+                            val stopped = (currentConv?.agent ?: newChatAgent).takeIf { it in stoppedAgents }
+                            if (stopped != null) {
+                                ai.antigem.ui.components.AppToastHelper.showToast(
+                                    L.agents.agentStatusUi.harnessIsStoppedStartItFirst(stopped.label()),
+                                    ai.antigem.ui.components.ChatToastType.INFO
+                                )
+                                return@ChatInputBar
+                            }
                             viewModel.sendMessage(text)
                             userSentMessageTrigger++
                         }

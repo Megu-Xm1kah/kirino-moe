@@ -540,6 +540,15 @@ class CodexChatBackend(
         }
     }
 
+    /** Stops Codex; it stays stopped (also across restarts) until the user starts it. */
+    fun stopServer(onDone: (String?) -> Unit = {}) {
+        backendScope.launch {
+            val r = client.stop()
+            refreshStatus()
+            onDone(r.exceptionOrNull()?.message)
+        }
+    }
+
     // ------------------------------------------------------------------ account
 
     /**

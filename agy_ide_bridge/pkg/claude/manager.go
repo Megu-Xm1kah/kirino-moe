@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"gemini-server/pkg/harnesslatch"
 	"gemini-server/pkg/procgroup"
 )
 
@@ -166,6 +167,17 @@ func (m *Manager) Remove(id string) {
 	if s != nil {
 		s.Kill()
 	}
+}
+
+// errStoppedByUser: the user stopped Claude Code, so no new chat process starts until Start.
+var errStoppedByUser = errors.New("Claude Code is stopped. Start it first.")
+
+// stoppedLatch: the user pressed Stop, so no new Claude chat process starts until Start.
+func (m *Manager) stoppedLatch() harnesslatch.Latch {
+	if m.HomeDir == "" {
+		return harnesslatch.Latch{}
+	}
+	return harnesslatch.Latch{Path: filepath.Join(m.HomeDir, ".antigem_bridge", "claude", "stopped_by_user")}
 }
 
 // StopAll kills every running process (bridge shutdown).
@@ -374,6 +386,10 @@ func (s *Session) spawnLocked() error {
 	// a subagent's transcript is read-only: Claude cannot resume it
 	if IsSubagentID(s.ID) {
 		return errors.New("a subagent chat is read-only")
+	}
+	// stopped by the user: no chat process starts again until Start
+	if s.mgr.stoppedLatch().Stopped() {
+		return errStoppedByUser
 	}
 	bin, err := s.mgr.ResolveBinary()
 	if err != nil {
