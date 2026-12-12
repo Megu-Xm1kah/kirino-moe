@@ -70,6 +70,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1288,6 +1289,7 @@ fun ChatHistoryDrawer(
                                         isScheduledOrBackground = isScheduledOrBackground,
                                         depth = item.depth,
                                         hiddenAncestors = item.hiddenAncestors,
+                                        guides = item.guides,
                                         isCrossHarness = item.isCrossHarness,
                                         crossHarnessCount = item.crossHarnessCount,
                                         descendantCount = item.descendantCount,
@@ -1413,6 +1415,7 @@ fun ChatHistoryDrawer(
                                             isScheduledOrBackground = isScheduledOrBackground,
                                             depth = item.depth,
                                             hiddenAncestors = item.hiddenAncestors,
+                                            guides = item.guides,
                                             isCrossHarness = item.isCrossHarness,
                                             crossHarnessCount = item.crossHarnessCount,
                                             descendantCount = item.descendantCount,
@@ -1869,7 +1872,9 @@ private data class VisibleChatTreeItem(
     /** Every chat underneath, at any depth and harness, expanded or not. */
     val descendantCount: Int = 0,
     /** This chat runs on another harness than the chat it is nested under. */
-    val isCrossHarness: Boolean = false
+    val isCrossHarness: Boolean = false,
+    /** Per rendered ancestor level: its thread line continues below this row (a later chat in that branch). */
+    val guides: List<Boolean> = emptyList()
 )
 
 private fun buildVisibleChatTree(
@@ -1878,10 +1883,19 @@ private fun buildVisibleChatTree(
     expandedParentIds: Set<String>,
     hiddenAncestorsById: Map<String, Int> = emptyMap(),
     crossHarnessIds: Set<String> = emptySet(),
-    depth: Int = 0
+    depth: Int = 0,
+    /** Per ancestor level: a sibling of that branch comes after this row (its thread line runs on). */
+    continues: List<Boolean> = emptyList()
 ): List<VisibleChatTreeItem> {
     val result = mutableListOf<VisibleChatTreeItem>()
-    for (conv in rootChats) {
+    // a thread line continues below a row when any level from there down has a later sibling
+    val guides = MutableList(continues.size) { false }
+    var anyBelow = false
+    for (level in continues.indices.reversed()) {
+        anyBelow = anyBelow || continues[level]
+        guides[level] = anyBelow
+    }
+    for ((index, conv) in rootChats.withIndex()) {
         // newest first as the list comes, with cross-harness children kept above same-harness ones
         val allChildren = subagentsByParent[conv.id] ?: emptyList()
         val children = allChildren.filter { it.agent != conv.agent } + allChildren.filter { it.agent == conv.agent }
@@ -1895,7 +1909,8 @@ private fun buildVisibleChatTree(
                 hiddenAncestors = hiddenAncestorsById[conv.id] ?: 0,
                 crossHarnessCount = children.count { it.agent != conv.agent },
                 descendantCount = descendantCountOf(conv.id, subagentsByParent),
-                isCrossHarness = conv.id in crossHarnessIds
+                isCrossHarness = conv.id in crossHarnessIds,
+                guides = guides.toList()
             )
         )
         if (isExpanded && children.isNotEmpty()) {
@@ -1906,7 +1921,8 @@ private fun buildVisibleChatTree(
                     expandedParentIds = expandedParentIds,
                     hiddenAncestorsById = hiddenAncestorsById,
                     crossHarnessIds = crossHarnessIds,
-                    depth = depth + 1
+                    depth = depth + 1,
+                    continues = continues + (index < rootChats.lastIndex)
                 )
             )
         }
@@ -1946,6 +1962,8 @@ private fun ChatHistoryItemRow(
     pending: List<ai.antigem.data.jarvis.JarvisController.Perm> = emptyList(),
     /** A chat below this one is waiting: a small dot, even when the child is collapsed. */
     hasPendingBelow: Boolean = false,
+    /** Per rendered ancestor level: its thread line continues below this row (Reddit-style rails). */
+    guides: List<Boolean> = emptyList(),
     displayName: String = conv.title,
     subagents: List<Conversation> = emptyList(),
     isSubagentsExpanded: Boolean = false,
@@ -1974,9 +1992,30 @@ private fun ChatHistoryItemRow(
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     // a Teams member's chat (one the user opened): the member's face and name instead of the agent's chat icon
     val member = if (isSubagent || isJarvis) null else ai.antigem.data.teams.TeamCore.memberOfListedChat(conv.id)
+    // Reddit-style thread rails: a line per ancestor level, the nearest one elbowed into this row
+    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isSelected) 0.35f else 0.16f)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .drawBehind {
+                if (!isSubagent) return@drawBehind
+                val levels = guides.size + hiddenAncestors
+                if (levels == 0) return@drawBehind
+                val step = 14.dp.toPx()
+                val x0 = 12.dp.toPx()
+                val stroke = 1.dp.toPx()
+                val mid = size.height / 2f
+                // hidden ancestors have no sibling info: they follow the nearest rendered one
+                val parentContinues = guides.lastOrNull() ?: true
+                for (level in 0 until levels) {
+                    val x = x0 + level * step
+                    val continues = if (level < guides.size) guides[level] else parentContinues
+                    drawLine(railColor, Offset(x, 0f), Offset(x, if (continues) size.height else mid), stroke)
+                }
+                // the elbow from the nearest ancestor's line into this row
+                val x = x0 + (levels - 1) * step
+                drawLine(railColor, Offset(x, mid), Offset(x + 6.dp.toPx(), mid), stroke)
+            }
             .padding(
                 start = startPadding,
                 end = 0.dp,
