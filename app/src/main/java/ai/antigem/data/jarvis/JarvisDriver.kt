@@ -1,5 +1,6 @@
 package ai.antigem.data.jarvis
 
+import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeChatBackend
@@ -7,6 +8,7 @@ import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
@@ -120,41 +122,52 @@ object JarvisDriver {
     /**
      * Sends [text] to the chat. On screen (and nothing attached in the input) it goes through the screen's backend so
      * the user sees it at once; otherwise through the chat's own backend.
+     *
+     * [attachments], when given, are exactly what goes with the prompt (an empty list sends none): the input box's
+     * attachments are never read, changed or cleared, even in the chat on screen. Null keeps the old behavior, where
+     * a chat on screen takes what the user has in the box.
      */
-    suspend fun send(id: String, text: String): Result<Unit> = runCatching {
+    suspend fun send(id: String, text: String, attachments: List<ChatAttachment>? = null): Result<Unit> = runCatching {
         val agent = agentOf(id)
         val prompt = identified(id, text)
-        val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent && vm.attachments.value.isEmpty()
+        val explicit = attachments != null
+        val atts = attachments.orEmpty()
+        val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent &&
+            (explicit || vm.attachments.value.isEmpty())
+        // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
+        val deliver: (AgentChatBackend) -> Unit = { b -> if (explicit) b.sendMessage(prompt, atts) else b.sendMessage(prompt) }
         when (agent) {
-            AgentKind.LOCAL -> if (screenFree) vm.localBackend.sendMessage(prompt) else error("Open the on-device chat first: it only runs while it is on screen.")
-            AgentKind.DSH -> if (screenFree) vm.dshBackend.sendMessage(prompt) else {
+            AgentKind.LOCAL -> if (screenFree) deliver(vm.localBackend)
+                else error("Open the on-device chat first: it only runs while it is on screen.")
+            AgentKind.DSH -> if (screenFree) deliver(vm.dshBackend) else {
                 val fresh = !dsh.containsKey(id)
                 val b = dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(prompt)
+                deliver(b)
             }
-            AgentKind.CLAUDE -> if (screenFree) vm.claudeBackend.sendMessage(prompt) else {
+            AgentKind.CLAUDE -> if (screenFree) deliver(vm.claudeBackend) else {
                 val fresh = !claude.containsKey(id)
                 val b = claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
                 // a backend that was just attached loads the chat first
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(prompt)
+                deliver(b)
             }
-            AgentKind.OPENCODE -> if (screenFree) vm.openCodeBackend.sendMessage(prompt) else {
+            AgentKind.OPENCODE -> if (screenFree) deliver(vm.openCodeBackend) else {
                 val fresh = !openCode.containsKey(id)
                 val b = openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(prompt)
+                deliver(b)
             }
-            AgentKind.AGY -> if (screenFree) vm.agyBackend.sendMessage(prompt) else {
+            AgentKind.AGY -> if (screenFree) deliver(vm.agyBackend) else {
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(id))
-                hub.sendUserPrompt(id, prompt, enum).getOrThrow()
+                if (explicit) hub.sendUserPrompt(id, prompt, enum, media = vm.agyBackend.mediaFor(atts)).getOrThrow()
+                else hub.sendUserPrompt(id, prompt, enum).getOrThrow()
             }
-            AgentKind.CODEX -> if (screenFree) vm.codexBackend.sendMessage(prompt) else {
+            AgentKind.CODEX -> if (screenFree) deliver(vm.codexBackend) else {
                 val fresh = !codex.containsKey(id)
                 val b = codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
-                b.sendMessage(prompt)
+                deliver(b)
             }
         }
     }

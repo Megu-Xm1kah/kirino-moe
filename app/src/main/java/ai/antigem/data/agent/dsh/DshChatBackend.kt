@@ -808,12 +808,28 @@ class DshChatBackend(
         if (content.isBlank() && atts.isEmpty()) return
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.DSH) return
-        val st = _state.value
-        if (st.isBlocking) {
-            _toasts.tryEmit(L.agent.dshChatBackend.notAvailableState(st.label))
-            return
-        }
+        if (!available()) return
         store.attachments.value = emptyList()
+        sendNow(conv, content, atts)
+    }
+
+    /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
+        if (content.isBlank() && attachments.isEmpty()) return
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.DSH) return
+        if (!available()) return
+        sendNow(conv, content, attachments)
+    }
+
+    private fun available(): Boolean {
+        val st = _state.value
+        if (!st.isBlocking) return true
+        _toasts.tryEmit(L.agent.dshChatBackend.notAvailableState(st.label))
+        return false
+    }
+
+    private fun sendNow(conv: Conversation, content: String, atts: List<ChatAttachment>) {
         val text = content.trim()
         val command = commandOf(text)
         if (command != null && _status.value?.running != true) _toasts.tryEmit(L.agent.dshChatBackend.startingFirst)

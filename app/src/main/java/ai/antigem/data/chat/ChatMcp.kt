@@ -10,6 +10,7 @@ import ai.antigem.data.jarvis.JarvisTasks
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChoiceQuestionnaire
 import ai.antigem.domain.model.Conversation
@@ -17,10 +18,12 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -56,6 +59,9 @@ object ChatMcp {
     private const val MAX_TREE_DESCENDANTS = 30
     /** The longest chat_wait: the bridge socket gives up after 30 seconds. */
     private const val WAIT_MAX_SECONDS = 20.0
+    /** chat_prompt images: how many at most, and the largest file read (it is shrunk before it is sent). */
+    private const val MAX_IMAGES = 8
+    private const val MAX_IMAGE_BYTES = 50L * 1024 * 1024
     /** reply_to: how often the watched chat is checked, the grace before an already-settled chat is reported, and the life of a watch. */
     private const val CALLBACK_POLL_MS = 1_000L
     private const val CALLBACK_GRACE_MS = 6_000L
@@ -113,9 +119,13 @@ object ChatMcp {
         put(tool("chat_prompt",
             "Send a prompt into a chat, including one that is not on screen (it gets a backend of its own, so the page " +
                 "does not move and the user's attachments are left alone). The prompt is tagged with its sender, and " +
-                "reply_to sends a callback back when the chat settles. Without an id, the chat on screen.",
-            listOf("text", "from"),
-            "text" to prop("string", "What to send"),
+                "reply_to sends a callback back when the chat settles. images sends local image files with it, and " +
+                "never touches the attachments the user has in the input box. Without an id, the chat on screen.",
+            listOf("from"),
+            "text" to prop("string", "What to send (needed unless images is given)"),
+            "images" to JSONObject().put("type", "array")
+                .put("description", "Absolute paths of local image files to send with the prompt (at most $MAX_IMAGES); each is checked and shrunk first")
+                .put("items", JSONObject().put("type", "string")),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "from" to prop("string", "Required: your own chat id from the hidden line \"Your chat id: ...\" in your messages; the delivered prompt says who sent it."),
             "reply_to" to prop("string", "Chat id to call back once this chat settles (finishes, or waits on an approval or a question); one callback per prompt (optional)")))
@@ -910,7 +920,12 @@ object ChatMcp {
     private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val text = args.optString("text").trim()
-        if (text.isBlank()) return error("Pass text: what to send.")
+        val rawImages = args.opt("images")
+        if (rawImages != null && rawImages !is JSONArray) return error("images must be an array of local image file paths.")
+        val loaded = imageAttachments(rawImages as? JSONArray)
+        if (loaded.isFailure) return error(loaded.exceptionOrNull()?.message ?: "Could not read the images.")
+        val attachments = loaded.getOrThrow()
+        if (text.isBlank() && attachments.isEmpty()) return error("Pass text, images, or both: what to send.")
         // who sends: the same rule as parent on chat_new, so a prompt always says which agent/chat pinged
         val fromId = args.optString("from").trim()
         if (fromId.isBlank()) {
@@ -927,7 +942,7 @@ object ChatMcp {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
         prompted.add(conv.id)
-        val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text")
+        val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
         // the agent answers in that chat, whether or not the user is looking at it
@@ -937,6 +952,7 @@ object ChatMcp {
             put("sent", true)
             put("busy", JarvisDriver.isBusy(conv.id))
             put("on_screen", conv.id == vm.currentConversation.value?.id)
+            if (attachments.isNotEmpty()) put("images", attachments.size)
             put("from", fromId)
             put("from_agent", from.agent.name.lowercase())
             if (replyTo != null) {
@@ -1562,6 +1578,49 @@ object ChatMcp {
             return true
         }
         return false
+    }
+
+    /**
+     * The image attachments [raw] names: each an absolute, readable regular file, at most [MAX_IMAGES], shrunk the way
+     * a picked image is (the attachment carries both its path and the model-sized base64). A failure says which path
+     * and why.
+     */
+    private suspend fun imageAttachments(raw: JSONArray?): Result<List<ChatAttachment>> {
+        if (raw == null || raw.length() == 0) return Result.success(emptyList())
+        if (raw.length() > MAX_IMAGES) {
+            return Result.failure(IllegalArgumentException("At most $MAX_IMAGES images per prompt (got ${raw.length()})."))
+        }
+        val out = ArrayList<ChatAttachment>(raw.length())
+        for (i in 0 until raw.length()) {
+            val path = raw.optString(i).trim()
+            if (path.isBlank()) return Result.failure(IllegalArgumentException("images[$i] is empty: pass an absolute file path."))
+            val file = java.io.File(path)
+            if (!file.isAbsolute) return Result.failure(IllegalArgumentException("images[$i] \"$path\" is not an absolute path."))
+            if (!file.exists()) return Result.failure(IllegalArgumentException("images[$i] \"$path\" does not exist."))
+            if (!file.isFile) return Result.failure(IllegalArgumentException("images[$i] \"$path\" is not a regular file."))
+            if (!file.canRead()) return Result.failure(IllegalArgumentException("images[$i] \"$path\" is not readable."))
+            if (file.length() <= 0) return Result.failure(IllegalArgumentException("images[$i] \"$path\" is empty."))
+            if (file.length() > MAX_IMAGE_BYTES) {
+                return Result.failure(IllegalArgumentException("images[$i] \"$path\" is too large (${file.length()} bytes; the limit is $MAX_IMAGE_BYTES)."))
+            }
+            val declared = ai.antigem.data.files.AttachedFiles.mimeOf(file.name)
+            // the extension when it names an image, else let the decoder decide (an image without one)
+            val mime = if (declared.startsWith("image/")) declared else "image/*"
+            val shrunk = withContext(Dispatchers.IO) { ai.antigem.data.files.ImageShrinker.fromFile(file, mime) }
+                ?: return Result.failure(IllegalArgumentException("images[$i] \"$path\" is not an image Android can read."))
+            out.add(ChatAttachment(
+                name = ai.antigem.data.files.ImageShrinker.nameFor(file.name, shrunk),
+                path = file.absolutePath,
+                isImage = true,
+                localUri = android.net.Uri.fromFile(file).toString(),
+                size = shrunk.bytes.size.toLong(),
+                mimeType = shrunk.mimeType,
+                base64 = android.util.Base64.encodeToString(shrunk.bytes, android.util.Base64.NO_WRAP),
+                // a real file the agent may open, with its shrunk copy: the hub never takes the original path as media
+                reference = true
+            ))
+        }
+        return Result.success(out)
     }
 
     /** The chat [args] names, else the chat on screen (null: neither). */

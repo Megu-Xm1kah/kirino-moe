@@ -1,6 +1,7 @@
 package ai.antigem.data.agent
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,13 @@ interface AgentChatBackend {
     fun startNewChat()
     fun selectConversation(id: String)
     fun sendMessage(content: String)
+
+    /**
+     * Sends [content] with exactly [attachments], and never reads, changes or clears the attachments the user is
+     * adding in the input box (the one-argument [sendMessage] takes those). For prompts sent by another agent, which
+     * brings its own files.
+     */
+    fun sendMessage(content: String, attachments: List<ChatAttachment>)
     fun stopStreaming()
     fun deleteConversation(id: String)
     fun forkConversation(id: String)

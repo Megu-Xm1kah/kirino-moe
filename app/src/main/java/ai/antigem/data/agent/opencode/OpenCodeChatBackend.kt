@@ -981,11 +981,27 @@ class OpenCodeChatBackend(
         if (content.isBlank() && atts.isEmpty()) return
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.OPENCODE) return
-        if (_state.value.isBlocking) {
-            _toasts.tryEmit("OpenCode is not available: ${_state.value.label}. Check Settings → OpenCode.")
-            return
-        }
+        if (!available()) return
         store.attachments.value = emptyList()
+        send(content, atts, conv)
+    }
+
+    /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
+        if (content.isBlank() && attachments.isEmpty()) return
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.OPENCODE) return
+        if (!available()) return
+        send(content, attachments, conv)
+    }
+
+    private fun available(): Boolean {
+        if (!_state.value.isBlocking) return true
+        _toasts.tryEmit("OpenCode is not available: ${_state.value.label}. Check Settings → OpenCode.")
+        return false
+    }
+
+    private fun send(content: String, atts: List<ChatAttachment>, conv: Conversation) {
         val text = content.trim()
         val title = if (conv.title == "New Chat" || conv.title.isBlank()) {
             val first = ai.antigem.data.remote.PromptExpansion.collapse(text.ifBlank { L.agent.openCodeChatBackend.attachment }).lines().firstOrNull { it.isNotBlank() } ?: L.agent.openCodeChatBackend.chat

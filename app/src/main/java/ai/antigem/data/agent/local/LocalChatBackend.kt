@@ -11,6 +11,7 @@ import ai.antigem.data.localllm.LocalLlm
 import ai.antigem.data.localllm.LocalLlmStatus
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.MessageRole
@@ -310,13 +311,25 @@ class LocalChatBackend(
     // ------------------------------------------------------------------ sending
 
     override fun sendMessage(content: String) {
-        val text = content.trim()
         val attachments = store.attachments.value
-        if (text.isEmpty() && attachments.isEmpty()) return
+        if (!canSend(content, attachments)) return
+        store.attachments.value = emptyList()
+        sendNow(content, attachments)
+    }
+
+    /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
+        if (!canSend(content, attachments)) return
+        sendNow(content, attachments)
+    }
+
+    private fun canSend(content: String, attachments: List<ChatAttachment>): Boolean {
+        val text = content.trim()
+        if (text.isEmpty() && attachments.isEmpty()) return false
         if (streamingId != null) {
             _conversationError.value = if (streamingId == openId) L.agent.localChatBackend.waitForTheAnswerToFinish
                 else L.agent.localChatBackend.anotherOnDeviceChatIsStill
-            return
+            return false
         }
         // what the model can take: text, and images when it sees them; audio and other files never (the attachments
         // stay in the box, so nothing is lost)
@@ -330,10 +343,15 @@ class LocalChatBackend(
         }
         if (problem != null) {
             _conversationError.value = problem
-            return
+            return false
         }
+        return true
+    }
+
+    private fun sendNow(content: String, attachments: List<ChatAttachment>) {
+        val text = content.trim()
+        val images = attachments.filter { it.isImage }
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL } ?: return
-        store.attachments.value = emptyList()
         val base = chat ?: LocalChat(
             id = if (conv.id.startsWith(NEW_PREFIX)) CHAT_PREFIX + conv.id.removePrefix(NEW_PREFIX) else conv.id,
             title = text.lineSequence().firstOrNull()?.take(48)?.takeIf { it.isNotBlank() } ?: L.agent.localChatBackend.image,

@@ -1917,8 +1917,23 @@ class AgyChatBackend(
 
 
     override fun sendMessage(content: String) {
-        if (content.isBlank() && _attachments.value.isEmpty()) return
+        val currentAtts = _attachments.value
+        if (!canSendNow(content, currentAtts)) return
+        _attachments.value = emptyList()
+        // an edited message's attachments, maybe still being copied (see revertAndEditLastUserMessage)
+        val keptEdit = keptEditAttachments
+        keptEditAttachments = null
+        send(content, currentAtts, keptEdit)
+    }
 
+    /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
+        if (!canSendNow(content, attachments)) return
+        send(content, attachments, null)
+    }
+
+    private fun canSendNow(content: String, atts: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && atts.isEmpty()) return false
         val state = systemConnectionState.value
         if (!state.canSend) {
             val reason = when (state.status) {
@@ -1931,18 +1946,41 @@ class AgyChatBackend(
                 else -> L.agent.agyChatBackend.cannotSendMessageRightNow
             }
             android.widget.Toast.makeText(application, reason, android.widget.Toast.LENGTH_SHORT).show()
-            return
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Media items for images an agent sends through chat_prompt: their shrunk copy, from the attachment or its file.
+     * Nothing is saved as an artifact and the input box is not touched.
+     */
+    fun mediaFor(attachments: List<ChatAttachment>): List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem> =
+        attachments.mapNotNull { att ->
+            val mime = att.mimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
+            val b64 = att.base64?.takeIf { it.isNotBlank() }
+                ?: att.path.takeIf { it.isNotBlank() && java.io.File(it).isFile }
+                    ?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
+                ?: att.localUri?.takeIf { it.startsWith("file://") }
+                    ?.let { uri -> java.io.File(uri.removePrefix("file://")).takeIf { it.isFile } }
+                    ?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
+            if (b64.isNullOrBlank()) null
+            else ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
+                mimeType = mime,
+                base64 = b64,
+                description = att.name.ifBlank { "Image" },
+                thumbnail = b64
+            )
         }
 
-        val currentAtts = _attachments.value
+    private fun send(
+        content: String,
+        currentAtts: List<ChatAttachment>,
+        keptEdit: kotlinx.coroutines.Deferred<Map<String, ChatAttachment?>>?
+    ) {
         val finalPrompt = content.trim().ifBlank {
             if (currentAtts.any { it.isAudio }) "Voice note" else if (currentAtts.any { it.isImage }) "Image" else "Attachment"
         }
-        _attachments.value = emptyList()
-        // an edited message's attachments, maybe still being copied (see revertAndEditLastUserMessage)
-        val keptEdit = keptEditAttachments
-        keptEditAttachments = null
-
         val conv = _currentConversation.value ?: return
         val userMsg = ChatMessage(
             conversationId = conv.id,
@@ -2187,6 +2225,34 @@ class AgyChatBackend(
 
     val isTranscribingAudio = MutableStateFlow(false)
 
+    /**
+     * Media of a prompt being retried: its images and voice notes go back to the model as data. Files sent by path
+     * are already listed in the prompt's text, so they need nothing here.
+     */
+    private fun retryMedia(atts: List<ChatAttachment>): List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem> = atts.mapNotNull { att ->
+        val mime = att.mimeType ?: when {
+            att.isAudio -> "audio/mp4"
+            att.isImage -> "image/jpeg"
+            else -> ""
+        }
+        if (!mime.startsWith("image/") && !mime.startsWith("audio/")) return@mapNotNull null
+        val bytes = when {
+            !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.NO_WRAP)
+            att.path.isNotBlank() -> java.io.File(att.path).takeIf { it.isFile }?.readBytes()
+            !att.localUri.isNullOrBlank() -> android.net.Uri.parse(att.localUri).path
+                ?.let { p -> java.io.File(p).takeIf { it.isFile }?.readBytes() }
+            else -> null
+        } ?: return@mapNotNull null
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
+            mimeType = mime,
+            base64 = b64,
+            durationSeconds = att.durationSeconds,
+            description = att.name.ifBlank { if (att.isAudio) "Voice note" else "Image" },
+            thumbnail = if (att.isImage) b64 else null
+        )
+    }
+
     fun retryMessage(messageId: String) {
         if (_isStreaming.value) return
         val conv = _currentConversation.value ?: return
@@ -2195,19 +2261,24 @@ class AgyChatBackend(
         if (index < 0) return
 
         val targetMsg = current[index]
+        // the prompt this retry sends again: the message itself, or the user message before a reply
+        val promptMsg = if (targetMsg.role == MessageRole.USER) targetMsg
+            else current.take(index).lastOrNull { it.role == MessageRole.USER }
+        // its attachments ride along, instead of being dropped from the resent message
+        val media = promptMsg?.attachments?.let { retryMedia(it) }.orEmpty()
         if (targetMsg.role == MessageRole.USER) {
             // Truncate following assistant responses and re-stream
             val truncated = current.take(index + 1)
             _messages.value = truncated
             backendScope.launch {
-                executeStream(conv, truncated)
+                executeStream(conv, truncated, mediaItems = media)
             }
         } else {
             // Assistant response retry: truncate this response and re-execute
             val truncated = current.take(index)
             _messages.value = truncated
             backendScope.launch {
-                executeStream(conv, truncated)
+                executeStream(conv, truncated, mediaItems = media)
             }
         }
     }

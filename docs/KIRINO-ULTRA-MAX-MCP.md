@@ -231,7 +231,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_models` | R | The harnesses and the models each offers now, the selected one marked |
 | `chat_kv` | W | A tree-scoped blackboard: get, set, list or delete one entry for handoffs across a chat tree |
-| `chat_prompt` | W | Send a prompt into a chat, on screen or not; it carries `[from <agent> chat <id>]` and can ask for a `reply_to` callback |
+| `chat_prompt` | W | Send a prompt into a chat, on screen or not; it carries `[from <agent> chat <id>]` and can ask for a `reply_to` callback. `images` (absolute paths of local image files, at most 8, checked and shrunk first) go with the prompt, and the input box's own attachments are never read or cleared |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background under `parent`, prompt it at once, page stays; `title` names it at once (auto-titling keeps it), `effort` starts it at a reasoning level, `mode` in a chat mode, `reply_to` calls back when it settles. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_reparent` | W | Move one chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |

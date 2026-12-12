@@ -983,12 +983,31 @@ class CodexChatBackend(
         if (conv.agent != AgentKind.CODEX) return
         // commands are read without the app's hidden notes (its global context goes in front of messages)
         if (atts.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return
+        if (!available()) return
+        store.attachments.value = emptyList()
+        send(content, atts, conv)
+    }
+
+    /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
+        if (content.isBlank() && attachments.isEmpty()) return
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.CODEX) return
+        if (attachments.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return
+        if (!available()) return
+        send(content, attachments, conv)
+    }
+
+    private fun available(): Boolean {
         val st = _state.value
         if (st.isBlocking && !(st == CodexState.SIGNED_OUT && codexProviderOf(_selectedModelId.value).isNotEmpty())) {
             _toasts.tryEmit("Codex is not available: ${st.label}. Check Settings → Codex.")
-            return
+            return false
         }
-        store.attachments.value = emptyList()
+        return true
+    }
+
+    private fun send(content: String, atts: List<ChatAttachment>, conv: Conversation) {
         val text = content.trim()
         val title = if (conv.title == "New Chat" || conv.title.isBlank()) {
             val first = ai.antigem.data.remote.PromptExpansion.collapse(text.ifBlank { L.agent.codexChatBackend.attachment }).lines().firstOrNull { it.isNotBlank() } ?: L.agent.codexChatBackend.chat
