@@ -2277,7 +2277,9 @@ class AgyChatBackend(
         if (source.isNullOrBlank()) return null
         val resolved = ai.antigem.data.remote.HubMediaResolver.resolveMediaUri(application, source, agyHubClient, hubUrl)
         return when {
-            resolved.startsWith("file://") -> java.io.File(resolved.removePrefix("file://")).takeIf { it.isFile }?.readBytes()
+            resolved.startsWith("file://") -> runCatching {
+                java.io.File(resolved.removePrefix("file://")).takeIf { it.isFile }?.readBytes()
+            }.getOrNull()
             resolved.startsWith("content://") -> runCatching {
                 application.contentResolver.openInputStream(android.net.Uri.parse(resolved))?.use { it.readBytes() }
             }.getOrNull()
@@ -2300,6 +2302,7 @@ class AgyChatBackend(
         if (!retryInFlight.compareAndSet(false, true)) return
 
         val targetMsg = current[index]
+        val expectedIds = current.map { it.id }
         // the prompt this retry sends again: the message itself, or the user message before a reply
         val promptMsg = if (targetMsg.role == MessageRole.USER) targetMsg
             else current.take(index).lastOrNull { it.role == MessageRole.USER }
@@ -2317,9 +2320,10 @@ class AgyChatBackend(
                     }
                     return@launch
                 }
-                // the media took a while: another turn or a chat switch may have started meanwhile
+                // the media took a while: another turn or a chat switch may have started or finished meanwhile
                 if (_isStreaming.value || isPromptInFlight || _currentConversation.value?.id != conv.id) return@launch
                 val now = _messages.value
+                if (now.map { it.id } != expectedIds) return@launch
                 val idx = now.indexOfFirst { it.id == messageId }
                 if (idx < 0) return@launch
                 // Truncate following assistant responses and re-stream (an assistant retry drops the reply itself)
