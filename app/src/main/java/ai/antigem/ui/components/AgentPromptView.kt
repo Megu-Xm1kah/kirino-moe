@@ -38,16 +38,29 @@ internal data class AgentPromptView(
     val body: String = ""
 )
 
-// "[from codex chat 1234-…]" at the very start; the rest is the prompt
+// "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
+// chat-like id count, so ordinary text such as "[from Alice chat example]" is left alone.
 private val FROM_TAG = Regex("^\\[from\\s+([^\\s\\]]+)\\s+chat\\s+([^\\]\\s]+)\\]\\s*")
+private val HARNESS_NAMES = setOf("agy", "codex", "opencode", "claude", "dsh")
+// a UUID, a backend session id (ses_…, dsh_…), or a hex/slug id of at least 8 characters
+private val CHAT_ID = Regex(
+    "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" +
+        "|(?:ses|dsh)_[A-Za-z0-9_-]{4,}" +
+        "|[0-9a-fA-F]{8,}" +
+        "|[A-Za-z0-9][A-Za-z0-9_-]{7,})$"
+)
 private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+private const val DETAILS_PREFIX = "Details: chat_status with id "
+private const val DETAILS_CONTINUE = "; continue: chat_prompt with id "
+private const val REPLY_PREFIX = "latest reply: "
 
 /** The prompt another agent sent, or null for a normal user message. */
 internal fun parseAgentPrompt(content: String): AgentPromptView? {
     val text = content.trimStart()
     val match = FROM_TAG.find(text) ?: return null
-    val token = match.groupValues[1]
+    val token = match.groupValues[1].lowercase()
     val chatId = match.groupValues[2]
+    if (token !in HARNESS_NAMES || !CHAT_ID.matches(chatId)) return null
     val agent = AgentKind.entries.firstOrNull { it.name.equals(token, ignoreCase = true) }
     val agentName = agent?.label() ?: token.replaceFirstChar { it.uppercase() }
     val rest = text.substring(match.range.last + 1).trimStart()
@@ -56,25 +69,48 @@ internal fun parseAgentPrompt(content: String): AgentPromptView? {
     }
 
     val payload = rest.substring("[callback]".length).trimStart()
-    val head = payload.lineSequence().firstOrNull().orEmpty()
+    // only the trailing Details line ChatMcp appends is plumbing: a reply may quote one itself
+    val detailsAt = trailingDetailsAt(payload)
+    val useful = if (detailsAt >= 0) payload.substring(0, detailsAt) else payload
+    val lines = useful.lines()
+
+    // the header lines in the order they are written: head, chat, status, [waiting], [latest reply + body]
+    var at = 0
+    val head = lines.getOrNull(at).orEmpty().trim().also { at++ }
     val timedOut = head.startsWith("still busy after ")
     val title = when {
         head.startsWith("settled: ") -> head.removePrefix("settled: ")
         timedOut -> head.substringAfter(": ", "")
         else -> head
     }.trim().takeUnless { it.isBlank() || it == chatId || UUID.matches(it) }.orEmpty()
-    val status = payload.lineSequence()
-        .firstOrNull { it.startsWith("status: ") }
-        ?.removePrefix("status: ")?.trim().orEmpty()
-    // Details is always the last line ChatMcp adds; cut there so a reply may hold anything
-    val detailsAt = payload.lastIndexOf("\nDetails: ")
-    val useful = if (detailsAt >= 0) payload.substring(0, detailsAt) else payload
-    val waitingAt = useful.lastIndexOf("\nwaiting: ")
-    val waiting = if (waitingAt >= 0) useful.substring(waitingAt + "\nwaiting: ".length).trim().take(300) else ""
-    val replyPart = if (waitingAt >= 0) useful.substring(0, waitingAt) else useful
-    val replyMarker = "\nlatest reply: "
-    val replyAt = replyPart.lastIndexOf(replyMarker)
-    val latestReply = if (replyAt >= 0) replyPart.substring(replyAt + replyMarker.length).trim() else ""
+    var status = ""
+    var waiting = ""
+    var latestReply = ""
+    while (at < lines.size) {
+        val line = lines[at]
+        when {
+            line.startsWith("chat: ") -> at++
+            line.startsWith("status: ") -> {
+                status = line.removePrefix("status: ").trim()
+                at++
+            }
+            // a waiting line before the reply is a header; one after it belongs to the reply
+            line.startsWith("waiting: ") -> {
+                waiting = line.removePrefix("waiting: ").trim().take(300)
+                at++
+            }
+            line.startsWith(REPLY_PREFIX) -> {
+                latestReply = lines.drop(at).joinToString("\n").removePrefix(REPLY_PREFIX).trim()
+                at = lines.size
+            }
+            line.isBlank() -> at++
+            // not a header we know: keep it as the body rather than dropping text
+            else -> {
+                latestReply = lines.drop(at).joinToString("\n").trim()
+                at = lines.size
+            }
+        }
+    }
 
     return AgentPromptView(
         agent = agent,
@@ -86,6 +122,15 @@ internal fun parseAgentPrompt(content: String): AgentPromptView? {
         latestReply = latestReply,
         waiting = waiting
     )
+}
+
+/** Where the trailing Details line starts, or -1: only the exact line ChatMcp appends at the end counts. */
+private fun trailingDetailsAt(payload: String): Int {
+    val end = payload.trimEnd().length
+    if (end == 0) return -1
+    val start = payload.lastIndexOf('\n', end - 1) + 1
+    val line = payload.substring(start, end)
+    return if (line.startsWith(DETAILS_PREFIX) && line.contains(DETAILS_CONTINUE)) start else -1
 }
 
 /** The clean text of an agent prompt for the bubble: the body, or a callback's title, status, reply and waiting reason. */
