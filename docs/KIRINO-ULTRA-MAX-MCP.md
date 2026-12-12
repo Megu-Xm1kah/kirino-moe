@@ -112,7 +112,7 @@ kept by the bridge.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `checkpoint_list` | R | The tracked projects, or one project's checkpoints (agent, chat, title) |
+| `checkpoint_list` | R | The tracked projects (also `all=true` or `project="all"`), or one project's checkpoints (agent, chat, title) |
 | `checkpoint_restore` | W | Compare a checkpoint first; with `confirm=true` put the files back, then report the files, errors and undo checkpoint |
 | `file_diff_show` | R | One changed file's unified diff, optionally opened as a diff tab in the IDE |
 

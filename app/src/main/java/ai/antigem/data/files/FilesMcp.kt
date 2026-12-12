@@ -74,11 +74,13 @@ object FilesMcp {
 
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("checkpoint_list",
-            "List Kirino's project checkpoints. Without project: the tracked projects with their checkpoint count, " +
-                "size and last time. With project: its checkpoints, newest first, with the agent, chat and title " +
-                "each one belongs to.",
+            "List Kirino's project checkpoints. Without project: the active chat's project checkpoints, or with no " +
+                "chat open the tracked projects with their checkpoint count, size and last time; all=true (or " +
+                "project=\"all\") always lists all tracked projects instead. With project: its checkpoints, newest " +
+                "first, with the agent, chat and title each one belongs to.",
             true, emptyList(),
             "project" to projectProp,
+            "all" to prop("boolean", "Set true to list all tracked projects instead of the active chat's project."),
             "limit" to prop("number", "How many checkpoints to return (default 30, at most 200).")))
         put(tool("checkpoint_restore",
             "Go back to a checkpoint: puts the project's files back as they were before that message. Without " +
@@ -121,7 +123,9 @@ object FilesMcp {
 
     private suspend fun list(args: JSONObject): JSONObject {
         val limit = args.optInt("limit", DEFAULT_LIST_LIMIT).coerceIn(1, MAX_LIST_LIMIT)
-        val project = projectOf(args)
+        val requested = args.optString("project").trim()
+        val listAll = args.optBoolean("all", false) || requested.equals("all", ignoreCase = true) || requested == "*"
+        val project = if (listAll) null else projectOf(args)
         if (project == null) {
             return ProjectCheckpoints.projects().fold(
                 onSuccess = { projects ->
