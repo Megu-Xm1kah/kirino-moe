@@ -54,6 +54,7 @@ object ChatTurns {
 
     private suspend fun deliverTurn(m: Member, chat: TeamChat, letters: List<Letter>, reportLetters: List<Letter> = letters) {
         val startedAt = System.currentTimeMillis()
+        ChatEngine.setActive(chat.id, m.id, true)
         try {
             val turn = runCatching { chatTurn(m, chat, letters) }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
@@ -63,6 +64,7 @@ object ChatTurns {
             ChatEngine.onMemberSpoke(chat.id, m, turn.text, turn.digest, reportLetters, turn.error, turn.items,
                 durationMs = System.currentTimeMillis() - startedAt)
         } finally {
+            ChatEngine.setActive(chat.id, m.id, false)
             c.clearLiveItems(chat.id, m.id)
         }
     }
@@ -95,7 +97,9 @@ object ChatTurns {
         } else c.live[sessionId] ?: c.engine.attach(m.agentKind, row.nativeChatId, setup)
         c.live[sessionId] = session
         val r0 = row!!
-        val lines = c.db.lines(chat.id, r0.lastLineSeq, WINDOW + 1)
+        // read now that the turn really begins, never when the letter was queued: a turn that waited behind another
+        // member sees that member's line too
+        val lines = unseenLines(chat, r0)
         val earlier = if (lines.size > WINDOW) "…(earlier lines left out)\n" else ""
         val shown = lines.takeLast(WINDOW)
         val notes = buildString {
@@ -153,10 +157,16 @@ object ChatTurns {
             else -> "a group chat"
         }
         val host = c.member(chat.hostId)
+        val presence = ChatEngine.presenceLine(ChatEngine.activeIn(chat.id).filter { it != m.id }.mapNotNull { c.member(it)?.name })
         return "You are in $kind \"${chat.title}\" with: ${if (chat.kind == ChatKind.SIDE) "" else "the user, "}" +
             others.joinToString { o -> o.name + if (o.role.isNotBlank()) " (${o.role})" else "" } + "." +
-            if (host != null && chat.kind != ChatKind.SIDE) " Host: ${if (host.id == m.id) "you" else host.name}." else ""
+            (if (host != null && chat.kind != ChatKind.SIDE) " Host: ${if (host.id == m.id) "you" else host.name}." else "") +
+            "\n$presence"
     }
+
+    /** The lines this session has not seen in [chat] (seq > last seen), read at turn start. */
+    private fun unseenLines(chat: TeamChat, session: TeamSession): List<ChatLine> =
+        c.db.lines(chat.id, c.db.session(session.id)?.lastLineSeq ?: session.lastLineSeq, WINDOW + 1)
 
     /** One transcript line as the member reads it, labelled with who said it and with what authority. */
     private fun format(l: ChatLine, me: Member): String {

@@ -29,7 +29,9 @@ object ChatRouter {
         /** `@all`: everyone answers in turn, each may PASS. */
         val everyone: Boolean,
         /** Lines the chat shows about who was skipped and why. */
-        val notes: List<String>
+        val notes: List<String>,
+        /** The user named specific members: only they answer, one at a time, in the order named. */
+        val strict: Boolean = false
     )
 
     private val mentionRe = Regex("(?<![\\w@])@([\\p{L}\\p{N}_-]{1,40})")
@@ -77,10 +79,12 @@ object ChatRouter {
         val mt = mentions(text, roster, teams)
         mt.ambiguous.forEach { notes += "\"@$it\" fits more than one member: write more of the name." }
         var everyone = false
+        var strict = false
         val wanted: List<String> = when {
             replyToSpeaker != null && replyToSpeaker in inChat && mt.members.isEmpty() && !mt.all -> listOf(replyToSpeaker)
             mt.all -> { everyone = true; ordered(inChat, chat.hostId) }
             mt.members.isNotEmpty() || mt.teams.isNotEmpty() -> {
+                strict = true
                 val leads = mt.teams.mapNotNull { tid -> teams.firstOrNull { it.id == tid }?.lead }
                 (mt.members + leads).distinct().filter { id ->
                     (id in inChat).also { if (!it) notes += "${nameOf(id)} isn't in this chat." }
@@ -94,7 +98,7 @@ object ChatRouter {
                 else -> unavailable(id)?.let { why -> notes += "${nameOf(id)} can't answer: $why."; false } ?: true
             }
         }
-        return Pick(responders, everyone, notes)
+        return Pick(responders, everyone, notes, strict)
     }
 
     /** Colleagues a member's line pulls in (named members in the chat, not the speaker, not held). */

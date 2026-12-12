@@ -1,5 +1,6 @@
 package ai.antigem.data.teams
 
+import ai.antigem.data.teams.chats.ChatEngine
 import ai.antigem.data.teams.chats.ChatRouter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,5 +61,31 @@ class TeamsPhase2Test {
         assertTrue(ChatRouter.isPass("pass."))
         assertFalse(ChatRouter.isPass("Passwords must be hashed"))
         assertEquals(listOf("h", "a", "b"), ChatRouter.ordered(listOf("a", "h", "b"), "h"))
+    }
+
+    @Test fun explicitMentionsAreStrictAndInMentionOrder() {
+        val p = ChatRouter.pick(chat, "@Tess then @Raj please", null, roster, listOf(backend))
+        assertEquals(listOf(tess.id, raj.id), p.responders)
+        assertTrue("explicit mentions run one at a time, in order", p.strict)
+        assertFalse(p.everyone)
+        assertTrue("only the named members are queued", p.responders.none { it == maya.id })
+    }
+
+    @Test fun onlyExplicitMentionsAreStrict() {
+        assertFalse(ChatRouter.pick(chat, "@all status?", null, roster, listOf(backend)).strict)
+        assertFalse(ChatRouter.pick(chat, "hello team", null, roster, listOf(backend)).strict)
+        assertFalse(ChatRouter.pick(chat, "why?", tess.id, roster, listOf(backend)).strict)
+    }
+
+    @Test fun strictRoundsRunOneAtATimeAndAllFillsSeats() {
+        assertTrue(ChatEngine.canStart(serial = true, speaking = 0))
+        assertFalse("a handoff waits for the line it answers", ChatEngine.canStart(serial = true, speaking = 1))
+        assertTrue(ChatEngine.canStart(serial = false, speaking = ChatEngine.MAX_PARALLEL - 1))
+        assertFalse(ChatEngine.canStart(serial = false, speaking = ChatEngine.MAX_PARALLEL))
+    }
+
+    @Test fun presenceIsOneShortLine() {
+        assertEquals("Active right now: nobody else.", ChatEngine.presenceLine(emptyList()))
+        assertEquals("Active right now: @Agy (working), @DS (working).", ChatEngine.presenceLine(listOf("Agy", "DS")))
     }
 }

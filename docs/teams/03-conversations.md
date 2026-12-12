@@ -67,7 +67,13 @@ No AI router, no dice. The host or lead pulls colleagues in by **mentioning them
 the edge cases?"), exactly like a person in a meeting. That costs nothing extra and stays predictable.
 
 ### Turn-taking
-- **One speaker at a time** per chat, so each speaker sees the previous one.
+- **One speaker at a time** per chat, so each speaker sees the previous one. Explicit `@Name` mentions queue exactly the
+  named members, in mention order, one turn at a time: a handoff waits for the line it answers. `@all` (and a message
+  that names nobody) keeps the parallel seats ("members working at once").
+- **Only who was named:** an explicit `@mention` wakes those members (and a team's lead for `@Team`), never the whole
+  roster.
+- **Presence:** every turn's header has one line, `Active right now: @Agy (working)`, for whoever else is mid-turn in the
+  room, so a member does not take a teammate that is still working for one that left.
 - **Chains:** a member's `@Other` in its reply wakes Other in the same chat. At most **3 hops** per user message; a member
   that already spoke for this message answers again only when named directly; at most **6 member lines** per user
   message, then the chat waits for the user ("The team is waiting for you").
@@ -80,8 +86,9 @@ the edge cases?"), exactly like a person in a meeting. That costs nothing extra 
 - **Stop:** the Stop button stops the current speaker and clears the queue of members waiting to speak for that message.
 
 ### What each speaker gets
-New lines since its last turn in this chat (final words + digests), the rolling summary if it was away > 40 lines, its
-life log since then, and the reason ("You were mentioned by the user", "Maya asked you", "The user asked everyone").
+New lines since its last turn in this chat (final words + digests), read when its turn actually begins so it includes
+lines that arrived while it waited, the rolling summary if it was away > 40 lines, its life log since then, and the
+reason ("You were mentioned by the user", "Maya asked you", "The user asked everyone").
 The full items of a turn are not replayed to other members; they stay in the feed.
 
 ## Side chats (members talking to each other)

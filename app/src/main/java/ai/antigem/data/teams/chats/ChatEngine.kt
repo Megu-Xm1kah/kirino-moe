@@ -30,13 +30,25 @@ object ChatEngine {
 
     private val c get() = TeamCore
 
-    private class Round(val chatId: String, val userSeq: Long, val everyone: Boolean, val addressed: Set<String>) {
+    private class Round(val chatId: String, val userSeq: Long, val everyone: Boolean, val addressed: Set<String>, val serial: Boolean) {
         val queue = ArrayDeque<Pair<String, String>>() // member → why
         var hops = 0
         var lines = 0
         /** Members working on this round right now; more than one once turns run in parallel. */
         val speaking = linkedSetOf<String>()
     }
+
+    /**
+     * May another member start in this round? A round of explicit `@mentions` runs strictly one turn at a time, in
+     * mention order (a handoff waits for the line it answers); `@all` and single answers fill the free seats.
+     */
+    fun canStart(serial: Boolean, speaking: Int, max: Int = MAX_PARALLEL): Boolean =
+        speaking < max && (!serial || speaking == 0)
+
+    /** The one-line presence in a turn's header: "Active right now: @Agy (working), @DS (working)." */
+    fun presenceLine(names: List<String>): String =
+        if (names.isEmpty()) "Active right now: nobody else."
+        else "Active right now: " + names.joinToString(", ") { "@$it (working)" } + "."
 
     private val rounds = ConcurrentHashMap<String, Round>()
     private val _speaking = MutableStateFlow<Map<String, List<String>>>(emptyMap())
@@ -49,6 +61,21 @@ object ChatEngine {
     private fun publish() {
         _speaking.value = rounds.mapNotNull { (k, r) -> r.speaking.takeIf { it.isNotEmpty() }?.let { k to it.toList() } }.toMap()
     }
+
+    /** Chat id → members with a turn running there right now (the presence line the other members read). */
+    private val active = ConcurrentHashMap<String, MutableSet<String>>()
+
+    /** A member's turn in [chatId] began or ended: a seat waiting in the queue does not count as active. */
+    @Synchronized
+    fun setActive(chatId: String, memberId: String, on: Boolean) {
+        val set = active.getOrPut(chatId) { linkedSetOf() }
+        if (on) set.add(memberId) else set.remove(memberId)
+        if (set.isEmpty()) active.remove(chatId)
+    }
+
+    /** Members running a turn in [chatId] now, in the order they started (the reader included). */
+    @Synchronized
+    fun activeIn(chatId: String): List<String> = active[chatId]?.toList().orEmpty()
 
     // ------------------------------------------------------------------ the user
 
@@ -93,7 +120,7 @@ object ChatEngine {
         if (replied != null && c.member(replied.speaker) != null) ai.antigem.data.teams.growth.Growth.onChatReply(chat, replied, text)
         val pick = ChatRouter.pick(chat, text, replySpeaker, c.members.value, c.teams.value) { id -> unavailable(id) }
         pick.notes.forEach { note(chat.id, it, seq) }
-        val round = Round(chat.id, seq, pick.everyone, pick.responders.toSet())
+        val round = Round(chat.id, seq, pick.everyone, pick.responders.toSet(), pick.strict)
         pick.responders.forEachIndexed { i, id ->
             val why = when {
                 pick.everyone -> "The user asked everyone in this chat. Say only what is new compared with what others already said; answer PASS alone if you have nothing to add."
@@ -127,9 +154,9 @@ object ChatEngine {
             round.queue.clear()
             note(chatId, "The team is waiting for you.", round.userSeq, level = 1)
         }
-        // fill the free seats: several members can work on the same round at once
+        // fill the free seats: several members can work on the same round at once, one at a time for @mentions
         var started = false
-        while (round.speaking.size < MAX_PARALLEL && round.queue.isNotEmpty()) {
+        while (canStart(round.serial, round.speaking.size) && round.queue.isNotEmpty()) {
             val (memberId, why) = round.queue.removeFirst()
             round.speaking.add(memberId)
             c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = memberId, kind = "message", chatId = chatId,
