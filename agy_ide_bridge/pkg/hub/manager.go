@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"gemini-server/pkg/config"
+	"gemini-server/pkg/harnesslatch"
 	"gemini-server/pkg/procgroup"
 	"gemini-server/pkg/security"
 )
@@ -328,6 +329,10 @@ func agyFilesSettled(path string) bool {
 // copied by hand (the app's Install starts the hub itself; Start skips a hub that is already starting). Reports whether
 // it started it.
 func (m *HubManager) startIfAgyInstalled() bool {
+	// stopped by the user: an agy that appears must not start it
+	if m.StoppedByUser() {
+		return false
+	}
 	m.mu.Lock()
 	path := m.AgyBinPath
 	m.mu.Unlock()
@@ -424,6 +429,24 @@ func (m *HubManager) SetStopped() {
 	defer m.mu.Unlock()
 	m.status = HubStatusStopped
 }
+
+// errStoppedByUser: the user stopped the hub, so nothing starts it again until Start.
+var errStoppedByUser = errors.New("Antigravity is stopped. Start it first.")
+
+// stoppedLatch: the user pressed Stop, so the hub stays stopped (also across bridge restarts) until Start.
+func (m *HubManager) stoppedLatch() harnesslatch.Latch {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return harnesslatch.Latch{}
+	}
+	return harnesslatch.Latch{Path: filepath.Join(home, ".antigem_bridge", "hub", "stopped_by_user")}
+}
+
+// StoppedByUser reports whether the user stopped the hub and it must not start on its own.
+func (m *HubManager) StoppedByUser() bool { return m.stoppedLatch().Stopped() }
+
+// SetStoppedByUser writes or clears that marker (an explicit Start clears it).
+func (m *HubManager) SetStoppedByUser(stopped bool) { m.stoppedLatch().Set(stopped) }
 
 func (m *HubManager) setStatus(status string, errorMsg string) {
 	m.mu.Lock()
@@ -582,6 +605,10 @@ func (m *HubManager) IsRunning() bool {
 func (m *HubManager) Start() error {
 	if m.Disabled {
 		return fmt.Errorf("Antigravity is turned off in the app")
+	}
+	// stopped by the user: nothing starts it again until Start
+	if m.StoppedByUser() {
+		return errStoppedByUser
 	}
 	m.mu.Lock()
 	m.agyMissing = false
@@ -855,6 +882,19 @@ func (m *HubManager) Start() error {
 
 // Stop gracefully shuts down the agy --hub child process, its process group, and the continuous monitor.
 func (m *HubManager) Stop() {
+	m.StopProcess()
+	m.mu.Lock()
+	select {
+	case <-m.monitorStop:
+	default:
+		close(m.monitorStop)
+	}
+	m.mu.Unlock()
+}
+
+// StopProcess ends the hub but keeps the continuous monitor running, for the app's Stop: a later Start is watched
+// again (the bridge's own shutdown uses Stop, which also ends the monitor).
+func (m *HubManager) StopProcess() {
 	m.mu.Lock()
 	cmd := m.cmd
 	cancel := m.cancel
@@ -864,11 +904,6 @@ func (m *HubManager) Stop() {
 	m.isRunning = false
 	if isRunning && !isExternal {
 		m.stopping = true
-	}
-	select {
-	case <-m.monitorStop:
-	default:
-		close(m.monitorStop)
 	}
 	m.mu.Unlock()
 

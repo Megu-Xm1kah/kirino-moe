@@ -857,11 +857,18 @@ fun ChatScreen(
                 ai.antigem.ui.components.AppToastHelper.showToast(L.chat.screen.reconnectingToAntigravity, ai.antigem.ui.components.ChatToastType.INFO)
                 viewModel.retryConnections()
             },
-            onRestartServer = restartLocalServer,
+            onRestartServer = {
+                if (systemConnectionState is ai.antigem.data.remote.SystemConnectionState.Connected) {
+                    ai.antigem.data.remote.BridgeInfo.controlHub("restart")
+                } else {
+                    restartLocalServer()
+                }
+            },
             notInstalled = agyNotInstalled,
             onInstall = installAgy,
-            stoppedByUser = hubStopped,
-            onStop = { ai.antigem.data.local.LocalServerManager.stopServer(context) }
+            stoppedByUser = hubStatus.stoppedByUser ||
+                (hubStopped && serverStatus !is ai.antigem.data.local.LocalServerStatus.Running),
+            onStop = { ai.antigem.data.remote.BridgeInfo.controlHub("stop") }
         )
     } else null
     val claudeEntry = if (ai.antigem.domain.model.AgentKind.CLAUDE in enabledAgents) {
@@ -2599,7 +2606,13 @@ fun ChatScreen(
                                 verticalArrangement = ai.antigem.ui.components.CenteredAbovePinnedLast
                             ) {
                                 ai.antigem.ui.components.ServerStoppedPromptCard(
-                                    onStart = { ai.antigem.data.local.LocalServerManager.startServer(context) }
+                                    onStart = {
+                                        if (systemConnectionState is ai.antigem.data.remote.SystemConnectionState.Connected) {
+                                            ai.antigem.data.remote.BridgeInfo.controlHub("start")
+                                        } else {
+                                            ai.antigem.data.local.LocalServerManager.startServer(context)
+                                        }
+                                    }
                                 )
                                 val stoppedAgent = (currentConv?.agent ?: newChatAgent)
                                     .takeIf { it in stoppedAgents && !(it == ai.antigem.domain.model.AgentKind.AGY && isServerStopped) }

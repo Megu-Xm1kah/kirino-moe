@@ -68,7 +68,9 @@ data class AgyHubStatus(
     val port: String = ai.antigem.BuildConfig.HUB_PORT.toString(),
     val csrfToken: String? = null,
     val error: String? = null,
-    val logs: List<String> = emptyList()
+    val logs: List<String> = emptyList(),
+    /** The user pressed Stop: the hub stays stopped until they start it. */
+    val stoppedByUser: Boolean = false
 )
 
 sealed class AgyStreamEvent {
@@ -462,7 +464,7 @@ class AgyBridgeService(
                     } else if (st == "stopped" || st == "error") {
                         AgyCsrfManager.instance.clearToken(hubUrl)
                     }
-                    AgyHubStatus(status = st, port = p, csrfToken = csrf, error = err, logs = logsList)
+                    AgyHubStatus(status = st, port = p, csrfToken = csrf, error = err, logs = logsList, stoppedByUser = hubObj?.optBoolean("stopped_by_user", false) == true)
                 }
             } catch (_: Exception) {
                 null
@@ -521,7 +523,7 @@ class AgyBridgeService(
                                 }
                             }
 
-                            val statusObj = AgyHubStatus(status = st, port = p, csrfToken = csrf, error = err, logs = logsList)
+                            val statusObj = AgyHubStatus(status = st, port = p, csrfToken = csrf, error = err, logs = logsList, stoppedByUser = root.optBoolean("stopped_by_user", false))
                             updateHubStatus(statusObj)
                             trySend(statusObj)
                         }

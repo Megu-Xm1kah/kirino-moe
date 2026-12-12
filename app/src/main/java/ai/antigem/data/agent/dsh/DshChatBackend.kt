@@ -338,12 +338,16 @@ class DshChatBackend(
         if (result.isSuccess) ai.antigem.data.agent.claude.BridgeStartup.markReached()
         result
             .onSuccess { st ->
+                val wasReady = _state.value == DshState.READY
                 _status.value = st
                 settings.setRestartPending(st.restart_pending)
                 _state.value = when {
                     !st.installed -> DshState.NOT_INSTALLED
                     else -> DshState.READY
                 }
+                // just came back: load the models (the picker and its effort list) as opening it would. Only while it
+                // actually runs: a status check alone must not start dsh at app launch
+                if (!wasReady && _state.value == DshState.READY && st.running && !st.stopped_by_user) refreshModels()
             }
             .onFailure { e ->
                 _state.value = when {

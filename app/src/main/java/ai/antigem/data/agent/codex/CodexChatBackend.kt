@@ -469,7 +469,10 @@ class CodexChatBackend(
                 val acc = o.o("account")
                 _account.value = acc?.let { CodexAccount(it.str("type").orEmpty(), it.str("email"), it.str("planType")) }
                 val needsAuth = o?.get("requiresOpenaiAuth")?.toString() == "true"
+                val wasReady = _state.value == CodexState.READY
                 _state.value = if (acc == null && needsAuth) CodexState.SIGNED_OUT else CodexState.READY
+                // just came back: load the models (and the effort list the picker reads) as opening it would
+                if (!wasReady && _state.value == CodexState.READY) refreshModels()
                 if (acc != null) refreshRateLimits()
             }
             .onFailure { e ->

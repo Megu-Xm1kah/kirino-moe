@@ -183,8 +183,25 @@ object BridgeInfo {
         }
     }
 
-    // -------------------------------------------------------------------------------- version comparison
+    /**
+     * Starts, stops or restarts the AGY hub alone: the bridge and the other harnesses keep running. A stop stays
+     * (also across restarts) until a start. [onDone] gets the error, or null.
+     */
+    fun controlHub(action: String, onDone: (String?) -> Unit = {}) {
+        scope.launch {
+            val err = runCatching {
+                val req = Request.Builder().url("${base()}/api/agy/hub/$action").post("{}".toRequestBody(null)).build()
+                AgyBridgeService.instance.client.newCall(req).execute().use { r ->
+                    if (r.code == 404) error("The bridge is older than the app (no hub control). Update the bridge.")
+                    val o = JSONObject(r.body?.string().orEmpty())
+                    if (!o.optBoolean("success")) error(o.optString("error").ifBlank { "Hub $action failed" })
+                }
+            }.exceptionOrNull()?.message
+            withContext(Dispatchers.Main) { onDone(err) }
+        }
+    }
 
+    // -------------------------------------------------------------------------------- version comparison
     /** `-1` when the bridge is older than the app, `1` when newer, `0` when equal. */
     fun compareBridgeToApp(bridge: String): Int {
         if (bridge == appVersion) return 0

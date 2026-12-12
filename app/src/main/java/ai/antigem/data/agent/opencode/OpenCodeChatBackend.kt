@@ -485,8 +485,16 @@ class OpenCodeChatBackend(
         if (result.isSuccess) ai.antigem.data.agent.claude.BridgeStartup.markReached()
         result
             .onSuccess { st ->
+                val wasReady = _state.value == OpenCodeState.READY
                 _status.value = st
                 _state.value = if (st.installed) OpenCodeState.READY else OpenCodeState.NOT_INSTALLED
+                // it just came back: load what the picker, the "/" menu and the effort/context chips read, as opening
+                // the model picker would (nothing does it on a plain offline -> ready transition otherwise)
+                if (!wasReady && _state.value == OpenCodeState.READY && !st.stopped_by_user) {
+                    refreshModels()
+                    refreshAgents()
+                    refreshSlashCommands()
+                }
             }
             .onFailure { e ->
                 _state.value = when {

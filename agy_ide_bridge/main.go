@@ -571,6 +571,9 @@ func main() {
 	mux.HandleFunc("/api/agy/cli/install", h.AgyCliInstallHandler)
 	mux.HandleFunc("/api/agy/cli/update", h.AgyCliUpdateHandler)
 	mux.HandleFunc("/api/agy/hub/diag", h.AgyHubDiagHandler)
+	mux.HandleFunc("/api/agy/hub/start", h.AgyHubControlHandler)
+	mux.HandleFunc("/api/agy/hub/stop", h.AgyHubControlHandler)
+	mux.HandleFunc("/api/agy/hub/restart", h.AgyHubControlHandler)
 	// browser access to agy's own web UI through a cookie-guarded proxy (pkg/hub/webproxy.go)
 	mux.Handle("/api/agy/web", agyWeb)
 	mux.Handle("/api/agy/web/", agyWeb)
@@ -883,7 +886,7 @@ func main() {
 	wsHub.HubPort = hubPort
 	hubMgr.OnLoginURL = h.HandleLoginURL
 	hubMgr.OnStatusChange = func(status string, csrfToken string, errorMsg string, logs []string) {
-		wsHub.BroadcastHubStatus(status, hubPort, csrfToken, errorMsg, logs)
+		wsHub.BroadcastHubStatus(status, hubPort, csrfToken, errorMsg, logs, hubMgr.StoppedByUser())
 		// agy runs, so it is installed: watch its login for account changes (no-op when already watching)
 		if status == hub.HubStatusOnline {
 			h.EnsureAgyAccountWatcher()
@@ -891,6 +894,12 @@ func main() {
 	}
 	if !skipHub {
 		hubMgr.StartContinuousMonitor()
+	}
+
+	if shouldStartHub && hubMgr.StoppedByUser() {
+		fmt.Println(" \033[33m[!] AGY Hub was stopped by the user: staying stopped until Start.\033[0m")
+		hubMgr.SetStopped()
+		shouldStartHub = false
 	}
 
 	if shouldStartHub {

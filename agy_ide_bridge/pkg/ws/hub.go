@@ -43,6 +43,7 @@ func (c *ClientConn) SendJSON(v interface{}) error {
 
 type HubStatusProvider interface {
 	GetStatusInfo() (status string, csrfToken string, errorMsg string, logs []string)
+	StoppedByUser() bool
 }
 
 type Hub struct {
@@ -70,13 +71,14 @@ func (h *Hub) Broadcast(msg interface{}) {
 }
 
 // hubStatusMessage is the hub_status message; the CSRF value only for a client that asked for it.
-func hubStatusMessage(status, port, csrfToken, errorMsg string, logs []string, withCSRF bool) map[string]interface{} {
+func hubStatusMessage(status, port, csrfToken, errorMsg string, logs []string, withCSRF bool, stoppedByUser bool) map[string]interface{} {
 	msg := map[string]interface{}{
-		"type":   "hub_status",
-		"status": status,
-		"port":   port,
-		"error":  errorMsg,
-		"logs":   logs,
+		"type":            "hub_status",
+		"status":          status,
+		"port":            port,
+		"error":           errorMsg,
+		"logs":            logs,
+		"stopped_by_user": stoppedByUser,
 	}
 	if withCSRF {
 		msg["csrf_token"] = csrfToken
@@ -84,11 +86,11 @@ func hubStatusMessage(status, port, csrfToken, errorMsg string, logs []string, w
 	return msg
 }
 
-func (h *Hub) BroadcastHubStatus(status string, port string, csrfToken string, errorMsg string, logs []string) {
+func (h *Hub) BroadcastHubStatus(status string, port string, csrfToken string, errorMsg string, logs []string, stoppedByUser bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for client := range h.clients {
-		_ = client.SendJSON(hubStatusMessage(status, port, csrfToken, errorMsg, logs, client.wantsCSRF))
+		_ = client.SendJSON(hubStatusMessage(status, port, csrfToken, errorMsg, logs, client.wantsCSRF, stoppedByUser))
 	}
 }
 
@@ -127,7 +129,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// Send initial hub status immediately on connection
 	if prov != nil {
 		st, csrf, errMsg, logs := prov.GetStatusInfo()
-		_ = client.SendJSON(hubStatusMessage(st, port, csrf, errMsg, logs, client.wantsCSRF))
+		_ = client.SendJSON(hubStatusMessage(st, port, csrf, errMsg, logs, client.wantsCSRF, prov.StoppedByUser()))
 	}
 
 	defer func() {
