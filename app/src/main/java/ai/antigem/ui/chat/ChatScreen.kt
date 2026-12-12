@@ -1192,10 +1192,26 @@ fun ChatScreen(
         }
             .collect { (key, value, noAttachments) ->
                 if (!syncingComposer) {
-                    // A floating draft is not this chat's own: while it is in the box, the chat's parked draft stays.
-                    if (composerLocked || !carryingFloatingDraft) viewModel.setDraft(key, value)
-                    // Sent or cleared: the floating draft is over (an empty box writes nothing over the parked one).
-                    if (value.text.isEmpty() && noAttachments) carryingFloatingDraft = false
+                    if (carryingFloatingDraft && !composerLocked && value.text.isEmpty() && noAttachments) {
+                        // The floating draft was sent or cleared: the box goes back to this chat's own saved draft
+                        // and chips instead of leaving them exposed to the next keystroke or lock.
+                        syncingComposer = true
+                        try {
+                            carryingFloatingDraft = false
+                            viewModel.restoreComposerAttachments(key)
+                            val draft = viewModel.getDraft(key)
+                            inputState.edit {
+                                replace(0, length, draft.text)
+                                selection = draft.selection
+                            }
+                        } finally {
+                            syncingComposer = false
+                        }
+                    } else {
+                        // A floating draft is not this chat's own: while it is in the box, the chat's parked draft stays.
+                        if (composerLocked || !carryingFloatingDraft) viewModel.setDraft(key, value)
+                        if (value.text.isEmpty() && noAttachments) carryingFloatingDraft = false
+                    }
                 }
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
@@ -3075,8 +3091,8 @@ fun ChatScreen(
                                                         if (willDeleteOutput) {
                                                             pendingMessageAction = PendingMessageAction(MessageActionType.EDIT, targetMsg)
                                                         } else {
-                                                            carryingFloatingDraft = false
                                                             viewModel.revertAndEditLastUserMessage(targetMsg) { restoredText ->
+                                                                carryingFloatingDraft = false
                                                                 inputState.setTextAndPlaceCursorAtEnd(restoredText)
                                                             }
                                                         }
@@ -4170,8 +4186,8 @@ fun ChatScreen(
                 onDismiss = { restoreSheetFor = null },
                 onRestoreChat = if (isReadOnlyChat) null else {
                     {
-                        carryingFloatingDraft = false
                         viewModel.revertAndEditLastUserMessage(msg) { restoredText ->
+                            carryingFloatingDraft = false
                             inputState.setTextAndPlaceCursorAtEnd(restoredText)
                         }
                     }
@@ -4273,19 +4289,21 @@ fun ChatScreen(
                 TextButton(
                     onClick = {
                         val target = action.message
-                        if (action.type == MessageActionType.EDIT) carryingFloatingDraft = false
                         if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
                             viewModel.restoreAttachmentsForEdit(target)
                             viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
                                 // the box gets what the user typed, not the hidden context sent with it
+                                carryingFloatingDraft = false
                                 inputState.setTextAndPlaceCursorAtEnd(viewModel.editableText(restoredText))
                             }
                         } else if ((isClaudeChat || isCodexChat) && action.type == MessageActionType.EDIT) {
                             viewModel.editClaudeMessage(target, restoreCode = false) { restoredText ->
+                                carryingFloatingDraft = false
                                 inputState.setTextAndPlaceCursorAtEnd(restoredText)
                             }
                         } else if (action.type == MessageActionType.EDIT) {
                             viewModel.revertAndEditLastUserMessage(target) { restoredText ->
+                                carryingFloatingDraft = false
                                 inputState.setTextAndPlaceCursorAtEnd(restoredText)
                             }
                         } else {

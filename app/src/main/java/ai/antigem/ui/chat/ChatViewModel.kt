@@ -1430,7 +1430,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restoreComposerAttachments(key: String) {
-        _attachments.value = parkedAttachments[key].orEmpty()
+        // taken, not copied: once the chips are in the box the chat has no parked copy left to bring back later
+        _attachments.value = parkedAttachments.remove(key).orEmpty()
     }
 
     private val _isUploadingAttachment = MutableStateFlow(false)
