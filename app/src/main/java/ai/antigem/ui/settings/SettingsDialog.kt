@@ -1357,98 +1357,160 @@ private fun MainSettingsMenu(
     val petJson by petPrefs.petSettingsJson.collectAsState(initial = "")
     val petValue = if (!petOn) L.common.off else ai.antigem.ui.components.pet.PetSettings.fromJson(petJson).displayName()
 
-    SettingsRowList(
+    // quick-status strip, and the collapsed Developer & Device section
+    val runtimeName = when {
+        ai.antigem.data.preferences.AuthPreferences.currentRemoteMode -> L.common.server
+        ai.antigem.data.local.chroot.ChrootManager.isActiveNow() -> L.common.ubuntuChroot
+        else -> "Kirino"
+    }
+    // the quick tile has a third of the width: Ubuntu chroot shows as Ubuntu
+    val runtimeTile = when {
+        ai.antigem.data.preferences.AuthPreferences.currentRemoteMode -> L.common.server
+        ai.antigem.data.local.chroot.ChrootManager.isActiveNow() -> "Ubuntu"
+        else -> "Kirino"
+    }
+    val agentsSummary = when {
+        enabledAgents.size == ai.antigem.domain.model.AgentKind.entries.size -> L.settings.dialog.allAgents
+        enabledAgents.size >= 3 -> "${enabledAgents.size} agents"
+        enabledAgents.size == 2 -> ai.antigem.domain.model.AgentKind.entries.filter { it in enabledAgents }
+            .joinToString(" + ") {
+                when (it) {
+                    ai.antigem.domain.model.AgentKind.AGY -> "AGY"
+                    ai.antigem.domain.model.AgentKind.CLAUDE -> L.common.claude
+                    ai.antigem.domain.model.AgentKind.OPENCODE -> "OpenCode"
+                    ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
+                    ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
+                    ai.antigem.domain.model.AgentKind.DSH -> L.common.deepseekHarness
+                }
+            }
+        claudeOn -> L.common.claudeCode
+        openCodeOn -> "OpenCode"
+        codexOn -> L.common.codex
+        dshOn -> L.common.deepseekHarness
+        else -> L.common.antigravity
+    }
+    val utilities = utilityRows(onNavigate)
+    val devItems = listOfNotNull(
+        deviceTools.adb,
+        androidDevRow,
+        // Termux:API and X11, used by the Termux packages in the terminal; with the Ubuntu chroot only X11
+        // works (Termux Support is Termux-only there), so its row takes the place of the menu
+        if (chrootRunsPhone()) rememberX11Row(onNavigate)
+        else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
+        row(SettingsSection.NETWORK_INTERCEPTOR, Icons.Outlined.NetworkCheck, c.accentTeal),
+        reaRow,
+        // Utilities only shows once it has something in it (its old items are rows of their own now)
+        if (utilities.isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
+    )
+
+    SettingsSectionList(
         scrollState = scrollState,
         cardBg = cardBg,
-        header = onSearch?.let { open -> { ai.antigem.ui.settings.search.SettingsSearchPill(open) } },
-        groups = listOf(
-            listOf(
-                row(SettingsSection.THEMES, Icons.Outlined.Palette, c.accentPink, ai.antigem.theme.ThemeManager.current.name),
-                row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
-                    ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id }),
-                row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
-                row(SettingsSection.PETS, Icons.Outlined.Pets, c.accentPink, petValue),
-                row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
-                row(SettingsSection.FILE_PICKER, Icons.Outlined.FolderShared, c.warning, if (filePickerOn) L.common.on else L.common.off),
-                stemRow,
-                // where agents run (Termux, Ubuntu chroot or a server), and whether the app reaches it
-                row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
-                    when {
-                        ai.antigem.data.preferences.AuthPreferences.currentRemoteMode -> L.common.server
-                        ai.antigem.data.local.chroot.ChrootManager.isActiveNow() -> L.common.ubuntuChroot
-                        else -> "Kirino"
-                    } + if (serverColor == QuotaGreen) "" else " · $serverValue", serverColor),
-                pcRow
+        header = {
+            Column {
+                if (onSearch != null) {
+                    ai.antigem.ui.settings.search.SettingsSearchPill(onSearch)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsQuickTile(
+                        icon = Icons.Outlined.Dns, tint = c.info,
+                        label = L.settings.dialog.quickRuntime, value = runtimeTile,
+                        statusColor = serverColor, cardBg = cardBg,
+                        onClick = { onNavigate(SettingsSection.SERVERS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsQuickTile(
+                        icon = Icons.Outlined.SmartToy, tint = MaterialTheme.colorScheme.primary,
+                        label = L.settings.dialog.agents, value = agentsSummary,
+                        cardBg = cardBg, onClick = { onNavigate(SettingsSection.AGENTS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsQuickTile(
+                        icon = Icons.Outlined.Palette, tint = c.accentPink,
+                        label = L.settings.dialog.quickTheme,
+                        value = ai.antigem.theme.ThemeManager.current.name,
+                        cardBg = cardBg, onClick = { onNavigate(SettingsSection.THEMES) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.agentsAi,
+                items = listOfNotNull(
+                    row(SettingsSection.AGENTS, Icons.Outlined.SmartToy, MaterialTheme.colorScheme.primary, agentsSummary),
+                    if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
+                        if (activeMcp > 0) "$activeMcp MCP" else null) else null,
+                    if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
+                    if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Code, ai.antigem.ui.components.OpenCodeAccent, openCodeState?.label,
+                        if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
+                    if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
+                        if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
+                    if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, ai.antigem.ui.components.DshAccent, dshState?.label,
+                        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
+                    if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
+                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
+                    row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink),
+                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) L.common.on else L.common.off,
+                        if (jarvisOn) QuotaGreen else null)
+                )
             ),
-            listOfNotNull(
-                row(SettingsSection.AGENTS, Icons.Outlined.SmartToy, MaterialTheme.colorScheme.primary, when {
-                    enabledAgents.size == ai.antigem.domain.model.AgentKind.entries.size -> L.settings.dialog.allAgents
-                    enabledAgents.size >= 3 -> "${enabledAgents.size} agents"
-                    enabledAgents.size == 2 -> ai.antigem.domain.model.AgentKind.entries.filter { it in enabledAgents }
-                        .joinToString(" + ") {
-                            when (it) {
-                                ai.antigem.domain.model.AgentKind.AGY -> "AGY"
-                                ai.antigem.domain.model.AgentKind.CLAUDE -> L.common.claude
-                                ai.antigem.domain.model.AgentKind.OPENCODE -> "OpenCode"
-                                ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
-                                ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
-                                ai.antigem.domain.model.AgentKind.DSH -> L.common.deepseekHarness
-                            }
-                        }
-                    claudeOn -> L.common.claudeCode
-                    openCodeOn -> "OpenCode"
-                    codexOn -> L.common.codex
-                    dshOn -> L.common.deepseekHarness
-                    else -> L.common.antigravity
-                }),
-                if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
-                    if (activeMcp > 0) "$activeMcp MCP" else null) else null,
-                if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
-                if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Code, ai.antigem.ui.components.OpenCodeAccent, openCodeState?.label,
-                    if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
-                if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
-                    if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, ai.antigem.ui.components.DshAccent, dshState?.label,
-                    if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
-                if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
-                row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
-                row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink),
-                row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) L.common.on else L.common.off,
-                    if (jarvisOn) QuotaGreen else null)
+            SettingsSectionSpec(
+                title = L.settings.dialog.appearance,
+                items = listOf(
+                    row(SettingsSection.THEMES, Icons.Outlined.Palette, c.accentPink, ai.antigem.theme.ThemeManager.current.name),
+                    row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
+                    row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
+                    row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
+                        ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id }),
+                    row(SettingsSection.PETS, Icons.Outlined.Pets, c.accentPink, petValue)
+                )
             ),
-            listOf(
-                row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
-                row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
-                checkpointsRow
+            SettingsSectionSpec(
+                title = L.settings.dialog.workspaceRuntime,
+                items = listOfNotNull(
+                    // where agents run (Termux, Ubuntu chroot or a server), and whether the app reaches it
+                    row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
+                        runtimeName + if (serverColor == QuotaGreen) "" else " · $serverValue", serverColor),
+                    pcRow,
+                    row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo,
+                        if (useSshTerminal || ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) "SSH" else L.settings.dialog.local),
+                    githubRow,
+                    checkpointsRow,
+                    row(SettingsSection.FILE_PICKER, Icons.Outlined.FolderShared, c.warning, if (filePickerOn) L.common.on else L.common.off)
+                )
             ),
-            listOfNotNull(
-                row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo,
-                    if (useSshTerminal || ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) "SSH" else L.settings.dialog.local),
-                githubRow,
-                deviceTools.adb,
-                deviceTools.automation,
-                row(SettingsSection.NETWORK_INTERCEPTOR, Icons.Outlined.NetworkCheck, c.accentTeal),
-                reaRow,
-                androidDevRow,
-                // Termux:API and X11, used by the Termux packages in the terminal; with the Ubuntu chroot only X11
-                // works (Termux Support is Termux-only there), so its row takes the place of the menu
-                if (chrootRunsPhone()) rememberX11Row(onNavigate)
-                else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
-                // Utilities only shows once it has something in it (its old items are rows of their own now)
-                if (utilityRows(onNavigate).isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
+            SettingsSectionSpec(
+                title = L.settings.dialog.extensionsTools,
+                items = listOf(
+                    row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
+                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
+                    deviceTools.automation,
+                    stemRow
+                )
             ),
-            listOfNotNull(
-                // backups are of the phone's own Linux environment, so only with it installed and not in server mode
-                if (isLocalToolsInstalled && !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
-                    row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
-                row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success)
+            SettingsSectionSpec(
+                title = L.settings.dialog.developerDevice,
+                items = devItems,
+                collapsible = true,
+                initiallyExpanded = false,
+                collapsedSummary = "${devItems.size}"
             ),
-            listOfNotNull(
-                row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
-                row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
-                // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
-                if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
-                    if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) QuotaGreen else null) else null
+            SettingsSectionSpec(
+                title = L.settings.dialog.dataAbout,
+                items = listOfNotNull(
+                    // backups are of the phone's own Linux environment, so only with it installed and not in server mode
+                    if (isLocalToolsInstalled && !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
+                        row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
+                    row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success),
+                    row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
+                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
+                    // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
+                    if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
+                        if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) QuotaGreen else null) else null
+                )
             )
         )
     )
@@ -1486,21 +1548,37 @@ private fun AntigravitySettingsMenu(
     }
     val cloudOn by ai.antigem.data.agent.agy.AgyCloud.enabled.collectAsState()
     val voiceBubbleOn by ai.antigem.data.voice.AgyVoicePreferences.bubble.collectAsState()
-    SettingsRowList(
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                SettingsRowItem(Icons.Outlined.Terminal, GeminiBlue, SettingsSection.AGY_CLI.title, cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                SettingsRowItem(Icons.Outlined.Cloud, GeminiBlue, SettingsSection.AGY_CLOUD.title,
-                    if (cloudOn) L.common.on else L.common.off, if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
-                SettingsRowItem(Icons.Outlined.HeadsetMic, GeminiBlue, SettingsSection.AGY_VOICE.title,
-                    if (voiceBubbleOn) L.settings.dialog.floatingOn else null, if (voiceBubbleOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_VOICE) }
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.RocketLaunch, tint = GeminiBlue,
+                title = SettingsSection.ANTIGRAVITY.title,
+                subtitle = L.settings.dialog.accountCliMcpServersSkillsPlugins,
+                badge = if (activeMcp > 0) "$activeMcp MCP" else null,
+                badgeColor = if (activeMcp > 0) QuotaGreen else null,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.agyCliCloudVoice,
+                items = listOf(
+                    SettingsRowItem(Icons.Outlined.Terminal, GeminiBlue, SettingsSection.AGY_CLI.title, cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                    SettingsRowItem(Icons.Outlined.Cloud, GeminiBlue, SettingsSection.AGY_CLOUD.title,
+                        if (cloudOn) L.common.on else L.common.off, if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
+                    SettingsRowItem(Icons.Outlined.HeadsetMic, GeminiBlue, SettingsSection.AGY_VOICE.title,
+                        if (voiceBubbleOn) L.settings.dialog.floatingOn else null, if (voiceBubbleOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_VOICE) }
+                )
             ),
-            listOf(
-                SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
-                SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
-                    L.settings.dialog.allskillscountSkills(allSkills.size, installedPlugins.size)) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-                SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
+            SettingsSectionSpec(
+                title = L.settings.dialog.agyCapabilitiesPermissions,
+                items = listOf(
+                    SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
+                    SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
+                        L.settings.dialog.allskillscountSkills(allSkills.size, installedPlugins.size)) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
+                    SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
+                )
             )
         )
     )
@@ -1525,14 +1603,27 @@ private fun TermuxSupportMenu(
         x11.running -> L.common.running to QuotaGreen
         else -> null to null
     }
-    SettingsRowList(
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                SettingsRowItem(Icons.Outlined.Api, c.accentTeal, SettingsSection.TERMUX_API.title,
-                    apiMode) { onNavigate(SettingsSection.TERMUX_API) },
-                SettingsRowItem(Icons.Outlined.DesktopWindows, c.accentIndigo, SettingsSection.X11_DESKTOP.title,
-                    x11Value, x11Color) { onNavigate(SettingsSection.X11_DESKTOP) }
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.Cable, tint = c.accentIndigo,
+                title = SettingsSection.TERMUX_SUPPORT.title,
+                subtitle = L.settings.dialog.termuxApiAndTheX11Desktop,
+                badge = if (x11.running) L.common.running else null,
+                badgeColor = if (x11.running) QuotaGreen else null,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.companionApps,
+                items = listOf(
+                    SettingsRowItem(Icons.Outlined.Api, c.accentTeal, SettingsSection.TERMUX_API.title,
+                        apiMode) { onNavigate(SettingsSection.TERMUX_API) },
+                    SettingsRowItem(Icons.Outlined.DesktopWindows, c.accentIndigo, SettingsSection.X11_DESKTOP.title,
+                        x11Value, x11Color) { onNavigate(SettingsSection.X11_DESKTOP) }
+                )
             )
         )
     )
@@ -1562,7 +1653,18 @@ private fun UtilitiesSubScreen(
     cardBg: Color,
     onNavigate: (SettingsSection) -> Unit
 ) {
-    SettingsRowList(cardBg = cardBg, groups = listOf(utilityRows(onNavigate)))
+    SettingsSectionList(
+        cardBg = cardBg,
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.Handyman, tint = ai.antigem.theme.AppColors.accentTeal,
+                title = SettingsSection.UTILITIES.title,
+                subtitle = L.settings.dialog.handyDeviceTools,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(SettingsSectionSpec(items = utilityRows(onNavigate)))
+    )
 }
 
 /** The GitHub row of the main settings page, with the sign-in state. */
