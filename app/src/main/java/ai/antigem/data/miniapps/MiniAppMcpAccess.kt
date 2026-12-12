@@ -16,12 +16,12 @@ object MiniAppMcpAccess {
     /**
      * Never reachable from a mini app: installing plugins, voice control, controlling the app itself, building and
      * scripting other mini apps, acting as a member of the user's company (`team_mcp`, also under its member-session
-     * names `team` / `antigem_team`), the agent accounts, quota and approvals (`agents_mcp`), and scheduling prompts or
-     * commands or posting attention (`automation_mcp`).
+     * names `team` / `antigem_team`), the agent accounts, quota and approvals (`agents_mcp`), scheduling prompts or
+     * commands or posting attention (`automation_mcp`), and restoring project checkpoints (`files_mcp`).
      */
     val BLOCKED = setOf(
         "custom_plugin_developer_mcp", "webview_extension_developer_mcp", "jarvis_mcp", "app_mcp", "mini_app_developer_mcp",
-        "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp"
+        "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp"
     )
 
     /**

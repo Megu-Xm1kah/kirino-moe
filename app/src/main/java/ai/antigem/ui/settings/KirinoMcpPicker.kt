@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -81,6 +82,7 @@ import kotlinx.coroutines.withContext
 private fun iconFor(server: String): ImageVector = when (server) {
     "app_mcp" -> Icons.Outlined.Apps
     "chat_mcp" -> Icons.Outlined.ChatBubbleOutline
+    "files_mcp" -> Icons.Outlined.Folder
     "browser_mcp" -> Icons.Outlined.Language
     "terminal_mcp" -> Icons.Outlined.Terminal
     "android_automation_mcp" -> Icons.Outlined.PhoneAndroid
@@ -97,6 +99,7 @@ internal fun kirinoGroupTitle(server: String, sectionTitles: Map<String, String>
     sectionTitles[server] ?: when (server) {
         "chat_mcp" -> L.settings.kirinoMcp.chatGroup
         "app_mcp" -> L.settings.kirinoMcp.appGroup
+        "files_mcp" -> L.common.files
         "team_mcp" -> L.common.teams
         else -> server
     }

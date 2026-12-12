@@ -103,25 +103,20 @@ page. The open Settings page is published from the dialog (`AppUiState.settingsS
 (through `SettingsBackGuard`), so it does not skip a section's parent or the unsaved-servers prompt. The rest is
 Phase 2.
 
-### 5.2 Files and git (`files_mcp`, proposed)
+### 5.2 Files and git (`files_mcp`)
+
+Implemented (`files_mcp`, `/files`): only the Kirino-specific tools. Reading and writing files, the project tree,
+run configurations, pinning a workspace and git (status, diff, log, branch, stage, commit) are what a coding
+harness already does natively, so they are not duplicated here; what only Kirino has is its project checkpoints,
+kept by the bridge.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `file_read` | R | Read a text file from an allowed root |
-| `file_write` | W | Write a text file |
-| `file_tree` | R | List a project directory |
-| `file_diff_show` | R | Show a unified diff in the chat |
-| `project_create` | W | Create a project |
-| `project_run_config` | R/W | Read or change run configurations |
-| `checkpoint_list` | R | Project checkpoints |
-| `checkpoint_restore` | W | Go back to a checkpoint |
-| `workspace_pin` | W | Pin or unpin a workspace |
-| `git_status` | R | Branch, staged, unstaged |
-| `git_diff` | R | Working tree or commit diff |
-| `git_log` | R | Recent commits |
-| `git_branch` | W | List, create, checkout |
-| `git_stage` | W | Stage or unstage paths |
-| `git_commit` | W | Commit staged paths (confirm) |
+| `checkpoint_list` | R | The tracked projects, or one project's checkpoints (agent, chat, title) |
+| `checkpoint_restore` | W | Compare a checkpoint first; with `confirm=true` put the files back, then report the files, errors and undo checkpoint |
+| `file_diff_show` | R | One changed file's unified diff, optionally opened as a diff tab in the IDE |
+
+`checkpoint_restore` is destructive, so it only previews unless `confirm` is true; the chat itself is not rewound.
 
 ### 5.3 Models and agents (`agents_mcp`)
 
