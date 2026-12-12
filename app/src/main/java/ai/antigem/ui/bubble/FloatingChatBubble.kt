@@ -1,19 +1,22 @@
 package ai.antigem.ui.bubble
 
-import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
-import android.provider.Settings
-import android.view.Gravity
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
+import android.view.VelocityTracker
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
+import ai.antigem.ui.components.pet.Spring1
+import ai.antigem.ui.overlay.OverlayWindow
+import ai.antigem.ui.overlay.canOverlay
+import ai.antigem.ui.overlay.overlayArea
+import ai.antigem.ui.overlay.overlayParams
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The round Kirino bubble the floating chat minimizes into: a logo over other apps that summons the window back
@@ -22,36 +25,30 @@ import kotlin.math.abs
  */
 object FloatingChatBubble {
     private const val PREFS = "floating_chat"
-    private const val TAG = "FloatingChatBubble"
 
-    private var wm: WindowManager? = null
-    private var view: View? = null
-    private var params: WindowManager.LayoutParams? = null
+    /** The pet's spring feel: stiff and slightly underdamped, so the bubble settles with one small bounce. */
+    private const val SPRING_K = 300f
+    private const val SPRING_C = 18f
+
+    private var win: OverlayWindow? = null
     private var chatId: String? = null
-    private var snap: ValueAnimator? = null
+    private var springFrame: Choreographer.FrameCallback? = null
 
     /** Shows the bubble for [chatId]; without the overlay permission it does nothing and the window just closes. */
     fun show(context: Context, chatId: String) {
-        if (!Settings.canDrawOverlays(context)) return
+        if (!context.canOverlay()) return
         hide(savePlace = false)
         val app = context.applicationContext
         this.chatId = chatId
-        val manager = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = app.resources.displayMetrics
         val density = metrics.density
         val size = (56 * density).toInt()
+        // the bars and the cutout left out, so the bubble never hides under them
+        val area = app.overlayArea() ?: Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val p = WindowManager.LayoutParams(
-            size, size,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            android.graphics.PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            // where it was left, kept inside this screen
-            x = prefs.getInt("bubble_x", metrics.widthPixels - size).coerceIn(0, metrics.widthPixels - size)
-            y = prefs.getInt("bubble_y", metrics.heightPixels / 2).coerceIn(0, metrics.heightPixels - size)
+        val p = overlayParams(size, size, title = "Kirino chat").apply {
+            x = prefs.getInt("bubble_x", area.right - size).coerceIn(area.left, area.right - size)
+            y = prefs.getInt("bubble_y", area.centerY() - size / 2).coerceIn(area.top, area.bottom - size)
         }
         val inset = (3 * density).toInt()
         val logo = ImageView(app).apply {
@@ -74,8 +71,10 @@ object FloatingChatBubble {
         var startY = 0
         var moved = false
         val slop = 8 * density
+        val tracker = VelocityTracker.obtain()
 
         root.setOnTouchListener { v, e ->
+            tracker.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX
@@ -83,7 +82,8 @@ object FloatingChatBubble {
                     startX = p.x
                     startY = p.y
                     moved = false
-                    snap?.cancel()
+                    springFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+                    springFrame = null
                     v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).start()
                     true
                 }
@@ -92,19 +92,22 @@ object FloatingChatBubble {
                     val dy = e.rawY - downY
                     if (!moved && (abs(dx) > slop || abs(dy) > slop)) moved = true
                     if (moved) {
-                        p.x = (startX + dx).toInt().coerceIn(0, metrics.widthPixels - size)
-                        p.y = (startY + dy).toInt().coerceIn(0, metrics.heightPixels - size)
-                        runCatching { manager.updateViewLayout(v, p) }
+                        p.x = (startX + dx).toInt().coerceIn(area.left, area.right - size)
+                        p.y = (startY + dy).toInt().coerceIn(area.top, area.bottom - size)
+                        win?.update()
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2f)).setDuration(220).start()
-                    if (moved) {
-                        snapToEdge()
-                    } else {
+                    tracker.computeCurrentVelocity(1000)
+                    val fling = tracker.xVelocity
+                    tracker.recycle()
+                    if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
                         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         open()
+                    } else {
+                        snapToEdge(fling)
                     }
                     true
                 }
@@ -112,61 +115,70 @@ object FloatingChatBubble {
             }
         }
 
-        val added = runCatching { manager.addView(root, p) }
-        if (added.isFailure) {
-            android.util.Log.w(TAG, "bubble window: ${added.exceptionOrNull()?.message}")
-            return
-        }
-        wm = manager
-        view = root
-        params = p
+        val added = OverlayWindow.add(app, root, p)
+        if (added == null) tracker.recycle()
+        win = added
     }
 
     /** Removes the bubble; [savePlace] keeps where it sits for the next one. */
     fun hide(savePlace: Boolean = true) {
-        snap?.cancel()
-        snap = null
+        springFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        springFrame = null
         if (savePlace) savePlace()
-        view?.let { runCatching { wm?.removeView(it) } }
-        view = null
-        params = null
-        wm = null
+        win?.remove()
+        win = null
     }
 
+    /** Tapped: the window comes back. The bubble goes after the touch, never inside it. */
     private fun open() {
         val id = chatId ?: return
-        val ctx = view?.context ?: return
-        hide(savePlace = false)
-        runCatching { ctx.startActivity(FloatingChatActivity.intent(ctx, id)) }
+        val v = win?.view ?: return
+        v.post {
+            val ctx = v.context
+            hide(savePlace = false)
+            runCatching { ctx.startActivity(FloatingChatActivity.intent(ctx, id)) }
+        }
     }
 
-    /** After a drag: a springy slide to the nearer side, then the place is kept. */
-    private fun snapToEdge() {
-        val v = view ?: return
-        val p = params ?: return
-        val screenW = v.context.resources.displayMetrics.widthPixels
-        val target = if (p.x + p.width / 2 < screenW / 2) 0 else screenW - p.width
-        snap = ValueAnimator.ofInt(p.x, target).apply {
-            duration = 260
-            interpolator = OvershootInterpolator(1.1f)
-            addUpdateListener {
-                p.x = (it.animatedValue as Int).coerceIn(0, screenW - p.width)
-                runCatching { wm?.updateViewLayout(v, p) }
-            }
-            start()
+    /** After a drag: the pet's damped spring pulls it to the nearer side, carrying the fling's speed. */
+    private fun snapToEdge(fling: Float) {
+        val w = win ?: return
+        val p = w.params
+        val area = w.view.context.overlayArea() ?: return
+        val target = if (p.x + p.width / 2 < area.centerX()) area.left else area.right - p.width
+        springFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        val sx = Spring1().apply {
+            v = p.x.toFloat()
+            vel = fling.coerceIn(-8000f, 8000f)
         }
-        v.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("bubble_x", target)
-            .putInt("bubble_y", p.y)
-            .apply()
+        var last = 0L
+        val frame = object : Choreographer.FrameCallback {
+            override fun doFrame(nanos: Long) {
+                if (win !== w) return
+                val dt = if (last == 0L) 1f / 60f else ((nanos - last) / 1e9f).coerceIn(0f, 0.05f)
+                last = nanos
+                sx.step(target.toFloat(), SPRING_K, SPRING_C, dt)
+                p.x = sx.v.roundToInt().coerceIn(area.left, area.right - p.width)
+                w.update()
+                if (!sx.settled(0.5f)) {
+                    Choreographer.getInstance().postFrameCallback(this)
+                } else {
+                    p.x = target
+                    w.update()
+                    springFrame = null
+                    savePlace()
+                }
+            }
+        }
+        springFrame = frame
+        Choreographer.getInstance().postFrameCallback(frame)
     }
 
     private fun savePlace() {
-        val v = view ?: return
-        val p = params ?: return
-        v.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("bubble_x", p.x)
-            .putInt("bubble_y", p.y)
+        val w = win ?: return
+        w.view.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("bubble_x", w.params.x)
+            .putInt("bubble_y", w.params.y)
             .apply()
     }
 }
