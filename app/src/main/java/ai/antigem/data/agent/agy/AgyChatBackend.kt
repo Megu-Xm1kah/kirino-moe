@@ -2321,7 +2321,7 @@ class AgyChatBackend(
                     return@launch
                 }
                 // the media took a while: another turn or a chat switch may have started or finished meanwhile
-                if (_isStreaming.value || isPromptInFlight || _currentConversation.value?.id != conv.id) return@launch
+                if (_isStreaming.value || isPromptInFlight || _optimisticSend.value?.conversationId == conv.id || _currentConversation.value?.id != conv.id) return@launch
                 val now = _messages.value
                 if (now.map { it.id } != expectedIds) return@launch
                 val idx = now.indexOfFirst { it.id == messageId }
