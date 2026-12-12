@@ -58,7 +58,8 @@ object ChatMcp {
     private const val CALLBACK_GRACE_MS = 6_000L
     /** A chat the list does not know yet (just created) may take this long to show its first turn. */
     private const val CALLBACK_START_MS = 60_000L
-    private const val CALLBACK_TIMEOUT_MS = 10 * 60_000L
+    /** The safety ceiling only: a watch stays armed until its chat settles, so a long worker turn wakes the parent once. */
+    private const val CALLBACK_TIMEOUT_MS = 2 * 60 * 60_000L
     /** Characters of the watched chat's latest reply kept in a callback. */
     private const val CALLBACK_REPLY_CHARS = 700
     /** A callback that just prompted a chat is not answered by a callback back into it within this window (ping-pong). */
@@ -1343,6 +1344,10 @@ object ChatMcp {
         }
     }
 
+    /** The safety ceiling in words ("2 h", "10 min"). */
+    private fun callbackCap(): String =
+        if (CALLBACK_TIMEOUT_MS >= 3_600_000L) "${CALLBACK_TIMEOUT_MS / 3_600_000L} h" else "${CALLBACK_TIMEOUT_MS / 60_000L} min"
+
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
         vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long
@@ -1363,7 +1368,7 @@ object ChatMcp {
         val text = buildString {
             append(senderTag(agent, target))
             append(" [callback] ")
-            append(if (timedOut) "still busy after ${CALLBACK_TIMEOUT_MS / 60_000} min: " else "settled: ")
+            append(if (timedOut) "still busy after ${callbackCap()}: " else "settled: ")
             append(title)
             append("\nchat: ").append(target)
             append("\nstatus: ").append(state.optString("state"))
