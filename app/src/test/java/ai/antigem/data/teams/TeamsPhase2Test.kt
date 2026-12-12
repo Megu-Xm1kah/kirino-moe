@@ -88,4 +88,22 @@ class TeamsPhase2Test {
         assertEquals("Active right now: nobody else.", ChatEngine.presenceLine(emptyList()))
         assertEquals("Active right now: @Agy (working), @DS (working).", ChatEngine.presenceLine(listOf("Agy", "DS")))
     }
+
+    @Test fun mixedMentionsKeepWrittenOrder() {
+        assertEquals(listOf(maya.id, tess.id), ChatRouter.pick(chat, "@Backend then @Tess", null, roster, listOf(backend)).responders)
+        assertEquals(listOf(tess.id, maya.id), ChatRouter.pick(chat, "@Tess then @Backend", null, roster, listOf(backend)).responders)
+    }
+
+    @Test fun aTeamMentionInAReplyIsNotIgnored() {
+        val p = ChatRouter.pick(chat, "@Backend please", raj.id, roster, listOf(backend))
+        assertEquals(listOf(maya.id), p.responders)
+        assertTrue(p.strict)
+    }
+
+    @Test fun aWaitingUserMessageDoesNotSkipTheMentionQueue() {
+        assertFalse(ChatEngine.canStartNextRound(speaking = 0, queued = 1, waiting = 1))
+        assertFalse(ChatEngine.canStartNextRound(speaking = 1, queued = 0, waiting = 1))
+        assertTrue(ChatEngine.canStartNextRound(speaking = 0, queued = 0, waiting = 1))
+        assertFalse(ChatEngine.canStartNextRound(speaking = 0, queued = 0, waiting = 0))
+    }
 }

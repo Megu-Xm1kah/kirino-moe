@@ -59,6 +59,12 @@ object TeamMcp {
                     if (admin) return ok(id, TeamAdminTools.call(name, args))
                     val sessionId = caller(pathToken, args, params.optJSONObject("_meta"))
                         ?: return ok(id, TeamTools.refuse("Not a team member's chat: these tools only work for Kirino team members."))
+                    val member = TeamCore.memberOfSession(sessionId)
+                        ?: return ok(id, TeamTools.refuse("Not a team member's chat: these tools only work for Kirino team members."))
+                    // checked on every call: turning Teams MCP off also closes sessions that are already open
+                    if (!TeamCore.teamMcpEnabled(member.agentKind)) {
+                        return ok(id, TeamTools.refuse("Teams tools are turned off for ${member.name}'s agent right now."))
+                    }
                     if (!TeamCore.isTurnLive(sessionId)) return ok(id, TeamTools.refuse("Not a team member's turn right now."))
                     ok(id, TeamTools.call(sessionId, name, args))
                 }

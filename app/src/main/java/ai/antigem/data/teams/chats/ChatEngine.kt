@@ -45,6 +45,10 @@ object ChatEngine {
     fun canStart(serial: Boolean, speaking: Int, max: Int = MAX_PARALLEL): Boolean =
         speaking < max && (!serial || speaking == 0)
 
+    /** May the user's waiting messages start a new round? Only when this round has nothing left to say or queue. */
+    fun canStartNextRound(speaking: Int, queued: Int, waiting: Int): Boolean =
+        speaking == 0 && queued == 0 && waiting > 0
+
     /** The one-line presence in a turn's header: "Active right now: @Agy (working), @DS (working)." */
     fun presenceLine(names: List<String>): String =
         if (names.isEmpty()) "Active right now: nobody else."
@@ -141,9 +145,10 @@ object ChatEngine {
     private fun next(chatId: String, finished: String? = null) {
         val round = rounds[chatId] ?: return
         if (finished != null) round.speaking.remove(finished)
-        // the user wrote meanwhile: their messages go out together and start a new round once nobody is speaking
+        // the user wrote meanwhile: their messages go out together once this round is fully done (the strict
+        // @mention queue is finished first, never skipped)
         val waiting = _queued.value[chatId].orEmpty()
-        if (round.speaking.isEmpty() && waiting.isNotEmpty()) {
+        if (canStartNextRound(round.speaking.size, round.queue.size, waiting.size)) {
             _queued.value = _queued.value - chatId
             rounds.remove(chatId)
             publish()

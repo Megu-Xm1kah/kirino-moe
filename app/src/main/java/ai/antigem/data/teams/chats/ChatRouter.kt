@@ -20,7 +20,9 @@ object ChatRouter {
         /** Names that fit several members ("@R" with Raj and Rio): refused with a note. */
         val ambiguous: List<String>,
         /** Names that fit nobody. */
-        val unknown: List<String>
+        val unknown: List<String>,
+        /** Members and team leads in the order written (a team stands for its lead). */
+        val targets: List<String> = emptyList()
     )
 
     data class Pick(
@@ -42,6 +44,8 @@ object ChatRouter {
         val teamIds = ArrayList<String>()
         val ambiguous = ArrayList<String>()
         val unknown = ArrayList<String>()
+        // members and team leads as written, so "@Backend @Raj" stays in that order
+        val targets = ArrayList<String>()
         var all = false
         for (m in mentionRe.findAll(text)) {
             val word = m.groupValues[1].trimEnd('-', '_')
@@ -50,19 +54,28 @@ object ChatRouter {
             val exact = roster.filter { it.name.equals(word, true) }
             val team = teams.firstOrNull { t -> t.name.replace(" ", "").equals(word, true) }
             when {
-                exact.size == 1 -> exact[0].id.let { if (it !in members) members += it }
-                team != null -> if (team.id !in teamIds) teamIds += team.id
+                exact.size == 1 -> exact[0].id.let {
+                    if (it !in members) members += it
+                    if (it !in targets) targets += it
+                }
+                team != null -> {
+                    if (team.id !in teamIds) teamIds += team.id
+                    team.lead?.let { if (it !in targets) targets += it }
+                }
                 else -> {
                     val prefix = if (w.length >= 2) roster.filter { it.name.lowercase().startsWith(w) } else emptyList()
                     when (prefix.size) {
-                        1 -> prefix[0].id.let { if (it !in members) members += it }
+                        1 -> prefix[0].id.let {
+                            if (it !in members) members += it
+                            if (it !in targets) targets += it
+                        }
                         0 -> unknown += word
                         else -> ambiguous += word
                     }
                 }
             }
         }
-        return Mentions(members, teamIds, all, ambiguous, unknown)
+        return Mentions(members, teamIds, all, ambiguous, unknown, targets)
     }
 
     /**
@@ -81,12 +94,12 @@ object ChatRouter {
         var everyone = false
         var strict = false
         val wanted: List<String> = when {
-            replyToSpeaker != null && replyToSpeaker in inChat && mt.members.isEmpty() && !mt.all -> listOf(replyToSpeaker)
+            // the reply only stands in when nothing was named: a team mention counts too
+            replyToSpeaker != null && replyToSpeaker in inChat && mt.targets.isEmpty() && !mt.all -> listOf(replyToSpeaker)
             mt.all -> { everyone = true; ordered(inChat, chat.hostId) }
             mt.members.isNotEmpty() || mt.teams.isNotEmpty() -> {
                 strict = true
-                val leads = mt.teams.mapNotNull { tid -> teams.firstOrNull { it.id == tid }?.lead }
-                (mt.members + leads).distinct().filter { id ->
+                mt.targets.distinct().filter { id ->
                     (id in inChat).also { if (!it) notes += "${nameOf(id)} isn't in this chat." }
                 }
             }
@@ -104,8 +117,7 @@ object ChatRouter {
     /** Colleagues a member's line pulls in (named members in the chat, not the speaker, not held). */
     fun chained(chat: TeamChat, speaker: String, text: String, roster: List<Member>, teams: List<Team>): List<String> {
         val mt = mentions(text, roster, teams)
-        val leads = mt.teams.mapNotNull { tid -> teams.firstOrNull { it.id == tid }?.lead }
-        return (mt.members + leads).distinct().filter { it != speaker && it in chat.memberIds && it !in chat.holds }
+        return mt.targets.distinct().filter { it != speaker && it in chat.memberIds && it !in chat.holds }
     }
 
     /** The host first, then the others in the chat's order. */
