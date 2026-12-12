@@ -1,7 +1,10 @@
 package ai.antigem.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,9 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Hub
@@ -58,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +122,9 @@ internal fun activeKirinoGroups(allowed: Set<String>, sectionTitles: Map<String,
 
 private val TierRead = ai.antigem.theme.AppColors.accentTeal
 private val TierWrite = ai.antigem.theme.AppColors.warning
+
+/** The servers of the featured Orchestrator template: chats, agents, automation and files working together. */
+private val ORCHESTRATOR_SERVERS = setOf("chat_mcp", "agents_mcp", "automation_mcp", "files_mcp")
 
 /** One idea, one colored pill: what a tool does, where, and whether it is private. */
 @Composable
@@ -185,6 +194,9 @@ internal fun KirinoMcpPicker(
     val visibleIds = remember(catalog) { allTools.map { it.id }.toSet() }
     val readOnlyIds = remember(catalog) { allTools.filter { it.readOnly }.map { it.id }.toSet() }
     val appControlIds = remember(catalog) { allTools.filter { !it.sensitive }.map { it.id }.toSet() }
+    val orchestratorIds = remember(catalog) {
+        allTools.filter { it.server in ORCHESTRATOR_SERVERS }.map { it.id }.toSet()
+    }
     fun matches(tool: KirinoMcpAccess.Tool) = query.isBlank() ||
         tool.name.contains(query, ignoreCase = true) || tool.description.contains(query, ignoreCase = true)
     // Groups with tools on come first, the fullest first, so the useful ones are not buried under empty ones.
@@ -276,6 +288,16 @@ internal fun KirinoMcpPicker(
                             enabled = !saving, onClick = { selected = appControlIds },
                             contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
                         ) { Text("${labels.appControl} ${appControlIds.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                    }
+                    // The featured one-tap bundle, kept out of the way while searching the tool list.
+                    if (query.isBlank() && orchestratorIds.isNotEmpty()) {
+                        OrchestratorTemplateCard(
+                            toolCount = orchestratorIds.size,
+                            active = selected == orchestratorIds,
+                            enabled = !saving,
+                            onClick = { selected = orchestratorIds },
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp),
@@ -462,6 +484,83 @@ private fun KirinoGroupCard(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The featured Orchestrator template: one tap turns on the cross-harness bundle (chats, agents,
+ * automation and files), so the user does not have to hunt through groups for them.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrchestratorTemplateCard(
+    toolCount: Int,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val labels = L.settings.kirinoMcp
+    val accent = ai.antigem.theme.AppColors.accentIndigo
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (active) 0.55f else 0.22f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Box(
+            Modifier.background(
+                Brush.linearGradient(listOf(accent.copy(alpha = if (active) 0.20f else 0.07f), Color.Transparent))
+            )
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(34.dp)
+                        .background(accent.copy(alpha = if (active) 0.24f else 0.12f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Hub, null,
+                        tint = if (active) accent else accent.copy(alpha = 0.55f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    FlowRow(
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            labels.orchestratorBundle,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TagPill(labels.orchestrator, accent)
+                        TagPill(labels.recommended, ai.antigem.theme.AppColors.accentTeal)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        listOf(labels.chatGroup, L.settings.dialog.agents, labels.automationGroup, L.common.files)
+                            .joinToString(", ") + " · " + labels.orchestratorTools(toolCount),
+                        fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    if (active) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle, null,
+                    tint = if (active) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

@@ -11625,7 +11625,13 @@
     "settings.kirinoMcp.automationGroup": "Automation",
     "settings.kirinoMcp.individualServers": "Individual Kirino servers",
     "settings.kirinoMcp.individualServersHint": "The same tools as Ultra Max, one server at a time",
-    "settings.kirinoMcp.individualServersAdded": "{count} already added"
+    "settings.kirinoMcp.individualServersAdded": "{count} already added",
+    "settings.kirinoMcp.orchestratorBundle": "Orchestrator Bundle",
+    "settings.kirinoMcp.orchestrator": "Orchestrator",
+    "settings.kirinoMcp.orchestratorTools": {
+      "one": "1 tool",
+      "other": "{count} tools"
+    }
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",
