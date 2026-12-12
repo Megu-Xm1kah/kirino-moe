@@ -178,18 +178,25 @@ fun MessageBubble(
                         .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    val userFeed = rememberFeedText(0L)
-                    val userText: @Composable () -> Unit = {
-                        Text(
-                            text = message.content,
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            onTextLayout = { userFeed?.onTextLayout?.invoke(it) },
-                            modifier = userFeed?.modifier ?: Modifier
-                        )
+                    val agentPrompt = remember(message.content) { parseAgentPrompt(message.content) }
+                    val displayContent = remember(message.content) {
+                        agentPrompt?.let { agentPromptDisplay(it) } ?: formatUserDisplayContent(message.content)
                     }
-                    if (isInFeedSelection()) userText() else SelectionContainer { userText() }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        agentPrompt?.let { AgentPromptBadge(it) }
+                        val userFeed = rememberFeedText(0L)
+                        val userText: @Composable () -> Unit = {
+                            Text(
+                                text = displayContent,
+                                fontSize = 15.sp,
+                                lineHeight = 22.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                onTextLayout = { userFeed?.onTextLayout?.invoke(it) },
+                                modifier = userFeed?.modifier ?: Modifier
+                            )
+                        }
+                        if (isInFeedSelection()) userText() else SelectionContainer { userText() }
+                    }
                 }
 
                 // Action icons shown on tap/press below sent user message
@@ -413,6 +420,12 @@ fun UserMessageBubble(
     // (a plain search, no regex: a prompt with its context can be long, and this runs each time the bubble comes
     // back on screen)
     val contextBlocks = remember(message.sentContent) { message.sentContent?.let { countContextBlocks(it) } ?: 0 }
+    // A prompt another agent sent shows its sender as a badge and hides the "[from …]" tag; a callback shows its
+    // title/status/reply, not the chat id and Details plumbing. The full prompt (eye icon) keeps the raw text.
+    val agentPrompt = remember(message.content) { parseAgentPrompt(message.content) }
+    val displayContent = remember(message.content) {
+        agentPrompt?.let { agentPromptDisplay(it) } ?: formatUserDisplayContent(message.content)
+    }
     if (showFullPrompt) {
         FullPromptDialog(prompt = fullPromptOf(message), attachmentCount = message.attachments.size, onDismiss = { showFullPrompt = false })
     }
@@ -476,6 +489,9 @@ fun UserMessageBubble(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 0. Who sent it, when another agent did: the chip above the clean body
+                agentPrompt?.let { AgentPromptBadge(it) }
+
                 // 1. Audio attachments player
                 val audioAtts = remember(message.attachments) { message.attachments.filter { it.isAudio } }
                 for (att in audioAtts) {
@@ -525,7 +541,6 @@ fun UserMessageBubble(
                 }
 
                 // 4. Text content (if not just placeholder "Voice note")
-                val displayContent = remember(message.content) { formatUserDisplayContent(message.content) }
                 val lineCount = remember(displayContent) { displayContent.lines().size }
                 // Keyed on the message so an edited/resent prompt always starts collapsed
                 var isTextExpanded by remember(message.id, displayContent) { mutableStateOf(false) }

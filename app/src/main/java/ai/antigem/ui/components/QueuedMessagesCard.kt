@@ -114,7 +114,8 @@ private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (Strin
         val label = ai.antigem.data.remote.PromptExpansion.collapse(msg.text).trim().ifBlank {
             L.components.queuedMessagesCard.attachmentsCount(msg.attachmentCount)
         }
-        val cleanLabel = label.replace(Regex("\\s+"), " ").trim()
+        // a prompt another agent sent: no "[from …]" tag or callback plumbing in the preview
+        val cleanLabel = agentPromptPreview(label).replace(Regex("\\s+"), " ").trim()
         Text(
             text = cleanLabel,
             fontSize = 13.sp,

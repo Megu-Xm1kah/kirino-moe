@@ -392,10 +392,11 @@ fun LiveSummarizingCard(
                 )
             }
 
-            if (!pendingQueuedMessage.isNullOrBlank()) {
+            val queuedPreview = pendingQueuedMessage?.let { agentPromptPreview(it) }.orEmpty()
+            if (queuedPreview.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = L.components.contextSummaryCard.queuedValueValue2WillSendImmediately(pendingQueuedMessage.take(80), if (pendingQueuedMessage.length > 80) "..." else ""),
+                    text = L.components.contextSummaryCard.queuedValueValue2WillSendImmediately(queuedPreview.take(80), if (queuedPreview.length > 80) "..." else ""),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

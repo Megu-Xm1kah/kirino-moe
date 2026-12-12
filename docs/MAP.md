@@ -45,6 +45,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/settings` · `SettingsWindow.kt` Connects Settings to the activity page selection and saves navigation while away.
 - `ui/settings/search` · `SettingsSearchIndex.kt` Combines generated row metadata with settings pages.
 - `ui/components` · `ChatInputBar.kt` Holds the composer and other reusable chat and app UI.
+- `ui/components` · `AgentPromptView.kt` Parses agent-to-agent prompts and callbacks for the chat bubble and queued preview.
 - `ui/components/feedselect` · `FeedSelectionLayer.kt` Handles selection across feed items.
 - `ui/onboarding` · `OnboardingHost.kt` Drives the first run setup pages.
 - `data/debug` · `Troubleshoot.kt` Collects diagnostics and common repair actions.
