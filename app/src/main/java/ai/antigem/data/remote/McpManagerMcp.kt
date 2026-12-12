@@ -240,24 +240,25 @@ object McpManagerMcp {
         }
     }
 
-    /** Masks URL userinfo, every query parameter value and the whole fragment: a credential there never prints. */
+    /** Masks URL userinfo, every query value (and bare query tokens) and the whole fragment: a credential there never prints. */
     private fun redactUrl(raw: String): String {
         if (raw.isBlank()) return raw
-        var out = Regex("(?i)(://)[^/@\\s]+@").replace(raw) { m -> m.groupValues[1] + "<redacted>@" }
-        val hash = out.indexOf('#')
-        val withoutFragment = if (hash >= 0) out.substring(0, hash) else out
+        val hash = raw.indexOf('#')
+        val withoutFragment = if (hash >= 0) raw.substring(0, hash) else raw
         val queryStart = withoutFragment.indexOf('?')
-        val base = if (queryStart >= 0) withoutFragment.substring(0, queryStart) else withoutFragment
-        val query = if (queryStart >= 0) withoutFragment.substring(queryStart + 1) else ""
+        val rawBase = if (queryStart >= 0) withoutFragment.substring(0, queryStart) else withoutFragment
+        val base = Regex("(?i)(://)[^/@\\s]+@").replace(rawBase) { m -> m.groupValues[1] + "<redacted>@" }
         val cleanQuery = if (queryStart >= 0) {
+            val query = withoutFragment.substring(queryStart + 1)
             "?" + query.split('&').joinToString("&") { part ->
-                val key = part.substringBefore('=')
-                if (part.contains('=')) "$key=<redacted>" else part
+                when {
+                    part.isEmpty() -> ""
+                    part.contains('=') -> "${part.substringBefore('=')}=<redacted>"
+                    else -> "<redacted>"
+                }
             }
         } else ""
-        out = base + cleanQuery
-        if (hash >= 0) out += "#<redacted>"
-        return out
+        return base + cleanQuery + if (hash >= 0) "#<redacted>" else ""
     }
 
     /**
