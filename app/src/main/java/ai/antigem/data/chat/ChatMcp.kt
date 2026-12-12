@@ -1670,7 +1670,8 @@ object ChatMcp {
         put("updated", ago(c.updatedAt))
         put("archived", c.archived)
         put("pinned", isPinned(vm, c.id))
-        put("read_only", ChatReadOnly.isReadOnly(c.id))
+        // either lock counts: an agent's own read-only chat, or one an orchestrator marked
+        put("read_only", c.readOnly || ChatReadOnly.isReadOnly(c.id))
         tree.parentOf[c.id]?.let { put("parent", it) }
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)

@@ -3825,8 +3825,10 @@ fun ChatScreen(
                     ai.antigem.ui.claude.ReadOnlySubagentNote(currentConv?.subagentTypeName)
                 }
 
-                // an orchestrator-managed chat: one compact line instead of the tall composer
-                if (isManagedReadOnly) {
+                // an orchestrator-managed chat: one compact line instead of the tall composer.
+                // A native read-only chat (a subagent's transcript) cannot be unlocked, so it never gets the
+                // viewer strip's Take over: its note above is the whole story.
+                if (isManagedReadOnly && !isSubagentReadOnly) {
                     ReadOnlyViewerBar(
                         parentTitle = readOnlyParentTitle,
                         busy = isActivelyRunning,

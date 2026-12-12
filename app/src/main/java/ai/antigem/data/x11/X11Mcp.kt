@@ -96,9 +96,15 @@ object X11Mcp {
             "open_display" to prop("boolean", "Bring Termux:X11 to the front first.")))
         put(tool("x11_launch_app",
             "Runs a program on the X11 desktop (display :0), detached, in the active runtime (the Ubuntu chroot as " +
-                "its user, or the terminal).",
-            false, listOf("command"),
-            "command" to prop("string", "The program and its arguments, e.g. xfce4-terminal --drop-down."),
+                "its user, or the terminal). program and every arg are passed as separate, shell-quoted words.",
+            false, emptyList(),
+            "program" to prop("string", "The executable to run (a name or a path), e.g. xfce4-terminal."),
+            "args" to JSONObject().apply {
+                put("type", "array")
+                put("description", "Its arguments, each one passed as a single word.")
+                put("items", JSONObject().put("type", "string"))
+            },
+            "command" to prop("string", "Backwards-compatible alias for program: one program name only, never a shell command line."),
             "auto_start" to prop("boolean", "Start X11 first when it is not running (default false)."),
             "open_display" to prop("boolean", "Bring Termux:X11 to the front first.")))
         put(tool("x11_prefs",
@@ -129,7 +135,7 @@ object X11Mcp {
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         X11DesktopManager.init(context)
         return when (name) {
-            "x11_status" -> status()
+            "x11_status" -> json(status())
             "x11_start" -> start(context, args)
             "x11_stop" -> stop(context)
             "x11_restart" -> restart(context, args)
@@ -217,13 +223,14 @@ object X11Mcp {
             openDisplay(context)
         }
         val s = X11DesktopManager.state.value
-        return baseStatus().apply {
+        val status = baseStatus().apply {
             put("ok", settled && s.running)
             put("already_running", already)
             put("started", !already && s.running)
             if (!settled) put("timed_out", true)
             s.message?.takeIf { it.isNotBlank() }?.let { put("message", it) }
         }
+        return if (settled && s.running) json(status) else error(status.toString(2))
     }
 
     private suspend fun stop(context: Context): JSONObject {
@@ -231,7 +238,9 @@ object X11Mcp {
         X11DesktopManager.stop(context)
         awaitStopped(25_000L)
         X11DesktopManager.refreshNow()
-        return baseStatus().apply { put("stopped", !X11DesktopManager.state.value.running) }
+        val stopped = !X11DesktopManager.state.value.running
+        val status = baseStatus().apply { put("stopped", stopped) }
+        return if (stopped) json(status) else error(status.toString(2))
     }
 
     private suspend fun restart(context: Context, args: JSONObject): JSONObject {
@@ -259,10 +268,11 @@ object X11Mcp {
         val settled = awaitTask(timeoutSeconds)
         if (settled && X11DesktopManager.state.value.running) return null
         val s = X11DesktopManager.state.value
-        return baseStatus().apply {
+        val status = baseStatus().apply {
             put("ok", false)
             s.message?.takeIf { it.isNotBlank() }?.let { put("message", it) }
         }
+        return error(status.toString(2))
     }
 
     private suspend fun launchChrome(context: Context, args: JSONObject): JSONObject {
@@ -285,9 +295,9 @@ object X11Mcp {
         } else if (fullscreen) {
             parts += "--kiosk"
         }
-        if (url.isNotBlank()) parts += shQuote(url)
-        val command = parts.joinToString(" ")
-        val result = X11DesktopManager.runOnDisplay(command, detached = true)
+        if (url.isNotBlank()) parts += url
+        val command = parts.joinToString(" ") { shQuote(it) }
+        val result = X11DesktopManager.runOnDisplay(parts, detached = true)
         if (!result.ok) return error("Could not launch ${browser.label}: ${result.output.ifBlank { "exit ${result.exitCode}" }}")
         val cdpReady = browser == X11DesktopManager.Browser.CHROMIUM && cdpPort > 0 && waitForCdp(cdpPort)
         return json(JSONObject().apply {
@@ -302,15 +312,23 @@ object X11Mcp {
     }
 
     private suspend fun launchApp(context: Context, args: JSONObject): JSONObject {
-        val command = args.optString("command").trim()
-        if (command.isBlank()) return error("Pass command: the program and its arguments.")
+        // program, or the old command name treated as one program (never a shell command line)
+        val program = args.optString("program").trim().ifBlank { args.optString("command").trim() }
+        if (program.isBlank()) return error("Pass program: the executable to run (its arguments go in args).")
+        val argv = mutableListOf(program)
+        args.optJSONArray("args")?.let { list ->
+            for (i in 0 until list.length()) argv += list.optString(i)
+        }
         ensureRunning(context, args.optBoolean("auto_start", false))?.let { return it }
         if (args.optBoolean("open_display", false)) openDisplay(context)
-        val result = X11DesktopManager.runOnDisplay(command, detached = true)
-        if (!result.ok) return error("Could not launch \"$command\": ${result.output.ifBlank { "exit ${result.exitCode}" }}")
+        val commandLine = argv.joinToString(" ") { shQuote(it) }
+        val result = X11DesktopManager.runOnDisplay(argv, detached = true)
+        if (!result.ok) return error("Could not launch $commandLine: ${result.output.ifBlank { "exit ${result.exitCode}" }}")
         return json(JSONObject().apply {
             put("launched", true)
-            put("command", command)
+            put("program", program)
+            put("args", JSONArray(argv.drop(1)))
+            put("command", commandLine)
             put("runtime", if (X11DesktopManager.state.value.chroot) "chroot" else "termux")
             put("display", X11DesktopManager.DISPLAY)
         })
@@ -360,7 +378,8 @@ object X11Mcp {
                 "display_resolution_mode, display_scale, touch_mode, keep_screen_on, clipboard_enable.")
         }
         val sent = runCatching { context.sendBroadcast(intent) }.isSuccess
-        return json(JSONObject().put("sent", sent).put("applied", applied))
+        if (!sent) return error("Could not send the preference change to Termux:X11.")
+        return json(JSONObject().put("sent", true).put("applied", applied))
     }
 
     // ------------------------------------------------------------------ AI lock

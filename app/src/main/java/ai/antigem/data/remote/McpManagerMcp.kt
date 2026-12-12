@@ -60,8 +60,11 @@ object McpManagerMcp {
     /** The MCP entries that are this app's own connection: guarded against turning them off or deleting them. */
     private val SELF_SERVERS = setOf("kirino", "mcp_mcp")
 
-    /** Header and environment names whose value is never printed. */
-    private val SECRET_NAME = Regex("(?i)(authorization|api[-_]?key|token|secret|password|credential|cookie)")
+    /** Header, environment, URL or CLI names whose value is never printed. */
+    private val SECRET_NAME = Regex("(?i)(authorization|api[-_]?key|token|secret|password|credential|cookie|device[-_]?id|x-kirino-mcp-key)")
+
+    /** Values that are a credential whatever they are called (provider keys, GitHub/Slack tokens, JWTs, bearer). */
+    private val SECRET_VALUE = Regex("^(sk-|ghp_|gho_|xox[baprs]-|AKIA|ya29\\.|eyJ|Bearer\\s)", RegexOption.IGNORE_CASE)
 
     /** Server names reach harness config files and URLs, so keep them to one safe path segment. */
     private val SERVER_NAME = Regex("[A-Za-z0-9._-]+")
@@ -113,7 +116,8 @@ object McpManagerMcp {
             "agent" to prop("string", "Which harness (default all).", AGENT_ENUM + "all")))
         put(tool("mcp_upsert",
             "Create or replace an MCP server on one harness. Pass command (local/stdio) or url (remote/http/sse); " +
-                "the transport is inferred when omitted. enabled=false adds it turned off.",
+                "the transport is inferred when omitted. enabled=false adds it turned off. Replacing Kirino's own " +
+                "entry (kirino or mcp_mcp) needs force_self=true.",
             false, listOf("agent", "name"),
             "agent" to prop("string", "Which harness to write.", AGENT_ENUM),
             "name" to prop("string", "Server name (letters, digits, '.', '_' and '-')."),
@@ -124,7 +128,8 @@ object McpManagerMcp {
             "env" to mapProp("Environment variables for a local server."),
             "url" to prop("string", "The server URL for a remote server."),
             "headers" to mapProp("HTTP headers for a remote server."),
-            "enabled" to prop("boolean", "Turn it on (default true).")))
+            "enabled" to prop("boolean", "Turn it on (default true)."),
+            "force_self" to prop("boolean", "Allow replacing the Kirino connection's own entry (kirino or mcp_mcp) (default false).")))
         put(tool("mcp_toggle",
             "Turn one MCP server on or off on a harness. Refuses to turn off the Kirino connection (kirino or " +
                 "mcp_mcp) unless force_self=true.",
@@ -158,7 +163,7 @@ object McpManagerMcp {
             false, listOf("agent"),
             "agent" to prop("string", "The Kirino profile. Claude has its own MCP settings, not an Ultra Max profile.",
                 AGENT_ENUM + "claude"),
-            "preset" to prop("string", "Replace the grants with a preset (orchestrator keeps chat, agents, automation and files).",
+            "preset" to prop("string", "Replace the grants with a preset (orchestrator = chat, agents, automation and files; all skips strictly opt-in groups).",
                 listOf("orchestrator", "read_only", "app_control", "all", "none")),
             "add_groups" to arrayProp("Group names to turn on (e.g. files_mcp)."),
             "remove_groups" to arrayProp("Group names to turn off."),
@@ -170,7 +175,7 @@ object McpManagerMcp {
     // ------------------------------------------------------------------ dispatch
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject = try {
-        when (name) {
+        val result = when (name) {
             "mcp_list" -> list(context, args)
             "mcp_upsert" -> upsert(context, args)
             "mcp_toggle" -> toggle(context, args)
@@ -180,6 +185,8 @@ object McpManagerMcp {
             "mcp_kirino_set" -> kirinoSet(context, args)
             else -> error("Unknown mcp_mcp tool \"$name\".")
         }
+        // every answer is an MCP content result: a payload tool is wrapped here, once
+        if (result.has("content")) result else json(result)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -219,8 +226,8 @@ object McpManagerMcp {
         put("enabled", enabled)
         status?.takeIf { it.isNotBlank() }?.let { put("status", it) }
         if (command.isNotBlank()) put("command", command)
-        if (args.isNotEmpty()) put("args", JSONArray(args))
-        if (url.isNotBlank()) put("url", url)
+        if (args.isNotEmpty()) put("args", JSONArray(redactArgv(args)))
+        if (url.isNotBlank()) put("url", redactUrl(url))
         if (env.isNotEmpty()) put("env", redacted(env))
         if (headers.isNotEmpty()) put("headers", redacted(headers))
         toolsCount?.let { put("tools_count", it) }
@@ -228,7 +235,78 @@ object McpManagerMcp {
     }
 
     private fun redacted(values: Map<String, String>): JSONObject = JSONObject().apply {
-        values.forEach { (key, value) -> put(key, if (SECRET_NAME.containsMatchIn(key)) "<redacted>" else value) }
+        values.forEach { (key, value) ->
+            put(key, if (SECRET_NAME.containsMatchIn(key) || SECRET_VALUE.containsMatchIn(value)) "<redacted>" else value)
+        }
+    }
+
+    /** Masks URL userinfo and the values of secret-looking query parameters. */
+    private fun redactUrl(raw: String): String {
+        if (raw.isBlank()) return raw
+        var out = Regex("(?i)(://)[^/@\\s]+@").replace(raw) { m -> m.groupValues[1] + "<redacted>@" }
+        val queryStart = out.indexOf('?')
+        if (queryStart >= 0) {
+            val head = out.substring(0, queryStart)
+            val tail = out.substring(queryStart + 1)
+            val fragmentAt = tail.indexOf('#')
+            val fragment = if (fragmentAt >= 0) tail.substring(fragmentAt) else ""
+            val query = if (fragmentAt >= 0) tail.substring(0, fragmentAt) else tail
+            out = head + "?" + query.split('&').joinToString("&") { part ->
+                val key = part.substringBefore('=')
+                if (key.isNotBlank() && SECRET_NAME.containsMatchIn(key)) "$key=<redacted>" else part
+            } + fragment
+        }
+        return out
+    }
+
+    /**
+     * Masks the value of a secret-looking CLI argument: `--api-key x`, `--token=x`, `Authorization: ...`,
+     * `MY_TOKEN=...`, and URLs embedded in an argument.
+     */
+    private fun redactArgv(argv: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        var hideNext = false
+        for (arg in argv) {
+            if (hideNext && !arg.startsWith("-")) {
+                out += "<redacted>"
+                hideNext = false
+                continue
+            }
+            hideNext = false
+            if (arg.startsWith("http://") || arg.startsWith("https://")) {
+                out += redactUrl(arg)
+                continue
+            }
+            val eq = arg.indexOf('=')
+            if (eq > 0) {
+                val key = arg.substring(0, eq)
+                val value = arg.substring(eq + 1)
+                if (SECRET_NAME.containsMatchIn(key.trimStart('-', '/'))) {
+                    out += "$key=<redacted>"
+                    continue
+                }
+                if (value.startsWith("http://") || value.startsWith("https://")) {
+                    out += "$key=${redactUrl(value)}"
+                    continue
+                }
+                if (SECRET_VALUE.containsMatchIn(value)) {
+                    out += "$key=<redacted>"
+                    continue
+                }
+            }
+            val colon = arg.indexOf(':')
+            if (colon > 0 && SECRET_NAME.containsMatchIn(arg.substring(0, colon))) {
+                out += arg.substring(0, colon) + ": <redacted>"
+                continue
+            }
+            if (arg.startsWith("-") && SECRET_NAME.containsMatchIn(arg.trimStart('-'))) {
+                out += arg
+                hideNext = true
+                continue
+            }
+            out += if (SECRET_VALUE.containsMatchIn(arg)) "<redacted>" else arg
+        }
+        return out
     }
 
     private fun shortStatus(status: String?): String? =
@@ -236,8 +314,22 @@ object McpManagerMcp {
 
     // ---- AGY
 
-    private fun agyConfig(raw: String?): JSONObject =
-        raw?.trim()?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+    /** Parses AGY's config: an explicitly empty file is empty, a malformed one is an error (never silently dropped). */
+    private fun parseAgyConfig(raw: String): JSONObject {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return JSONObject()
+        if (!trimmed.startsWith("{")) error("AGY's mcp_config.json is not a JSON object")
+        return runCatching { JSONObject(trimmed) }
+            .getOrElse { error("AGY's mcp_config.json could not be parsed: ${it.message}") }
+    }
+
+    /** The config for a write: a failed read or parse aborts, so an existing server list is never erased. */
+    private suspend fun readAgyConfigForWrite(): JSONObject {
+        val raw = IdeApiClient.getMcpConfig()
+            ?: error("Could not read AGY's mcp_config.json (the IDE daemon may be offline); nothing was changed.")
+        return runCatching { parseAgyConfig(raw) }
+            .getOrElse { error("${it.message}; nothing was changed.") }
+    }
 
     private fun agyServers(config: JSONObject): JSONObject = config.optJSONObject("mcpServers") ?: JSONObject()
 
@@ -245,7 +337,7 @@ object McpManagerMcp {
         val live: List<ai.antigem.domain.model.McpServerState> =
             AgyHubClient().getMcpServerStates().getOrElse { emptyList<ai.antigem.domain.model.McpServerState>() }
         val raw = IdeApiClient.getMcpConfig()
-        val servers = agyServers(agyConfig(raw))
+        val servers = agyServers(raw?.let { parseAgyConfig(it) } ?: JSONObject())
         if (raw == null && live.isEmpty()) error("AGY's mcp_config.json could not be read (is the IDE daemon running?)")
         val names = LinkedHashSet<String>()
         val keys = servers.keys()
@@ -397,6 +489,12 @@ object McpManagerMcp {
     private suspend fun upsert(context: Context, args: JSONObject): JSONObject {
         val agent = Agent.parse(args.reqString("agent"))
         val spec = parseSpec(args)
+        if (!args.optBoolean("force_self", false) && spec.name.lowercase() in SELF_SERVERS) {
+            return failure(
+                "Refusing to change '${spec.name}': it is the Kirino MCP connection this tool runs through. " +
+                    "Pass force_self=true if you really mean it."
+            )
+        }
         return when (agent) {
             Agent.AGY -> agyUpsert(spec)
             Agent.OPENCODE -> openCodeUpsert(spec)
@@ -406,7 +504,7 @@ object McpManagerMcp {
     }
 
     private suspend fun agyUpsert(spec: Spec): JSONObject {
-        val config = agyConfig(IdeApiClient.getMcpConfig())
+        val config = readAgyConfigForWrite()
         val servers = config.optJSONObject("mcpServers") ?: JSONObject().also { config.put("mcpServers", it) }
         val existed = servers.has(spec.name)
         val entry = JSONObject()
@@ -480,7 +578,7 @@ object McpManagerMcp {
 
     private fun mutation(
         agent: String, spec: Spec, action: String, warning: String? = null, restartPending: Boolean? = null
-    ) = JSONObject().apply {
+    ) = json(JSONObject().apply {
         put("ok", true)
         put("agent", agent)
         put("name", spec.name)
@@ -495,7 +593,7 @@ object McpManagerMcp {
             put("restart_pending", it)
             if (it) put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
         }
-    }
+    })
 
     // ------------------------------------------------------------------ toggle / delete
 
@@ -515,26 +613,26 @@ object McpManagerMcp {
             Agent.AGY -> agyToggle(name, enabled)
             Agent.OPENCODE -> {
                 OpenCodeBridgeClient().setMcpEnabled(name, enabled).getOrThrow()
-                simple("opencode", name, "enabled" to enabled)
+                json(simple("opencode", name, "enabled" to enabled))
             }
             Agent.CODEX -> {
                 codexBackend(context).setMcpEnabled(name, enabled).getOrThrow()
-                simple("codex", name, "enabled" to enabled)
+                json(simple("codex", name, "enabled" to enabled))
             }
             Agent.DSH -> dshToggle(name, enabled)
         }
     }
 
     private suspend fun agyToggle(name: String, enabled: Boolean): JSONObject {
-        val config = agyConfig(IdeApiClient.getMcpConfig())
+        val config = readAgyConfigForWrite()
         val servers = agyServers(config)
         val entry = servers.optJSONObject(name) ?: error("No AGY MCP server named '$name'")
         if (enabled) entry.remove("disabled") else entry.put("disabled", true)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
         val live = runCatching { AgyHubClient().toggleMcpServer(name, enabled) }
-        return simple("agy", name, "enabled" to enabled).apply {
-            live.exceptionOrNull()?.message?.let { put("warning", "The config was saved, but the AGY daemon did not apply it: $it") }
-        }
+        val result = simple("agy", name, "enabled" to enabled)
+        live.exceptionOrNull()?.message?.let { result.put("warning", "The config was saved, but the AGY daemon did not apply it: $it") }
+        return json(result)
     }
 
     private suspend fun dshToggle(name: String, enabled: Boolean): JSONObject {
@@ -542,10 +640,10 @@ object McpManagerMcp {
         val current = client.config().getOrThrow().mcp
         if (current.none { it.name == name }) error("No dsh MCP server named '$name'")
         val saved = client.saveConfig(dshMcpPatch(current.map { if (it.name == name) it.copy(disabled = !enabled) else it })).getOrThrow()
-        return simple("dsh", name, "enabled" to enabled).apply {
-            put("restart_pending", saved.restartPending)
-            if (saved.restartPending) put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
-        }
+        val result = simple("dsh", name, "enabled" to enabled)
+        result.put("restart_pending", saved.restartPending)
+        if (saved.restartPending) result.put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
+        return json(result)
     }
 
     private suspend fun delete(context: Context, args: JSONObject): JSONObject {
@@ -556,26 +654,26 @@ object McpManagerMcp {
             Agent.AGY -> agyDelete(name)
             Agent.OPENCODE -> {
                 OpenCodeBridgeClient().removeMcp(name).getOrThrow()
-                simple("opencode", name, "deleted" to true)
+                json(simple("opencode", name, "deleted" to true))
             }
             Agent.CODEX -> {
                 codexBackend(context).removeMcp(name).getOrThrow()
-                simple("codex", name, "deleted" to true)
+                json(simple("codex", name, "deleted" to true))
             }
             Agent.DSH -> dshDelete(name)
         }
     }
 
     private suspend fun agyDelete(name: String): JSONObject {
-        val config = agyConfig(IdeApiClient.getMcpConfig())
+        val config = readAgyConfigForWrite()
         val servers = agyServers(config)
         if (!servers.has(name)) error("No AGY MCP server named '$name'")
         servers.remove(name)
         if (!IdeApiClient.saveMcpConfig(config.toString(2))) error("AGY did not save mcp_config.json")
         val refresh = runCatching { AgyHubClient().refreshMcpServers() }
-        return simple("agy", name, "deleted" to true).apply {
-            refresh.exceptionOrNull()?.message?.let { put("warning", "Deleted from the config, but the AGY daemon did not refresh: $it") }
-        }
+        val result = simple("agy", name, "deleted" to true)
+        refresh.exceptionOrNull()?.message?.let { result.put("warning", "Deleted from the config, but the AGY daemon did not refresh: $it") }
+        return json(result)
     }
 
     private suspend fun dshDelete(name: String): JSONObject {
@@ -583,10 +681,10 @@ object McpManagerMcp {
         val current = client.config().getOrThrow().mcp
         if (current.none { it.name == name }) error("No dsh MCP server named '$name'")
         val saved = client.saveConfig(dshMcpPatch(current.filterNot { it.name == name })).getOrThrow()
-        return simple("dsh", name, "deleted" to true).apply {
-            put("restart_pending", saved.restartPending)
-            if (saved.restartPending) put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
-        }
+        val result = simple("dsh", name, "deleted" to true)
+        result.put("restart_pending", saved.restartPending)
+        if (saved.restartPending) result.put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
+        return json(result)
     }
 
     private fun dshMcpPatch(list: List<DshMcpServer>): JsonObject = buildJsonObject {
@@ -608,24 +706,24 @@ object McpManagerMcp {
                 AgyHubClient().refreshMcpServers().getOrThrow()
                 delay(600)
                 val servers = agyList()
-                JSONObject().put("agent", "agy").put("refreshed", true).put("servers", servers).apply {
+                json(JSONObject().put("agent", "agy").put("refreshed", true).put("servers", servers).apply {
                     if (name.isNotBlank()) {
                         val found = servers.objects().firstOrNull { it.optString("name").equals(name, ignoreCase = true) }
                         if (found != null) put("server", found) else put("warning", "No AGY MCP server named '$name'")
                     }
-                }
+                })
             }
-            Agent.OPENCODE -> JSONObject().put("agent", "opencode").put("refreshed", false)
+            Agent.OPENCODE -> json(JSONObject().put("agent", "opencode").put("refreshed", false)
                 .put("note", "OpenCode reloads MCP servers when its config changes; the current list is below.")
-                .put("servers", openCodeList())
+                .put("servers", openCodeList()))
             Agent.CODEX -> {
                 val backend = codexBackend(context)
                 backend.client.rpc("config/mcpServer/reload").getOrThrow()
-                JSONObject().put("agent", "codex").put("refreshed", true).put("servers", codexList(context))
+                json(JSONObject().put("agent", "codex").put("refreshed", true).put("servers", codexList(context)))
             }
-            Agent.DSH -> JSONObject().put("agent", "dsh").put("refreshed", true)
+            Agent.DSH -> json(JSONObject().put("agent", "dsh").put("refreshed", true)
                 .put("note", "dsh reads its MCP list when it starts; changes apply on its next restart.")
-                .put("servers", dshList())
+                .put("servers", dshList()))
         }
     }
 
@@ -643,7 +741,7 @@ object McpManagerMcp {
         "orchestrator" to tools.filter { it.server in KirinoMcpAccess.ORCHESTRATOR_SERVERS }.map { it.id }.toSet(),
         "read_only" to tools.filter { it.readOnly && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
         "app_control" to tools.filter { !it.sensitive && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
-        "all" to tools.map { it.id }.toSet(),
+        "all" to tools.filter { it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
         "none" to emptySet()
     )
 

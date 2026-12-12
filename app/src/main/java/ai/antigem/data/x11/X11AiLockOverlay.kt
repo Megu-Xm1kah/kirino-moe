@@ -11,6 +11,7 @@ import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -128,8 +129,9 @@ object X11AiLockOverlay {
         animator?.cancel()
         animator = null
         val wm = windowManager
-        pillView?.let { if (it.isAttachedToWindow) runCatching { wm?.removeViewImmediate(it) } }
-        borderView?.let { if (it.isAttachedToWindow) runCatching { wm?.removeViewImmediate(it) } }
+        // unconditional: a view registered a moment ago may not be attached yet, and must still be removed
+        pillView?.let { runCatching { wm?.removeViewImmediate(it) } }
+        borderView?.let { runCatching { wm?.removeViewImmediate(it) } }
         pillView = null
         borderView = null
         windowManager = null
@@ -158,6 +160,9 @@ object X11AiLockOverlay {
             textSize = 12.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            // never let a long label crowd out the Take control button
+            maxWidth = (context.resources.displayMetrics.widthPixels * 0.5f).roundToInt().coerceAtLeast(px(120))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         pill.addView(TextView(context).apply {
             text = "Take control"

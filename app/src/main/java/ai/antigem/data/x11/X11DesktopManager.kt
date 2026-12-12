@@ -697,11 +697,14 @@ object X11DesktopManager {
     data class DisplayCommandResult(val ok: Boolean, val exitCode: Int, val output: String)
 
     /**
-     * Runs [command] on the desktop's display (:0) in the runtime the desktop runs in: the Ubuntu chroot as its
-     * user, or the terminal. Detached (the default) starts it in the background with nohup, so it keeps running
-     * after this returns.
+     * Runs [argv] on the desktop's display (:0) in the runtime the desktop runs in: the Ubuntu chroot as its
+     * user, or the terminal. Every word is single-quoted here, so a program, a URL or an argument can never
+     * inject a shell command. Detached (the default) starts it in the background with nohup, so it keeps
+     * running after this returns.
      */
-    suspend fun runOnDisplay(command: String, detached: Boolean = true, timeoutSeconds: Long = 30): DisplayCommandResult {
+    suspend fun runOnDisplay(argv: List<String>, detached: Boolean = true, timeoutSeconds: Long = 30): DisplayCommandResult {
+        require(argv.isNotEmpty()) { "argv must not be empty" }
+        val command = argv.joinToString(" ") { shQuote(it) }
         val prefix = if (chroot != null) {
             "export DISPLAY=$DISPLAY; d=/tmp/runtime-\$(id -u); mkdir -p \$d && chmod 700 \$d; export XDG_RUNTIME_DIR=\$d; "
         } else "export DISPLAY=$DISPLAY; "
@@ -714,6 +717,9 @@ object X11DesktopManager {
         val r = shell(line, timeoutSeconds)
         return DisplayCommandResult(r.exitCode == 0, r.exitCode, r.output)
     }
+
+    /** One shell word, single-quoted, so nothing in it is shell syntax. */
+    private fun shQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     // ---------------- optional: Android's child process limit ----------------
 

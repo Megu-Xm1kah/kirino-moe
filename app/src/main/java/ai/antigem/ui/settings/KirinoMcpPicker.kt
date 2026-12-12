@@ -195,6 +195,8 @@ internal fun KirinoMcpPicker(
     val allTools = catalog?.tools.orEmpty()
     val groups = remember(catalog) { allTools.groupBy { it.server } }
     val visibleIds = remember(catalog) { allTools.map { it.id }.toSet() }
+    // strictly opt-in groups (mcp_mcp) are never turned on by a bulk grant: pick the group or a tool explicitly
+    val bulkIds = remember(catalog) { allTools.filter { it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet() }
     val readOnlyIds = remember(catalog) { allTools.filter { it.readOnly && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet() }
     val appControlIds = remember(catalog) { allTools.filter { !it.sensitive }.map { it.id }.toSet() }
     val orchestratorIds = remember(catalog) {
@@ -276,7 +278,7 @@ internal fun KirinoMcpPicker(
                     ) {
                         val compact = Modifier.heightIn(min = 28.dp)
                         TextButton(
-                            enabled = !saving, onClick = { selected = visibleIds },
+                            enabled = !saving, onClick = { selected = bulkIds },
                             contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
                         ) { Text(labels.selectAll, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                         TextButton(
