@@ -193,6 +193,11 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                     onOpenChat()
                     vm.requestSettingsSection("MAIN")
                     scope.launch { drawerState.close() }
+                },
+                onOpenSettingsSection = { section ->
+                    onOpenChat()
+                    vm.requestSettingsSection(section)
+                    scope.launch { drawerState.close() }
                 }
             )
         }
