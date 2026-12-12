@@ -1511,7 +1511,6 @@ object ChatMcp {
             append('|').append(conv?.stepCount ?: 0)
             append('|').append(messages.size)
             append('|').append(lastAssistant?.id.orEmpty())
-            append('|').append(lastAssistant?.createdAt ?: 0L)
         }
         val text = buildString {
             append(senderTag(agent, target))
