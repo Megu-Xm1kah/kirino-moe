@@ -7,8 +7,10 @@ import ai.antigem.data.jarvis.JarvisDriver
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.ChoiceQuestionnaire
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolCall
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
 import kotlinx.coroutines.delay
@@ -36,6 +38,8 @@ object ChatMcp {
 
     private const val DEFAULT_LIMIT = 15
     private const val MAX_LIMIT = 50
+    /** Characters kept per question text and option label in chat_status. */
+    private const val QUESTION_CHARS = 1_000
 
     private fun prop(type: String, description: String) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -197,11 +201,13 @@ object ChatMcp {
         return json(paged("chats", rows, args))
     }
 
-    private fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
+    private suspend fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         // a chat chat_new started has no session yet: nothing to ask its agent, and the reply says so
         val listed = vm.allConversations.value.any { it.id == conv.id }
         val pending = JarvisController.allPending().filter { it.chatId == conv.id }
+        // choice questions are not approvals: they wait in the messages, so they are read from there
+        val questions = if (listed) waitingQuestions(JarvisController.readChat(conv.id)) else emptyList()
         return json(row(vm, conv).apply {
             put("busy", listed && JarvisDriver.isBusy(conv.id))
             put("older_loaded", listed && !vm.hasOlderMessages(conv.id))
@@ -212,6 +218,11 @@ object ChatMcp {
             }
             put("waiting", JSONArray().apply {
                 pending.forEach { put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary)) }
+                questions.forEach { t ->
+                    questionsJson(t.questionnaire, QUESTION_CHARS)?.let { qs ->
+                        put(JSONObject().put("tool", t.name).put("kind", "question").put("id", t.id).put("questions", qs))
+                    }
+                }
             })
         })
     }
@@ -240,7 +251,10 @@ object ChatMcp {
                 if (includeThoughts && !m.thoughtText.isNullOrBlank()) put("thought", m.thoughtText.orEmpty().take(max))
                 if (includeTools && m.toolCalls.isNotEmpty()) put("tools", JSONArray().apply {
                     m.toolCalls.take(12).forEach { t ->
-                        put(JSONObject().put("name", t.name).put("command", t.command.take(160)).put("status", t.status))
+                        put(JSONObject().put("name", t.name).put("command", t.command.take(160)).put("status", t.status).apply {
+                            // a question still waiting: its prompt and options, so a caller can answer it
+                            if (t.status == "AWAITING_CHOICE") questionsJson(t.questionnaire, max)?.let { put("questions", it) }
+                        })
                     }
                 })
                 if (m.isStreaming) put("streaming", true)
@@ -664,6 +678,35 @@ object ChatMcp {
             put("has_more", more)
             if (more) put("next_offset", offset + slice.size)
             put(key, JSONArray().apply { slice.forEach { put(it) } })
+        }
+    }
+
+    /** The choice questions still waiting in [msgs], one per tool call. */
+    private fun waitingQuestions(msgs: List<ChatMessage>): List<ToolCall> =
+        msgs.asSequence()
+            .flatMap { it.toolCalls.asSequence() }
+            .filter { it.status == "AWAITING_CHOICE" && it.questionnaire?.questions?.isNotEmpty() == true }
+            .distinctBy { it.id }
+            .toList()
+
+    /** A waiting question's prompts and the options an answer can name, cut to [max] characters. */
+    private fun questionsJson(q: ChoiceQuestionnaire?, max: Int): JSONArray? {
+        if (q == null || q.questions.isEmpty()) return null
+        return JSONArray().apply {
+            q.questions.forEach { question ->
+                put(JSONObject().apply {
+                    put("prompt", question.prompt.take(max))
+                    if (!question.description.isNullOrBlank()) put("description", question.description.take(max))
+                    put("multi_select", question.isMultiSelect)
+                    put("options", JSONArray().apply {
+                        question.options.forEach { o ->
+                            put(JSONObject().put("id", o.id).put("label", o.label.take(max)).apply {
+                                if (!o.description.isNullOrBlank()) put("description", o.description.take(max))
+                            })
+                        }
+                    })
+                })
+            }
         }
     }
 

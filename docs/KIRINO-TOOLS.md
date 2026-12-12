@@ -42,8 +42,8 @@ snapshot or find.
 |---|---|---|---|
 | `chat_list` | Reads | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals |
 | `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent |
-| `chat_status` | Reads | id | Busy, waiting approvals, screen, older messages, streaming |
-| `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked |
+| `chat_status` | Reads | id | Busy, waiting approvals and questions (prompt, options), screen, older messages, streaming |
+| `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked; a waiting question's prompt and options with `include_tools` |
 | `chat_new` | Writes | agent, text, project, model | Start a chat in the background, page stays |
 | `chat_prompt` | Writes | **text**, id | Send into a chat, on screen or not |
 | `chat_stop` | Writes | id | Stop a turn, on screen or not |

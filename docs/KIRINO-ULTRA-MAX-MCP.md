@@ -222,8 +222,8 @@ does), so nothing here moves what the user is looking at.
 | Tool | Tier | Description |
 |---|---|---|
 | `chat_list` | R | Chats newest first: id, title, agent, running, model, project, open approvals |
-| `chat_status` | R | One chat: busy, waiting approvals, on screen, older messages |
-| `chat_messages` | R | A chat's messages, newest first, with tool calls on request |
+| `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages |
+| `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
