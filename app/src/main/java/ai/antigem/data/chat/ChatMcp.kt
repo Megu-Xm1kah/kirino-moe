@@ -161,6 +161,13 @@ object ChatMcp {
             "text" to prop("string", "The first prompt (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)")))
+        put(tool("chat_reparent",
+            "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
+                "The move is refused when it would make a chat its own parent or a loop. Display only: the " +
+                "chat's agent session does not change.",
+            listOf("id"),
+            "id" to prop("string", "Chat id (required: the chat to move)"),
+            "parent" to prop("string", "The chat to nest it under (omit or empty: detach it to a root)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -183,6 +190,7 @@ object ChatMcp {
             "chat_search" -> search(vm, args)
             "chat_stop" -> stop(vm, args)
             "chat_new" -> new(vm, args)
+            "chat_reparent" -> reparent(vm, args)
             else -> error("Unknown chat tool \"$name\".")
         }
     }
@@ -633,6 +641,50 @@ object ChatMcp {
             put("on_screen", chatId == vm.currentConversation.value?.id)
             put("listed", conv.title.isNotBlank())
             put("note", "The chat runs in the background; the page did not move, and the chat joins the list in a few seconds.")
+        })
+    }
+
+    /** Moves a chat under another in the sidebar tree (the summon links), or detaches it back to a root. */
+    private fun reparent(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat to move. Nothing moves by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val parentId = args.optString("parent").trim()
+        val store = ai.antigem.data.preferences.SummonedChatLinks
+        store.init(vm.getApplication())
+        val links = store.links.value
+        if (parentId.isNotBlank()) {
+            if (parentId == id) return error("A chat cannot be its own parent.")
+            val known = vm.allConversations.value.any { it.id == parentId } ||
+                vm.jarvisConversations.value.any { it.id == parentId } ||
+                created.containsKey(parentId)
+            if (!known) return error("No chat with id \"$parentId\": the parent must be a chat that exists.")
+            // a loop: id already sits above parent somewhere in the sidebar's chain (an agent's own parent
+            // first, then a summon link, the way the drawer resolves it)
+            val byId = (vm.allConversations.value + vm.jarvisConversations.value).associateBy { it.id }
+            fun parentOf(chatId: String): String? =
+                byId[chatId]?.parentConversationId?.takeIf { it != chatId && it in byId }
+                    ?: links[chatId]?.takeIf { it != chatId }
+            var cur: String? = parentId
+            val seen = HashSet<String>()
+            while (cur != null && seen.add(cur)) {
+                if (cur == id) return error("That would make a loop: \"$id\" is already a parent of \"$parentId\".")
+                cur = parentOf(cur)
+            }
+            store.link(parentId, id)
+        } else {
+            store.unlink(id)
+        }
+        val wanted = parentId.takeIf { it.isNotBlank() }
+        val now = store.links.value[id]
+        return json(JSONObject().apply {
+            put("id", id)
+            put("reparented", now == wanted)
+            if (now != null) put("parent", now) else put("root", true)
+            conv.parentConversationId?.takeIf { it.isNotBlank() && it != now }?.let { native ->
+                put("native_parent", native)
+                put("note", "Its agent says it belongs to $native; the sidebar nests it there while that chat is listed, ahead of this link.")
+            }
         })
     }
 

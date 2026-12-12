@@ -43,6 +43,15 @@ object SummonedChatLinks {
         save(next)
     }
 
+    /** Drops the edge above [childId]: it shows as a root again. */
+    fun unlink(childId: String) {
+        if (childId.isBlank()) return
+        val next = _links.value - childId
+        if (next == _links.value) return
+        _links.value = next
+        save(next)
+    }
+
     /** A deleted chat takes its edge with it: as a child, and as a parent (its children become roots). */
     fun forget(id: String) {
         if (id.isBlank()) return

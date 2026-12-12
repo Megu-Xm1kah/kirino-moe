@@ -227,6 +227,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
+| `chat_reparent` | W | Move one chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
 | `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
 | `chat_open` | W | Show one chat by id (it moves the page) |
 | `chat_fork` | W | Copy one chat by id and show the copy (it moves the page) |
