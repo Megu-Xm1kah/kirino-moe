@@ -1,5 +1,6 @@
 package ai.antigem.ui.bubble
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import ai.antigem.ui.components.hiddenWhileOffscreen
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import ai.antigem.AppViewMode
@@ -158,10 +160,15 @@ fun FloatingChatWindow(
 ) {
     var currentViewMode by rememberSaveable { mutableStateOf(AppViewMode.CHAT) }
     var hasEverOpenedTerminal by rememberSaveable { mutableStateOf(false) }
-    // where the user dragged the card, kept a finger's width on screen
-    var drag by remember { mutableStateOf(Offset.Zero) }
+    // where the user dragged the card and how they sized it, both kept between windows
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("floating_chat", Context.MODE_PRIVATE) }
+    var drag by remember {
+        mutableStateOf(Offset(prefs.getFloat("drag_x", 0f), prefs.getFloat("drag_y", 0f)))
+    }
+    var widthFraction by remember { mutableStateOf(prefs.getFloat("width_fraction", 0.98f)) }
+    var heightFraction by remember { mutableStateOf(prefs.getFloat("height_fraction", 0.92f)) }
     var container by remember { mutableStateOf(IntSize.Zero) }
-    var card by remember { mutableStateOf(IntSize.Zero) }
 
     // its own page and back requests, separate from MainActivity's
     val floatingMode by viewModel.requestedViewModeFloating.collectAsState()
@@ -200,6 +207,45 @@ fun FloatingChatWindow(
         derivedStateOf { imeInsets.getBottom(density) > navInsets.getBottom(density) }
     }
 
+    // the smallest card a corner drag may leave, and how much must always stay on screen
+    val minCardWidth = with(density) { 220.dp.toPx() }
+    val minCardHeight = with(density) { 220.dp.toPx() }
+    val keepOnScreen = with(density) { 96.dp.toPx() }
+
+    fun clampDrag(w: Float, h: Float) {
+        if (container.width <= 0 || container.height <= 0) return
+        drag = Offset(
+            drag.x.coerceIn(-(w - keepOnScreen), container.width - keepOnScreen),
+            drag.y.coerceIn(-(h - keepOnScreen), container.height - keepOnScreen)
+        )
+    }
+
+    fun saveWindow() {
+        prefs.edit()
+            .putFloat("width_fraction", widthFraction)
+            .putFloat("height_fraction", heightFraction)
+            .putFloat("drag_x", drag.x)
+            .putFloat("drag_y", drag.y)
+            .apply()
+    }
+
+    // a corner drag: the grabbed corner follows the finger and the opposite edges stay put
+    fun resizeFrom(left: Boolean, top: Boolean, dx: Float, dy: Float) {
+        if (container.width <= 0 || container.height <= 0) return
+        val w = widthFraction * container.width
+        val h = heightFraction * container.height
+        val nw = (if (left) w - dx else w + dx).coerceIn(minCardWidth, container.width.toFloat())
+        val nh = (if (top) h - dy else h + dy).coerceIn(minCardHeight, container.height.toFloat())
+        // the card is centered horizontally, so half of a width change moves its left edge
+        drag = Offset(
+            drag.x + (if (left) w - nw else nw - w) / 2f,
+            drag.y + (if (top) h - nh else 0f)
+        )
+        widthFraction = nw / container.width
+        heightFraction = nh / container.height
+        clampDrag(nw, nh)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -211,7 +257,13 @@ fun FloatingChatWindow(
             )
             .statusBarsPadding()
             .imePadding()
-            .onSizeChanged { container = it }
+            .onSizeChanged {
+                container = it
+                // a saved size or place may not fit this screen (rotation, keyboard): bring it back
+                if (it.width > 0 && it.height > 0) {
+                    clampDrag(widthFraction * it.width, heightFraction * it.height)
+                }
+            }
     ) {
         Column(
             modifier = Modifier
@@ -225,16 +277,9 @@ fun FloatingChatWindow(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(drag.x.roundToInt(), drag.y.roundToInt()) }
-                    .onSizeChanged { card = it }
-                    .then(if (isKeyboardOpen) {
-                    Modifier
-                        .fillMaxWidth(0.98f)
-                        .weight(1f)
-                } else {
-                    Modifier
-                        .fillMaxWidth(0.98f)
-                        .fillMaxHeight(0.92f)
-                })
+                    // the user's size, kept between windows; the keyboard shrinking the space shrinks the card
+                    .fillMaxWidth(widthFraction)
+                    .fillMaxHeight(heightFraction)
             ) {
                 // Multitasking Floating Window Card
                 Surface(
@@ -351,15 +396,15 @@ fun FloatingChatWindow(
                             .align(Alignment.TopCenter)
                             .offset(y = 4.dp)
                             .size(width = 72.dp, height = 20.dp)
-                            .pointerInput(container, card) {
-                                detectDragGestures { change, move ->
-                                    change.consume()
-                                    val keep = 96.dp.toPx()
-                                    drag = Offset(
-                                        (drag.x + move.x).coerceIn(-(card.width - keep), container.width - keep),
-                                        (drag.y + move.y).coerceIn(-(card.height - keep), container.height - keep)
-                                    )
-                                }
+                            .pointerInput(container) {
+                                detectDragGestures(
+                                    onDragEnd = { saveWindow() },
+                                    onDrag = { change, move ->
+                                        change.consume()
+                                        drag = Offset(drag.x + move.x, drag.y + move.y)
+                                        clampDrag(widthFraction * container.width, heightFraction * container.height)
+                                    }
+                                )
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -369,9 +414,60 @@ fun FloatingChatWindow(
                                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), RoundedCornerShape(2.dp))
                         )
                     }
+
+                    // corner grips: drag any corner to resize; size and place are kept for the next window
+                    ResizeCorner(
+                        Modifier.align(Alignment.TopStart),
+                        onDelta = { dx, dy -> resizeFrom(left = true, top = true, dx = dx, dy = dy) },
+                        onEnd = { saveWindow() }
+                    )
+                    ResizeCorner(
+                        Modifier.align(Alignment.TopEnd),
+                        onDelta = { dx, dy -> resizeFrom(left = false, top = true, dx = dx, dy = dy) },
+                        onEnd = { saveWindow() }
+                    )
+                    ResizeCorner(
+                        Modifier.align(Alignment.BottomStart),
+                        onDelta = { dx, dy -> resizeFrom(left = true, top = false, dx = dx, dy = dy) },
+                        onEnd = { saveWindow() }
+                    )
+                    ResizeCorner(
+                        Modifier.align(Alignment.BottomEnd),
+                        onDelta = { dx, dy -> resizeFrom(left = false, top = false, dx = dx, dy = dy) },
+                        onEnd = { saveWindow() }
+                    )
                     }
                 }
             }
         }
+    }
+}
+
+/** One corner grip of the floating card: a 32 dp touch area with a faint dot. */
+@Composable
+private fun ResizeCorner(
+    modifier: Modifier,
+    onDelta: (Float, Float) -> Unit,
+    onEnd: () -> Unit
+) {
+    Box(
+        modifier
+            .size(32.dp)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = onEnd,
+                    onDrag = { change, drag ->
+                        change.consume()
+                        onDelta(drag.x, drag.y)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), RoundedCornerShape(3.dp))
+        )
     }
 }
