@@ -983,16 +983,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return agyBackend.prepareEditMessage(messageId)?.let { restoreAttachedFiles(it); editableText(it) }
     }
     fun revertAndEditLastUserMessage(targetMsg: ChatMessage, onRestored: (String) -> Unit) {
+        val origin = currentConversation.value?.id
+        // AGY can replace the chat when the first prompt is edited: that new chat belongs to this edit too.
+        var replacement: String? = null
         val restart = restartIfFirst(targetMsg.id)
         var restoredText: String? = null
         val restored: (String) -> Unit = {
-            // only once the backend has taken the edit back: a rejected edit leaves the box as it was
-            restoreAttachmentsForEdit(targetMsg)
-            restart?.invoke()
-            restoreAttachedFiles(it)
-            val text = editableText(it)
-            restoredText = text
-            onRestored(text)
+            val active = currentConversation.value?.id
+            // a slow edit must not land in whatever chat the user opened meanwhile
+            if (origin == null || active == origin || active == replacement) {
+                // only once the backend has taken the edit back: a rejected edit leaves the box as it was
+                restoreAttachmentsForEdit(targetMsg)
+                restart?.invoke()
+                restoreAttachedFiles(it)
+                val text = editableText(it)
+                restoredText = text
+                onRestored(text)
+            }
         }
         if (isLocalActive) localBackend.editMessage(targetMsg.id, restored)
         else if (isDshActive) dshNotSupported(L.chat.viewModel.editingASentMessage)
@@ -1008,6 +1015,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val after = currentConversation.value?.id
             val text = restoredText
             if (after != null && after != before) {
+                replacement = after
                 // the restored chips move with the text: the box loads the replacement chat's parked ones
                 parkedAttachments[after] = _attachments.value
                 if (!text.isNullOrEmpty()) {
@@ -1019,13 +1027,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Claude: edit a sent prompt in a copy of the chat that ends before it; optionally restore the files changed since. */
     fun editClaudeMessage(targetMsg: ChatMessage, restoreCode: Boolean, onRestored: (String) -> Unit) {
+        val origin = currentConversation.value?.id
         val restart = restartIfFirst(targetMsg.id)
         val restored: (String) -> Unit = {
-            // only once the backend has taken the edit back: a rejected edit leaves the box as it was
-            restoreAttachmentsForEdit(targetMsg)
-            restart?.invoke()
-            restoreAttachedFiles(it)
-            onRestored(editableText(it))
+            // a slow edit must not land in whatever chat the user opened meanwhile
+            if (origin == null || currentConversation.value?.id == origin) {
+                // only once the backend has taken the edit back: a rejected edit leaves the box as it was
+                restoreAttachmentsForEdit(targetMsg)
+                restart?.invoke()
+                restoreAttachedFiles(it)
+                onRestored(editableText(it))
+            }
         }
         if (isLocalActive) localBackend.editMessage(targetMsg.id, restored)
         else if (isDshActive) dshNotSupported(L.chat.viewModel.editingASentMessage)
