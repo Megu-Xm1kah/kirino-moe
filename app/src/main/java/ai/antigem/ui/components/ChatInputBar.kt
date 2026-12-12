@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ImageNotSupported
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
@@ -206,6 +208,9 @@ fun ChatInputBar(
     onAttachClick: () -> Unit = {},
     /** The [+] attachment button (off for a room that cannot take attachments). */
     showAttach: Boolean = true,
+    /** The Lock toggle: true keeps the draft text and attachments with their chat, false carries them to the next one. */
+    composerLocked: Boolean = true,
+    onToggleComposerLock: (() -> Unit)? = null,
     /**
      * Images or files put into the box from outside: the keyboard's clipboard or image insert (Gboard), or Paste of a
      * copied image. They become attachments; pasted text still goes into the box. Null: the box takes text only.
@@ -1289,6 +1294,34 @@ fun ChatInputBar(
                                     tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                                     modifier = Modifier.size(19.dp)
                                 )
+                            }
+                        }
+
+                        // Lock: keep the draft text and attachments with this chat, or carry them to the next one
+                        if (onToggleComposerLock != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                onClick = onToggleComposerLock,
+                                shape = CircleShape,
+                                color = if (composerLocked) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (composerLocked) ClaudeTerracotta.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                ),
+                                modifier = Modifier
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                    .size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (composerLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                        contentDescription = if (composerLocked) L.components.chatInputBar.composerLocked
+                                            else L.components.chatInputBar.composerUnlocked,
+                                        tint = if (composerLocked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
 

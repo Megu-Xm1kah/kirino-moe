@@ -920,14 +920,47 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val isTranscribingAudio = agyBackend.isTranscribingAudio
-    fun retryMessage(messageId: String) = when {
-        isClaudeActive -> claudeBackend.regenerate(messageId)
-        isOpenCodeActive -> openCodeBackend.regenerate(messageId)
-        isCodexActive -> codexBackend.regenerate(messageId)
-        isLocalActive -> localBackend.regenerate(messageId)
-        isDshActive -> dshBackend.regenerate(messageId)
-        else -> agyBackend.retryMessage(messageId)
+
+    /**
+     * Retry of a message. A retry sends its prompt again, so the prompt's attachments must ride along instead of being
+     * dropped: Antigravity's retry re-sends the prompt itself (its backend puts the attachments back on it), the other
+     * harnesses go through the edit path, which rewinds the chat and restores the text and attachments first. DeepSeek
+     * Harness cannot take a sent message back, so it keeps its plain regenerate.
+     */
+    fun retryMessage(messageId: String) {
+        val all = messages.value
+        val target = all.firstOrNull { it.id == messageId }
+        val prompt = when {
+            target == null -> null
+            target.role == MessageRole.USER -> target
+            else -> all.takeWhile { it.id != messageId }.lastOrNull { it.role == MessageRole.USER }
+        }
+        val agent = currentConversation.value?.agent
+        // the prompt to send again: a user message retried itself, or the one a reply is regenerated from
+        val resend = when {
+            target?.role == MessageRole.USER -> target
+            prompt != null && prompt.attachments.isNotEmpty() -> prompt
+            else -> null
+        }
+        if (resend != null && agent != AgentKind.AGY && agent != AgentKind.DSH) {
+            resendUserMessage(resend)
+            return
+        }
+        when {
+            isClaudeActive -> claudeBackend.regenerate(messageId)
+            isOpenCodeActive -> openCodeBackend.regenerate(messageId)
+            isCodexActive -> codexBackend.regenerate(messageId)
+            isLocalActive -> localBackend.regenerate(messageId)
+            isDshActive -> dshBackend.regenerate(messageId)
+            else -> agyBackend.retryMessage(messageId)
+        }
     }
+
+    /** Retries a prompt by rewinding to it (its text and attachments go back into the chat box) and sending it again. */
+    private fun resendUserMessage(prompt: ChatMessage) {
+        revertAndEditLastUserMessage(prompt) { text -> sendMessage(text) }
+    }
+
     fun prepareEditMessage(messageId: String): String? {
         if (isLocalActive) return null
         if (isDshActive) {
@@ -946,9 +979,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             claudeNotSupported(L.chat.viewModel.editingASentMessage)
             return null
         }
+        restoreAttachmentsForEdit(messages.value.firstOrNull { it.id == messageId })
         return agyBackend.prepareEditMessage(messageId)?.let { restoreAttachedFiles(it); editableText(it) }
     }
     fun revertAndEditLastUserMessage(targetMsg: ChatMessage, onRestored: (String) -> Unit) {
+        restoreAttachmentsForEdit(targetMsg)
         val restart = restartIfFirst(targetMsg.id)
         var restoredText: String? = null
         val restored: (String) -> Unit = {
@@ -979,6 +1014,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Claude: edit a sent prompt in a copy of the chat that ends before it; optionally restore the files changed since. */
     fun editClaudeMessage(targetMsg: ChatMessage, restoreCode: Boolean, onRestored: (String) -> Unit) {
+        restoreAttachmentsForEdit(targetMsg)
         val restart = restartIfFirst(targetMsg.id)
         val restored: (String) -> Unit = { restart?.invoke(); restoreAttachedFiles(it); onRestored(editableText(it)) }
         if (isLocalActive) localBackend.editMessage(targetMsg.id, restored)
@@ -1374,6 +1410,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _attachments = store.attachments
     val attachments: StateFlow<List<ai.antigem.domain.model.ChatAttachment>> = _attachments.asStateFlow()
 
+    /**
+     * Composer attachments kept per chat while the Lock toggle is on: switching chats parks the chips under the chat
+     * they belong to and brings back that chat's own ones. With Lock off nothing is parked: the chips carry over.
+     */
+    private val parkedAttachments = mutableMapOf<String, List<ChatAttachment>>()
+
+    fun parkComposerAttachments(key: String) {
+        parkedAttachments[key] = _attachments.value
+    }
+
+    fun restoreComposerAttachments(key: String) {
+        _attachments.value = parkedAttachments[key].orEmpty()
+    }
+
     private val _isUploadingAttachment = MutableStateFlow(false)
     /** True while picked images are being prepared (shrunk); sending waits for it. */
     val isUploadingAttachment: StateFlow<Boolean> = _isUploadingAttachment.asStateFlow()
@@ -1509,8 +1559,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (result.ok && !path.isNullOrBlank()) {
                 val size = if (fileSize > 0) fileSize else sentTotal
                 _attachments.update { list -> list.map { if (it.id == id) it.copy(path = path, size = size) else it } }
+                // a chat left while this copy ran keeps its chip in step too
+                for (key in parkedAttachments.keys.toList()) {
+                    parkedAttachments[key] = parkedAttachments[key].orEmpty().map { if (it.id == id) it.copy(path = path, size = size) else it }
+                }
             } else if (isActive) {
                 _attachments.update { list -> list.filter { it.id != id } }
+                for (key in parkedAttachments.keys.toList()) {
+                    parkedAttachments[key] = parkedAttachments[key].orEmpty().filter { it.id != id }
+                }
                 uploadFolders.remove(id)?.let { ai.antigem.data.files.FileExplorerApi.delete(listOf(it)) }
                 ai.antigem.ui.components.AppToastHelper.showToast(
                     L.chat.viewModel.couldNotCopyFilenameToThe(fileName, result.error ?: L.chat.viewModel.unknownError),
@@ -1592,8 +1649,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** The text of a sent message as the user typed it (no hidden instructions, no file list). */
-    private fun editableText(raw: String): String =
+    fun editableText(raw: String): String =
         PromptExpansion.collapse(ai.antigem.data.files.AttachedFiles.extract(raw, "edit").first)
+
+    /**
+     * An edit or retry puts the message's attachments back in the chat box, not only the files its text lists (images
+     * and voice notes never appear there), so nothing is silently dropped.
+     */
+    fun restoreAttachmentsForEdit(target: ChatMessage?) {
+        if (target == null) return
+        if (target.attachments.isNotEmpty()) _attachments.value = target.attachments
+        // files the message lists by path, as chips (added here and now: a send right after must see them)
+        val refs = ai.antigem.data.files.AttachedFiles.parse(target.sentContent ?: target.content)
+        if (refs.isNotEmpty()) {
+            val have = _attachments.value.map { it.path }.toSet()
+            _attachments.value = _attachments.value + refs.filter { it.path !in have }
+                .mapIndexed { i, r -> ai.antigem.data.files.AttachedFiles.toChatAttachment(r, "edit_${target.id}_$i") }
+        }
+    }
 
     fun addProjectFileAttachment(filePath: String, fileName: String) {
         viewModelScope.launch {
@@ -2057,6 +2130,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _conversationDrafts = mutableMapOf<String, androidx.compose.ui.text.input.TextFieldValue>()
 
+    /**
+     * The chat box's Lock toggle, saved in Settings. Locked (the default): the draft text and attachments stay with
+     * their chat. Unlocked: both carry over to the chat or harness opened next.
+     */
+    private val _composerLocked = MutableStateFlow(authPrefs.getComposerLockedSync())
+    val composerLocked: StateFlow<Boolean> = _composerLocked.asStateFlow()
+
+    fun setComposerLocked(locked: Boolean) {
+        _composerLocked.value = locked
+        viewModelScope.launch { authPrefs.saveComposerLocked(locked) }
+    }
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -2162,6 +2247,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             authPrefs.isDevModeEnabled.collect { _isDevModeEnabled.value = it }
+        }
+
+        viewModelScope.launch {
+            authPrefs.composerLocked.collect { _composerLocked.value = it }
         }
 
     }

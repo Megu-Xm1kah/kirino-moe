@@ -999,6 +999,7 @@ fun ChatScreen(
     // the star in Select Workspace: the workspace new chats start in
     var defaultWorkspace by remember { mutableStateOf(IdeDaemonManager.defaultProject()) }
     val attachments by viewModel.attachments.collectAsState()
+    val composerLocked by viewModel.composerLocked.collectAsState()
     val isUploadingAttachment by viewModel.isUploadingAttachment.collectAsState()
     val attachmentProgress by viewModel.attachmentProgress.collectAsState()
 
@@ -1094,20 +1095,28 @@ fun ChatScreen(
     // text, cursor and keyboard stay as they are
     var inputExpanded by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(currentConv?.id) {
+    LaunchedEffect(currentConv?.id, composerLocked) {
         val newKey = currentConv?.id ?: "new"
         if (newKey != activeConversationKey) {
-            // only into a new chat: a switch that ends up in an existing chat keeps that chat's own draft
-            val carry = carryDraftToNewChat[0] && currentConv?.title == "New Chat"
+            // Into a new chat only: a switch that ends up in an existing chat keeps that chat's own draft. With Lock
+            // off the box's text and attachments carry to whatever chat opens next; with it on they stay per chat
+            // (a chat that just got its id is the same chat, not another one).
+            val gainedId = activeConversationKey == "new" && newKey != "new"
+            val carry = gainedId || !composerLocked || (carryDraftToNewChat[0] && currentConv?.title == "New Chat")
             carryDraftToNewChat[0] = false
             if (carry) {
                 // the new chat started again with another agent: the text stays in the box and becomes this chat's
                 // draft (the left chat is gone, so is its copy)
                 viewModel.clearDraft(activeConversationKey)
+                // still remember what the left chat had, in case it is opened again
+                viewModel.parkComposerAttachments(activeConversationKey)
                 activeConversationKey = newKey
             } else {
                 viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))
+                // Locked: this chat keeps its attachments for when it opens again, and the target gets its own
+                viewModel.parkComposerAttachments(activeConversationKey)
                 activeConversationKey = newKey
+                viewModel.restoreComposerAttachments(newKey)
                 val draft = viewModel.getDraft(newKey)
                 inputState.edit {
                     replace(0, length, draft.text)
@@ -3007,6 +3016,16 @@ fun ChatScreen(
                                                             }
                                                         }
                                                     },
+                                                    onRetry = { targetMsg ->
+                                                        // asks first when replies follow this prompt (retrying deletes them)
+                                                        val rows = latestRowMessages
+                                                        val willDeleteOutput = rows.indexOfFirst { it.id == feedItem.message.id } < rows.lastIndex
+                                                        if (willDeleteOutput) {
+                                                            pendingMessageAction = PendingMessageAction(MessageActionType.RETRY, targetMsg)
+                                                        } else {
+                                                            viewModel.retryMessage(targetMsg.id)
+                                                        }
+                                                    },
                                                     onViewRawPayload = { payloadJson ->
                                                         showRawPayloadDialog = payloadJson
                                                     },
@@ -3848,6 +3867,8 @@ fun ChatScreen(
                     onRemoveAttachment = { viewModel.removeAttachment(it) },
                     onAddAttachment = { viewModel.addAttachment(it) },
                     onAttachClick = { showAttachmentSelector = true },
+                    composerLocked = composerLocked,
+                    onToggleComposerLock = { viewModel.setComposerLocked(!composerLocked) },
                     isTranscribingAudio = isTranscribingAudio,
                     speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || ai.antigem.ui.local.isLocalChatOnScreen() || ai.antigem.ui.dsh.isDshChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
                     // Claude, Codex, dsh and the on-device chat cannot take audio: a voice note becomes text
@@ -4187,8 +4208,10 @@ fun ChatScreen(
                     onClick = {
                         val target = action.message
                         if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
+                            viewModel.restoreAttachmentsForEdit(target)
                             viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
-                                inputState.setTextAndPlaceCursorAtEnd(restoredText)
+                                // the box gets what the user typed, not the hidden context sent with it
+                                inputState.setTextAndPlaceCursorAtEnd(viewModel.editableText(restoredText))
                             }
                         } else if ((isClaudeChat || isCodexChat) && action.type == MessageActionType.EDIT) {
                             viewModel.editClaudeMessage(target, restoreCode = false) { restoredText ->

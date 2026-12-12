@@ -107,6 +107,8 @@ class AuthPreferences(private val context: Context) {
         val DRAWER_FILTER_WRAP = androidx.datastore.preferences.core.booleanPreferencesKey("drawer_filter_wrap")
         val GROUP_STEPS_MIN = androidx.datastore.preferences.core.intPreferencesKey("group_steps_min")
         val SHOW_MESSAGE_STATS = androidx.datastore.preferences.core.booleanPreferencesKey("show_message_stats")
+        /** The chat box's draft text and attachments stay with their chat (locked) instead of carrying to the next one. */
+        val COMPOSER_LOCKED = androidx.datastore.preferences.core.booleanPreferencesKey("composer_locked")
         val IS_FLOATING_BUBBLE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_bubble_enabled")
         val AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE = androidx.datastore.preferences.core.booleanPreferencesKey("auto_show_floating_bubble_on_minimize")
         val IS_FLOATING_SWITCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_switcher_enabled")
@@ -391,7 +393,7 @@ class AuthPreferences(private val context: Context) {
             AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
             IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
             FLOATING_SWITCHER_LOCKED,
-            PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
+            COMPOSER_LOCKED, PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
             TERMINAL_SESSION_PILL_ENABLED,
         )
         private val MIRRORED_INTS = listOf(FLOATING_SWITCHER_AUTO_COLLAPSE_SEC, GROUP_STEPS_MIN, TERMINAL_BUFFER_SIZE, TERMINAL_FONT_SIZE)
@@ -1121,6 +1123,19 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveShowMessageStats(show: Boolean) {
         syncPrefs.edit().putBoolean("show_message_stats", show).apply()
         context.dataStore.edit { it[SHOW_MESSAGE_STATS] = show }
+    }
+
+    /**
+     * The chat box's Lock toggle: on (the default) the draft text and attachments stay with their chat; off, they
+     * carry over to the chat (or harness) opened next.
+     */
+    val composerLocked: Flow<Boolean> = context.dataStore.data.map { it[COMPOSER_LOCKED] ?: true }
+
+    fun getComposerLockedSync(): Boolean = syncPrefs.getBoolean("composer_locked", true)
+
+    suspend fun saveComposerLocked(locked: Boolean) {
+        syncPrefs.edit().putBoolean("composer_locked", locked).apply()
+        context.dataStore.edit { it[COMPOSER_LOCKED] = locked }
     }
 
     fun saveTerminalPreferencesSync(fontSize: Int, cursorStyle: String = "BAR", bufferSize: Int = 20000, theme: String = "DEFAULT") {

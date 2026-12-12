@@ -2138,6 +2138,8 @@
     "components.chatInputBar.cannotOpenMessage": "Cannot open: {message}",
     "components.chatInputBar.displaynameCantReadImagesSoIt": "{displayName} can't read images, so it won't see this one. Tap to switch model, or send anyway.",
     "components.chatInputBar.addAttachments": "Add attachments",
+    "components.chatInputBar.composerLocked": "Draft and attachments stay with this chat. Tap to carry them to the next chat.",
+    "components.chatInputBar.composerUnlocked": "Draft and attachments carry over to the next chat. Tap to keep them with each chat.",
     "components.chatInputBar.switchModel": "Switch Model",
     "components.chatInputBar.openVoiceCall": "Open voice call",
     "components.chatInputBar.startVoiceCall": "Start voice call",
