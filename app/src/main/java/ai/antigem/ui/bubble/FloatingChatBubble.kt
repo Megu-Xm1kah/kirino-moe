@@ -33,6 +33,7 @@ object FloatingChatBubble {
     private var win: OverlayWindow? = null
     private var chatId: String? = null
     private var springFrame: Choreographer.FrameCallback? = null
+    private var tracker: VelocityTracker? = null
 
     /** Shows the bubble for [chatId]; without the overlay permission it does nothing and the window just closes. */
     fun show(context: Context, chatId: String) {
@@ -71,9 +72,12 @@ object FloatingChatBubble {
         var startY = 0
         var moved = false
         val slop = 8 * density
+        // one tracker for the bubble's life: recycling it per gesture crashes the next touch ("Already in the pool")
         val tracker = VelocityTracker.obtain()
+        this.tracker = tracker
 
         root.setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) tracker.clear()
             tracker.addMovement(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -102,7 +106,6 @@ object FloatingChatBubble {
                     v.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2f)).setDuration(220).start()
                     tracker.computeCurrentVelocity(1000)
                     val fling = tracker.xVelocity
-                    tracker.recycle()
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) {
                         v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         open()
@@ -116,7 +119,10 @@ object FloatingChatBubble {
         }
 
         val added = OverlayWindow.add(app, root, p)
-        if (added == null) tracker.recycle()
+        if (added == null) {
+            tracker.recycle()
+            this.tracker = null
+        }
         win = added
     }
 
@@ -124,6 +130,8 @@ object FloatingChatBubble {
     fun hide(savePlace: Boolean = true) {
         springFrame?.let { Choreographer.getInstance().removeFrameCallback(it) }
         springFrame = null
+        tracker?.recycle()
+        tracker = null
         if (savePlace) savePlace()
         win?.remove()
         win = null
