@@ -46,7 +46,7 @@ The picker shows one expandable section per group with a checkbox per tool.
 | Group | Covers | Today | Ultra additions |
 |---|---|---|---|
 | Jarvis | Orchestrator, voice, tasks, timers, chats, models, settings, IDE, GitHub | ~67 tools | Keep as the orchestrator; remove overlaps once canonical groups exist |
-| Teams | AI colleagues, teams, tasks, routines, growth | 5 tools at `/team` (`team_info`, `team_message`, `team_task`, `team_later`, `team_note`), plus 34 debug-only `team_admin_*`; deliberately not aggregated, so mini apps can never reach it | Keep out of Ultra Max |
+| Teams | AI colleagues, teams, tasks, routines, growth | 5 member tools (`team_info`, `team_message`, `team_task`, `team_later`, `team_note`) as an opt-in group; `team_admin_*` stays debug-only on `/team/admin` | Toggleable per harness; never for mini apps (see 8) |
 | Android automation | Whole phone through accessibility | 20 tools | Notifications, clipboard, share, brightness, volume, media keys |
 | Browser | In-app WebView tabs, refs, trusted input | 18 tools | Extensions, resource blocker, identity, downloads |
 | Terminal | Real terminal sessions | list, send, read, create | Kill, resize, tmux, open window, extra keys |
@@ -245,6 +245,25 @@ does), so nothing here moves what the user is looking at.
 | `chat_reject` | W | Reject the tool calls a chat waits on, all or one by name |
 | `chat_search` | R | Find chats by a word in their title or agent |
 
+### 5.10 Teams (`team_mcp`)
+
+The five member tools are one opt-in Ultra Max group (`team_info`, `team_message`, `team_task`, `team_later`,
+`team_note`), and they stay on `/team` and `/team/s/<token>` for member sessions. `team_admin_*` is debug-only on
+`/team/admin` and never aggregated.
+
+| Harness | How a member's session gets the tools | Where the entry shows |
+|---|---|---|
+| Claude Code | per-process `--mcp-config` (`mcpServers.team`, `/team/s/<token>`) | not on the MCP page |
+| Codex | per-thread `config.mcp_servers.team` (`/team/s/<token>`) | not on the MCP page |
+| OpenCode | shared `antigem_team` server (`/team`), allowed only to the hidden crew agent | MCP page, gated by the Teams grant |
+| Antigravity | one global `antigem_team` entry (`/team`) plus the `me` token | MCP page, gated by the Teams grant |
+| DeepSeek Harness | one global `antigem_team` entry (`/team`) plus the `me` token | MCP page, gated by the Teams grant |
+
+The grant is on by default for the three per-session harnesses and off until the user allows it for the two global
+ones; the Team room banner enables a missing one in one tap. Normal chats on the per-session harnesses get no team
+tools (`antigem_team_*` is denied outside the hidden agent), and on the global two the entry exists only while the
+grant is on.
+
 ## 6. Picker UX
 
 Kirino Ultra Max shows first on every agent as one hero card (`KirinoUltraMaxHero`): its glyph, a `Recommended`
@@ -281,7 +300,10 @@ One broken group never breaks the whole thing:
 - Sensitive groups (terminal, Android, browser, app control live, privacy) require explicit grants.
 - Hardware-backed secrets stay out of reach: the agent can request, the user authenticates.
 - Destructive actions need a confirmation round trip.
-- Mini apps never reach Jarvis, app control, or developer servers.
+- Mini apps never reach Jarvis, app control, developer servers, or Teams: `team_mcp` is skipped by `callMcpInProcess`
+  and listed in `MiniAppMcpAccess.BLOCKED` (with the member-session names `team` and `antigem_team`).
+- Teams tools still check the caller on every call: the path token, `me`, or OpenCode's `_meta` session id must name a
+  member, and only while that member's turn runs. A grant in Ultra Max is not an identity.
 
 ## 9. Parallel use
 

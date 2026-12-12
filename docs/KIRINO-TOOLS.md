@@ -74,6 +74,28 @@ when it settles (idle, or waiting on an approval or a question), delivers one co
 `reply_to`: status, latest reply and what it waits on. The watch is in memory, one per target/reply_to pair,
 and a callback is never answered by a callback back into the chat that just prompted it.
 
+## team_mcp: the Teams member tools (5)
+
+The tools a member of the user's AI company has: who is who, messages, tasks, routines and memory. They are served
+on `/team` (shared entry), `/team/s/<token>` (a member's own server) and as the opt-in **Teams** group in Kirino
+Ultra Max. `team_admin_*` exists only on `/team/admin` in debug builds and is never aggregated.
+
+| Tool | Access | Arguments | Does |
+|---|---|---|---|
+| `team_info` | Reads | about | Roster (role, state, your notes), teams, your open tasks; or details of one member or team |
+| `team_message` | Writes | **to**, **text** | Write to a colleague, a team, or a chat you are in |
+| `team_task` | Writes | **action**, to, title, brief, done_when, needs, reviewer, task, summary, question, answer, reason, note | Create, finish, ask about, answer, block, reassign, cancel or list tasks |
+| `team_later` | Writes | **when**, **instructions**, title, post_to, notify_me | Suggest a routine; nothing runs unless the user accepts |
+| `team_note` | Writes | **text**, action, about | Save, forget or search memory, lessons, people notes and team rules |
+
+Every call must come from a member: Claude and Codex pass the member token in the path, Antigravity and DeepSeek
+Harness pass `me` (the token in their instructions), OpenCode names its session in `_meta`. Calls from other chats,
+from a session with no running turn, and from mini apps are refused.
+
+A harness only gets the Teams MCP while its grant is on: Claude, Codex and OpenCode per session; Antigravity and
+DeepSeek Harness through one global entry. Opening a Team room shows a one-tap **Enable** banner for a member whose
+harness is missing it.
+
 ## Recipes
 
 **Open Settings, MCP servers, kirino.** `app_open_settings({section: "mcp"})`, `app_ui_snapshot({max_width: 800})`, then

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -85,6 +86,7 @@ private fun iconFor(server: String): ImageVector = when (server) {
     "theme_mcp" -> Icons.Outlined.Palette
     "language_mcp" -> Icons.Outlined.Translate
     "pet_mcp" -> Icons.Outlined.Pets
+    "team_mcp" -> Icons.Outlined.Groups
     else -> Icons.Outlined.Hub
 }
 
@@ -93,6 +95,7 @@ internal fun kirinoGroupTitle(server: String, sectionTitles: Map<String, String>
     sectionTitles[server] ?: when (server) {
         "chat_mcp" -> L.settings.kirinoMcp.chatGroup
         "app_mcp" -> L.settings.kirinoMcp.appGroup
+        "team_mcp" -> L.common.teams
         else -> server
     }
 

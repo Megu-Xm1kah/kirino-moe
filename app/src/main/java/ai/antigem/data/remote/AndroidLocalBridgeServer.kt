@@ -38,7 +38,9 @@ class AndroidLocalBridgeServer private constructor() {
         THEME("theme_mcp"),
         LANGUAGE("language_mcp"),
         MINI_APP_DEVELOPER("mini_app_developer_mcp"),
-        PET("pet_mcp")
+        PET("pet_mcp"),
+        /** Teams' member tools. In Ultra Max as an opt-in group; never for mini apps (see [callMcpInProcess]). */
+        TEAM("team_mcp")
     }
 
     companion object {
@@ -510,10 +512,11 @@ class AndroidLocalBridgeServer private constructor() {
      * Null when [serverName] is not one of this server's endpoints. Jarvis needs a session, so it is not offered.
      */
     suspend fun callMcpInProcess(context: Context, serverName: String, request: JSONObject): JSONObject? {
-        // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself: never for a mini app
+        // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself;
+        // Teams' tools act as a member of the user's company: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
             it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
-                it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER
+                it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER && it != McpEndpoint.TEAM
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)
@@ -590,6 +593,15 @@ class AndroidLocalBridgeServer private constructor() {
             ai.antigem.data.automation.AndroidAutomation.notReadyMessage(appContext!!)?.let { return jsonRpcError(id, -32001, it) }
         }
 
+        // Teams' calls keep the whole request: identity comes from the path token, `me`, or OpenCode's `_meta` session id,
+        // and only a live member turn counts (TeamMcp). Its tools are the member ones; the admin tools stay on /team/admin.
+        if (endpoint == McpEndpoint.TEAM && method == "tools/call") {
+            val (_, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp("/team", "POST", body)
+            return runCatching { JSONObject(text) }.getOrElse {
+                jsonRpcError(id, -32603, "Teams tools failed: ${it.message ?: it.javaClass.simpleName}")
+            }
+        }
+
         when (method) {
             "initialize" -> {
                 val result = JSONObject().apply {
@@ -603,6 +615,7 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.LANGUAGE) put("instructions", ai.antigem.i18n.LanguageMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.PET) put("instructions", ai.antigem.ui.components.pet.pack.PetMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) put("instructions", ai.antigem.ui.miniapps.MiniAppDevMcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.TEAM) put("instructions", ai.antigem.data.teams.mcp.TeamMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS + (appContext?.let { ai.antigem.data.rea.ReaManager.browserMcpNote(it) } ?: ""))
                     if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
                     put("capabilities", JSONObject().apply {
@@ -662,6 +675,8 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.PET) return ai.antigem.ui.components.pet.pack.PetMcp.tools()
         if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) return ai.antigem.ui.miniapps.MiniAppDevMcp.tools()
         if (endpoint == McpEndpoint.BROWSER) return ai.antigem.ui.browser.mcp.BrowserMcp.tools()
+        // the member tools only: team_admin_* is served on /team/admin in debug builds, never through Ultra Max
+        if (endpoint == McpEndpoint.TEAM) return ai.antigem.data.teams.mcp.TeamTools.tools()
         val tools = JSONArray()
         val terminalEnabled = endpoint == McpEndpoint.TERMINAL
         val flowEnabled = endpoint == McpEndpoint.GOOGLE_FLOW

@@ -17,6 +17,7 @@ import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.AndroidLocalBridgeServer
 import ai.antigem.data.remote.LocalServerAuth
 import ai.antigem.data.teams.Access
+import ai.antigem.data.teams.TeamCore
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.chat.ChatViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +99,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
             OpenCodeSession(b, id)
         }
         AgentKind.DSH -> {
-            if (allowGlobal) ensureDshTools()
+            syncGlobalTools(AgentKind.DSH, install = allowGlobal)
             val b = newDsh()
             if (b.state.value.isBlocking) b.refreshStatus()
             if (b.state.value.isBlocking) { b.stop(); error("DeepSeek Harness is not available: ${b.state.value.label}") }
@@ -107,7 +108,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
             DshSession(b, id)
         }
         AgentKind.AGY -> {
-            if (allowGlobal) ensureAgyTools()
+            syncGlobalTools(AgentKind.AGY, install = allowGlobal)
             val id = java.util.UUID.randomUUID().toString()
             val chosen = s.model.ifBlank { vm.agyBackend.selectedModelId.value }
             val enum = AgyHubClient.resolveModelEnum(chosen)
@@ -153,50 +154,57 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
     private fun headersJson() = JsonObject(deviceHeaders.mapValues { JsonPrimitive(it.value) })
 
     /** Claude: the bridge's CrewSpawn. Team tools never ask; Talk = no built-in tools; Read = read tools only. */
-    fun claudeSetup(s: Setup) = CrewSpawnFrame(
-        key = s.key,
-        append_system_prompt = s.persona,
-        mcp_servers = buildJsonObject {
-            put(MCP_NAME, buildJsonObject {
-                put("type", "http")
-                put("url", "$baseUrl/team/s/${s.token}")
-                put("headers", headersJson())
-            })
-        },
-        strict_mcp = if (s.access == Access.TALK) true else null,
-        tools = when (s.access) {
-            Access.TALK -> emptyList()
-            Access.READ -> listOf("Read", "Grep", "Glob", "WebSearch", "WebFetch", "TodoWrite")
-            else -> null
-        },
-        allowed_tools = listOf("mcp__$MCP_NAME"),
-        // outward commands ask even in auto modes: the broker sends them to Needs you
-        ask_tools = ai.antigem.data.teams.safety.Policy.CLAUDE_ASK_RULES
-    )
+    fun claudeSetup(s: Setup): CrewSpawnFrame {
+        val teamOn = TeamCore.teamMcpEnabled(AgentKind.CLAUDE)
+        return CrewSpawnFrame(
+            key = s.key,
+            append_system_prompt = s.persona,
+            mcp_servers = buildJsonObject {
+                if (teamOn) put(MCP_NAME, buildJsonObject {
+                    put("type", "http")
+                    put("url", "$baseUrl/team/s/${s.token}")
+                    put("headers", headersJson())
+                })
+            },
+            strict_mcp = if (s.access == Access.TALK) true else null,
+            tools = when (s.access) {
+                Access.TALK -> emptyList()
+                Access.READ -> listOf("Read", "Grep", "Glob", "WebSearch", "WebFetch", "TodoWrite")
+                else -> null
+            },
+            allowed_tools = if (teamOn) listOf("mcp__$MCP_NAME") else emptyList(),
+            // outward commands ask even in auto modes: the broker sends them to Needs you
+            ask_tools = ai.antigem.data.teams.safety.Policy.CLAUDE_ASK_RULES
+        )
+    }
 
     /** Codex: developer instructions + its own MCP server whose tools are approved without asking. */
-    fun codexSetup(s: Setup) = CodexChatBackend.TeamThreadSetup(
-        instructions = s.persona,
-        config = buildJsonObject {
-            put("mcp_servers", buildJsonObject {
-                put(MCP_NAME, buildJsonObject {
-                    put("url", "$baseUrl/team/s/${s.token}")
-                    if (deviceHeaders.isNotEmpty()) put("http_headers", headersJson())
-                    put("default_tools_approval_mode", "approve")
+    fun codexSetup(s: Setup): CodexChatBackend.TeamThreadSetup {
+        val teamOn = TeamCore.teamMcpEnabled(AgentKind.CODEX)
+        return CodexChatBackend.TeamThreadSetup(
+            instructions = s.persona,
+            config = buildJsonObject {
+                if (teamOn) put("mcp_servers", buildJsonObject {
+                    put(MCP_NAME, buildJsonObject {
+                        put("url", "$baseUrl/team/s/${s.token}")
+                        if (deviceHeaders.isNotEmpty()) put("http_headers", headersJson())
+                        put("default_tools_approval_mode", "approve")
+                    })
                 })
-            })
-        }
-    )
+            }
+        )
+    }
 
     /** OpenCode: a hidden agent per session (persona + rules); one shared `antigem_team` server denied to other chats. */
     private suspend fun applyOpenCodeAgent(s: Setup) {
+        val teamOn = TeamCore.teamMcpEnabled(AgentKind.OPENCODE)
         val rules = buildJsonArray {
             if (s.access == Access.TALK) add(rule("*", "deny"))
             if (s.access == Access.READ) {
                 add(rule("*", "deny"))
                 listOf("read", "glob", "grep", "webfetch", "websearch", "skill").forEach { add(rule(it, "allow")) }
             }
-            add(rule("${OPENCODE_SERVER}_*", "allow"))
+            if (teamOn) add(rule("${OPENCODE_SERVER}_*", "allow"))
             // outward commands ask (last match wins): the broker sends them to Needs you
             ai.antigem.data.teams.safety.Policy.OPENCODE_ASK_PREFIXES.forEach { p ->
                 add(buildJsonObject { put("action", "shell"); put("resource", "$p*"); put("effect", "ask") })
@@ -212,11 +220,12 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
                 })
             })
             put("servers", buildJsonObject {
-                put(OPENCODE_SERVER, buildJsonObject {
+                // null removes the entry: with Teams MCP off it does not linger in OpenCode's MCP page
+                put(OPENCODE_SERVER, if (teamOn) buildJsonObject {
                     put("type", "remote")
                     put("url", "$baseUrl/team")
                     put("headers", headersJson())
-                })
+                } else JsonNull)
             })
             put("deny", JsonArray(listOf(JsonPrimitive("${OPENCODE_SERVER}_*"))))
         }
@@ -233,19 +242,48 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
 
     private fun rule(action: String, effect: String) = buildJsonObject { put("action", action); put("resource", "*"); put("effect", effect) }
 
-    /** Antigravity's global `antigem_team` MCP entry (only after the user allowed it). */
+    /**
+     * Keeps the one global entry Antigravity and DeepSeek Harness need in step with the Teams MCP grant: added when it
+     * is on (and [install] allows it now), removed when the user turns it off, so it never lingers unmanaged.
+     */
+    internal suspend fun syncGlobalTools(agent: AgentKind, install: Boolean = true) {
+        when (agent) {
+            AgentKind.AGY -> if (!TeamCore.teamMcpEnabled(agent)) removeAgyTools() else if (install) ensureAgyTools()
+            AgentKind.DSH -> if (!TeamCore.teamMcpEnabled(agent)) removeDshTools() else if (install) ensureDshTools()
+            else -> {}
+        }
+    }
+
+    /** Antigravity's global `antigem_team` MCP entry (only while the Teams MCP grant is on). */
     private fun ensureAgyTools() {
-        val spec = ai.antigem.domain.model.McpServerSpec(serverName = GLOBAL_NAME, serverUrl = "$baseUrl/team", headers = deviceHeaders)
+        val url = "$baseUrl/team"
+        if (vm.mcpServers.value.any { it.name == GLOBAL_NAME && it.spec?.serverUrl == url }) return
+        val spec = ai.antigem.domain.model.McpServerSpec(serverName = GLOBAL_NAME, serverUrl = url, headers = deviceHeaders)
         runCatching { vm.saveMcpServer(spec) }.onFailure { Log.w(TAG, "AGY team tools: ${it.message}") }
     }
 
-    /** DeepSeek Harness' global `antigem_team` MCP entry (only after the user allowed it). */
+    /** Removes only the entry this runner made (same name and URL), never another server the user named antigem_team. */
+    private fun removeAgyTools() {
+        val ours = vm.mcpServers.value.firstOrNull { it.name == GLOBAL_NAME && it.spec?.serverUrl == "$baseUrl/team" } ?: return
+        runCatching { vm.deleteMcpServer(ours.name) }.onFailure { Log.w(TAG, "AGY team tools removal: ${it.message}") }
+    }
+
+    /** DeepSeek Harness' global `antigem_team` MCP entry (only while the Teams MCP grant is on). */
     private suspend fun ensureDshTools() {
         val settings = vm.dshBackend.settings
         val cfg = settings.load() ?: return
         val wanted = DshMcpServer(name = GLOBAL_NAME, transport = "streamable-http", url = "$baseUrl/team", headers = deviceHeaders)
         if (cfg.mcp.any { it.name == GLOBAL_NAME && it.url == wanted.url && it.headers == wanted.headers && !it.disabled }) return
         settings.saveMcp(cfg.mcp.filter { it.name != GLOBAL_NAME } + wanted)
+        delay(500)
+    }
+
+    private suspend fun removeDshTools() {
+        val settings = vm.dshBackend.settings
+        val cfg = settings.load() ?: return
+        val ours = cfg.mcp.filter { it.name == GLOBAL_NAME && it.url == "$baseUrl/team" }
+        if (ours.isEmpty()) return
+        settings.saveMcp(cfg.mcp - ours.toSet())
         delay(500)
     }
 

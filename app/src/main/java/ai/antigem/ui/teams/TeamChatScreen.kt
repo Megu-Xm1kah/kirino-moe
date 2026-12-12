@@ -237,6 +237,7 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                     }
                 }
             }
+            TeamsMcpBanner(chatId)
             CompositionLocalProvider(ai.antigem.ui.components.LocalMentionColors provides mentionColors) {
                 TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
             }
