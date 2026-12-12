@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeveloperMode
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -117,6 +118,9 @@ import ai.antigem.ui.components.label
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.SettingsSectionList
+import ai.antigem.ui.settings.SettingsSectionSpec
+import ai.antigem.ui.settings.SettingsSubPageHero
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.ui.semantics.semantics
@@ -172,20 +176,41 @@ fun ClaudeSettingsGroup(deps: ClaudeSettingsDeps, cardBg: Color, onOpen: (Claude
     val allowCount = settings?.let { deps.config.rules("allow").size } ?: 0
     fun row(page: ClaudeSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
         ai.antigem.ui.settings.SettingsRowItem(icon, ClaudeAccent, page.title, value, valueColor) { onOpen(page) }
-    ai.antigem.ui.settings.SettingsRowList(
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(row(ClaudeSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle, accountBadge, accountColor)),
-            listOf(
-                row(ClaudeSettingsPage.DEFAULTS, Icons.Outlined.Tune),
-                row(ClaudeSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { "$it added" }),
-                row(ClaudeSettingsPage.PERMISSIONS, Icons.Outlined.Security, allowCount.takeIf { it > 0 }?.let { "$it allowed" }),
-                row(ClaudeSettingsPage.MCP, Icons.Outlined.Hub, mcp.size.takeIf { it > 0 }?.let { "$it servers" }),
-                row(ClaudeSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(ClaudeSettingsPage.SKILLS, Icons.Outlined.Psychology),
-                row(ClaudeSettingsPage.MEMORY, Icons.Outlined.Description)
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.AutoAwesome, tint = ClaudeAccent,
+                title = SettingsSection.CLAUDE.title,
+                subtitle = SettingsSection.CLAUDE.subtitle,
+                badge = accountBadge,
+                badgeColor = accountColor,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.common.account,
+                items = listOf(row(ClaudeSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle, accountBadge, accountColor))
             ),
-            listOf(row(ClaudeSettingsPage.ADVANCED, Icons.Outlined.Code))
+            SettingsSectionSpec(
+                title = L.settings.dialog.modelsTools,
+                items = listOf(
+                    row(ClaudeSettingsPage.DEFAULTS, Icons.Outlined.Tune),
+                    row(ClaudeSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { "$it added" }),
+                    row(ClaudeSettingsPage.MCP, Icons.Outlined.Hub, mcp.size.takeIf { it > 0 }?.let { "$it servers" }),
+                    row(ClaudeSettingsPage.PLUGINS, Icons.Outlined.Extension),
+                    row(ClaudeSettingsPage.SKILLS, Icons.Outlined.Psychology),
+                    row(ClaudeSettingsPage.MEMORY, Icons.Outlined.Description)
+                )
+            ),
+            SettingsSectionSpec(
+                title = L.settings.dialog.permissionsAdvanced,
+                items = listOf(
+                    row(ClaudeSettingsPage.PERMISSIONS, Icons.Outlined.Security, allowCount.takeIf { it > 0 }?.let { "$it allowed" }),
+                    row(ClaudeSettingsPage.ADVANCED, Icons.Outlined.Code)
+                )
+            )
         )
     )
 }

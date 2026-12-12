@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
@@ -112,6 +113,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.SettingsSectionList
+import ai.antigem.ui.settings.SettingsSectionSpec
+import ai.antigem.ui.settings.SettingsSubPageHero
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.foundation.selection.selectable
 
@@ -404,21 +408,45 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
     }
     fun row(page: OpenCodeSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
         ai.antigem.ui.settings.SettingsRowItem(icon, OpenCodeAccent, page.title, value, valueColor) { onOpen(page) }
-    ai.antigem.ui.settings.SettingsRowList(
+    val ready = state == OpenCodeState.READY
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(row(OpenCodeSettingsPage.SERVER, Icons.Outlined.Dns,
-                if (state == OpenCodeState.READY) status?.version ?: state.label else state.label,
-                if (state == OpenCodeState.READY) OpenCodeAccent else MaterialTheme.colorScheme.error)),
-            listOf(
-                row(OpenCodeSettingsPage.DEFAULTS, Icons.Outlined.Tune, openCodeModeLabel(mode)),
-                row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
-                    (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) L.opencode.settings.freeModels else null),
-                row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
-                row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology),
-                row(OpenCodeSettingsPage.USAGE, Icons.Outlined.Tune),
-                row(OpenCodeSettingsPage.TRANSFER, Icons.Outlined.Dns),
-                row(OpenCodeSettingsPage.DIAGNOSTICS, Icons.Outlined.Dns)
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.Code, tint = OpenCodeAccent,
+                title = SettingsSection.OPENCODE.title,
+                subtitle = SettingsSection.OPENCODE.subtitle,
+                badge = if (ready) status?.version ?: state.label else state.label,
+                badgeColor = if (ready) OpenCodeAccent else MaterialTheme.colorScheme.error,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.quickRuntime,
+                items = listOf(
+                    row(OpenCodeSettingsPage.SERVER, Icons.Outlined.Dns,
+                        if (ready) status?.version ?: state.label else state.label,
+                        if (ready) OpenCodeAccent else MaterialTheme.colorScheme.error),
+                    row(OpenCodeSettingsPage.DEFAULTS, Icons.Outlined.Tune, openCodeModeLabel(mode))
+                )
+            ),
+            SettingsSectionSpec(
+                title = L.settings.dialog.modelsTools,
+                items = listOf(
+                    row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
+                        (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) L.opencode.settings.freeModels else null),
+                    row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
+                    row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology)
+                )
+            ),
+            SettingsSectionSpec(
+                title = L.settings.dialog.usageData,
+                items = listOf(
+                    row(OpenCodeSettingsPage.USAGE, Icons.Outlined.Tune),
+                    row(OpenCodeSettingsPage.TRANSFER, Icons.Outlined.Dns),
+                    row(OpenCodeSettingsPage.DIAGNOSTICS, Icons.Outlined.Dns)
+                )
             )
         )
     )

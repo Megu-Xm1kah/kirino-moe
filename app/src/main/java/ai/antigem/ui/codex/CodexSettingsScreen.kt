@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +66,9 @@ import ai.antigem.ui.components.CodexAccent
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.SettingsSectionList
+import ai.antigem.ui.settings.SettingsSectionSpec
+import ai.antigem.ui.settings.SettingsSubPageHero
 import ai.antigem.ui.settings.search.searchableSetting
 
 /** The pages of Settings → Codex (each opens from the Codex row list). */
@@ -98,22 +102,42 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
     fun row(page: CodexSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
         ai.antigem.ui.settings.SettingsRowItem(icon, CodexAccent, page.title, value, valueColor) { onOpen(page) }
     val ready = state == CodexState.READY
-    ai.antigem.ui.settings.SettingsRowList(
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
-                    if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: L.common.signedIn else state.label,
-                    if (ready) CodexAccent else MaterialTheme.colorScheme.error),
-                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
-                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { L.codex.providers.countProviders(it) }),
-                row(CodexSettingsPage.DIAGNOSTICS, Icons.Outlined.Tune)
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.Terminal, tint = CodexAccent,
+                title = SettingsSection.CODEX.title,
+                subtitle = SettingsSection.CODEX.subtitle,
+                badge = when {
+                    account != null -> account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: L.common.signedIn
+                    ready -> L.common.ready
+                    else -> state.label
+                },
+                badgeColor = if (ready || account != null) CodexAccent else MaterialTheme.colorScheme.error,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.quickRuntime,
+                items = listOf(
+                    row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
+                        if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: L.common.signedIn else state.label,
+                        if (ready) CodexAccent else MaterialTheme.colorScheme.error),
+                    row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
+                    row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
+                    row(CodexSettingsPage.DIAGNOSTICS, Icons.Outlined.Tune)
+                )
             ),
-            listOf(
-                row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
-                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
-                row(CodexSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(CodexSettingsPage.SKILLS, Icons.Outlined.Psychology)
+            SettingsSectionSpec(
+                title = L.settings.dialog.modelsTools,
+                items = listOf(
+                    row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud, providers.size.takeIf { it > 0 }?.let { L.codex.providers.countProviders(it) }),
+                    row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
+                    row(CodexSettingsPage.PLUGINS, Icons.Outlined.Extension),
+                    row(CodexSettingsPage.SKILLS, Icons.Outlined.Psychology)
+                )
             )
         )
     )

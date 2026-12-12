@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +63,9 @@ import ai.antigem.ui.components.DshAccent
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.SettingsSectionList
+import ai.antigem.ui.settings.SettingsSectionSpec
+import ai.antigem.ui.settings.SettingsSubPageHero
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -98,24 +102,41 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
         ai.antigem.ui.settings.SettingsRowItem(icon, DshAccent, page.title, value, valueColor) { onOpen(page) }
     val c = config
     val keys = c?.let { cfg -> cfg.providers.count { cfg.hasKey(it.id) } + cfg.custom_providers.size } ?: 0
-    ai.antigem.ui.settings.SettingsRowList(
+    val ready = state == DshState.READY
+    val serverValue = if (ready) listOfNotNull(status?.version?.ifBlank { null }, if (status?.running == true) L.dsh.settings.stateRunning else null).joinToString(" · ").ifBlank { state.label }
+        else state.label
+    SettingsSectionList(
         cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(DshSettingsPage.SERVER, Icons.Outlined.Dns,
-                    if (state == DshState.READY) listOfNotNull(status?.version?.ifBlank { null }, if (status?.running == true) L.dsh.settings.stateRunning else null).joinToString(" · ").ifBlank { state.label }
-                    else state.label,
-                    if (state == DshState.READY) DshAccent else MaterialTheme.colorScheme.error),
-                row(DshSettingsPage.PROVIDERS, Icons.Outlined.Cloud, if (keys > 0) "$keys set up" else L.dsh.settings.noKeyYet,
-                    if (keys > 0) null else ai.antigem.theme.AppColors.warning)
+        header = {
+            SettingsSubPageHero(
+                icon = Icons.Outlined.Terminal, tint = DshAccent,
+                title = SettingsSection.DSH.title,
+                subtitle = SettingsSection.DSH.subtitle,
+                badge = serverValue,
+                badgeColor = if (ready) DshAccent else MaterialTheme.colorScheme.error,
+                cardBg = cardBg
+            )
+        },
+        sections = listOf(
+            SettingsSectionSpec(
+                title = L.settings.dialog.serverModels,
+                items = listOf(
+                    row(DshSettingsPage.SERVER, Icons.Outlined.Dns, serverValue,
+                        if (ready) DshAccent else MaterialTheme.colorScheme.error),
+                    row(DshSettingsPage.PROVIDERS, Icons.Outlined.Cloud, if (keys > 0) "$keys set up" else L.dsh.settings.noKeyYet,
+                        if (keys > 0) null else ai.antigem.theme.AppColors.warning)
+                )
             ),
-            listOf(
-                row(DshSettingsPage.MCP, Icons.Outlined.Hub, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" }),
-                row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
-                row(DshSettingsPage.BROWSER, Icons.Outlined.Language, if (c?.web == true) L.dsh.settings.on else L.common.off),
-                row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, ai.antigem.ui.dsh.dshApprovalLabel(approvals.default),
-                    if (approvals.default == ai.antigem.data.agent.dsh.DshApprovals.FULL) ai.antigem.theme.AppColors.warning else null)
+            SettingsSectionSpec(
+                title = L.settings.dialog.toolsAccess,
+                items = listOf(
+                    row(DshSettingsPage.MCP, Icons.Outlined.Hub, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" }),
+                    row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
+                    row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
+                    row(DshSettingsPage.BROWSER, Icons.Outlined.Language, if (c?.web == true) L.dsh.settings.on else L.common.off),
+                    row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, ai.antigem.ui.dsh.dshApprovalLabel(approvals.default),
+                        if (approvals.default == ai.antigem.data.agent.dsh.DshApprovals.FULL) ai.antigem.theme.AppColors.warning else null)
+                )
             )
         )
     )

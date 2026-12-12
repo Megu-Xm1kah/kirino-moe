@@ -17,7 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +39,9 @@ import ai.antigem.domain.model.McpServerSpec
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
+import ai.antigem.ui.settings.SettingsSectionList
+import ai.antigem.ui.settings.SettingsSectionSpec
+import ai.antigem.ui.settings.SettingsSubPageHero
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 
@@ -64,61 +66,14 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
     val policy by P.permissionPolicy.state.collectAsState()
     val voiceSide by P.voiceAssistant.state.collectAsState()
 
-    Column(
-        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        JCard(cardBg, cardBorder, L.common.jarvis) {
-            SearchableSetting(
-                SettingsSection.JARVIS, L.jarvis.settings.turnOnJarvis, hint = L.jarvis.settings.aHandsFreeAssistantForThe,
-                keywords = "enable assistant voice"
-            ) {
-                JSwitch(
-                    L.jarvis.settings.turnOnJarvis,
-                    L.jarvis.settings.aHandsFreeAssistantForThe,
-                    enabled
-                ) { JarvisController.setEnabled(it) }
-            }
-            if (enabled) {
-                SearchableSetting(
-                    SettingsSection.JARVIS, L.jarvis.settings.floatingButtonVoice, hint = L.jarvis.settings.offChatOnlyNoFloatingButton,
-                    keywords = "orb chat only"
-                ) {
-                    JSwitch(
-                        L.jarvis.settings.floatingButtonVoice,
-                        L.jarvis.settings.offChatOnlyNoFloatingButton,
-                        voiceSide
-                    ) { JarvisController.setVoiceAssistant(it) }
-                }
-            }
-            JHint(
-                if (!enabled || voiceSide) L.jarvis.settings.tapTheOrbToTalkLong
-                else L.jarvis.settings.chatOnlyOpenTheJarvisTab
-            )
-        }
-        if (enabled && JarvisController.isAttached) {
-            SearchableSetting(SettingsSection.JARVIS, L.jarvis.settings.jarvisChatsInTheChatList, keywords = "show hide all chats") {
-                JCard(cardBg, cardBorder, L.jarvis.settings.jarvisChatsInTheChatList) {
-                    val inAll by P.jarvisInAll.state.collectAsState()
-                    JChips(listOf("none" to L.jarvis.settings.onlyUnderJarvis, "text" to L.jarvis.settings.myJarvisChatsInAllToo, "all" to L.jarvis.settings.allJarvisChatsInAllToo), inAll) { P.jarvisInAll.set(it) }
-                    JHint(when (inAll) {
-                        "text" -> L.jarvis.settings.theJarvisChatsYouOpenedYourself
-                        "all" -> L.jarvis.settings.everyJarvisChatTheVoiceChats
-                        else -> L.jarvis.settings.jarvisChatsAreListedOnlyUnder
-                    })
-                }
-            }
-        }
-        if (!JarvisController.isAttached) {
-            Text(L.jarvis.settings.jarvisIsStarting, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-            return@Column
-        }
-        val c = ai.antigem.theme.AppColors
-        val I = androidx.compose.material.icons.Icons.Outlined
-        fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, value: String? = null) =
-            ai.antigem.ui.settings.SettingsRowItem(icon, tint, title, value) { onOpen(page) }
-        listOf(
-            listOfNotNull(
+    val c = ai.antigem.theme.AppColors
+    val I = androidx.compose.material.icons.Icons.Outlined
+    fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, value: String? = null) =
+        ai.antigem.ui.settings.SettingsRowItem(icon, tint, title, value) { onOpen(page) }
+    val sections = if (!JarvisController.isAttached) emptyList() else listOf(
+        SettingsSectionSpec(
+            title = L.settings.dialog.assistant,
+            items = listOfNotNull(
                 row(JarvisSettingsPage.AGENT, I.SmartToy, c.info, L.jarvis.settings.voiceAgentModel, when (agentName) {
                     AgentKind.AGY.name -> L.common.antigravity
                     AgentKind.CLAUDE.name -> L.common.claudeCode
@@ -130,9 +85,12 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 row(JarvisSettingsPage.PERSONALITY, I.Face, c.accentPink, L.jarvis.settings.personalityYou),
                 // the setup checklist is only for a Jarvis that is turned on
                 if (enabled) row(JarvisSettingsPage.SETUP, I.Checklist, c.success, L.jarvis.settings.setup) else null
-            ),
+            )
+        ),
+        SettingsSectionSpec(
+            title = L.common.voice,
             // "chat only": nothing listens or speaks, so those pages are hidden
-            if (!voiceSide) emptyList() else listOf(
+            items = if (!voiceSide) emptyList() else listOf(
                 row(JarvisSettingsPage.WAKE, I.Hearing, c.accentTeal, L.jarvis.settings.wakingJarvis, if (hotword == "phrase") L.jarvis.settings.wakePhrase else L.jarvis.settings.button),
                 row(JarvisSettingsPage.LISTEN, I.Mic, c.accentIndigo, L.jarvis.settings.listeningSending, if (autoSend) L.jarvis.settings.autoSend else L.jarvis.settings.manualSend),
                 row(JarvisSettingsPage.VOICE, I.RecordVoiceOver, c.accentAlt, L.jarvis.settings.voiceOutput, when {
@@ -141,8 +99,11 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                     engine == "openai" -> "OpenAI"
                     else -> L.jarvis.settings.thisDevice
                 })
-            ),
-            listOf(
+            )
+        ),
+        SettingsSectionSpec(
+            title = L.settings.dialog.tasksChat,
+            items = listOf(
                 row(JarvisSettingsPage.TASKS, I.TaskAlt, c.warning, L.jarvis.settings.managerTasks),
                 row(JarvisSettingsPage.APPROVALS, I.VerifiedUser, c.danger, L.common.approvals, when (policy) {
                     "auto_readonly" -> L.jarvis.settings.autoReadOnly
@@ -153,8 +114,66 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 row(JarvisSettingsPage.SCREEN, I.Visibility, c.info, L.jarvis.settings.screenLook),
                 row(JarvisSettingsPage.CHAT, I.ChatBubbleOutline, JarvisCyan, L.jarvis.settings.jarvisChat)
             )
-        ).filter { it.isNotEmpty() }.forEach { ai.antigem.ui.settings.SettingsRowGroup(it, cardBg) }
-    }
+        )
+    )
+    SettingsSectionList(
+        cardBg = cardBg,
+        header = {
+            SettingsSubPageHero(
+                icon = I.RecordVoiceOver, tint = JarvisCyan,
+                title = SettingsSection.JARVIS.title,
+                subtitle = SettingsSection.JARVIS.subtitle,
+                badge = if (enabled) L.common.on else L.common.off,
+                badgeColor = if (enabled) JarvisCyan else null,
+                cardBg = cardBg
+            )
+            JCard(cardBg, cardBorder, L.common.jarvis) {
+                SearchableSetting(
+                    SettingsSection.JARVIS, L.jarvis.settings.turnOnJarvis, hint = L.jarvis.settings.aHandsFreeAssistantForThe,
+                    keywords = "enable assistant voice"
+                ) {
+                    JSwitch(
+                        L.jarvis.settings.turnOnJarvis,
+                        L.jarvis.settings.aHandsFreeAssistantForThe,
+                        enabled
+                    ) { JarvisController.setEnabled(it) }
+                }
+                if (enabled) {
+                    SearchableSetting(
+                        SettingsSection.JARVIS, L.jarvis.settings.floatingButtonVoice, hint = L.jarvis.settings.offChatOnlyNoFloatingButton,
+                        keywords = "orb chat only"
+                    ) {
+                        JSwitch(
+                            L.jarvis.settings.floatingButtonVoice,
+                            L.jarvis.settings.offChatOnlyNoFloatingButton,
+                            voiceSide
+                        ) { JarvisController.setVoiceAssistant(it) }
+                    }
+                }
+                JHint(
+                    if (!enabled || voiceSide) L.jarvis.settings.tapTheOrbToTalkLong
+                    else L.jarvis.settings.chatOnlyOpenTheJarvisTab
+                )
+            }
+            if (enabled && JarvisController.isAttached) {
+                SearchableSetting(SettingsSection.JARVIS, L.jarvis.settings.jarvisChatsInTheChatList, keywords = "show hide all chats") {
+                    JCard(cardBg, cardBorder, L.jarvis.settings.jarvisChatsInTheChatList) {
+                        val inAll by P.jarvisInAll.state.collectAsState()
+                        JChips(listOf("none" to L.jarvis.settings.onlyUnderJarvis, "text" to L.jarvis.settings.myJarvisChatsInAllToo, "all" to L.jarvis.settings.allJarvisChatsInAllToo), inAll) { P.jarvisInAll.set(it) }
+                        JHint(when (inAll) {
+                            "text" -> L.jarvis.settings.theJarvisChatsYouOpenedYourself
+                            "all" -> L.jarvis.settings.everyJarvisChatTheVoiceChats
+                            else -> L.jarvis.settings.jarvisChatsAreListedOnlyUnder
+                        })
+                    }
+                }
+            }
+            if (!JarvisController.isAttached) {
+                Text(L.jarvis.settings.jarvisIsStarting, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+        },
+        sections = sections
+    )
 }
 
 /** One section of Settings → Jarvis on its own page (the page title is in the settings top bar). */
