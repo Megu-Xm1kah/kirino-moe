@@ -48,9 +48,14 @@ object MemberHealth {
         val models = modelsOf(vm, agent)
         // the list is not loaded yet: trust the member's choice (the agent itself reports a wrong one)
         if (choice.model.isBlank() || models.isEmpty()) return Status(true, model = choice.model, effort = choice.effort)
-        if (models.any { it.id == choice.model }) return Status(true, model = choice.model, effort = effortFor(vm, agent, choice.model, choice.effort))
-        val backup = m.backupModels.firstOrNull { b -> models.any { it.id == b } }
+        if (models.any { it.id == choice.model } || offered(vm, agent, choice.model))
+            return Status(true, model = choice.model, effort = effortFor(vm, agent, choice.model, choice.effort))
+        val backup = m.backupModels.firstOrNull { b -> models.any { it.id == b } || offered(vm, agent, b) }
         if (backup != null) return Status(true, model = backup, onBackup = true, effort = effortFor(vm, agent, backup, choice.effort))
+        // the list goes stale while the app runs (a model added, a provider reconnected): refresh it
+        // like the model picker does, and trust the member until that refresh has had its chance
+        if (ensureModels(vm, agent, choice.model))
+            return Status(true, model = choice.model, effort = effortFor(vm, agent, choice.model, choice.effort))
         return Status(false, "Model ${choice.model} is no longer offered", Fix.PICK_MODEL)
     }
 
@@ -63,15 +68,43 @@ object MemberHealth {
         AgentKind.LOCAL -> emptyList()
     }
 
-    /** Asks the agent for its model list when it has none yet: an editor can open before any chat did. */
-    fun ensureModels(vm: ChatViewModel, agent: AgentKind) {
-        if (modelsOf(vm, agent).isNotEmpty()) return
+    /** Asks the agent for its model list when it has none yet, or when [wanted] is missing from it. Returns
+     *  true while a refresh it asked for (or found running) may still change the answer. */
+    fun ensureModels(vm: ChatViewModel, agent: AgentKind, wanted: String = ""): Boolean {
+        val models = modelsOf(vm, agent)
+        if (models.isNotEmpty() && (wanted.isBlank() || models.any { it.id == wanted })) return false
+        if (refreshing(vm, agent)) return true
+        val canRefresh = agent == AgentKind.OPENCODE || agent == AgentKind.CODEX || agent == AgentKind.DSH
+        if (!canRefresh) return false
+        // one refresh per agent and model a minute: a health check runs on every recomposition
+        val key = "$agent:$wanted"
+        val now = System.currentTimeMillis()
+        val last = lastRefresh[key] ?: 0L
+        if (last != 0L && now - last < REFRESH_EVERY_MS) return false
+        lastRefresh[key] = now
         when (agent) {
             AgentKind.OPENCODE -> vm.openCodeBackend.refreshModels()
             AgentKind.CODEX -> vm.codexBackend.refreshModels()
             AgentKind.DSH -> vm.dshBackend.refreshModels()
             else -> {}
         }
+        return true
+    }
+
+    /** Is the agent fetching its model list right now? */
+    private fun refreshing(vm: ChatViewModel, agent: AgentKind): Boolean = when (agent) {
+        AgentKind.CLAUDE -> vm.claudeBackend.isRefreshingModels.value
+        AgentKind.OPENCODE -> vm.openCodeBackend.isRefreshingModels.value
+        AgentKind.CODEX -> vm.codexBackend.isRefreshingModels.value
+        AgentKind.DSH -> vm.dshBackend.isRefreshingModels.value
+        AgentKind.AGY -> vm.agyBackend.isRefreshingModels.value
+        AgentKind.LOCAL -> false
+    }
+
+    /** Is [model] in the agent's catalog even when the picker hides it? Hiding is a picker choice, not an offer. */
+    fun offered(vm: ChatViewModel, agent: AgentKind, model: String): Boolean = when (agent) {
+        AgentKind.OPENCODE -> vm.openCodeBackend.allModels.value.any { it.id == model }
+        else -> modelsOf(vm, agent).any { it.id == model }
     }
 
     /** The thinking levels the agent offers for [model] (empty: none to choose, e.g. Antigravity and OpenCode). */
@@ -115,4 +148,8 @@ object MemberHealth {
             else -> Fix.OPEN_TROUBLESHOOT
         }
     }
+
+    /** One model-list refresh per agent and model in this window: health is checked on every recomposition. */
+    private const val REFRESH_EVERY_MS = 60_000L
+    private val lastRefresh = java.util.concurrent.ConcurrentHashMap<String, Long>()
 }
