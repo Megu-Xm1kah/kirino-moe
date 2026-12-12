@@ -987,12 +987,13 @@ class OpenCodeChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (content.isBlank() && attachments.isEmpty()) return
-        val conv = store.currentConversation.value ?: return
-        if (conv.agent != AgentKind.OPENCODE) return
-        if (!available()) return
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        val conv = store.currentConversation.value ?: return false
+        if (conv.agent != AgentKind.OPENCODE) return false
+        if (!available()) return false
         send(content, attachments, conv)
+        return true
     }
 
     private fun available(): Boolean {

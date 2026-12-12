@@ -135,7 +135,14 @@ object JarvisDriver {
         val screenFree = onScreen(id) && vm.currentConversation.value?.agent == agent &&
             (explicit || vm.attachments.value.isEmpty())
         // the same delivery for every backend: an explicit send brings its own list, the old one takes the input box's
-        val deliver: (AgentChatBackend) -> Unit = { b -> if (explicit) b.sendMessage(prompt, atts) else b.sendMessage(prompt) }
+        val deliver: (AgentChatBackend) -> Unit = { b ->
+            if (explicit) {
+                // a refused send is a failure, never a silent success: chat_prompt must not report sent: true
+                if (!b.sendMessage(prompt, atts)) {
+                    error("The chat's backend did not take the message (it may be busy, unavailable, or unable to take these attachments).")
+                }
+            } else b.sendMessage(prompt)
+        }
         when (agent) {
             AgentKind.LOCAL -> if (screenFree) deliver(vm.localBackend)
                 else error("Open the on-device chat first: it only runs while it is on screen.")

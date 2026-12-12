@@ -1006,8 +1006,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // back above vanished: it becomes the new chat's draft, and the box shows it there.
             val after = currentConversation.value?.id
             val text = restoredText
-            if (after != null && after != before && !text.isNullOrEmpty()) {
-                setDraft(after, androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)))
+            if (after != null && after != before) {
+                // the restored chips move with the text: the box loads the replacement chat's parked ones
+                parkedAttachments[after] = _attachments.value
+                if (!text.isNullOrEmpty()) {
+                    setDraft(after, androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)))
+                }
             }
         }
     }
@@ -1420,6 +1424,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         parkedAttachments[key] = _attachments.value
     }
 
+    /** The chips carried to another chat: the left chat must not get them back from its parked copy. */
+    fun dropParkedComposerAttachments(key: String) {
+        parkedAttachments.remove(key)
+    }
+
     fun restoreComposerAttachments(key: String) {
         _attachments.value = parkedAttachments[key].orEmpty()
     }
@@ -1658,7 +1667,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun restoreAttachmentsForEdit(target: ChatMessage?) {
         if (target == null) return
-        if (target.attachments.isNotEmpty()) _attachments.value = target.attachments
+        // the message's own files replace the box's: a text-only prompt clears unrelated chips left there
+        _attachments.value = target.attachments
         // files the message lists by path, as chips (added here and now: a send right after must see them)
         val refs = ai.antigem.data.files.AttachedFiles.parse(target.sentContent ?: target.content)
         if (refs.isNotEmpty()) {

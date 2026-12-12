@@ -313,15 +313,21 @@ class LocalChatBackend(
     override fun sendMessage(content: String) {
         val attachments = store.attachments.value
         if (!canSend(content, attachments)) return
+        val conv = localConversation() ?: return
         store.attachments.value = emptyList()
-        sendNow(content, attachments)
+        sendNow(content, attachments, conv)
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (!canSend(content, attachments)) return
-        sendNow(content, attachments)
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (!canSend(content, attachments)) return false
+        val conv = localConversation() ?: return false
+        sendNow(content, attachments, conv)
+        return true
     }
+
+    private fun localConversation(): Conversation? =
+        store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL }
 
     private fun canSend(content: String, attachments: List<ChatAttachment>): Boolean {
         val text = content.trim()
@@ -348,10 +354,9 @@ class LocalChatBackend(
         return true
     }
 
-    private fun sendNow(content: String, attachments: List<ChatAttachment>) {
+    private fun sendNow(content: String, attachments: List<ChatAttachment>, conv: Conversation) {
         val text = content.trim()
         val images = attachments.filter { it.isImage }
-        val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL } ?: return
         val base = chat ?: LocalChat(
             id = if (conv.id.startsWith(NEW_PREFIX)) CHAT_PREFIX + conv.id.removePrefix(NEW_PREFIX) else conv.id,
             title = text.lineSequence().firstOrNull()?.take(48)?.takeIf { it.isNotBlank() } ?: L.agent.localChatBackend.image,

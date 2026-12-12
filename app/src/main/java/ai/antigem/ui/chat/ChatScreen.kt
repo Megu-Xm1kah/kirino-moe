@@ -1108,8 +1108,8 @@ fun ChatScreen(
                 // the new chat started again with another agent: the text stays in the box and becomes this chat's
                 // draft (the left chat is gone, so is its copy)
                 viewModel.clearDraft(activeConversationKey)
-                // still remember what the left chat had, in case it is opened again
-                viewModel.parkComposerAttachments(activeConversationKey)
+                // the chips carry over: drop the left chat's parked copy so opening it again cannot bring sent files back
+                viewModel.dropParkedComposerAttachments(activeConversationKey)
                 activeConversationKey = newKey
             } else {
                 viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))

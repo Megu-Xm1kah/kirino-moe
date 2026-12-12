@@ -24,8 +24,11 @@ interface AgentChatBackend {
      * Sends [content] with exactly [attachments], and never reads, changes or clears the attachments the user is
      * adding in the input box (the one-argument [sendMessage] takes those). For prompts sent by another agent, which
      * brings its own files.
+     *
+     * Returns true when the backend took the message, false when it refused it (busy, not available, the model does
+     * not take these attachments, the chat is not this backend's): the backend reports the reason itself.
      */
-    fun sendMessage(content: String, attachments: List<ChatAttachment>)
+    fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean
     fun stopStreaming()
     fun deleteConversation(id: String)
     fun forkConversation(id: String)

@@ -814,12 +814,13 @@ class DshChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (content.isBlank() && attachments.isEmpty()) return
-        val conv = store.currentConversation.value ?: return
-        if (conv.agent != AgentKind.DSH) return
-        if (!available()) return
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        val conv = store.currentConversation.value ?: return false
+        if (conv.agent != AgentKind.DSH) return false
+        if (!available()) return false
         sendNow(conv, content, attachments)
+        return true
     }
 
     private fun available(): Boolean {
@@ -1184,19 +1185,22 @@ class DshChatBackend(
     fun regenerate(assistantMessageId: String) {
         backendScope.launch(worker) {
             if (transcript.isTurnActive) { _toasts.tryEmit(L.agent.dshChatBackend.stopTheReplyFirst); return@launch }
-            val prompt = promptBefore(assistantMessageId)
-            if (prompt.isNullOrBlank()) { _toasts.tryEmit(L.agent.dshChatBackend.nothingToRetryHere); return@launch }
-            withContext(Dispatchers.Main) { sendMessage(prompt) }
+            val user = userMessageBefore(assistantMessageId)
+            val prompt = user?.let { transcript.promptText(it.id) ?: it.content }
+            if (prompt.isNullOrBlank() && user?.attachments.isNullOrEmpty()) {
+                _toasts.tryEmit(L.agent.dshChatBackend.nothingToRetryHere); return@launch
+            }
+            // the original message's attachments go again, never the ones the composer holds now
+            withContext(Dispatchers.Main) { sendMessage(prompt.orEmpty(), user?.attachments.orEmpty()) }
         }
     }
 
-    /** The prompt the reply [assistantMessageId] answered (as sent). */
-    private fun promptBefore(assistantMessageId: String): String? {
+    /** The user message the reply [assistantMessageId] answered. */
+    private fun userMessageBefore(assistantMessageId: String): ai.antigem.domain.model.ChatMessage? {
         val list = _messages.value
         val i = list.indexOfFirst { it.id == assistantMessageId }
         if (i < 0) return null
-        val user = list.subList(0, i).lastOrNull { it.role == ai.antigem.domain.model.MessageRole.USER } ?: return null
-        return transcript.promptText(user.id) ?: user.content
+        return list.subList(0, i).lastOrNull { it.role == ai.antigem.domain.model.MessageRole.USER }
     }
 
     // ------------------------------------------------------------------ questions & approvals

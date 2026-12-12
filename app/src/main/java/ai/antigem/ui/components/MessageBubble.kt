@@ -476,6 +476,7 @@ fun UserMessageBubble(
                         })
                         add(CustomAccessibilityAction(L.components.messageBubble.viewFullPrompt) { showFullPrompt = true; true })
                         if (canEdit) add(CustomAccessibilityAction(L.components.messageBubble.undoAndEditPrompt) { onEdit(message); true })
+                        if (canEdit) add(CustomAccessibilityAction(L.components.messageBubble.retryPrompt) { onRetry(message); true })
                         if (checkpoint != null && onRestoreCheckpoint != null) {
                             add(CustomAccessibilityAction(L.components.messageBubble.restoreToBeforeThisMessage) { onRestoreCheckpoint(message); true })
                         }
@@ -737,6 +738,23 @@ fun UserMessageBubble(
                         contentDescription = L.components.messageBubble.undoAndEditPrompt,
                         tint = ClaudeTerracotta,
                         modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                // Retry Prompt
+                if (canEdit) Spacer(modifier = Modifier.width(4.dp))
+                if (canEdit) IconButton(
+                    onClick = {
+                        onRetry(message)
+                        showUserActions = false
+                    },
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = L.components.messageBubble.retryPrompt,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 

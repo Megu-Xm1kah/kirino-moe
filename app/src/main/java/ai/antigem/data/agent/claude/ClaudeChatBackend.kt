@@ -316,12 +316,13 @@ class ClaudeChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (content.isBlank() && attachments.isEmpty()) return
-        val conv = store.currentConversation.value ?: return
-        if (conv.agent != AgentKind.CLAUDE) return
-        if (ClaudeTranscript.isSubagentId(conv.id)) { _controlMessages.tryEmit(L.agent.claudeChatBackend.aSubagentChatCanOnlyBe); return }
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        val conv = store.currentConversation.value ?: return false
+        if (conv.agent != AgentKind.CLAUDE) return false
+        if (ClaudeTranscript.isSubagentId(conv.id)) { _controlMessages.tryEmit(L.agent.claudeChatBackend.aSubagentChatCanOnlyBe); return false }
         sendPrompt(conv, content.trim(), attachments)
+        return true
     }
 
     private fun sendPrompt(conv: Conversation, text: String, atts: List<ChatAttachment>) {

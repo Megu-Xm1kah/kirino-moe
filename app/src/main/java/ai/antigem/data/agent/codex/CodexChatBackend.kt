@@ -989,13 +989,15 @@ class CodexChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (content.isBlank() && attachments.isEmpty()) return
-        val conv = store.currentConversation.value ?: return
-        if (conv.agent != AgentKind.CODEX) return
-        if (attachments.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return
-        if (!available()) return
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        val conv = store.currentConversation.value ?: return false
+        if (conv.agent != AgentKind.CODEX) return false
+        // a command was run instead of a message: that is still an accepted send
+        if (attachments.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return true
+        if (!available()) return false
         send(content, attachments, conv)
+        return true
     }
 
     private fun available(): Boolean {

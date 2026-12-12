@@ -1927,9 +1927,11 @@ class AgyChatBackend(
     }
 
     /** Sends with exactly [attachments]: the input box's own attachments are left untouched. */
-    override fun sendMessage(content: String, attachments: List<ChatAttachment>) {
-        if (!canSendNow(content, attachments)) return
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (!canSendNow(content, attachments)) return false
+        if (_currentConversation.value == null) return false
         send(content, attachments, null)
+        return true
     }
 
     private fun canSendNow(content: String, atts: List<ChatAttachment>): Boolean {
@@ -1959,11 +1961,8 @@ class AgyChatBackend(
         attachments.mapNotNull { att ->
             val mime = att.mimeType?.takeIf { it.isNotBlank() } ?: "image/jpeg"
             val b64 = att.base64?.takeIf { it.isNotBlank() }
-                ?: att.path.takeIf { it.isNotBlank() && java.io.File(it).isFile }
-                    ?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
-                ?: att.localUri?.takeIf { it.startsWith("file://") }
-                    ?.let { uri -> java.io.File(uri.removePrefix("file://")).takeIf { it.isFile } }
-                    ?.let { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
+                ?: fileBase64(att.path)
+                ?: att.localUri?.takeIf { it.startsWith("file://") }?.let { fileBase64(it.removePrefix("file://")) }
             if (b64.isNullOrBlank()) null
             else ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
                 mimeType = mime,
@@ -1972,6 +1971,12 @@ class AgyChatBackend(
                 thumbnail = b64
             )
         }
+
+    /** A local file's base64, or null when it is missing or cannot be read. */
+    private fun fileBase64(path: String?): String? =
+        path?.takeIf { it.isNotBlank() }
+            ?.let { p -> runCatching { java.io.File(p).takeIf { it.isFile }?.readBytes() }.getOrNull() }
+            ?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
 
     private fun send(
         content: String,
@@ -2229,28 +2234,49 @@ class AgyChatBackend(
      * Media of a prompt being retried: its images and voice notes go back to the model as data. Files sent by path
      * are already listed in the prompt's text, so they need nothing here.
      */
-    private fun retryMedia(atts: List<ChatAttachment>): List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem> = atts.mapNotNull { att ->
-        val mime = att.mimeType ?: when {
-            att.isAudio -> "audio/mp4"
-            att.isImage -> "image/jpeg"
-            else -> ""
+    private suspend fun retryMedia(
+        atts: List<ChatAttachment>,
+        hubUrl: String
+    ): List<ai.antigem.data.remote.AgyHubClient.AgyMediaItem> = withContext(Dispatchers.IO) {
+        atts.mapNotNull { att ->
+            val mime = att.mimeType ?: when {
+                att.isAudio -> "audio/mp4"
+                att.isImage -> "image/jpeg"
+                else -> ""
+            }
+            if (!mime.startsWith("image/") && !mime.startsWith("audio/")) return@mapNotNull null
+            val bytes = when {
+                !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.NO_WRAP)
+                att.path.isNotBlank() -> mediaBytes(att.path, hubUrl)
+                !att.localUri.isNullOrBlank() -> mediaBytes(att.localUri, hubUrl)
+                else -> null
+            } ?: return@mapNotNull null
+            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
+                mimeType = mime,
+                base64 = b64,
+                durationSeconds = att.durationSeconds,
+                description = att.name.ifBlank { if (att.isAudio) "Voice note" else "Image" },
+                thumbnail = if (att.isImage) b64 else null
+            )
         }
-        if (!mime.startsWith("image/") && !mime.startsWith("audio/")) return@mapNotNull null
-        val bytes = when {
-            !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.NO_WRAP)
-            att.path.isNotBlank() -> java.io.File(att.path).takeIf { it.isFile }?.readBytes()
-            !att.localUri.isNullOrBlank() -> android.net.Uri.parse(att.localUri).path
-                ?.let { p -> java.io.File(p).takeIf { it.isFile }?.readBytes() }
+    }
+
+    /**
+     * The bytes of a retried attachment's source: on this phone when it is there, else fetched once through the hub
+     * or the bridge by [ai.antigem.data.remote.HubMediaResolver] (a path on the agent's machine is not local).
+     */
+    private suspend fun mediaBytes(source: String, hubUrl: String): ByteArray? {
+        val resolved = ai.antigem.data.remote.HubMediaResolver.resolveMediaUri(application, source, agyHubClient, hubUrl)
+        return when {
+            resolved.startsWith("file://") -> java.io.File(resolved.removePrefix("file://")).takeIf { it.isFile }?.readBytes()
+            resolved.startsWith("content://") -> runCatching {
+                application.contentResolver.openInputStream(android.net.Uri.parse(resolved))?.use { it.readBytes() }
+            }.getOrNull()
+            resolved.startsWith("data:") -> resolved.substringAfter("base64,", "").takeIf { it.isNotBlank() }
+                ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
             else -> null
-        } ?: return@mapNotNull null
-        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        ai.antigem.data.remote.AgyHubClient.AgyMediaItem(
-            mimeType = mime,
-            base64 = b64,
-            durationSeconds = att.durationSeconds,
-            description = att.name.ifBlank { if (att.isAudio) "Voice note" else "Image" },
-            thumbnail = if (att.isImage) b64 else null
-        )
+        }
     }
 
     fun retryMessage(messageId: String) {
@@ -2264,22 +2290,18 @@ class AgyChatBackend(
         // the prompt this retry sends again: the message itself, or the user message before a reply
         val promptMsg = if (targetMsg.role == MessageRole.USER) targetMsg
             else current.take(index).lastOrNull { it.role == MessageRole.USER }
-        // its attachments ride along, instead of being dropped from the resent message
-        val media = promptMsg?.attachments?.let { retryMedia(it) }.orEmpty()
-        if (targetMsg.role == MessageRole.USER) {
-            // Truncate following assistant responses and re-stream
-            val truncated = current.take(index + 1)
+        val hubUrl = AuthPreferences.currentHubUrl
+        backendScope.launch {
+            // its attachments ride along, instead of being dropped from the resent message; remote files are
+            // fetched first, so the history is only cut once the media is ready
+            val media = promptMsg?.attachments?.let { retryMedia(it, hubUrl) }.orEmpty()
+            val now = _messages.value
+            val idx = now.indexOfFirst { it.id == messageId }
+            if (idx < 0) return@launch
+            // Truncate following assistant responses and re-stream (an assistant retry drops the reply itself)
+            val truncated = if (now[idx].role == MessageRole.USER) now.take(idx + 1) else now.take(idx)
             _messages.value = truncated
-            backendScope.launch {
-                executeStream(conv, truncated, mediaItems = media)
-            }
-        } else {
-            // Assistant response retry: truncate this response and re-execute
-            val truncated = current.take(index)
-            _messages.value = truncated
-            backendScope.launch {
-                executeStream(conv, truncated, mediaItems = media)
-            }
+            executeStream(conv, truncated, mediaItems = media)
         }
     }
 
