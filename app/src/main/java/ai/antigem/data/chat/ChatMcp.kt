@@ -187,6 +187,7 @@ object ChatMcp {
             "text" to prop("string", "The first prompt (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
+            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, or an Antigravity thinking level (agy picks that level's model) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -790,6 +791,10 @@ object ChatMcp {
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
+        val effort = args.optString("effort").trim().lowercase().takeIf { it.isNotBlank() }
+        if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.DSH)) {
+            return error("effort is not supported for ${agent.name.lowercase()} chats.")
+        }
         // Every chat an agent starts nests under the chat that started it: only the New Chat button makes
         // roots. The parent is required and must be a real chat, checked before anything is created; a
         // missing or made-up id is refused, never guessed.
@@ -818,7 +823,8 @@ object ChatMcp {
                     agent,
                     prompt = args.optString("text").trim().takeIf { it.isNotBlank() },
                     project = args.optString("project").trim().takeIf { it.isNotBlank() },
-                    model = args.optString("model").trim().takeIf { it.isNotBlank() }
+                    model = args.optString("model").trim().takeIf { it.isNotBlank() },
+                    effort = effort
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             // the edge is display only: the sidebar nests the child under the parent

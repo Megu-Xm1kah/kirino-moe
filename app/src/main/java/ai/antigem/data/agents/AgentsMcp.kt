@@ -9,6 +9,7 @@ import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AgyQuotaGroups
+import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.domain.model.quotaPercentText
@@ -274,6 +275,7 @@ object AgentsMcp {
         val chat = when {
             id.isNotBlank() -> vm.allConversations.value.firstOrNull { it.id == id }
                 ?: vm.jarvisConversations.value.firstOrNull { it.id == id }
+                ?: attachedChat(id)
                 ?: return error("No chat with that id. chat_list gives the ids.")
             wanted != null -> screen?.takeIf { it.agent == wanted }
             else -> screen
@@ -365,6 +367,23 @@ object AgentsMcp {
         AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id))?.effort?.value
         AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.effort?.value
         else -> null
+    }
+
+    /**
+     * A chat with its own background backend but in no list yet (chat_new starts one before its first turn):
+     * enough for effort and thinking, which go through that backend.
+     */
+    private fun attachedChat(id: String): Conversation? {
+        if (!JarvisDriver.isAttached(id)) return null
+        val agent = JarvisDriver.agentOf(id)
+        val model = when (agent) {
+            AgentKind.CLAUDE -> JarvisDriver.claudeOf(id)?.selectedModelId?.value
+            AgentKind.OPENCODE -> JarvisDriver.openCodeOf(id)?.selectedModelId?.value
+            AgentKind.CODEX -> JarvisDriver.codexOf(id)?.selectedModelId?.value
+            AgentKind.DSH -> JarvisDriver.dshOf(id)?.selectedModelId?.value
+            else -> null
+        }.orEmpty()
+        return Conversation(id = id, title = "", sessionId = id, agent = agent, modelId = model)
     }
 
     // ---------------- agent_approvals

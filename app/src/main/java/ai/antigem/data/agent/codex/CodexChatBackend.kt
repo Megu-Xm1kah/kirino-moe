@@ -2103,6 +2103,16 @@ class CodexChatBackend(
             put("additionalProperties", false)
         }
 
+        /**
+         * Sets the reasoning effort of any Codex thread, open or not (the app-server keeps it with the thread):
+         * applies to its next turn. Works without a local backend, for a chat the app does not have open.
+         */
+        suspend fun setEffortOfThread(threadId: String, effort: String): Result<Unit> =
+            CodexBridgeClient().rpc("thread/settings/update", buildJsonObject {
+                put("threadId", threadId)
+                put("effort", JsonPrimitive(effort))
+            }).map { }
+
         /** Codex's own commands in the "/" menu of a Codex chat. */
         val BUILTIN_COMMANDS get() = listOf(
             ai.antigem.data.remote.SlashCommandItem("compact", "/compact", L.agent.codexChatBackend.summarizeTheChatSoFarTo, "command"),

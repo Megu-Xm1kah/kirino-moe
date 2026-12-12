@@ -1822,9 +1822,9 @@ object JarvisController {
             Result.success(b.effortsOf(modelId ?: b.selectedModelId.value).ifEmpty { CODEX_EFFORT_LEVELS })
         }
         AgentKind.AGY -> Result.failure(IllegalArgumentException(
-            "AGY has no separate effort: each thinking level is its own model. Pick that model with model / jarvis_set_model (see jarvis_list_models)."))
+            "AGY has no separate effort: each thinking level is its own model. Pick that model with chat_model (see chat_models)."))
         AgentKind.OPENCODE -> Result.failure(IllegalArgumentException(
-            "OpenCode chats have no effort setting in the app. Pick the model with model / jarvis_set_model."))
+            "OpenCode chats have no effort setting in the app. Pick the model with chat_model."))
         AgentKind.LOCAL -> Result.failure(IllegalArgumentException("On-device chats have no effort setting."))
         AgentKind.DSH -> {
             val b = vm.dshBackend
@@ -1860,7 +1860,16 @@ object JarvisController {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name -> jarvisCodex
                     vm.currentConversation.value?.id == id -> vm.codexBackend
                     task != null -> task
-                    else -> return "That Codex chat is not open: show it first with jarvis_open_chat, then set its effort."
+                    else -> JarvisDriver.codexOf(id)
+                }
+                if (b == null) {
+                    // no live backend: the thread itself keeps the effort for its next turn
+                    if (level != null) {
+                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, level)
+                            .onFailure { return "Could not set the effort: ${it.message ?: it.javaClass.simpleName}" }
+                        return null
+                    }
+                    return "That Codex chat is not open: show it first with chat_open, then reset its effort."
                 }
                 val model = b.selectedModelId.value
                 val levels = b.effortsOf(model).ifEmpty { CODEX_EFFORT_LEVELS }
@@ -1874,7 +1883,7 @@ object JarvisController {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name -> jarvisDsh
                     vm.currentConversation.value?.id == id -> vm.dshBackend
                     task != null -> task
-                    else -> JarvisDriver.dshOf(id) ?: return "That DeepSeek Harness chat is not open: show it first with jarvis_open_chat, then set its effort."
+                    else -> JarvisDriver.dshOf(id) ?: return "That DeepSeek Harness chat is not open: show it first with chat_open, then set its effort."
                 }
                 val levels = b.effortsOf(b.selectedModelId.value)
                 if (levels.isEmpty()) return "This DeepSeek Harness model has no reasoning effort (or its models are not loaded yet)."

@@ -1856,6 +1856,38 @@ class AgyChatBackend(
     /** The model a message to [chatId] should use: the one set for that chat, else the picker's. */
     fun modelOfChat(chatId: String): String = chatModels[chatId] ?: _selectedModelId.value
 
+    /**
+     * The model of [baseId]'s thinking-level group at [level] ("low", "medium", "high", "xhigh", "max", or a tier
+     * name like "Extra High"): Antigravity has one model per level, so choosing a level is choosing a model. Fails
+     * when the model has a single level or the level does not exist.
+     */
+    fun modelAtLevel(baseId: String, level: String): Result<String> {
+        val models = _enabledModels.value
+        if (models.isEmpty()) return Result.failure(IllegalArgumentException("No Antigravity models are loaded yet."))
+        val wantedId = baseId.ifBlank { _selectedModelId.value }
+        val base = models.firstOrNull { it.id == wantedId || it.key == wantedId || it.displayName.equals(wantedId, true) }
+            ?: if (wantedId.isBlank()) models.first()
+            else return Result.failure(IllegalArgumentException("No Antigravity model matches \"$baseId\"."))
+        val group = base.groupKey.takeIf { it.isNotBlank() }?.let { key -> models.filter { it.groupKey == key } }.orEmpty()
+        val name = base.baseName.ifBlank { base.displayName }
+        if (group.size <= 1) {
+            return Result.failure(IllegalArgumentException("$name has one thinking level: pick another model with model."))
+        }
+        val want = levelKey(level)
+        val match = group.firstOrNull { levelKey(it.levelKey) == want || levelKey(it.tier.orEmpty()) == want }
+            ?: return Result.failure(IllegalArgumentException(
+                "No \"$level\" level for $name. It has: ${group.joinToString { "${it.levelKey} (${it.tier ?: it.displayName})" }}."))
+        return Result.success(match.id)
+    }
+
+    /** "Extra High" / "x-high" / "med" as the level ids the models use (xhigh, medium). */
+    private fun levelKey(raw: String): String = when (val v = raw.lowercase().replace(Regex("[\\s_-]+"), "")) {
+        "extrahigh", "veryhigh" -> "xhigh"
+        "med" -> "medium"
+        "thinking" -> "high"
+        else -> v
+    }
+
     fun selectModel(modelId: String) {
         _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }?.let { chatModels[it.id] = modelId }
         _selectedModelId.value = modelId

@@ -162,14 +162,18 @@ object JarvisDriver {
     /**
      * Starts a chat on [agent] without touching the chat on screen: its own backend stays attached to it, the way a
      * task's is, so the page does not move and nothing the user has open is detached. Returns the new chat's id.
-     * [prompt] goes in at once when given, and the backend is released after it has been idle for a while.
+     * [prompt] goes in at once when given, [effort] is the chat's reasoning effort (AGY: the thinking-level model),
+     * and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null): String {
+        val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
                 val chatId = java.util.UUID.randomUUID().toString()
-                val chosen = model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
+                val base = model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
+                // Antigravity has one model per thinking level: the level picks the model
+                val chosen = level?.let { l -> vm.agyBackend.modelAtLevel(base, l).getOrElse { throw IllegalArgumentException(it.message) } } ?: base
                 val enum = AgyHubClient.resolveModelEnum(chosen)
                 val home = ai.antigem.data.local.LocalEnvironmentManager.getHomeDir(JarvisController.app).absolutePath
                 val ws = project?.takeIf { it.isNotBlank() }
@@ -190,6 +194,12 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                level?.let { l ->
+                    val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty()
+                        .ifEmpty { JarvisController.CLAUDE_EFFORT_LEVELS }
+                    require(l in levels) { "No effort \"$l\" for this Claude model. It supports: ${levels.joinToString()}." }
+                    b.setEffort(l)
+                }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 claude[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -199,6 +209,7 @@ object JarvisDriver {
                 chatId
             }
             AgentKind.OPENCODE -> {
+                if (level != null) error("OpenCode chats have no effort setting.")
                 val b = newOpenCode()
                 b.startNewChat()
                 delay(150)
@@ -216,6 +227,13 @@ object JarvisDriver {
             AgentKind.CODEX -> {
                 val b = newCodex()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
+                level?.let { l ->
+                    val levels = b.effortsOf(model?.takeIf { it.isNotBlank() } ?: b.selectedModelId.value)
+                    require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this Codex model. It supports: ${levels.joinToString()}." }
+                    b.selectEffort(l)
+                    // keep it with the thread too, so it survives this backend being released before the first turn
+                    runCatching { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l) }
+                }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
@@ -227,6 +245,11 @@ object JarvisDriver {
             AgentKind.DSH -> {
                 val b = newDsh()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
+                level?.let { l ->
+                    val levels = b.effortsOf(b.selectedModelId.value)
+                    require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}." }
+                    b.selectEffort(l)
+                }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 dsh[chatId] = b
                 JarvisController.scopeForDrivers.launch {
