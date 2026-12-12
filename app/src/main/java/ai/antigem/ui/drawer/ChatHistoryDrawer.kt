@@ -8,7 +8,13 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -73,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -1733,26 +1740,54 @@ fun ChatHistoryDrawer(
 }
 
 /**
- * A chat waiting on the user, from the attention feed: an amber `?` for a question or a plan,
- * `!` for an approval. The count is how many things wait in that chat.
+ * A chat waiting on the user, from the attention feed: a bare amber glyph with a soft breathing
+ * glow - `?` for a question or a plan, `!` for an approval - and the count when more than one
+ * thing waits. No pill: it stays quiet next to the title and lets the glow catch the eye.
  */
 @Composable
 private fun PendingBadge(pending: List<ai.antigem.data.attention.AttentionHub.Item>) {
     if (pending.isEmpty()) return
     val asked = pending.any { it.kind != ai.antigem.data.attention.AttentionHub.APPROVAL }
     val tint = ai.antigem.theme.AppColors.warning
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = tint.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f))
-    ) {
-        Text(
-            text = (if (asked) "?" else "!") + if (pending.size > 1) " ${pending.size}" else "",
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = tint,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-        )
+    // one slow breath, shared by the glow and the glyph, so a waiting chat reads at a glance
+    val breath = rememberInfiniteTransition(label = "pending")
+    val glow by breath.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "glow"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(15.dp)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(tint.copy(alpha = 0.32f * glow), Color.Transparent),
+                            center = center,
+                            radius = size.minDimension / 2f
+                        ),
+                        radius = size.minDimension / 2f
+                    )
+                }
+        ) {
+            Text(
+                text = if (asked) "?" else "!",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = tint.copy(alpha = 0.6f + 0.4f * glow)
+            )
+        }
+        if (pending.size > 1) {
+            Text(
+                text = "${pending.size}",
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = tint.copy(alpha = 0.75f)
+            )
+        }
     }
 }
 
