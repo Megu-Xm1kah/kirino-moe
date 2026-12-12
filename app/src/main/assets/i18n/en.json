@@ -6010,6 +6010,7 @@
     "settings.dialog.cliProvidersEndpointsMcpApprovals": "CLI, providers, endpoints, MCP & approvals",
     "settings.dialog.accountCliUsageLimitsPermissionsMcp": "Account & CLI, usage limits, permissions, MCP",
     "settings.dialog.agents": "Agents",
+    "settings.dialog.agentsCount": "{count} agents",
     "settings.dialog.runAntigravityClaudeCodeOpencodeCodex": "Run Antigravity, Claude Code, OpenCode, Codex or several",
     "settings.dialog.globalContext": "Global context",
     "settings.dialog.whatEveryChatIsToldAbout": "What every chat is told about this app, and your own instructions",

@@ -77,7 +77,10 @@ class SettingsSectionSpec(
     val items: List<SettingsRowItem>,
     val collapsible: Boolean = false,
     val initiallyExpanded: Boolean = true,
-    val collapsedSummary: String? = null
+    val collapsedSummary: String? = null,
+    // hoisted expansion state (kept by the caller, so it survives leaving the page); null keeps it in rememberSaveable
+    val expanded: Boolean? = null,
+    val onToggleExpanded: (() -> Unit)? = null
 )
 
 /**
@@ -124,7 +127,13 @@ private fun SectionCard(section: SettingsSectionSpec, cardBg: Color) {
 @Composable
 private fun CollapsibleSectionCard(section: SettingsSectionSpec, cardBg: Color) {
     // survives recomposition; keyed by title so two collapsible sections keep separate states
-    var expanded by rememberSaveable(section.title) { mutableStateOf(section.initiallyExpanded) }
+    var localExpanded by rememberSaveable(section.title) { mutableStateOf(section.initiallyExpanded) }
+    // a caller that hoists the state (to keep it across pages) wins over the local one
+    val expanded = section.expanded ?: localExpanded
+    val toggleExpanded: () -> Unit = {
+        val onToggle = section.onToggleExpanded
+        if (onToggle != null) onToggle() else localExpanded = !localExpanded
+    }
     val onSurface = MaterialTheme.colorScheme.onSurface
     val shape = RoundedCornerShape(18.dp)
     val chevron by animateFloatAsState(if (expanded) 180f else 0f, label = "settingsSectionChevron")
@@ -138,7 +147,7 @@ private fun CollapsibleSectionCard(section: SettingsSectionSpec, cardBg: Color) 
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .clickable { toggleExpanded() }
                 .padding(start = 16.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

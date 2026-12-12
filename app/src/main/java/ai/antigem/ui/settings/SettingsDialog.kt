@@ -446,6 +446,8 @@ fun SettingsDialog(
     var dshPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
+    // ...and Developer & Device keeps its expansion while a device tool page is open
+    var devSectionExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     // ---- search: open over the pages; a result opens its page, and Back from there comes back to the results
     var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -1371,7 +1373,7 @@ private fun MainSettingsMenu(
     }
     val agentsSummary = when {
         enabledAgents.size == ai.antigem.domain.model.AgentKind.entries.size -> L.settings.dialog.allAgents
-        enabledAgents.size >= 3 -> "${enabledAgents.size} agents"
+        enabledAgents.size >= 3 -> L.settings.dialog.agentsCount(enabledAgents.size)
         enabledAgents.size == 2 -> ai.antigem.domain.model.AgentKind.entries.filter { it in enabledAgents }
             .joinToString(" + ") {
                 when (it) {
@@ -1387,6 +1389,7 @@ private fun MainSettingsMenu(
         openCodeOn -> "OpenCode"
         codexOn -> L.common.codex
         dshOn -> L.common.deepseekHarness
+        localOn -> L.common.onDevice
         else -> L.common.antigravity
     }
     val utilities = utilityRows(onNavigate)
@@ -1496,7 +1499,9 @@ private fun MainSettingsMenu(
                 items = devItems,
                 collapsible = true,
                 initiallyExpanded = false,
-                collapsedSummary = "${devItems.size}"
+                collapsedSummary = "${devItems.size}",
+                expanded = devSectionExpanded,
+                onToggleExpanded = { devSectionExpanded = !devSectionExpanded }
             ),
             SettingsSectionSpec(
                 title = L.settings.dialog.dataAbout,
