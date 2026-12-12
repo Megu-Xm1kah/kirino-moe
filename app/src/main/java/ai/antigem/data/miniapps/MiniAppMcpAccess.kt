@@ -17,12 +17,13 @@ object MiniAppMcpAccess {
      * Never reachable from a mini app: installing plugins, voice control, controlling the app itself, building and
      * scripting other mini apps, acting as a member of the user's company (`team_mcp`, also under its member-session
      * names `team` / `antigem_team`), the agent accounts, quota and approvals (`agents_mcp`), scheduling prompts or
-     * commands or posting attention (`automation_mcp`), restoring project checkpoints (`files_mcp`), and the app's
-     * chats (`chat_mcp`: one grant would reach every conversation, send prompts, approve tools and delete chats).
+     * commands or posting attention (`automation_mcp`), restoring project checkpoints (`files_mcp`), the app's
+     * chats (`chat_mcp`: one grant would reach every conversation, send prompts, approve tools and delete chats),
+     * and running programs on the X11 desktop (`x11_mcp`).
      */
     val BLOCKED = setOf(
         "custom_plugin_developer_mcp", "webview_extension_developer_mcp", "jarvis_mcp", "app_mcp", "mini_app_developer_mcp",
-        "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp", "chat_mcp"
+        "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp", "chat_mcp", "x11_mcp"
     )
 
     /**
@@ -30,7 +31,7 @@ object MiniAppMcpAccess {
      * too: plugins run with AntiGem's full access (browser tabs, cookies, files), whatever their id says.
      */
     fun isSensitive(server: String): Boolean = server == "terminal_mcp" || server == "android_automation_mcp" || server == "browser_mcp" ||
-        server == "google_flow_mcp" || server.startsWith("extension_") ||
+        server == "x11_mcp" || server == "google_flow_mcp" || server.startsWith("extension_") ||
         listOf("terminal", "android", "browser", "shell").any { server.contains(it) }
 
     /** Servers whose reading tools are harmless but whose writing tools change what every chat, agent or app shows. */

@@ -66,6 +66,7 @@ The picker shows one expandable section per group with a checkbox per tool.
 | **Media and voice** (new) | Media playback, TTS, STT, voice calls, STEM rendering | speak/ask only | See 5.5 |
 | **Privacy** (new) | Private space, hidden chats, safe clipboard, confirmations | none | See 5.6 |
 | **Automation** (new) | Scheduled prompts, routines, attention | timers only | See 5.7 |
+| **X11 desktop** (new) | XFCE/LXQt on Termux:X11, desktop apps, Chromium CDP, display preferences, AI lock | `x11_mcp` (10 tools) | Screenshots, window management, input injection |
 | **System** (new) | Chroot, backups, updates, SSH, PC, X11, virtual screen, REA, EGM, plugins, skills, commands, MCP config, settings, logs | partly in Jarvis | See 5.8 |
 
 ### 5.1 App control (`app_mcp`, proposed)
@@ -270,6 +271,25 @@ The grant is on by default for the three per-session harnesses and off until the
 ones; the Team room banner enables a missing one in one tap. Normal chats on the per-session harnesses get no team
 tools (`antigem_team_*` is denied outside the hidden agent), and on the global two the entry exists only while the
 grant is on.
+
+### 5.11 X11 desktop (`x11_mcp`)
+
+Implemented (`x11_mcp`, `/x11`): the XFCE/LXQt desktop on Termux:X11 (display :0), the Chromium DevTools port, Termux:X11 display preferences, and the AI lock overlay. It is an opt-in Ultra Max group (not in the Orchestrator bundle), classified sensitive, and never reachable from a mini app.
+
+| Tool | Tier | Description |
+|---|---|---|
+| `x11_status` | R | Running, runtime (`chroot`/`termux`), desktop, installed desktops and browsers, Termux:X11 installed, CDP on :9222 ready, display, AI lock and overlay state, last message, log tail |
+| `x11_start` | C | Start the desktop (optional `desktop`, `open_display`, `timeout_seconds`) and wait until the start settles |
+| `x11_stop` | C | Stop the desktop, release the AI lock, wait until it stopped |
+| `x11_restart` | C | Stop, then start again |
+| `x11_open_display` | W | Bring Termux:X11 to the foreground |
+| `x11_launch_chrome` | C | Launch Chromium (optional CDP port, fullscreen/maximized) or Firefox on :0; report `cdp_ready` |
+| `x11_launch_app` | C | Run any program on :0, detached, in the active runtime |
+| `x11_prefs` | W | Apply Termux:X11 preferences (`fullscreen`, `hideCutout`, `displayResolutionMode`, `displayScale`, `touchMode`, …) |
+| `x11_lock` | C | Show the glowing AI border and the "AI controlling X11 · Take control" pill; optionally block touches outside the pill |
+| `x11_unlock` | W | Release the AI lock overlay |
+
+The overlay is a plain Android window over Termux:X11: without the "draw over other apps" permission the lock is still tracked (the agent can work), but `x11_lock` reports `overlay_visible: false, needs_overlay_permission: true`. Tapping **Take control** unlocks at once, so the user always keeps the screen.
 
 ## 6. Picker UX
 
