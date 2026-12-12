@@ -94,6 +94,8 @@ class FloatingChatActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         windowChatId = intent.getStringExtra(EXTRA_CHAT_ID)?.takeIf { it.isNotBlank() }
         windowChatId?.let { chatViewModel.selectConversation(it) }
+        // the window is back: the bubble that summoned it (or an older one) goes away
+        FloatingChatBubble.hide()
         enableEdgeToEdge()
         overridePendingTransition(0, 0)
         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -136,6 +138,8 @@ class FloatingChatActivity : ComponentActivity() {
                         overridePendingTransition(0, 0)
                     },
                     onMinimize = {
+                        // minimize leaves the bubble behind, so the chat stays one tap away
+                        windowChatId?.let { FloatingChatBubble.show(applicationContext, it) }
                         finish()
                     }
                 )

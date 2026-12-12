@@ -53,6 +53,8 @@ when the user switches apps. It still shows the chat through the shared store, s
 
 **W2b · Draggable card.** The floating card has a small handle at its top center: dragging it moves the card, and at least 96 px stays on screen. It is still an activity card, not an overlay bubble.
 
+**W2e · Minimize to a bubble.** Minimizing (the header button or Back) shows a round Kirino logo over other apps and closes the window; tapping the bubble summons the window back. It is a plain overlay window (`FloatingChatBubble`, like the pet's outside windows, no service), draggable with a springy snap to either side, and its place is kept in `floating_chat` prefs. It needs the overlay permission; without it, minimize just closes the window. It lives as long as the app process.
+
 **W2d · Header shortcut.** Every chat's header shows a floating-window icon between the workspace pill and the chat shortcuts; it opens the current chat in the window. It is hidden inside the window itself and when the chat has no id yet. The pill moves left by the icon's width on its own.
 
 **W2c · Resizable card.** Tapping the drag handle toggles resize mode: four corner grips then resize the card (220 dp minimum), the grabbed corner follows the finger, and the keyboard shrinking the space shrinks the card. The grips are hidden outside that mode so they never sit over the chat's buttons. Size and place are saved in `floating_chat` prefs and restored on the next window, clamped to the current screen.
