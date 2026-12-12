@@ -45,6 +45,11 @@ class AgyConversationService {
         }
     }
 
+    /** The main trajectory id of each conversation, as the summaries report it (the steps response has none). */
+    private val trajectoryIds = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun trajectoryIdOf(cascadeId: String): String? = trajectoryIds[cascadeId]
+
     /**
      * Subscribes to live conversation summary updates pushed by the AGY daemon via typed Wire LanguageServerService.
      */
@@ -70,6 +75,8 @@ class AgyConversationService {
                         val rawSummary = summaryObj.summary.takeIf { it.isNotBlank() }
                         val stepCount = summaryObj.step_count
                         val status = summaryObj.status
+                        // the only place the main trajectory id is given: the steps response carries steps only
+                        summaryObj.trajectory_id.takeIf { it.isNotBlank() }?.let { trajectoryIds[cid] = it }
                         val isDeleted = status == CascadeRunStatus.CASCADE_RUN_STATUS_UNSPECIFIED && summaryObj.killed
 
                         val hasContent = (annTitle != null || rawSummary != null || stepCount > 0) && !isDeleted
@@ -140,6 +147,7 @@ class AgyConversationService {
                         )
                     }
                     if (!cloud) ai.antigem.data.attention.AttentionHub.onAgyRemoved(removedIds)
+                    removedIds.forEach { trajectoryIds.remove(it) }
                     emit(SummariesUpdate(frameList, removedIds))
                 } catch (e: Exception) {
                     Log.e(TAG, "Error processing conversation updates: ${e.message}", e)

@@ -2036,12 +2036,16 @@ object JarvisController {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
                     val engine = ai.antigem.domain.chat.TrajectoryEngine()
                     val loaded = engine.ingestStepsDirect(steps, id)
-                    // the steps' trajectory id stays on the tool calls, so a question can be answered with it
-                    val trajectory = engine.trajectoryId
-                    if (trajectory.isBlank()) loaded else loaded.map { m ->
-                        m.copy(toolCalls = m.toolCalls.map { t ->
-                            if (t.trajectoryId.isNullOrBlank()) t.copy(trajectoryId = trajectory) else t
-                        })
+                    // ingestStepsDirect resets the engine: the steps carry no trajectory id, the hub's summary does
+                    val trajectory = ai.antigem.data.remote.services.AgyConversationService.instance.trajectoryIdOf(id)
+                        ?: engine.trajectoryId.takeIf { it.isNotBlank() }
+                    if (trajectory.isNullOrBlank()) loaded else {
+                        engine.trajectoryId = trajectory
+                        loaded.map { m ->
+                            m.copy(toolCalls = m.toolCalls.map { t ->
+                                if (t.trajectoryId.isNullOrBlank()) t.copy(trajectoryId = trajectory) else t
+                            })
+                        }
                     }
                 }
             }
