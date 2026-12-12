@@ -983,10 +983,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return agyBackend.prepareEditMessage(messageId)?.let { restoreAttachedFiles(it); editableText(it) }
     }
     fun revertAndEditLastUserMessage(targetMsg: ChatMessage, onRestored: (String) -> Unit) {
-        restoreAttachmentsForEdit(targetMsg)
         val restart = restartIfFirst(targetMsg.id)
         var restoredText: String? = null
         val restored: (String) -> Unit = {
+            // only once the backend has taken the edit back: a rejected edit leaves the box as it was
+            restoreAttachmentsForEdit(targetMsg)
             restart?.invoke()
             restoreAttachedFiles(it)
             val text = editableText(it)
@@ -1018,9 +1019,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Claude: edit a sent prompt in a copy of the chat that ends before it; optionally restore the files changed since. */
     fun editClaudeMessage(targetMsg: ChatMessage, restoreCode: Boolean, onRestored: (String) -> Unit) {
-        restoreAttachmentsForEdit(targetMsg)
         val restart = restartIfFirst(targetMsg.id)
-        val restored: (String) -> Unit = { restart?.invoke(); restoreAttachedFiles(it); onRestored(editableText(it)) }
+        val restored: (String) -> Unit = {
+            // only once the backend has taken the edit back: a rejected edit leaves the box as it was
+            restoreAttachmentsForEdit(targetMsg)
+            restart?.invoke()
+            restoreAttachedFiles(it)
+            onRestored(editableText(it))
+        }
         if (isLocalActive) localBackend.editMessage(targetMsg.id, restored)
         else if (isDshActive) dshNotSupported(L.chat.viewModel.editingASentMessage)
         else if (isCodexActive) codexBackend.editMessage(targetMsg.id, restored)

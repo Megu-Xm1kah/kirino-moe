@@ -1175,10 +1175,10 @@ fun ChatScreen(
             CodeBlockExpansionCache.setChat(newKey)
         } else if (justLocked) {
             // Lock turned on in place: what the box shows (a floating draft included) becomes this chat's saved
-            // draft and chips.
+            // draft, and the live chips are their only copy (a stale parked one must not come back later).
             carryingFloatingDraft = false
             viewModel.setDraft(activeConversationKey, TextFieldValue(inputState.text.toString(), inputState.selection))
-            viewModel.parkComposerAttachments(activeConversationKey)
+            viewModel.dropParkedComposerAttachments(activeConversationKey)
         }
     }
     // Keep the open chat's draft in step with the input, after each frame rather than inside the key press
@@ -4290,8 +4290,9 @@ fun ChatScreen(
                     onClick = {
                         val target = action.message
                         if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
-                            viewModel.restoreAttachmentsForEdit(target)
                             viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
+                                // only once the backend has taken the edit back: a rejected edit leaves the box as it was
+                                viewModel.restoreAttachmentsForEdit(target)
                                 // the box gets what the user typed, not the hidden context sent with it
                                 carryingFloatingDraft = false
                                 inputState.setTextAndPlaceCursorAtEnd(viewModel.editableText(restoredText))
