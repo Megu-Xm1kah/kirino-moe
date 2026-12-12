@@ -164,12 +164,14 @@ object JarvisDriver {
      * task's is, so the page does not move and nothing the user has open is detached. Returns the new chat's id.
      * [prompt] goes in at once when given, [effort] is the chat's reasoning effort (AGY: the thinking-level model),
      * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
-     * agent, Codex plan, Claude plan / accept edits), and the backend is released after it has been idle for a while.
+     * agent, Codex plan, Claude plan), and the backend is released after it has been idle for a while.
      */
     suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
         val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
+        // refused before anything starts, not after a backend was made
+        validateSetup(agent, model, level, chatMode)?.let { throw IllegalArgumentException(it) }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
@@ -199,15 +201,21 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                level?.let { l ->
-                    val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty()
-                        .ifEmpty { JarvisController.CLAUDE_EFFORT_LEVELS }
-                    require(l in levels) { "No effort \"$l\" for this Claude model. It supports: ${levels.joinToString()}." }
-                    b.setEffort(l)
+                withBackend({ b.stop() }) {
+                    level?.let { l ->
+                        val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty()
+                            .ifEmpty { JarvisController.CLAUDE_EFFORT_LEVELS }
+                        require(l in levels) { "No effort \"$l\" for this Claude model. It supports: ${levels.joinToString()}." }
+                        b.setEffort(l)
+                    }
+                    name?.let { b.renameConversation(chatId, it) }
+                    chatMode?.let { m ->
+                        val chatModeId = ai.antigem.data.agent.ChatModes.resolve(AgentKind.CLAUDE, m)
+                            ?: error("No Claude mode \"$m\". Modes: default, plan.")
+                        b.setPermissionMode(chatModeId)
+                    }
+                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
-                name?.let { b.renameConversation(chatId, it) }
-                chatMode?.let { b.setPermissionMode(ai.antigem.data.agent.ChatModes.resolve(AgentKind.CLAUDE, it) ?: it) }
-                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 claude[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -222,20 +230,22 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                level?.let { l ->
-                    val variants = b.variantsOf(b.selectedModelId.value)
-                    require(variants.isEmpty() || l in variants) {
-                        "No thinking level \"$l\" for this OpenCode model. It supports: ${variants.joinToString()}."
+                withBackend({ b.stop() }) {
+                    level?.let { l ->
+                        val variants = b.variantsOf(b.selectedModelId.value)
+                        require(variants.isEmpty() || l in variants) {
+                            "No thinking level \"$l\" for this OpenCode model. It supports: ${variants.joinToString()}."
+                        }
+                        b.setVariant(l)
                     }
-                    b.setVariant(l)
+                    name?.let { b.renameConversation(chatId, it) }
+                    chatMode?.let { m ->
+                        val known = b.agents.value.map { it.id }
+                        require(known.isEmpty() || m in known) { "No OpenCode agent \"$m\". It has: ${known.joinToString()}." }
+                        b.selectAgent(m)
+                    }
+                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
-                name?.let { b.renameConversation(chatId, it) }
-                chatMode?.let { m ->
-                    val known = b.agents.value.map { it.id }
-                    require(known.isEmpty() || m in known) { "No OpenCode agent \"$m\". It has: ${known.joinToString()}." }
-                    b.selectAgent(m)
-                }
-                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -246,20 +256,23 @@ object JarvisDriver {
             AgentKind.CODEX -> {
                 val b = newCodex()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
-                level?.let { l ->
-                    val levels = b.effortsOf(model?.takeIf { it.isNotBlank() } ?: b.selectedModelId.value)
-                    require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this Codex model. It supports: ${levels.joinToString()}." }
-                    b.selectEffort(l)
-                    // keep it with the thread too, so it survives this backend being released before the first turn
-                    runCatching { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l) }
+                withBackend({ b.stop() }) {
+                    level?.let { l ->
+                        val levels = b.effortsOf(model?.takeIf { it.isNotBlank() } ?: b.selectedModelId.value)
+                        require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this Codex model. It supports: ${levels.joinToString()}." }
+                        b.selectEffort(l)
+                        // keep it with the thread too, so it survives this backend being released before the first turn
+                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l)
+                            .onFailure { error("Could not save the reasoning effort on the Codex thread: ${it.message ?: it.javaClass.simpleName}") }
+                    }
+                    name?.let { b.renameConversation(chatId, it) }
+                    chatMode?.let { m ->
+                        val mode = ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, m)
+                            ?: error("No Codex mode \"$m\". Modes: default, plan.")
+                        b.setPlanMode(mode == "plan")
+                    }
+                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
-                name?.let { b.renameConversation(chatId, it) }
-                chatMode?.let { m ->
-                    val mode = ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, m)
-                        ?: error("No Codex mode \"$m\". Modes: default, plan.")
-                    b.setPlanMode(mode == "plan")
-                }
-                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -271,13 +284,15 @@ object JarvisDriver {
                 if (chatMode != null) error("Use chat_mode after creating the chat: DeepSeek Harness switches plan mode with a command in the chat.")
                 val b = newDsh()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
-                level?.let { l ->
-                    val levels = b.effortsOf(b.selectedModelId.value)
-                    require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}." }
-                    b.selectEffort(l)
+                withBackend({ b.stop() }) {
+                    level?.let { l ->
+                        val levels = b.effortsOf(b.selectedModelId.value)
+                        require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}." }
+                        b.selectEffort(l)
+                    }
+                    name?.let { b.renameConversation(chatId, it) }
+                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 }
-                name?.let { b.renameConversation(chatId, it) }
-                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 dsh[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -297,6 +312,67 @@ object JarvisDriver {
             if (!isBusy(id)) release(id)
         }
         return id
+    }
+
+    /** Runs a new backend's setup; a failure stops it instead of leaving it running. */
+    private inline fun withBackend(stop: () -> Unit, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            runCatching { stop() }
+            throw t
+        }
+    }
+
+    /** Why [agent] cannot start with this effort or mode (null: it can), read from the backends before one is made. */
+    private fun validateSetup(agent: AgentKind, model: String?, level: String?, mode: String?): String? {
+        if (level != null) {
+            when (agent) {
+                AgentKind.AGY -> vm.agyBackend.modelAtLevel(
+                    model?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value, level
+                ).exceptionOrNull()?.let { return it.message ?: "That thinking level does not exist." }
+                AgentKind.CLAUDE -> {
+                    val m = model?.takeIf { it.isNotBlank() } ?: vm.claudeBackend.selectedModelId.value
+                    val levels = vm.claudeBackend.modelInfos.value.find { it.value == m }?.supportedEffortLevels.orEmpty()
+                        .ifEmpty { JarvisController.CLAUDE_EFFORT_LEVELS }
+                    if (level !in levels) return "No effort \"$level\" for this Claude model. It supports: ${levels.joinToString()}."
+                }
+                AgentKind.OPENCODE -> {
+                    val m = model?.takeIf { it.isNotBlank() } ?: vm.openCodeBackend.selectedModelId.value
+                    val variants = vm.openCodeBackend.variantsOf(m)
+                    if (variants.isNotEmpty() && level !in variants) {
+                        return "No thinking level \"$level\" for this OpenCode model. It supports: ${variants.joinToString()}."
+                    }
+                }
+                AgentKind.CODEX -> {
+                    val m = model?.takeIf { it.isNotBlank() } ?: vm.codexBackend.selectedModelId.value
+                    val levels = vm.codexBackend.effortsOf(m)
+                    if (levels.isNotEmpty() && level !in levels) return "No effort \"$level\" for this Codex model. It supports: ${levels.joinToString()}."
+                }
+                AgentKind.DSH -> {
+                    val m = model?.takeIf { it.isNotBlank() } ?: vm.dshBackend.selectedModelId.value
+                    val levels = vm.dshBackend.effortsOf(m)
+                    if (levels.isNotEmpty() && level !in levels) {
+                        return "No effort \"$level\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}."
+                    }
+                }
+                AgentKind.LOCAL -> Unit
+            }
+        }
+        if (mode != null) {
+            when (agent) {
+                AgentKind.OPENCODE -> {
+                    val known = vm.openCodeBackend.agents.value.map { it.id }
+                    if (known.isNotEmpty() && mode !in known) return "No OpenCode agent \"$mode\". It has: ${known.joinToString()}."
+                }
+                AgentKind.CLAUDE, AgentKind.CODEX ->
+                    if (ai.antigem.data.agent.ChatModes.resolve(agent, mode) == null) {
+                        return "No ${agent.name.lowercase()} mode \"$mode\". Modes: ${ai.antigem.data.agent.ChatModes.optionsFor(agent).joinToString { it.id }}."
+                    }
+                AgentKind.AGY, AgentKind.DSH, AgentKind.LOCAL -> return "mode is not supported for ${agent.name.lowercase()} chats."
+            }
+        }
+        return null
     }
 
     /** Stops the chat's current turn. */

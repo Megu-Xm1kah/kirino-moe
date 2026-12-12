@@ -196,6 +196,8 @@ object JarvisController {
     val opsClaude: ClaudeChatBackend by lazy {
         ClaudeChatBackend(app, scope, ChatSessionStore(), vm.claudePrefs, ClaudeBridgeClient())
     }
+    /** One caller at a time may select a chat on [opsClaude]: it is a single shared backend. */
+    private val opsClaudeLock = Mutex()
     private val hub by lazy { AgyHubClient() }
     @Volatile private var agyBusyUntil = 0L
     @Volatile private var agyRefreshing = false
@@ -1870,13 +1872,14 @@ object JarvisController {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name -> jarvisClaude
                     vm.currentConversation.value?.id == id -> vm.claudeBackend
                     task != null -> task
-                    else -> opsClaude.also { if (it.currentConversation.value?.id != id) { it.selectConversation(id); delay(900) } }
+                    else -> JarvisDriver.claudeOf(id)
                 }
-                if (level != null) {
-                    val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty().ifEmpty { CLAUDE_EFFORT_LEVELS }
-                    if (level !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
+                if (b != null) return applyClaudeEffort(b, level)
+                // the shared fallback backend: one caller at a time, selecting and setting together
+                return opsClaudeLock.withLock {
+                    if (opsClaude.currentConversation.value?.id != id) { opsClaude.selectConversation(id); delay(900) }
+                    applyClaudeEffort(opsClaude, level)
                 }
-                b.setEffort(level)
             }
             AgentKind.CODEX -> {
                 val task = JarvisTasks.codexBackendOf(id)
@@ -1939,6 +1942,17 @@ object JarvisController {
             }
             AgentKind.AGY, AgentKind.LOCAL -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
         }
+        return null
+    }
+
+    /** Sets [level] on [b] (null = the model default); an error text when the model does not support it. */
+    private fun applyClaudeEffort(b: ClaudeChatBackend, level: String?): String? {
+        if (level != null) {
+            val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty()
+                .ifEmpty { CLAUDE_EFFORT_LEVELS }
+            if (level !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
+        }
+        b.setEffort(level)
         return null
     }
 

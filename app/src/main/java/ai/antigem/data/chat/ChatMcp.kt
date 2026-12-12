@@ -156,8 +156,8 @@ object ChatMcp {
             "pinned" to prop("boolean", "Pin (default true) or unpin (false)")))
         put(tool("chat_mode",
             "Read the chat modes a chat or harness offers and the one in use, or switch a chat's mode. Modes are the " +
-                "harness's own pills (OpenCode's agent, Codex/DSH plan, Claude plan / accept edits / manual); approval " +
-                "and autonomy policies are never modes.",
+                "harness's own pills (OpenCode's agent, Codex/DSH plan, Claude plan / manual); approval and autonomy " +
+                "policies are never modes.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
             "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh) when no chat is named"),
@@ -205,7 +205,7 @@ object ChatMcp {
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
-            "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex/DSH plan or default, Claude plan, acceptEdits or default (optional)"),
+            "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -765,7 +765,7 @@ object ChatMcp {
                 b.setPlanMode(mode == "plan")
             }
             AgentKind.CLAUDE -> {
-                val mode = ChatModes.resolve(AgentKind.CLAUDE, rawMode) ?: return "No Claude mode \"$rawMode\". Modes: default, acceptEdits, plan."
+                val mode = ChatModes.resolve(AgentKind.CLAUDE, rawMode) ?: return "No Claude mode \"$rawMode\". Modes: default, plan."
                 val b = if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id)
                     ?: return "That Claude chat is not open; its mode needs a running backend."
                 b.setPermissionMode(mode)
@@ -860,6 +860,9 @@ object ChatMcp {
             r.selectedOptionIds?.joinToString().orEmpty().ifBlank { r.writeInResponse.orEmpty() }
         }
         when {
+            // AGY waits for the hub's answer (and rolls its card back when it fails), on screen or not
+            conv.agent == AgentKind.AGY -> vm.agyBackend.answerChoicesOf(conv.id, pending.toolCall, pending.messageId, responses, summary)
+                .exceptionOrNull()?.let { return error("Could not answer: ${it.message ?: it.javaClass.simpleName}") }
             onScreen -> vm.submitUserChoices(pending.toolCall, pending.messageId, responses, summary)
             conv.agent == AgentKind.OPENCODE -> JarvisDriver.openCodeOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
@@ -869,8 +872,6 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
-            conv.agent == AgentKind.AGY -> vm.agyBackend.answerChoicesOf(conv.id, pending.toolCall, pending.messageId, responses, summary)
-                .exceptionOrNull()?.let { return error("Could not answer: ${it.message ?: it.javaClass.simpleName}") }
             else -> return error("A ${conv.agent.name.lowercase()} chat answers its questions only while it is on screen.")
         }
         return json(row(vm, conv).apply {

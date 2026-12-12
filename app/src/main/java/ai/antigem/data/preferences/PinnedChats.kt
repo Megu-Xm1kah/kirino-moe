@@ -12,25 +12,28 @@ import kotlinx.coroutines.flow.StateFlow
  */
 object PinnedChats {
     private const val KEY = "pinned_ids"
+    /** init, reads and the read-modify-write of a pin share it, so two callers cannot lose one's update. */
+    private val lock = Any()
     private var sp: SharedPreferences? = null
     private val _ids = MutableStateFlow<Set<String>>(emptySet())
     val ids: StateFlow<Set<String>> = _ids
 
     /** Loads the saved pins once; safe to call again. */
-    fun init(context: Context) {
+    fun init(context: Context) = synchronized(lock) {
         if (sp != null) return
         val p = context.applicationContext.getSharedPreferences("pinned_chats", Context.MODE_PRIVATE)
         sp = p
         _ids.value = p.getStringSet(KEY, emptySet())?.toSet() ?: emptySet()
     }
 
-    fun isPinned(id: String): Boolean = id in _ids.value
+    fun isPinned(id: String): Boolean = synchronized(lock) { id in _ids.value }
 
-    fun setPinned(id: String, pinned: Boolean) {
+    fun setPinned(id: String, pinned: Boolean): Unit = synchronized(lock) {
         if (id.isBlank()) return
         val next = if (pinned) _ids.value + id else _ids.value - id
         if (next == _ids.value) return
         _ids.value = next
         sp?.edit()?.putStringSet(KEY, next)?.apply()
+        Unit
     }
 }

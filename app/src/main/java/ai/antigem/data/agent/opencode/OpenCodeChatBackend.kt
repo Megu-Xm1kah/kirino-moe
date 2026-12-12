@@ -1044,6 +1044,12 @@ class OpenCodeChatBackend(
                     return@launch
                 }
                 synchronized(created) { created.add(conv.id) }
+                // a title asked for before the session existed now has somewhere to go
+                pendingTitles.remove(conv.id)?.let { saved ->
+                    client.api("PATCH", "/session/${conv.id}", buildJsonObject { put("title", saved) })
+                        .onSuccess { backendScope.launch(worker) { applyTitle(conv.id, saved) } }
+                        .onFailure { Log.w(TAG, "could not save the pending title of ${conv.id}: ${it.message}") }
+                }
             } else {
                 running.add(conv.id)
                 publishConversations()
@@ -1169,6 +1175,8 @@ class OpenCodeChatBackend(
     private val titleChecked = java.util.Collections.synchronizedSet(HashSet<String>())
     /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
     private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Titles asked for before the server session existed: applied right after it is created. */
+    private val pendingTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
      * OpenCode names a new chat itself right after the first message, but only when its title call works: when it fails
@@ -1219,8 +1227,22 @@ class OpenCodeChatBackend(
 
     fun renameConversation(id: String, title: String) {
         // a name the user or a caller chose: the automatic title never replaces it
-        if (title.isBlank()) customTitles.remove(id) else customTitles.add(id)
+        if (title.isBlank()) {
+            customTitles.remove(id)
+            pendingTitles.remove(id)
+        } else {
+            customTitles.add(id)
+        }
         backendScope.launch {
+            // no server session yet (a chat just started): keep the title for the moment it is created
+            if (id !in createdSnapshot() && lastServerList.none { it.id == id }) {
+                if (title.isNotBlank()) {
+                    pendingTitles[id] = title
+                    applyTitle(id, title)
+                }
+                return@launch
+            }
+            pendingTitles.remove(id)
             client.api("PATCH", "/session/$id", buildJsonObject { put("title", title) })
                 .onSuccess { refreshSessions() }
                 .onFailure { _toasts.tryEmit("Could not rename: ${it.message}") }
@@ -1319,12 +1341,24 @@ class OpenCodeChatBackend(
     fun variantsOf(modelId: String): List<String> = _modelVariants.value[modelId].orEmpty()
 
     /**
-     * Switches the agent (Build, Plan, or one of the user's) of any chat, open or not, without touching its approval
-     * policy; applies to its next message.
+     * Switches the agent (Build, Plan, or one of the user's) of any chat, open or not; applies to its next message.
+     * Its session rules follow the new agent, from the user's approval setting (which is never changed here), and a
+     * failed switch puts the displayed agent back.
      */
     suspend fun setAgentOf(sessionId: String, agentId: String): Result<Unit> {
-        if (store.currentConversation.value?.id == sessionId) _agent.value = agentId
-        return client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) }).map { }
+        val shown = store.currentConversation.value?.takeIf { it.id == sessionId }
+        val previous = _agent.value
+        if (shown != null) _agent.value = agentId
+        val switched = client.post("/session/$sessionId/agent", buildJsonObject { put("agent", agentId) })
+        if (switched.isFailure) {
+            if (shown != null) _agent.value = previous
+            return switched.map { }
+        }
+        // the same rules selectAgent writes: the agent's own, under the approval mode the user already chose
+        client.api("PATCH", "/session/$sessionId", buildJsonObject {
+            put("permissions", sessionRules(prefs.permissionMode.value, agentId) ?: JsonArray(emptyList()))
+        }).onFailure { _toasts.tryEmit("Could not apply $agentId's permissions: ${it.message}") }
+        return switched.map { }
     }
 
     fun selectAgent(agentId: String) {

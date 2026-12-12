@@ -13,7 +13,6 @@ object ChatModes {
     private val CODEX = listOf(Option("default", "Default"), Option("plan", "Plan"))
     private val CLAUDE = listOf(
         Option("default", "Manual"),
-        Option("acceptEdits", "Accept Edits"),
         Option("plan", "Plan")
     )
     private val DSH = listOf(Option("default", "Default"), Option("plan", "Plan"))

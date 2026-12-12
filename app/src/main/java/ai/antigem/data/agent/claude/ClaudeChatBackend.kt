@@ -989,7 +989,7 @@ class ClaudeChatBackend(
         val clean = title.trim()
         if (clean.isBlank()) { customTitles.remove(id); return }
         // a name the user or a caller chose: the automatic title never replaces it
-        customTitles.add(id)
+        customTitles[id] = clean
         // a subagent is listed under its role, which is its title
         fun renamed(c: Conversation) = c.copy(title = clean, subagentRole = c.subagentRole?.let { clean })
         _conversations.value = _conversations.value.map { if (it.id == id) renamed(it) else it }
@@ -1286,8 +1286,8 @@ class ClaudeChatBackend(
 
     /** Chats already asked for a title in this run of the app. */
     private val titleAsked = HashSet<String>()
-    /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
-    private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Chats renamed by the user or a caller (id → title): their title is never replaced by the automatic one. */
+    private val customTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
      * Claude Code names a chat only when its client asks (the VS Code extension does; a chat run through the bridge never
@@ -1315,9 +1315,13 @@ class ClaudeChatBackend(
                 Log.w(TAG, "no title for $id: ${reply?.error ?: "no reply"}")
                 return@launch
             }
-            _conversations.value = _conversations.value.map { if (it.id == id) it.copy(title = title) else it }
-            synchronized(localConversations) { localConversations[id]?.let { localConversations[id] = it.copy(title = title) } }
-            store.currentConversation.value?.let { if (it.id == id) store.currentConversation.value = it.copy(title = title) }
+            // a rename while the title was being made wins (the generate call persisted the other one)
+            val custom = customTitles[id]
+            if (custom != null) client.rename(id, custom)
+            val shown = custom ?: title
+            _conversations.value = _conversations.value.map { if (it.id == id) it.copy(title = shown) else it }
+            synchronized(localConversations) { localConversations[id]?.let { localConversations[id] = it.copy(title = shown) } }
+            store.currentConversation.value?.let { if (it.id == id) store.currentConversation.value = it.copy(title = shown) }
         }
     }
 

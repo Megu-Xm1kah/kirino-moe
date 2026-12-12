@@ -1246,7 +1246,7 @@ class CodexChatBackend(
 
     fun renameConversation(id: String, title: String) {
         // a name the user or a caller chose: the automatic title never replaces it
-        if (title.isBlank()) customTitles.remove(id) else customTitles.add(id)
+        if (title.isBlank()) customTitles.remove(id) else customTitles[id] = title.trim()
         backendScope.launch {
             if (id !in createdSnapshot()) {
                 backendScope.launch(worker) {
@@ -1933,8 +1933,8 @@ class CodexChatBackend(
     private val titleAnswers = java.util.concurrent.ConcurrentHashMap<String, String>()
     /** Chats already asked for a title in this run of the app. */
     private val titleAsked = java.util.Collections.synchronizedSet(HashSet<String>())
-    /** Chats renamed by the user or a caller: their title is never replaced by the automatic one. */
-    private val customTitles = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** Chats renamed by the user or a caller (id → title): their title is never replaced by the automatic one. */
+    private val customTitles = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
      * Codex's app-server never names a chat: its own terminal app does, after the first message, by running one turn in
@@ -1989,8 +1989,19 @@ class CodexChatBackend(
                 val title = runCatching { CodexJson.parseToJsonElement(answer).obj().str("title") }.getOrNull()
                     ?.let { ai.antigem.data.remote.PromptExpansion.cleanTitle(it).trim().take(60) }
                     ?.takeIf { it.isNotBlank() } ?: return@launch
+                // a rename while the title was being made wins
+                if (threadId in customTitles) return@launch
                 client.rpc("thread/name/set", buildJsonObject { put("threadId", threadId); put("name", title) })
-                    .onSuccess { backendScope.launch(worker) { applyTitle(threadId, title) } }
+                    .onSuccess {
+                        // and one that landed while this was saving is put back
+                        val custom = customTitles[threadId]
+                        if (custom != null) {
+                            client.rpc("thread/name/set", buildJsonObject { put("threadId", threadId); put("name", custom) })
+                            backendScope.launch(worker) { applyTitle(threadId, custom) }
+                        } else {
+                            backendScope.launch(worker) { applyTitle(threadId, title) }
+                        }
+                    }
             } finally {
                 titleRuns.remove(temp)
                 titleAnswers.remove(temp)

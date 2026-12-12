@@ -323,30 +323,34 @@ object AgentsMcp {
             if (thinking != null && wanted != AgentKind.CLAUDE && wanted != AgentKind.OPENCODE) {
                 return error("thinking is supported for Claude Code and OpenCode chats only.")
             }
-            if (effortGiven) {
-                val list = levels.getOrElse { return error(it.message ?: "No effort setting for $rawAgent.") }
-                val level = effortRaw.takeIf { it.isNotBlank() && it != "default" }
-                if (level != null && level !in list) {
-                    return error("No effort \"$level\" for $rawAgent. It supports: ${list.joinToString()} (or default).")
-                }
-                when (wanted) {
-                    AgentKind.CLAUDE -> vm.claudeBackend.setEffort(level)
-                    AgentKind.CODEX -> vm.codexBackend.selectEffort(
-                        level ?: vm.codexBackend.defaultEffortOf(model)
-                        ?: return error("The default effort of this Codex model is not known; name a level: ${list.joinToString()}.")
-                    )
-                    AgentKind.DSH -> vm.dshBackend.selectEffort(level ?: "")
-                    AgentKind.OPENCODE -> vm.openCodeBackend.setVariant(level)
-                    else -> return error(levels.exceptionOrNull()?.message ?: "No effort setting for $rawAgent.")
-                }
-            }
-            if (thinking != null) {
-                when (wanted) {
-                    AgentKind.CLAUDE -> vm.claudeBackend.setThinking(thinking)
-                    AgentKind.OPENCODE -> openCodeThinking(vm, null, onScreen = true, enabled = thinking)
+            val level = effortRaw.takeIf { it.isNotBlank() && it != "default" }
+            if (wanted == AgentKind.OPENCODE) {
+                // effort and thinking are one variant: thinking on keeps the named effort, off is "none"
+                if (effortGiven || thinking != null) {
+                    if (effortGiven && thinking != false && level != null) {
+                        val list = levels.getOrElse { return error(it.message ?: "No effort setting for $rawAgent.") }
+                        if (level !in list) return error("No effort \"$level\" for $rawAgent. It supports: ${list.joinToString()} (or default).")
+                    }
+                    setOpenCodeVariant(vm, null, onScreen = true, variant = if (thinking == false) "none" else level)
                         ?.let { return error(it) }
-                    else -> Unit
                 }
+            } else {
+                if (effortGiven) {
+                    val list = levels.getOrElse { return error(it.message ?: "No effort setting for $rawAgent.") }
+                    if (level != null && level !in list) {
+                        return error("No effort \"$level\" for $rawAgent. It supports: ${list.joinToString()} (or default).")
+                    }
+                    when (wanted) {
+                        AgentKind.CLAUDE -> vm.claudeBackend.setEffort(level)
+                        AgentKind.CODEX -> vm.codexBackend.selectEffort(
+                            level ?: vm.codexBackend.defaultEffortOf(model)
+                            ?: return error("The default effort of this Codex model is not known; name a level: ${list.joinToString()}.")
+                        )
+                        AgentKind.DSH -> vm.dshBackend.selectEffort(level ?: "")
+                        else -> return error(levels.exceptionOrNull()?.message ?: "No effort setting for $rawAgent.")
+                    }
+                }
+                if (thinking != null) vm.claudeBackend.setThinking(thinking)
             }
             return json(JSONObject().apply {
                 put("agent", rawAgent)
@@ -357,8 +361,14 @@ object AgentsMcp {
 
         val kind = chat.agent
         val onScreen = chat.id == screen?.id
-        val model = chat.modelId.takeIf { it.isNotBlank() } ?: selectedModelOf(vm, kind)
-        val levels = JarvisController.effortLevelsFor(kind, model)
+        // a background chat's own model is the only truth: never borrow the on-screen one
+        val model = chat.modelId.takeIf { it.isNotBlank() } ?: selectedModelOf(vm, kind).takeIf { onScreen }
+        val levels = if (model == null) {
+            Result.failure(IllegalArgumentException("That chat's model is not known; open it once first."))
+        } else {
+            JarvisController.effortLevelsFor(kind, model)
+        }
+        val level = effortRaw.takeIf { it.isNotBlank() && it != "default" }
 
         if (thinking != null) {
             when (kind) {
@@ -369,15 +379,19 @@ object AgentsMcp {
                 else -> return error("thinking is not supported for ${kind.name.lowercase()} chats.")
             }
         }
-        if (effortGiven) {
-            val level = effortRaw.takeIf { it.isNotBlank() && it != "default" }
-            JarvisController.setChatEffort(chat.id, kind, level)?.let { return error(it) }
-        }
-        if (thinking != null) {
-            when (kind) {
-                AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(chat.id))?.setThinking(thinking)
-                AgentKind.OPENCODE -> openCodeThinking(vm, chat, onScreen, thinking)?.let { return error(it) }
-                else -> Unit
+        if (kind == AgentKind.OPENCODE) {
+            // effort and thinking are one variant: thinking on keeps the named effort, off is "none"
+            if (effortGiven || thinking != null) {
+                if (effortGiven && thinking != false && level != null) {
+                    val list = levels.getOrElse { return error(it.message ?: "No effort setting.") }
+                    if (level !in list) return error("No effort \"$level\" for this OpenCode model. It supports: ${list.joinToString()} (or default).")
+                }
+                setOpenCodeVariant(vm, chat, onScreen, if (thinking == false) "none" else level)?.let { return error(it) }
+            }
+        } else {
+            if (effortGiven) JarvisController.setChatEffort(chat.id, kind, level)?.let { return error(it) }
+            if (thinking != null) {
+                (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(chat.id))?.setThinking(thinking)
             }
         }
 
@@ -385,7 +399,7 @@ object AgentsMcp {
             put("chat_id", chat.id)
             put("agent", kind.name.lowercase())
             put("on_screen", onScreen)
-            if (model.isNotBlank()) put("model", model)
+            model?.takeIf { it.isNotBlank() }?.let { put("model", it) }
             levels.onSuccess { put("supported", true); put("levels", JSONArray(it)) }
                 .onFailure { put("supported", false); put("note", it.message ?: "No effort setting.") }
             chatEffort(vm, chat.id, kind, onScreen)?.let { put("current", it) }
@@ -435,8 +449,11 @@ object AgentsMcp {
         else -> null
     }
 
-    /** Turns OpenCode thinking off ("none") or back to the model's default, on the chat's own backend when it has one. */
-    private suspend fun openCodeThinking(vm: ChatViewModel, chat: Conversation?, onScreen: Boolean, enabled: Boolean): String? {
+    /**
+     * Sets one OpenCode variant ([variant] null = the model's default thinking, "none" = no thinking) on the chat's own
+     * backend, or on its session when it has none. Effort and thinking go through this once, never as two updates.
+     */
+    private suspend fun setOpenCodeVariant(vm: ChatViewModel, chat: Conversation?, onScreen: Boolean, variant: String?): String? {
         val id = chat?.id.orEmpty()
         val b = when {
             chat == null -> vm.openCodeBackend
@@ -448,14 +465,16 @@ object AgentsMcp {
             .ifBlank { if (chat == null) vm.openCodeBackend.selectedModelId.value else "" }
         if (model.isBlank()) return "That chat's model is not known; open it once first."
         val variants = b?.variantsOf(model) ?: vm.openCodeBackend.variantsOf(model)
-        if (!enabled && variants.isNotEmpty() && "none" !in variants) {
+        if (variant == "none" && variants.isNotEmpty() && "none" !in variants) {
             return "This OpenCode model always thinks; it cannot be turned off."
         }
-        val target = if (enabled) null else "none"
+        if (variant != null && variants.isNotEmpty() && variant !in variants) {
+            return "No variant \"$variant\" for this OpenCode model. It supports: ${variants.joinToString()}."
+        }
         if (b != null) {
-            b.setVariant(target)
+            b.setVariant(variant)
         } else {
-            vm.openCodeBackend.setVariantOf(id, model, target)
+            vm.openCodeBackend.setVariantOf(id, model, variant)
                 .exceptionOrNull()?.let { return "Could not change thinking: ${it.message ?: it.javaClass.simpleName}" }
         }
         return null
