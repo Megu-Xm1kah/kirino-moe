@@ -1443,11 +1443,13 @@ object ChatMcp {
         while (watches["$target->$replyTo"] == token) {
             val state = stateOf(vm, target)
             val name = state.optString("state")
-            if (name == "running") {
-                sawTurn = true
-                // a new busy turn: a delivery from before it cannot be the same state
-                callbackDelivered.remove("$target->$replyTo")
-            } else if (name == "waiting") {
+            if (name == "running" || name == "waiting") {
+                if (!sawTurn && name == "running") {
+                    // a confirmed new busy turn: under the pair's lock, drop a delivery from before it (only while this watch is current)
+                    guard.lock.withLock {
+                        if (watches["$target->$replyTo"] == token) callbackDelivered.remove("$target->$replyTo")
+                    }
+                }
                 sawTurn = true
             }
             val elapsed = System.currentTimeMillis() - start
@@ -1490,11 +1492,13 @@ object ChatMcp {
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)
         val title = conv?.title?.takeIf { it.isNotBlank() } ?: target
-        val reply = runCatching { JarvisDriver.lastReply(target) }.getOrDefault("").trim()
+        // the transcript lastReply reads: live messages, else the stored chat; it also names the turn
+        val messages = liveMessages(vm, target)?.takeIf { it.isNotEmpty() }
+            ?: runCatching { JarvisController.readChat(target) }.getOrDefault(emptyList())
+        val raw = messages.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content.orEmpty()
+        val reply = JarvisText.reply(raw).text.trim()
+        val lastAssistant = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
         val waiting = waitingJson(vm, target)
-        // the turn that produced the state: two turns with the same reply text never share an identity
-        val messages = liveMessages(vm, target).orEmpty()
-        val last = messages.lastOrNull()
         // the same settle/waiting state is not reported twice: status, waits, reply and the turn that produced them
         val identity = buildString {
             append(if (timedOut) "timeout" else "settled")
@@ -1506,8 +1510,8 @@ object ChatMcp {
             append('|').append(conv?.updatedAt ?: 0L)
             append('|').append(conv?.stepCount ?: 0)
             append('|').append(messages.size)
-            append('|').append(last?.id.orEmpty())
-            append('|').append(last?.createdAt ?: 0L)
+            append('|').append(lastAssistant?.id.orEmpty())
+            append('|').append(lastAssistant?.createdAt ?: 0L)
         }
         val text = buildString {
             append(senderTag(agent, target))
