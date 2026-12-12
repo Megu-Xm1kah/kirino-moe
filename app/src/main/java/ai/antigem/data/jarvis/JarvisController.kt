@@ -1823,8 +1823,15 @@ object JarvisController {
         }
         AgentKind.AGY -> Result.failure(IllegalArgumentException(
             "AGY has no separate effort: each thinking level is its own model. Pick that model with chat_model (see chat_models)."))
-        AgentKind.OPENCODE -> Result.failure(IllegalArgumentException(
-            "OpenCode chats have no effort setting in the app. Pick the model with chat_model."))
+        AgentKind.OPENCODE -> {
+            val b = vm.openCodeBackend
+            val m = modelId ?: b.selectedModelId.value
+            // "none" is the thinking switch, not an effort level (the UI splits them the same way)
+            val levels = b.variantsOf(m).filter { it != "none" }
+            if (levels.isEmpty()) Result.failure(IllegalArgumentException(
+                "This OpenCode model has no effort levels (or its models are not loaded yet)."))
+            else Result.success(levels)
+        }
         AgentKind.LOCAL -> Result.failure(IllegalArgumentException("On-device chats have no effort setting."))
         AgentKind.DSH -> {
             val b = vm.dshBackend
@@ -1835,8 +1842,8 @@ object JarvisController {
     }
 
     /**
-     * Sets the reasoning effort of chat [id] (Claude Code or Codex; [level] null = the model's default). Applies to its
-     * next message. Returns an error text, or null when it was set.
+     * Sets the reasoning effort of chat [id] (Claude Code, Codex, DeepSeek Harness or OpenCode; [level] null = the
+     * model's default). Applies to its next message. Returns an error text, or null when it was set.
      */
     suspend fun setChatEffort(id: String, kind: AgentKind, level: String?): String? {
         when (kind) {
@@ -1891,7 +1898,28 @@ object JarvisController {
                 if (chosen.isNotEmpty() && chosen !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
                 b.selectEffort(chosen)
             }
-            AgentKind.AGY, AgentKind.OPENCODE, AgentKind.LOCAL -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
+            AgentKind.OPENCODE -> {
+                val listed = vm.allConversations.value.firstOrNull { it.id == id }
+                val b = JarvisDriver.openCodeOf(id)
+                if (b != null) {
+                    val model = b.selectedModelId.value.ifBlank { listed?.modelId.orEmpty() }
+                    val variants = b.variantsOf(model)
+                    if (level != null && variants.isNotEmpty() && level !in variants) {
+                        return "This chat's model supports: ${variants.joinToString()} (or default)."
+                    }
+                    b.setVariant(level)
+                } else {
+                    val model = listed?.modelId.orEmpty().ifBlank { vm.openCodeBackend.selectedModelId.value }
+                    if (model.isBlank()) return "That chat's model is not known; open it once first."
+                    val variants = vm.openCodeBackend.variantsOf(model)
+                    if (level != null && variants.isNotEmpty() && level !in variants) {
+                        return "This chat's model supports: ${variants.joinToString()} (or default)."
+                    }
+                    vm.openCodeBackend.setVariantOf(id, model, level)
+                        .exceptionOrNull()?.let { return "Could not set the effort: ${it.message ?: it.javaClass.simpleName}" }
+                }
+            }
+            AgentKind.AGY, AgentKind.LOCAL -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
         }
         return null
     }

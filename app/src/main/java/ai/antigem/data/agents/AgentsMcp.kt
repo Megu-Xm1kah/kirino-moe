@@ -293,10 +293,12 @@ object AgentsMcp {
                     levels.onSuccess { put("supported", true); put("levels", JSONArray(it)) }
                         .onFailure { put("supported", false); put("note", it.message ?: "No effort setting.") }
                     harnessEffort(vm, wanted)?.let { put("current", it) }
-                    if (wanted == AgentKind.CLAUDE) put("thinking", vm.claudeBackend.thinkingEnabled.value)
+                    harnessThinking(vm, wanted)?.let { put("thinking", it) }
                 })
             }
-            if (thinking != null && wanted != AgentKind.CLAUDE) return error("thinking is a Claude Code setting only.")
+            if (thinking != null && wanted != AgentKind.CLAUDE && wanted != AgentKind.OPENCODE) {
+                return error("thinking is supported for Claude Code and OpenCode chats only.")
+            }
             if (effortGiven) {
                 val list = levels.getOrElse { return error(it.message ?: "No effort setting for $rawAgent.") }
                 val level = effortRaw.takeIf { it.isNotBlank() && it != "default" }
@@ -310,10 +312,18 @@ object AgentsMcp {
                         ?: return error("The default effort of this Codex model is not known; name a level: ${list.joinToString()}.")
                     )
                     AgentKind.DSH -> vm.dshBackend.selectEffort(level ?: "")
+                    AgentKind.OPENCODE -> vm.openCodeBackend.setVariant(level)
                     else -> return error(levels.exceptionOrNull()?.message ?: "No effort setting for $rawAgent.")
                 }
             }
-            if (thinking != null) vm.claudeBackend.setThinking(thinking)
+            if (thinking != null) {
+                when (wanted) {
+                    AgentKind.CLAUDE -> vm.claudeBackend.setThinking(thinking)
+                    AgentKind.OPENCODE -> openCodeThinking(vm, null, onScreen = true, enabled = thinking)
+                        ?.let { return error(it) }
+                    else -> Unit
+                }
+            }
             return json(JSONObject().apply {
                 put("agent", rawAgent)
                 put("applied", true)
@@ -327,9 +337,12 @@ object AgentsMcp {
         val levels = JarvisController.effortLevelsFor(kind, model)
 
         if (thinking != null) {
-            if (kind != AgentKind.CLAUDE) return error("thinking is a Claude Code setting; a ${kind.name.lowercase()} chat has none.")
-            if (!onScreen && JarvisDriver.claudeOf(chat.id) == null) {
-                return error("That Claude chat is not open. Show it first with chat_open, then change its thinking.")
+            when (kind) {
+                AgentKind.CLAUDE -> if (!onScreen && JarvisDriver.claudeOf(chat.id) == null) {
+                    return error("That Claude chat is not open. Show it first with chat_open, then change its thinking.")
+                }
+                AgentKind.OPENCODE -> Unit
+                else -> return error("thinking is not supported for ${kind.name.lowercase()} chats.")
             }
         }
         if (effortGiven) {
@@ -337,7 +350,11 @@ object AgentsMcp {
             JarvisController.setChatEffort(chat.id, kind, level)?.let { return error(it) }
         }
         if (thinking != null) {
-            (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(chat.id))?.setThinking(thinking)
+            when (kind) {
+                AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(chat.id))?.setThinking(thinking)
+                AgentKind.OPENCODE -> openCodeThinking(vm, chat, onScreen, thinking)?.let { return error(it) }
+                else -> Unit
+            }
         }
 
         return json(JSONObject().apply {
@@ -348,9 +365,7 @@ object AgentsMcp {
             levels.onSuccess { put("supported", true); put("levels", JSONArray(it)) }
                 .onFailure { put("supported", false); put("note", it.message ?: "No effort setting.") }
             chatEffort(vm, chat.id, kind, onScreen)?.let { put("current", it) }
-            if (kind == AgentKind.CLAUDE) {
-                (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(chat.id))?.let { put("thinking", it.thinkingEnabled.value) }
-            }
+            chatThinking(vm, chat.id, kind, onScreen)?.let { put("thinking", it) }
             if (effortGiven || thinkingGiven) put("applied", true)
         })
     }
@@ -359,6 +374,19 @@ object AgentsMcp {
         AgentKind.CLAUDE -> vm.claudeBackend.effort.value
         AgentKind.CODEX -> vm.codexBackend.effort.value
         AgentKind.DSH -> vm.dshBackend.effort.value
+        AgentKind.OPENCODE -> vm.openCodeBackend.variant.value
+        else -> null
+    }
+
+    /** The thinking switch a harness has (Claude's, OpenCode's variant), null when it has none. */
+    private fun harnessThinking(vm: ChatViewModel, kind: AgentKind): Boolean? = when (kind) {
+        AgentKind.CLAUDE -> vm.claudeBackend.thinkingEnabled.value
+        AgentKind.OPENCODE -> {
+            val model = vm.openCodeBackend.selectedModelId.value
+            if (vm.openCodeBackend.variantsOf(model).isNotEmpty() ||
+                vm.openCodeBackend.allModels.value.firstOrNull { it.id == model }?.supportsThinking == true
+            ) vm.openCodeBackend.variant.value != "none" else null
+        }
         else -> null
     }
 
@@ -366,7 +394,46 @@ object AgentsMcp {
         AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.effort?.value
         AgentKind.CODEX -> (if (onScreen) vm.codexBackend else JarvisDriver.codexOf(id))?.effort?.value
         AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.effort?.value
+        AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.variant?.value
         else -> null
+    }
+
+    private fun chatThinking(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): Boolean? = when (kind) {
+        AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.thinkingEnabled?.value
+        AgentKind.OPENCODE -> {
+            val b = if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id)
+            val model = b?.selectedModelId?.value.orEmpty()
+                .ifBlank { vm.allConversations.value.firstOrNull { it.id == id }?.modelId.orEmpty() }
+            if (b != null && (b.variantsOf(model).isNotEmpty() ||
+                    b.allModels.value.firstOrNull { it.id == model }?.supportsThinking == true)
+            ) b.variant.value != "none" else null
+        }
+        else -> null
+    }
+
+    /** Turns OpenCode thinking off ("none") or back to the model's default, on the chat's own backend when it has one. */
+    private suspend fun openCodeThinking(vm: ChatViewModel, chat: Conversation?, onScreen: Boolean, enabled: Boolean): String? {
+        val id = chat?.id.orEmpty()
+        val b = when {
+            chat == null -> vm.openCodeBackend
+            onScreen -> vm.openCodeBackend
+            else -> JarvisDriver.openCodeOf(id)
+        }
+        val model = b?.selectedModelId?.value.orEmpty()
+            .ifBlank { chat?.modelId.orEmpty() }
+            .ifBlank { vm.openCodeBackend.selectedModelId.value }
+        val variants = b?.variantsOf(model) ?: vm.openCodeBackend.variantsOf(model)
+        if (!enabled && variants.isNotEmpty() && "none" !in variants) {
+            return "This OpenCode model always thinks; it cannot be turned off."
+        }
+        val target = if (enabled) null else "none"
+        if (b != null) {
+            b.setVariant(target)
+        } else {
+            vm.openCodeBackend.setVariantOf(id, model, target)
+                .exceptionOrNull()?.let { return "Could not change thinking: ${it.message ?: it.javaClass.simpleName}" }
+        }
+        return null
     }
 
     /**

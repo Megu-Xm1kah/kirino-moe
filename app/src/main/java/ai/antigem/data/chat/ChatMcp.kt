@@ -195,7 +195,7 @@ object ChatMcp {
             "title" to prop("string", "A name for the chat, set at once instead of renaming it later (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
-            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, or an Antigravity thinking level (agy picks that level's model) (optional)"),
+            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -822,7 +822,7 @@ object ChatMcp {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
         val effort = args.optString("effort").trim().lowercase().takeIf { it.isNotBlank() }
-        if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.DSH)) {
+        if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
             return error("effort is not supported for ${agent.name.lowercase()} chats.")
         }
         val title = args.optString("title").trim().takeIf { it.isNotBlank() }

@@ -1306,6 +1306,18 @@ class OpenCodeChatBackend(
         return client.post("/session/$sessionId/model", buildJsonObject { put("model", ref) }).map { }
     }
 
+    /**
+     * Sets the thinking variant of any chat (open or not): one of the model's variants, "none" for no thinking,
+     * null for its default. Applies to its next message.
+     */
+    suspend fun setVariantOf(sessionId: String, modelId: String, variant: String?): Result<Unit> {
+        val ref = modelRefJson(modelId, variant) ?: return Result.failure(IllegalArgumentException("Not an OpenCode model id: $modelId"))
+        return client.post("/session/$sessionId/model", buildJsonObject { put("model", ref) }).map { }
+    }
+
+    /** The thinking variants [modelId] offers ("none", "low", "high"…), empty until the models are loaded. */
+    fun variantsOf(modelId: String): List<String> = _modelVariants.value[modelId].orEmpty()
+
     fun selectAgent(agentId: String) {
         _agent.value = agentId
         if (rememberChoices) prefs.setAgent(agentId)

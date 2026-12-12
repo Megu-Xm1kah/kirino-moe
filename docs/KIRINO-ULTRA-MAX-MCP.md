@@ -128,7 +128,7 @@ Implemented (`agents_mcp`, `/agents`): `agent_list`, `model_quota`, `model_reaso
 |---|---|---|
 | `agent_list` | R | Harnesses (agy, claude, opencode, codex, dsh): enabled, account/login, health, running chats |
 | `model_quota` | R | Remaining usage per harness/account where Kirino tracks it: AGY quota groups and credits, Claude 5h/7d limits, Codex rate limits |
-| `model_reasoning` | W | Get or set a chat's (or harness's) reasoning effort; Claude's thinking switch too |
+| `model_reasoning` | W | Get or set a chat's (or harness's) reasoning effort; Claude's and OpenCode's thinking switch too |
 | `agent_approvals` | R/W | List every pending approval across harnesses; approve or reject one chat's through `chat_approve` / `chat_reject` |
 
 Still planned for this group: `provider_list`, `provider_config`, `local_model_load`, `agent_mcp_config`,

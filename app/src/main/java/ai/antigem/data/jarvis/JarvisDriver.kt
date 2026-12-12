@@ -213,13 +213,19 @@ object JarvisDriver {
                 chatId
             }
             AgentKind.OPENCODE -> {
-                if (level != null) error("OpenCode chats have no effort setting.")
                 val b = newOpenCode()
                 b.startNewChat()
                 delay(150)
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                level?.let { l ->
+                    val variants = b.variantsOf(b.selectedModelId.value)
+                    require(variants.isEmpty() || l in variants) {
+                        "No thinking level \"$l\" for this OpenCode model. It supports: ${variants.joinToString()}."
+                    }
+                    b.setVariant(l)
+                }
                 name?.let { b.renameConversation(chatId, it) }
                 if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 openCode[chatId] = b
