@@ -1000,6 +1000,10 @@ class CodexChatBackend(
         val clientId = "agm_" + UUID.randomUUID()
         backendScope.launch(worker) {
             if (attachedId != conv.id) switchTo(conv.id)
+            // the chat can be switched while the server answers: this turn keeps the mode, model and effort it started with
+            val turnModel = _selectedModelId.value
+            val turnEffort = _effort.value
+            val turnPlanMode = _planMode.value
             val isNew = conv.id.startsWith("codex-new-")
             val busy = !isNew && transcript.isTurnActive
             val notes = mutableListOf<String>()
@@ -1034,12 +1038,10 @@ class CodexChatBackend(
             var threadId = conv.id
             // a model of another provider: the chat moves there first (a Codex thread keeps its provider, so the bridge
             // continues it as a copy on the new one and archives the old)
-            val sel = _selectedModelId.value
+            val sel = turnModel
             val threadModel = transcript.model.orEmpty()
             if (!isNew && (codexProviderOf(sel) != codexProviderOf(threadModel) || (threadModel.isBlank() && codexProviderOf(sel).isNotEmpty()))) {
                 _notice.value = L.codex.providers.movingTheChatToValue(modelLabel(sel))
-                // the chat may be switched while the server answers: keep this thread's mode, read now
-                val planModeBeforeSwitch = _planMode.value
                 val sw = client.switchThread(conv.id, sel)
                 _notice.value = null
                 val newId = sw.getOrNull()?.threadId
@@ -1048,7 +1050,7 @@ class CodexChatBackend(
                     return@launch
                 }
                 if (newId != conv.id) {
-                    rekey(conv.id, newId, planModeBeforeSwitch)
+                    rekey(conv.id, newId, turnPlanMode)
                     threadId = newId
                     scheduleRefresh()
                 }
@@ -1057,11 +1059,9 @@ class CodexChatBackend(
                 localConversations[conv.id] = updated
                 publishConversations()
                 val mode = prefs.permissionMode.value
-                // the chat may be switched while the server answers: keep this thread's mode, read now
-                val planMode = _planMode.value
                 val r = client.rpc("thread/start", buildJsonObject {
                     workspacePath(updated)?.let { put("cwd", it) }
-                    _selectedModelId.value.takeIf { it.isNotBlank() }?.let { put("model", it) }
+                    turnModel.takeIf { it.isNotBlank() }?.let { put("model", it) }
                     put("approvalPolicy", CodexPreferences.approvalPolicy(mode))
                     put("sandbox", CodexPreferences.sandboxMode(mode))
                     put("serviceName", "AntiGem")
@@ -1073,13 +1073,13 @@ class CodexChatBackend(
                     return@launch
                 }
                 threadId = tid
-                remap(conv.id, tid, planMode)
+                remap(conv.id, tid, turnPlanMode)
             }
             running.add(threadId)
             sentTo.add(threadId)
             publishConversations()
-            // the turn runs on the model picked now (its card and the "Switched to" divider show it)
-            _selectedModelId.value.takeIf { it.isNotBlank() }?.let { transcript.model = it }
+            // the turn runs on the model it started with (its card and the "Switched to" divider show it)
+            turnModel.takeIf { it.isNotBlank() }?.let { transcript.model = it }
             // project checkpoint (when on): the files right before Codex gets the message
             val checkpoint = ai.antigem.data.checkpoint.ProjectCheckpoints.beforeTurn(AgentKind.CODEX, threadId, updated.workspaceUri, clientId, text)
             val mode = prefs.permissionMode.value
@@ -1092,13 +1092,13 @@ class CodexChatBackend(
                 put("threadId", threadId)
                 put("input", input)
                 put("clientUserMessageId", clientId)
-                _selectedModelId.value.takeIf { it.isNotBlank() }?.let { put("model", it) }
-                _effort.value.takeIf { it.isNotBlank() }?.let { put("effort", it) }
+                turnModel.takeIf { it.isNotBlank() }?.let { put("model", it) }
+                turnEffort.takeIf { it.isNotBlank() }?.let { put("effort", it) }
                 // the model's thinking comes as a summary only when asked for: the chat shows it as the thinking block
                 put("summary", "detailed")
                 put("approvalPolicy", CodexPreferences.approvalPolicy(mode))
                 put("sandboxPolicy", CodexPreferences.sandboxPolicy(mode))
-                collaborationMode()?.let { put("collaborationMode", it) }
+                collaborationMode(turnPlanMode, turnModel, turnEffort)?.let { put("collaborationMode", it) }
             })
             if (r.isFailure) fail(clientId, L.agent.codexChatBackend.codexDidNotTakeTheMessage, r.exceptionOrNull())
             // the chat knows the message by its turn id once Codex has it
@@ -1371,14 +1371,14 @@ class CodexChatBackend(
             ?.let { prefs.setPlanModeOf(it, on) }
     }
 
-    /** `collaborationMode` of a turn (plan or default), or null when the model is not known yet. */
-    private fun collaborationMode(): JsonObject? {
-        val model = _selectedModelId.value.ifBlank { return null }
+    /** `collaborationMode` of a turn (plan or default) with its captured settings; null when the model is blank. */
+    private fun collaborationMode(planMode: Boolean, model: String, effort: String): JsonObject? {
+        if (model.isBlank()) return null
         return buildJsonObject {
-            put("mode", if (_planMode.value) "plan" else "default")
+            put("mode", if (planMode) "plan" else "default")
             put("settings", buildJsonObject {
                 put("model", model)
-                _effort.value.takeIf { it.isNotBlank() }?.let { put("reasoning_effort", it) } ?: put("reasoning_effort", JsonNull)
+                effort.takeIf { it.isNotBlank() }?.let { put("reasoning_effort", it) } ?: put("reasoning_effort", JsonNull)
                 put("developer_instructions", JsonNull)
             })
         }
