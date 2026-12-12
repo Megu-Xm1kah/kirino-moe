@@ -199,7 +199,7 @@ object FilesMcp {
         }
         return ProjectCheckpoints.restore(project, id).fold(
             onSuccess = { result -> json(previewJson(project, id, result).apply { put("restored", true) }) },
-            onFailure = { error("Restoring checkpoint $id failed: ${it.message}. Nothing was changed.") }
+            onFailure = { error("Restoring checkpoint $id did not finish: ${it.message}. The project may be partly restored: run checkpoint_restore again without confirm to compare it with the checkpoint, and check checkpoint_list for the pre-restore checkpoint to undo with.") }
         )
     }
 

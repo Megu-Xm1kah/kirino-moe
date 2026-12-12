@@ -99,7 +99,7 @@ object AgentsMcp {
 
     private fun agents(vm: ChatViewModel, args: JSONObject): JSONObject {
         val only = harnessArg(args).getOrElse { return error(it.message ?: "Unknown harness.") }
-        val running = vm.allConversations.value.filter { !it.archived }.groupingBy { it.agent }.eachCount()
+        val running = vm.allConversations.value.filter { it.isRunning }.groupingBy { it.agent }.eachCount()
         return json(JSONObject().apply {
             put("harnesses", JSONArray().apply {
                 HARNESSES.filter { only == null || it == only }.forEach { put(agentRow(vm, it, running[it] ?: 0)) }
