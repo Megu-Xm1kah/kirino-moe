@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -169,6 +170,8 @@ fun FloatingChatWindow(
     var widthFraction by remember { mutableStateOf(prefs.getFloat("width_fraction", 0.98f)) }
     var heightFraction by remember { mutableStateOf(prefs.getFloat("height_fraction", 0.92f)) }
     var container by remember { mutableStateOf(IntSize.Zero) }
+    // the corner grips only show in resize mode, so they never sit over the chat's own buttons
+    var resizeMode by remember { mutableStateOf(false) }
 
     // its own page and back requests, separate from MainActivity's
     val floatingMode by viewModel.requestedViewModeFloating.collectAsState()
@@ -396,6 +399,9 @@ fun FloatingChatWindow(
                             .align(Alignment.TopCenter)
                             .offset(y = 4.dp)
                             .size(width = 72.dp, height = 20.dp)
+                            .pointerInput(Unit) {
+                                detectTapGestures { resizeMode = !resizeMode }
+                            }
                             .pointerInput(container) {
                                 detectDragGestures(
                                     onDragEnd = { saveWindow() },
@@ -416,26 +422,28 @@ fun FloatingChatWindow(
                     }
 
                     // corner grips: drag any corner to resize; size and place are kept for the next window
-                    ResizeCorner(
-                        Modifier.align(Alignment.TopStart),
-                        onDelta = { dx, dy -> resizeFrom(left = true, top = true, dx = dx, dy = dy) },
-                        onEnd = { saveWindow() }
-                    )
-                    ResizeCorner(
-                        Modifier.align(Alignment.TopEnd),
-                        onDelta = { dx, dy -> resizeFrom(left = false, top = true, dx = dx, dy = dy) },
-                        onEnd = { saveWindow() }
-                    )
-                    ResizeCorner(
-                        Modifier.align(Alignment.BottomStart),
-                        onDelta = { dx, dy -> resizeFrom(left = true, top = false, dx = dx, dy = dy) },
-                        onEnd = { saveWindow() }
-                    )
-                    ResizeCorner(
-                        Modifier.align(Alignment.BottomEnd),
-                        onDelta = { dx, dy -> resizeFrom(left = false, top = false, dx = dx, dy = dy) },
-                        onEnd = { saveWindow() }
-                    )
+                    if (resizeMode) {
+                        ResizeCorner(
+                            Modifier.align(Alignment.TopStart),
+                            onDelta = { dx, dy -> resizeFrom(left = true, top = true, dx = dx, dy = dy) },
+                            onEnd = { saveWindow() }
+                        )
+                        ResizeCorner(
+                            Modifier.align(Alignment.TopEnd),
+                            onDelta = { dx, dy -> resizeFrom(left = false, top = true, dx = dx, dy = dy) },
+                            onEnd = { saveWindow() }
+                        )
+                        ResizeCorner(
+                            Modifier.align(Alignment.BottomStart),
+                            onDelta = { dx, dy -> resizeFrom(left = true, top = false, dx = dx, dy = dy) },
+                            onEnd = { saveWindow() }
+                        )
+                        ResizeCorner(
+                            Modifier.align(Alignment.BottomEnd),
+                            onDelta = { dx, dy -> resizeFrom(left = false, top = false, dx = dx, dy = dy) },
+                            onEnd = { saveWindow() }
+                        )
+                    }
                     }
                 }
             }

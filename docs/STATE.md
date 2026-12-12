@@ -34,7 +34,7 @@
 
 ## Next
 
-0c. Floating window: a drag handle at the top center moves the card (96 px always kept on screen), and four corner grips resize it (220 dp minimum, smooth). Size and place persist in `floating_chat` prefs and are clamped to the screen on restore. Next: the minimize button (currently does nothing) becomes an overlay bubble, then the bubble summons the window (plan A, then B).
+0c. Floating window: a drag handle at the top center moves the card (96 px always kept on screen); tapping the handle toggles resize mode with four corner grips (220 dp minimum, smooth). Size and place persist in `floating_chat` prefs and are clamped to the screen on restore. Next: the minimize button (currently does nothing) becomes an overlay bubble, then the bubble summons the window (plan A, then B).
 
 0a. MCP grants refresh (2026-12-11): saving the Ultra Max picker on OpenCode toggles the `kirino` server off and on so the running connection lists the new grants, except while a turn is active (then they apply at the next chat start) or when the server is off (they are kept for when it is turned on). DSH keeps a server's `disabled` flag when the picker saves it. `chat_open_window` was checked live: `launched: true` and the main window's chat did not move, so W4-A holds while the floating window is in front (`foreground` goes false, as documented).
 
