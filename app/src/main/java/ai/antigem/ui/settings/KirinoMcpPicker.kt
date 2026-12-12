@@ -289,20 +289,21 @@ internal fun KirinoMcpPicker(
                             contentPadding = PaddingValues(horizontal = 6.dp), modifier = compact
                         ) { Text("${labels.appControl} ${appControlIds.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                     }
-                    // The featured one-tap bundle, kept out of the way while searching the tool list.
-                    if (query.isBlank() && orchestratorIds.isNotEmpty()) {
-                        OrchestratorTemplateCard(
-                            toolCount = orchestratorIds.size,
-                            active = selected == orchestratorIds,
-                            enabled = !saving,
-                            onClick = { selected = orchestratorIds },
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // The featured one-tap bundle, first and scrolling with the groups, hidden while searching.
+                        if (query.isBlank() && orchestratorIds.isNotEmpty()) {
+                            item(key = "orchestrator_preset") {
+                                OrchestratorTemplateCard(
+                                    toolCount = orchestratorIds.size,
+                                    active = selected == orchestratorIds,
+                                    enabled = !saving,
+                                    onClick = { selected = orchestratorIds }
+                                )
+                            }
+                        }
                         items(groupRows, key = { it.server }) { group ->
                             KirinoGroupCard(
                                 group = group,
