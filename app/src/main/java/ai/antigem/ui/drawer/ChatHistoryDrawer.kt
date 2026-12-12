@@ -252,18 +252,11 @@ fun ChatHistoryDrawer(
     // cross-harness summons (display only): a chat started by another chat nests under it
     remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
-    // chats waiting on the user (a question or an approval). allPending() is a pull over every backend
-    // (screen, tasks, summoned chats), so a light ticker is the one source that covers them all.
-    var pendingByChat by remember {
-        mutableStateOf<Map<String, List<ai.antigem.data.jarvis.JarvisController.Perm>>>(emptyMap())
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            pendingByChat = runCatching { ai.antigem.data.jarvis.JarvisController.allPending() }
-                .getOrDefault(emptyList())
-                .groupBy { it.chatId }
-            kotlinx.coroutines.delay(1_000)
-        }
+    // chats waiting on the user (a question or an approval). The attention feed already tracks every
+    // chat's waiting items across harnesses - question forms included - so no polling is needed.
+    val attention by ai.antigem.data.attention.AttentionHub.chats.collectAsState()
+    val pendingByChat = remember(attention) {
+        attention.mapValues { it.value.waiting }.filterValues { it.isNotEmpty() }
     }
 
     // one-time repair of old summon edges: each parent's chat_new output holds the child's id, so a
@@ -1739,19 +1732,15 @@ fun ChatHistoryDrawer(
     }
 }
 
-/** Tool names that ask the user a question rather than for an approval. */
-private val QUESTION_TOOLS = listOf("question", "askuserquestion", "ask_user", "ask choice", "userinput")
-
 /**
- * A chat waiting on the user: an amber `?` for a question, `!` for an approval, red when it is risky.
- * The count is how many things wait in that chat.
+ * A chat waiting on the user, from the attention feed: an amber `?` for a question or a plan,
+ * `!` for an approval. The count is how many things wait in that chat.
  */
 @Composable
-private fun PendingBadge(pending: List<ai.antigem.data.jarvis.JarvisController.Perm>) {
+private fun PendingBadge(pending: List<ai.antigem.data.attention.AttentionHub.Item>) {
     if (pending.isEmpty()) return
-    val risky = pending.any { it.risk == ai.antigem.data.jarvis.JarvisController.Risk.RISKY }
-    val asked = pending.any { p -> QUESTION_TOOLS.any { p.tool.contains(it, ignoreCase = true) } }
-    val tint = if (risky) MaterialTheme.colorScheme.error else ai.antigem.theme.AppColors.warning
+    val asked = pending.any { it.kind != ai.antigem.data.attention.AttentionHub.APPROVAL }
+    val tint = ai.antigem.theme.AppColors.warning
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = tint.copy(alpha = 0.16f),
@@ -1958,8 +1947,8 @@ private fun ChatHistoryItemRow(
     crossHarnessCount: Int = 0,
     /** All chats underneath, at any depth, for the pill. */
     descendantCount: Int = 0,
-    /** Waiting on the user in this chat: a question or an approval. */
-    pending: List<ai.antigem.data.jarvis.JarvisController.Perm> = emptyList(),
+    /** Waiting on the user in this chat (from the attention feed): a question or an approval. */
+    pending: List<ai.antigem.data.attention.AttentionHub.Item> = emptyList(),
     /** A chat below this one is waiting: a small dot, even when the child is collapsed. */
     hasPendingBelow: Boolean = false,
     /** Per rendered ancestor level: its thread line continues below this row (Reddit-style rails). */
