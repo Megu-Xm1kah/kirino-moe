@@ -226,8 +226,8 @@ does), so nothing here moves what the user is looking at.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, parent, child count, open approvals, `waiting_question` |
-| `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages, context used and limit when the backend has them |
+| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, parent, child count, `pinned`, open approvals, `waiting_question`; filter by `pinned` |
+| `chat_status` | R | One chat: busy, `pinned`, waiting approvals and questions, on screen, older messages, context used and limit when the backend has them |
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_models` | R | The harnesses and the models each offers now, the selected one marked |
 | `chat_kv` | W | A tree-scoped blackboard: get, set, list or delete one entry for handoffs across a chat tree |
@@ -246,6 +246,7 @@ does), so nothing here moves what the user is looking at.
 | `chat_delete` | W | Delete one chat by id (the id is required) |
 | `chat_rename` | W | Rename one chat by id |
 | `chat_archive` | W | Archive or unarchive one chat by id |
+| `chat_pin` | W | Pin a chat to the top of the sidebar or unpin it by id (only top-level chats pin) |
 | `chat_approve` | W | Approve the tool calls a chat waits on, all or one by name |
 | `chat_reject` | W | Reject the tool calls a chat waits on, all or one by name |
 | `chat_search` | R | Find chats by a word in their title or agent |

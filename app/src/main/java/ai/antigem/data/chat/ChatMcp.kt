@@ -84,6 +84,7 @@ object ChatMcp {
             emptyList(),
             "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
+            "pinned" to prop("boolean", "Only pinned (true) or unpinned (false) chats"),
             "parent" to prop("string", "Only the direct children of this chat id"),
             "include_archived" to prop("boolean", "Include archived chats (default false)"),
             "limit" to prop("number", "How many to return (default 15, at most 50)"),
@@ -146,6 +147,12 @@ object ChatMcp {
             listOf("id"),
             "id" to prop("string", "Chat id (required)"),
             "archived" to prop("boolean", "Archive (default true) or unarchive")))
+        put(tool("chat_pin",
+            "Pin a chat to the top of the sidebar list, or unpin it, like the sidebar's long-press. Only a top-level " +
+                "chat can be pinned (a nested one cannot). The sidebar updates at once.",
+            listOf("id"),
+            "id" to prop("string", "Chat id (required)"),
+            "pinned" to prop("boolean", "Pin (default true) or unpin (false)")))
         put(tool("chat_approve",
             "Approve the tool calls a chat is waiting on, optionally only one tool by name. chat_status lists " +
                 "what is waiting. Without an id, the chat on screen.",
@@ -251,6 +258,7 @@ object ChatMcp {
             "chat_delete" -> delete(vm, args)
             "chat_rename" -> rename(vm, args)
             "chat_archive" -> archive(vm, args)
+            "chat_pin" -> pin(vm, args)
             "chat_approve" -> respond(vm, args, approve = true)
             "chat_reject" -> respond(vm, args, approve = false)
             "chat_answer" -> answer(vm, args)
@@ -274,6 +282,7 @@ object ChatMcp {
         val agent = if (raw.isBlank()) null else agentOf(raw)
             ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
         val onlyRunning = if (args.has("running")) args.optBoolean("running") else null
+        val onlyPinned = if (args.has("pinned")) args.optBoolean("pinned") else null
         val archived = args.optBoolean("include_archived", false)
         val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }
         val tree = chatTree(vm)
@@ -281,6 +290,7 @@ object ChatMcp {
             .filter { agent == null || it.agent == agent }
             .filter { archived || !it.archived }
             .filter { onlyRunning == null || it.isRunning == onlyRunning }
+            .filter { onlyPinned == null || isPinned(vm, it.id) == onlyPinned }
             .filter { parentId == null || tree.parentOf[it.id] == parentId }
             .map { row(vm, it, tree) }
         return json(paged("chats", rows, args))
@@ -633,6 +643,25 @@ object ChatMcp {
             // the chat's archive flag now, and whether that is what was asked for
             put("archived", live.archived)
             put("matches", live.archived == want)
+        })
+    }
+
+    /** Pins a chat to the top of the sidebar (or unpins it), through the same app-level store the drawer reads. */
+    private fun pin(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat to pin or unpin.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val pinned = if (args.has("pinned")) args.optBoolean("pinned") else true
+        // like the sidebar's long-press: only a top-level chat can be pinned (unpinning always works)
+        val topLevel = chatTree(vm).parentOf[conv.id] == null
+        if (pinned && !topLevel) {
+            return error("Only a top-level chat can be pinned: \"${conv.title}\" is nested under another chat.")
+        }
+        ai.antigem.data.preferences.PinnedChats.init(vm.getApplication())
+        ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, pinned)
+        return json(row(vm, conv).apply {
+            put("top_level", topLevel)
+            if (!pinned && !topLevel) put("note", "It was nested, so the sidebar never showed it pinned; the stale pin is gone.")
         })
     }
 
@@ -1278,6 +1307,7 @@ object ChatMcp {
         if (c.modelId.isNotBlank()) put("model", c.modelId)
         put("updated", ago(c.updatedAt))
         put("archived", c.archived)
+        put("pinned", isPinned(vm, c.id))
         tree.parentOf[c.id]?.let { put("parent", it) }
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)
@@ -1285,6 +1315,12 @@ object ChatMcp {
         if (waiting > 0) put("waiting", waiting)
         // only what a live backend already holds: an idle chat is not scanned for this
         if (hasWaitingQuestion(vm, c.id)) put("waiting_question", true)
+    }
+
+    /** Whether the sidebar shows chat [id] pinned (the app-level pin store is loaded once). */
+    private fun isPinned(vm: ChatViewModel, id: String): Boolean {
+        ai.antigem.data.preferences.PinnedChats.init(vm.getApplication())
+        return ai.antigem.data.preferences.PinnedChats.isPinned(id)
     }
 
     /** A chat's messages if they are already in memory: on screen, or a live backend's. No agent load. */
