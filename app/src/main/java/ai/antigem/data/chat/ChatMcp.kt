@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
+import ai.antigem.data.jarvis.JarvisTasks
 import ai.antigem.data.jarvis.JarvisText
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
@@ -40,6 +41,11 @@ object ChatMcp {
     private const val MAX_LIMIT = 50
     /** Characters kept per question text and option label in chat_status. */
     private const val QUESTION_CHARS = 1_000
+    /** How deep a chat tree may nest (edges from the root), and how many chats it may hold in all. */
+    private const val MAX_TREE_DEPTH = 4
+    private const val MAX_TREE_DESCENDANTS = 30
+    /** The longest chat_wait: the bridge socket gives up after 30 seconds. */
+    private const val WAIT_MAX_SECONDS = 20.0
 
     private fun prop(type: String, description: String) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -62,6 +68,7 @@ object ChatMcp {
             emptyList(),
             "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
+            "parent" to prop("string", "Only the direct children of this chat id"),
             "include_archived" to prop("boolean", "Include archived chats (default false)"),
             "limit" to prop("number", "How many to return (default 15, at most 50)"),
             "offset" to prop("number", "How many to skip (default 0)")))
@@ -154,7 +161,7 @@ object ChatMcp {
         put(tool("chat_new",
             "Start a new chat on an agent in the background and return its id. The page does not move; the chat joins " +
                 "the list in a few seconds. Give text to prompt it right away. Every chat started this way nests " +
-                "under the chat that started it.",
+                "under the chat that started it, and a tree stays at most $MAX_TREE_DEPTH levels and $MAX_TREE_DESCENDANTS chats.",
             listOf("parent"),
             "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
             "parent" to prop("string", "Required: the chat that started it. Pass your own chat id from the hidden line \"Your chat id: ...\" in your messages."),
@@ -168,6 +175,30 @@ object ChatMcp {
             listOf("id"),
             "id" to prop("string", "Chat id (required: the chat to move)"),
             "parent" to prop("string", "The chat to nest it under (omit or empty: detach it to a root)")))
+        put(tool("chat_stop_tree",
+            "Stop a chat and every running chat under it, all at once. Naming the chat is required.",
+            listOf("id"), "id" to prop("string", "Chat id (required: the top of the tree to stop)")))
+        put(tool("chat_compact",
+            "Compact a chat's context now, when its live backend can. The chat must not be working on a turn.",
+            listOf("id"), "id" to prop("string", "Chat id (required: the chat to compact)")))
+        put(tool("chat_pending",
+            "Everything a chat and its whole subtree are waiting on, in one call: approvals and choice questions. " +
+                "Questions are read from chats already live in the app (an idle chat is not loaded for them). " +
+                "Without an id, the chat on screen.",
+            emptyList(), "id" to prop("string", "Chat id (default: the chat on screen)")))
+        put(tool("chat_results",
+            "The latest assistant message of several chats at once, with each one's busy and waiting state.",
+            listOf("ids"),
+            "ids" to JSONObject().put("type", "array").put("description", "Chat ids, at most 20")
+                .put("items", JSONObject().put("type", "string")),
+            "max_chars" to prop("number", "Characters kept per reply (default 800, at most 30000)")))
+        put(tool("chat_wait",
+            "Wait on several chats and return as soon as any of them goes idle or starts waiting on an approval " +
+                "or a question (at most 20 seconds).",
+            listOf("ids"),
+            "ids" to JSONObject().put("type", "array").put("description", "Chat ids to watch")
+                .put("items", JSONObject().put("type", "string")),
+            "timeout" to prop("number", "Seconds to wait (default 10, at most 20)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -191,6 +222,11 @@ object ChatMcp {
             "chat_stop" -> stop(vm, args)
             "chat_new" -> new(vm, args)
             "chat_reparent" -> reparent(vm, args)
+            "chat_stop_tree" -> stopTree(vm, args)
+            "chat_compact" -> compact(vm, args)
+            "chat_pending" -> pending(vm, args)
+            "chat_results" -> results(vm, args)
+            "chat_wait" -> wait(vm, args)
             else -> error("Unknown chat tool \"$name\".")
         }
     }
@@ -201,11 +237,14 @@ object ChatMcp {
             ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
         val onlyRunning = if (args.has("running")) args.optBoolean("running") else null
         val archived = args.optBoolean("include_archived", false)
+        val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }
+        val tree = chatTree(vm)
         val rows = vm.conversations.value
             .filter { agent == null || it.agent == agent }
             .filter { archived || !it.archived }
             .filter { onlyRunning == null || it.isRunning == onlyRunning }
-            .map { row(vm, it) }
+            .filter { parentId == null || tree.parentOf[it.id] == parentId }
+            .map { row(vm, it, tree) }
         return json(paged("chats", rows, args))
     }
 
@@ -223,6 +262,11 @@ object ChatMcp {
             if (conv.id == vm.currentConversation.value?.id) {
                 put("streaming", vm.isStreaming.value)
                 put("messages_shown", vm.messages.value.size)
+            }
+            // what the live backend already knows about the context window; nothing is loaded for it
+            contextOf(vm, conv)?.let { (used, limit) ->
+                if (used > 0) put("context_used", used)
+                if (limit > 0) put("context_limit", limit)
             }
             put("waiting", JSONArray().apply {
                 pending.forEach { put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary)) }
@@ -572,9 +616,10 @@ object ChatMcp {
     private fun search(vm: ChatViewModel, args: JSONObject): JSONObject {
         val q = args.optString("query").trim().lowercase()
         if (q.isBlank()) return error("Pass query: what to look for.")
+        val tree = chatTree(vm)
         val rows = vm.conversations.value
             .filter { it.title.lowercase().contains(q) || it.agent.name.lowercase().contains(q) }
-            .map { row(vm, it) }
+            .map { row(vm, it, tree) }
         return json(paged("chats", rows, args))
     }
 
@@ -618,6 +663,17 @@ object ChatMcp {
         if (!knownParent) {
             return error("No chat with id \"$parentId\": parent must be your own chat id from the hidden line in your messages.")
         }
+        // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end
+        val tree = chatTree(vm)
+        val depth = tree.depth(parentId) + 1
+        if (depth > MAX_TREE_DEPTH) {
+            return error("That would nest $depth levels deep; a chat tree is at most $MAX_TREE_DEPTH levels. Use a parent nearer the top.")
+        }
+        val root = tree.rootOf(parentId)
+        val descendants = tree.subtree(root).size
+        if (descendants >= MAX_TREE_DESCENDANTS) {
+            return error("The tree under \"$root\" already has $descendants chats; the limit is $MAX_TREE_DESCENDANTS.")
+        }
         val sendsText = args.optString("text").trim().isNotBlank()
         val chatId = runCatching {
             JarvisDriver.create(
@@ -652,24 +708,19 @@ object ChatMcp {
         val parentId = args.optString("parent").trim()
         val store = ai.antigem.data.preferences.SummonedChatLinks
         store.init(vm.getApplication())
-        val links = store.links.value
         if (parentId.isNotBlank()) {
             if (parentId == id) return error("A chat cannot be its own parent.")
             val known = vm.allConversations.value.any { it.id == parentId } ||
                 vm.jarvisConversations.value.any { it.id == parentId } ||
                 created.containsKey(parentId)
             if (!known) return error("No chat with id \"$parentId\": the parent must be a chat that exists.")
-            // a loop: id already sits above parent somewhere in the sidebar's chain (an agent's own parent
-            // first, then a summon link, the way the drawer resolves it)
-            val byId = (vm.allConversations.value + vm.jarvisConversations.value).associateBy { it.id }
-            fun parentOf(chatId: String): String? =
-                byId[chatId]?.parentConversationId?.takeIf { it != chatId && it in byId }
-                    ?: links[chatId]?.takeIf { it != chatId }
+            // a loop: id already sits above parent somewhere in the sidebar's chain
+            val tree = chatTree(vm)
             var cur: String? = parentId
             val seen = HashSet<String>()
             while (cur != null && seen.add(cur)) {
                 if (cur == id) return error("That would make a loop: \"$id\" is already a parent of \"$parentId\".")
-                cur = parentOf(cur)
+                cur = tree.parentOf[cur]
             }
             store.link(parentId, id)
         } else {
@@ -688,6 +739,204 @@ object ChatMcp {
         })
     }
 
+    /** Stops a chat and every running chat under it. */
+    private suspend fun stopTree(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the top of the tree to stop. Nothing stops by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val tree = chatTree(vm)
+        val ids = (listOf(conv.id) + tree.subtree(conv.id)).distinct()
+        val pendingIds = JarvisController.allPending().map { it.chatId }.toSet()
+        val results = JSONObject()
+        val idle = JSONArray()
+        for (chatId in ids) {
+            val c = vm.allConversations.value.firstOrNull { it.id == chatId } ?: created[chatId]
+            val working = JarvisDriver.isBusy(chatId) || c?.isRunning == true || c?.notFullyIdle == true ||
+                chatId in pendingIds || hasWaitingQuestion(vm, chatId)
+            if (!working) { idle.put(chatId); continue }
+            results.put(chatId, JarvisController.stopChat(chatId))
+        }
+        return json(JSONObject().apply {
+            put("id", conv.id)
+            put("chats", ids.size)
+            put("stopped", results.length())
+            if (idle.length() > 0) put("already_idle", idle)
+            if (results.length() > 0) put("results", results)
+        })
+    }
+
+    /** Compacts a chat's context through the backend attached to it. */
+    private suspend fun compact(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val id = args.optString("id").trim()
+        if (id.isBlank()) return error("Pass id: the chat to compact. Nothing compacts by default.")
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        if (JarvisDriver.isBusy(conv.id)) {
+            return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
+        }
+        val onScreen = vm.currentConversation.value?.id == conv.id
+        val route = when (conv.agent) {
+            AgentKind.LOCAL -> {
+                if (!onScreen) return error("The on-device chat compacts only while it is on screen.")
+                vm.localBackend.compact()
+                "screen"
+            }
+            AgentKind.AGY -> {
+                if (!onScreen) return error("An AGY chat compacts on screen: open it with chat_open first.")
+                vm.sendMessage("/compact")
+                "screen"
+            }
+            AgentKind.CLAUDE -> {
+                val b = claudeOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+                b.sendMessage("/compact")
+                "backend"
+            }
+            AgentKind.OPENCODE -> {
+                val b = openCodeOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+                b.compactNow()
+                "backend"
+            }
+            AgentKind.CODEX -> {
+                val b = codexOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+                b.compact()
+                "backend"
+            }
+            AgentKind.DSH -> {
+                val b = dshOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+                b.compact()
+                "backend"
+            }
+        }
+        return json(JSONObject().apply {
+            put("id", conv.id)
+            put("agent", conv.agent.name.lowercase())
+            put("compacting", true)
+            put("route", route)
+        })
+    }
+
+    /** Every approval and waiting question in a chat's subtree. */
+    private fun pending(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
+        val tree = chatTree(vm)
+        val ids = (listOf(conv.id) + tree.subtree(conv.id)).distinct()
+        val known = ids.toSet()
+        val approvals = JSONArray()
+        JarvisController.allPending().filter { it.chatId in known }.forEach { p ->
+            approvals.put(JSONObject().put("chat_id", p.chatId).put("tool", p.tool)
+                .put("risk", p.risk.name.lowercase()).put("summary", p.summary))
+        }
+        val questions = JSONArray()
+        var live = 0
+        ids.forEach { chatId ->
+            val msgs = liveMessages(vm, chatId) ?: return@forEach
+            live++
+            waitingQuestions(msgs).forEach { t ->
+                questionsJson(t.questionnaire, QUESTION_CHARS)?.let { qs ->
+                    questions.put(JSONObject().put("chat_id", chatId).put("tool", t.name).put("id", t.id).put("questions", qs))
+                }
+            }
+        }
+        return json(JSONObject().apply {
+            put("id", conv.id)
+            put("chats", ids.size)
+            put("live_scanned", live)
+            put("approvals", approvals)
+            put("questions", questions)
+            put("note", "Questions come from chats already live in the app; an idle chat is not loaded for them.")
+        })
+    }
+
+    /** The latest assistant message of each chat, with its state. */
+    private suspend fun results(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val arr = args.optJSONArray("ids") ?: return error("Pass ids: the chats to read.")
+        val ids = (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return error("Pass ids: the chats to read.")
+        if (ids.size > 20) return error("At most 20 ids per call.")
+        val max = args.optInt("max_chars", 800).coerceIn(100, 30_000)
+        val out = JSONArray()
+        ids.forEach { id ->
+            val conv = vm.allConversations.value.firstOrNull { it.id == id } ?: created[id]
+            if (conv == null) {
+                out.put(JSONObject().put("id", id).put("error", "No chat with that id."))
+                return@forEach
+            }
+            val msgs = runCatching { JarvisController.readChat(id) }.getOrDefault(emptyList())
+            val last = msgs.asReversed().firstOrNull {
+                it.role == MessageRole.ASSISTANT && (it.content.isNotBlank() || it.toolCalls.isNotEmpty())
+            }
+            out.put(JSONObject().apply {
+                put("id", id)
+                put("title", conv.title)
+                put("agent", conv.agent.name.lowercase())
+                put("busy", JarvisDriver.isBusy(id) || conv.isRunning || conv.notFullyIdle)
+                put("waiting", waitingJson(vm, id))
+                if (last != null) put("reply", JSONObject().apply {
+                    val whole = JarvisText.report(last.content)
+                    put("text", if (whole.length > max) whole.take(max) + "…" else whole)
+                    if (whole.length > max) put("cut", true)
+                    if (last.toolCalls.isNotEmpty()) put("tools", JSONArray().apply {
+                        last.toolCalls.forEach { t -> put(JSONObject().put("name", t.name).put("status", t.status)) }
+                    })
+                    if (last.isStreaming) put("streaming", true)
+                    put("time", ago(last.createdAt))
+                })
+            })
+        }
+        return json(JSONObject().put("results", out))
+    }
+
+    /** Waits on several chats, returning as soon as one settles (idle or waiting). */
+    private suspend fun wait(vm: ChatViewModel, args: JSONObject): JSONObject {
+        val arr = args.optJSONArray("ids") ?: return error("Pass ids: the chats to watch.")
+        val ids = (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return error("Pass ids: the chats to watch.")
+        val seconds = args.optDouble("timeout", 10.0).coerceIn(0.0, WAIT_MAX_SECONDS)
+        val timeoutMs = (seconds * 1000).toLong()
+        val start = System.currentTimeMillis()
+        var states = ids.map { stateOf(vm, it) }
+        while (states.all { it.optString("state") == "running" } && System.currentTimeMillis() - start < timeoutMs) {
+            delay(500)
+            states = ids.map { stateOf(vm, it) }
+        }
+        val settled = states.any { it.optString("state") != "running" }
+        return json(JSONObject().apply {
+            put("waited_ms", System.currentTimeMillis() - start)
+            put("settled", settled)
+            put("timed_out", !settled)
+            put("states", JSONArray().apply { states.forEach { put(it) } })
+        })
+    }
+
+    /** One chat's state right now, from what is already in memory. */
+    private fun stateOf(vm: ChatViewModel, id: String): JSONObject {
+        val conv = vm.allConversations.value.firstOrNull { it.id == id } ?: created[id]
+        val approvals = JarvisController.allPending().count { it.chatId == id }
+        val questions = waitingQuestions(liveMessages(vm, id).orEmpty()).size
+        val busy = JarvisDriver.isBusy(id) || conv?.isRunning == true || conv?.notFullyIdle == true
+        return JSONObject().apply {
+            put("id", id)
+            put("busy", busy)
+            put("waiting_approval", approvals)
+            put("waiting_question", questions)
+            put("state", when {
+                approvals > 0 || questions > 0 -> "waiting"
+                busy -> "running"
+                conv == null -> "unknown"
+                else -> "idle"
+            })
+        }
+    }
+
+    /** What a chat waits on now: approvals and choice questions (questions from live messages only). */
+    private fun waitingJson(vm: ChatViewModel, id: String): JSONArray = JSONArray().apply {
+        JarvisController.allPending().filter { it.chatId == id }.forEach {
+            put(JSONObject().put("tool", it.tool).put("risk", it.risk.name.lowercase()).put("summary", it.summary))
+        }
+        waitingQuestions(liveMessages(vm, id).orEmpty()).forEach { t ->
+            put(JSONObject().put("tool", t.name).put("kind", "question"))
+        }
+    }
+
     /** The chat [args] names, else the chat on screen (null: neither). */
     private fun resolve(vm: ChatViewModel, args: JSONObject): Conversation? {
         val id = args.optString("id").trim()
@@ -701,7 +950,8 @@ object ChatMcp {
         return created[id]
     }
 
-    private fun row(vm: ChatViewModel, c: Conversation) = JSONObject().apply {
+    private fun row(vm: ChatViewModel, c: Conversation, known: Tree? = null) = JSONObject().apply {
+        val tree = known ?: chatTree(vm)
         put("id", c.id)
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
@@ -712,7 +962,8 @@ object ChatMcp {
         if (c.modelId.isNotBlank()) put("model", c.modelId)
         put("updated", ago(c.updatedAt))
         put("archived", c.archived)
-        if (!c.parentConversationId.isNullOrBlank()) put("parent", c.parentConversationId)
+        tree.parentOf[c.id]?.let { put("parent", it) }
+        put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)
         val waiting = JarvisController.allPending().count { it.chatId == c.id }
         if (waiting > 0) put("waiting", waiting)
@@ -720,14 +971,14 @@ object ChatMcp {
         if (hasWaitingQuestion(vm, c.id)) put("waiting_question", true)
     }
 
+    /** A chat's messages if they are already in memory: on screen, or a live backend's. No agent load. */
+    private fun liveMessages(vm: ChatViewModel, id: String): List<ChatMessage>? =
+        if (vm.currentConversation.value?.id == id) vm.messages.value
+        else JarvisController.liveMessagesOf(id)
+
     /** Whether a choice question waits in chat [id], read from messages already in memory (no agent load). */
-    private fun hasWaitingQuestion(vm: ChatViewModel, id: String): Boolean {
-        val msgs = if (vm.currentConversation.value?.id == id) vm.messages.value
-            else JarvisController.liveMessagesOf(id) ?: return false
-        return msgs.asReversed().any { m ->
-            m.toolCalls.any { it.status == "AWAITING_CHOICE" && it.questionnaire?.questions?.isNotEmpty() == true }
-        }
-    }
+    private fun hasWaitingQuestion(vm: ChatViewModel, id: String): Boolean =
+        waitingQuestions(liveMessages(vm, id).orEmpty()).isNotEmpty()
 
     private fun paged(key: String, items: List<JSONObject>, args: JSONObject): JSONObject {
         val limit = args.optInt("limit", DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
@@ -771,6 +1022,98 @@ object ChatMcp {
                 })
             }
         }
+    }
+
+    /**
+     * The sidebar's tree: a chat's parent (its agent's own first, then a summon link) and its children.
+     * Built from what the app lists now, plus chats chat_new started that the list has not picked up yet.
+     */
+    private class Tree(val parentOf: Map<String, String>, val childrenOf: Map<String, List<String>>) {
+        /** Edges between [id] and the top of its tree. */
+        fun depth(id: String): Int {
+            var n = 0
+            var cur = parentOf[id]
+            val seen = HashSet<String>()
+            while (cur != null && seen.add(cur)) { n++; cur = parentOf[cur] }
+            return n
+        }
+
+        /** The top chat above [id] (itself when it has no parent). */
+        fun rootOf(id: String): String {
+            var cur = id
+            val seen = HashSet<String>()
+            while (true) {
+                val p = parentOf[cur] ?: return cur
+                if (!seen.add(p)) return cur
+                cur = p
+            }
+        }
+
+        /** Every chat under [id], all levels ([id] itself is not in it). */
+        fun subtree(id: String): List<String> {
+            val out = ArrayList<String>()
+            val queue = ArrayDeque<String>()
+            val seen = HashSet<String>().apply { add(id) }
+            queue.add(id)
+            while (queue.isNotEmpty()) {
+                for (child in childrenOf[queue.removeFirst()].orEmpty()) {
+                    if (seen.add(child)) { out.add(child); queue.add(child) }
+                }
+            }
+            return out
+        }
+    }
+
+    private fun chatTree(vm: ChatViewModel): Tree {
+        val store = ai.antigem.data.preferences.SummonedChatLinks
+        store.init(vm.getApplication())
+        val byId = (vm.allConversations.value + vm.jarvisConversations.value + created.values)
+            .distinctBy { it.id }.associateBy { it.id }
+        val links = store.links.value
+        val parentOf = buildMap {
+            byId.forEach { (id, conv) ->
+                val parent = conv.parentConversationId?.takeIf { it != id && it in byId }
+                    ?: links[id]?.takeIf { it != id && it in byId }
+                if (parent != null) put(id, parent)
+            }
+        }
+        return Tree(parentOf, parentOf.entries.groupBy({ it.value }, { it.key }))
+    }
+
+    /** The live backend attached to chat [id], if any: the screen's for the open chat, else the chat's own. */
+    private fun claudeOf(vm: ChatViewModel, id: String) =
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.CLAUDE) vm.claudeBackend
+        else JarvisDriver.claudeOf(id) ?: JarvisTasks.backendOf(id))
+            ?.takeIf { it.currentConversation.value?.id == id }
+
+    private fun openCodeOf(vm: ChatViewModel, id: String) =
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackend
+        else JarvisDriver.openCodeOf(id) ?: JarvisTasks.openCodeBackendOf(id))
+            ?.takeIf { it.currentConversation.value?.id == id }
+
+    private fun codexOf(vm: ChatViewModel, id: String) =
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackend
+        else JarvisDriver.codexOf(id) ?: JarvisTasks.codexBackendOf(id))
+            ?.takeIf { it.currentConversation.value?.id == id }
+
+    private fun dshOf(vm: ChatViewModel, id: String) =
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend
+        else JarvisDriver.dshOf(id) ?: JarvisTasks.dshBackendOf(id))
+            ?.takeIf { it.currentConversation.value?.id == id }
+
+    /** The live backend's context reading for [conv] (used tokens, window), when it has one. */
+    private fun contextOf(vm: ChatViewModel, conv: Conversation): Pair<Long, Long>? = when (conv.agent) {
+        AgentKind.OPENCODE -> openCodeOf(vm, conv.id)?.contextUsage?.value?.let { it.used to it.limit }
+        AgentKind.CLAUDE -> claudeOf(vm, conv.id)?.contextUsage?.value?.let { it.totalTokens to it.maxTokens }
+        AgentKind.CODEX -> codexOf(vm, conv.id)?.contextReading?.value?.let { it.used to (it.limit ?: 0L) }
+        AgentKind.DSH -> dshOf(vm, conv.id)?.contextInfo?.value?.takeIf { it.tokens > 0 || it.window > 0 }
+            ?.let { it.tokens to it.window }
+        AgentKind.AGY -> if (vm.currentConversation.value?.id == conv.id) {
+            vm.agyBackend.contextUsage.value?.usage?.let { it.estimated_tokens_used.toLong() to it.max_context_tokens.toLong() }
+        } else null
+        AgentKind.LOCAL -> if (vm.currentConversation.value?.id == conv.id) {
+            vm.localBackend.contextUsed.value.takeIf { it > 0 }?.let { it.toLong() to 0L }
+        } else null
     }
 
     /** Waits up to [timeoutMs] for [done], then says whether it held. */

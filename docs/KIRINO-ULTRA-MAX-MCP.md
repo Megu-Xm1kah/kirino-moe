@@ -221,13 +221,18 @@ does), so nothing here moves what the user is looking at.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, open approvals, `waiting_question` |
-| `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages |
+| `chat_list` | R | Chats newest first: id, title, agent, running, model, project, parent, child count, open approvals, `waiting_question` |
+| `chat_status` | R | One chat: busy, waiting approvals and questions, on screen, older messages, context used and limit when the backend has them |
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_prompt` | W | Send a prompt into a chat, on screen or not |
 | `chat_stop` | W | Stop a chat's turn, on screen or not |
 | `chat_new` | W | Start a chat in the background, prompt it at once, page stays. With no prompt it is local until its first turn, so it is not in the list yet |
 | `chat_reparent` | W | Move one chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
+| `chat_stop_tree` | W | Stop a chat and every running chat under it |
+| `chat_compact` | W | Compact one chat's context through its live backend |
+| `chat_pending` | R | Every approval and waiting question in a chat's subtree |
+| `chat_results` | R | The latest assistant message and state of several chats |
+| `chat_wait` | R | Wait until any of several chats goes idle or starts waiting (at most 20 s) |
 | `chat_model` | W | Switch one chat's model by id, then say whether its turn survived |
 | `chat_open` | W | Show one chat by id (it moves the page) |
 | `chat_fork` | W | Copy one chat by id and show the copy (it moves the page) |

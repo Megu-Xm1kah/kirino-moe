@@ -36,16 +36,21 @@ Live tools (`app_ui_*`) need the app in front and a window to copy. The element 
 service (Settings, Android automation) as well, and the tools say which one is missing. Refs last until the next
 snapshot or find.
 
-## chat_mcp: the chats (18)
+## chat_mcp: the chats (23)
 
 | Tool | Access | Arguments | Does |
 |---|---|---|---|
-| `chat_list` | Reads | agent, running, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, approvals, `waiting_question` |
-| `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent |
-| `chat_status` | Reads | id | Busy, waiting approvals and questions (prompt, options), screen, older messages, streaming |
+| `chat_list` | Reads | agent, running, parent, include_archived, limit, offset | Chats with id, title, agent, running, model, project, `parent`, `child_count`, approvals, `waiting_question` |
+| `chat_search` | Reads | **query**, limit, offset | Find chats by title or agent; rows carry `parent` and `child_count` |
+| `chat_status` | Reads | id | Busy, waiting approvals and questions (prompt, options), screen, older messages, streaming, `context_used` / `context_limit` when the live backend has them |
 | `chat_messages` | Reads | id, limit, offset, from_end, role, include_tools, include_thoughts, max_chars | A chat's messages, cut and marked; a waiting question's prompt and options with `include_tools` |
-| `chat_new` | Writes | agent, text, project, model | Start a chat in the background, page stays |
+| `chat_new` | Writes | agent, parent, text, project, model | Start a chat in the background under `parent`, page stays; refuses a tree deeper than 4 or over 30 chats |
 | `chat_reparent` | Writes | **id**, parent | Move a chat under another in the sidebar tree, or detach it to a root; refuses self-parent and loops |
+| `chat_stop_tree` | Writes | **id** | Stop a chat and every running chat under it |
+| `chat_compact` | Writes | **id** | Compact a chat's context through its live backend |
+| `chat_pending` | Reads | id | Every approval and waiting question in a chat's subtree, in one call |
+| `chat_results` | Reads | **ids**, max_chars | The latest assistant message plus busy/waiting state, for several chats |
+| `chat_wait` | Reads | **ids**, timeout | Wait until any chat goes idle or starts waiting (at most 20 s) |
 | `chat_prompt` | Writes | **text**, id | Send into a chat, on screen or not |
 | `chat_stop` | Writes | id | Stop a turn, on screen or not |
 | `chat_model` | Writes | **id**, **model** | Switch a chat's model, report `turn_kept` |
