@@ -3066,7 +3066,9 @@ private data class McpPreset(
     val spec: ai.antigem.domain.model.McpServerSpec?,
     /** Opens its own flow instead of the server editor (REA's tool group picker). */
     val onClick: (() -> Unit)? = null,
-    val added: Boolean = false
+    val added: Boolean = false,
+    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
+    val individual: Boolean = false
 )
 
 /** One preset in the MCP screens' grid (also used by the Claude CLI MCP settings). */
@@ -3534,20 +3536,20 @@ private fun McpSubScreen(
                 // No spec: opens the picker for an installed plugin's own MCP
                 McpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
                 McpPreset(L.common.pluginDeveloper, L.settings.dialog.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple,
-                    localSpec(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
+                    localSpec(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
                 McpPreset(L.common.miniAppDeveloper, L.settings.dialog.buildTestSignMiniApps, androidx.compose.material.icons.Icons.Outlined.Apps, GeminiBlue,
-                    localSpec(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer")),
-                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec("browser_mcp", "/browser")),
-                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec("terminal_mcp", "/terminal")),
+                    localSpec(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
+                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec("browser_mcp", "/browser"), individual = true),
+                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec("terminal_mcp", "/terminal"), individual = true),
                 McpPreset(L.settings.dialog.android, L.settings.dialog.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal,
-                    localSpec(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android")),
+                    localSpec(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
                 McpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo,
                     localSpec(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
-                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(bridge.NOTES_MCP_NAME, "/notes")),
-                McpPreset(L.common.jarvis, L.settings.dialog.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.JARVIS_MCP_NAME, "/jarvis")),
-                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme")),
-                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language")),
-                McpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, localSpec(bridge.PET_MCP_NAME, "/pet")),
+                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
+                McpPreset(L.common.jarvis, L.settings.dialog.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
+                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme"), individual = true),
+                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+                McpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, localSpec(bridge.PET_MCP_NAME, "/pet"), individual = true),
                 McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
                     ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to ""))),
                 // REA runs in the terminal's proot-distro Ubuntu; the tile picks its tool groups
@@ -3555,11 +3557,15 @@ private fun McpSubScreen(
                     onClick = { showReaDialog = true },
                     added = mcpServers.any { it.spec?.serverUrl.isNullOrBlank() && ai.antigem.data.rea.ReaManager.isReaCommand(it.spec?.command) })
             ).filterNotNull()
+            val sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
+                ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
+            val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+                context.applicationContext, ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY
+            )
             if (chooseKirinoTools && kirinoToolsAvailable) {
                 ai.antigem.ui.settings.KirinoMcpPicker(
                     profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY,
-                    sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
-                        ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
+                    sectionTitles = sectionTitles,
                     connect = { url, key ->
                         ai.antigem.domain.model.McpServerSpec(
                             serverName = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME,
@@ -3580,29 +3586,40 @@ private fun McpSubScreen(
                 ai.antigem.ui.settings.KirinoUltraMaxHero(
                     accent = ClaudeTerracotta,
                     enabled = kirinoToolsAvailable,
-                    toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
-                        LocalContext.current.applicationContext, ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY
-                    ).size,
+                    toolsOn = kirinoAllowed.size,
+                    activeGroups = ai.antigem.ui.settings.activeKirinoGroups(kirinoAllowed, sectionTitles),
                     onClick = { chooseKirinoTools = true }
                 )
-                presets.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { p ->
-                            val found = p.spec?.let { existing(it) }
-                            McpPresetTile(p.name, p.subtitle, p.icon, p.accent, added = found != null || p.added, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                if (p.onClick != null) {
-                                    p.onClick.invoke()
-                                } else if (p.spec == null) {
-                                    chooseWebViewExtension = true
-                                } else {
-                                    serverToEdit = found?.spec ?: p.spec
-                                    showDialog = true
+                val grid: @Composable (List<McpPreset>) -> Unit = { list ->
+                    list.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { p ->
+                                val found = p.spec?.let { existing(it) }
+                                McpPresetTile(p.name, p.subtitle, p.icon, p.accent, added = found != null || p.added, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    if (p.onClick != null) {
+                                        p.onClick.invoke()
+                                    } else if (p.spec == null) {
+                                        chooseWebViewExtension = true
+                                    } else {
+                                        serverToEdit = found?.spec ?: p.spec
+                                        showDialog = true
+                                    }
                                 }
                             }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+                val individual = presets.filter { it.individual }
+                ai.antigem.ui.settings.IndividualKirinoServersSection(
+                    addedCount = individual.count { p -> p.added || p.spec?.let { existing(it) } != null },
+                    modifier = Modifier.searchableSetting(
+                        SettingsSection.MCP, L.settings.kirinoMcp.individualServers,
+                        hint = L.settings.kirinoMcp.individualServersHint,
+                        keywords = "individual kirino servers browser terminal android notes jarvis theme language pets mini app plugin developer"
+                    )
+                ) { grid(individual) }
+                grid(presets.filterNot { it.individual })
             }
         }
 

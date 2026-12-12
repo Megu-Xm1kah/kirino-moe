@@ -615,17 +615,17 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
     // the Network Interceptor preset only while it is on (Settings → Network Interceptor)
     val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
-        ClaudeMcpPreset(L.common.pluginDeveloper, L.claude.settings.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
-        ClaudeMcpPreset(L.common.miniAppDeveloper, L.claude.settings.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer")),
-        ClaudeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser")),
-        ClaudeMcpPreset(L.common.terminal, L.claude.settings.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal")),
-        ClaudeMcpPreset(L.claude.settings.android, L.claude.settings.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android")),
+        ClaudeMcpPreset(L.common.pluginDeveloper, L.claude.settings.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
+        ClaudeMcpPreset(L.common.miniAppDeveloper, L.claude.settings.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
+        ClaudeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
+        ClaudeMcpPreset(L.common.terminal, L.claude.settings.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
+        ClaudeMcpPreset(L.claude.settings.android, L.claude.settings.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
         ClaudeMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
-        ClaudeMcpPreset(L.common.notesToDos, L.claude.settings.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes")),
-        ClaudeMcpPreset(L.common.jarvis, L.claude.settings.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis")),
-        ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme")),
-        ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language")),
-        ClaudeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet")),
+        ClaudeMcpPreset(L.common.notesToDos, L.claude.settings.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
+        ClaudeMcpPreset(L.common.jarvis, L.claude.settings.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
+        ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
+        ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+        ClaudeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         ClaudeMcpPreset(L.common.stitch, L.claude.settings.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             ClaudeMcpAddRequest(name = "stitch", transport = "http", url = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
     )
@@ -672,37 +672,53 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
         ClaudeMcpPreset("REA", L.claude.settings.reverseEngineeringApkNative, Icons.Outlined.BugReport, ai.antigem.theme.AppColors.accentPink, null) +
         ClaudeMcpPreset(L.claude.settings.customServer, L.claude.settings.anyStdioHttpOrSseServer, Icons.Outlined.Add, ClaudeAccent, null)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        tiles.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { p ->
-                    val req = p.request
-                    val isRea = p.name == "REA" && req == null
-                    // The plugin developer may already be added under its old name
-                    val added = if (isRea) reaServers.isNotEmpty()
-                        else req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
-                    val busy = req != null && req.name in ops
-                    ai.antigem.ui.settings.McpPresetTile(
-                        name = p.name,
-                        subtitle = if (busy) L.claude.settings.adding else p.subtitle,
-                        icon = p.icon,
-                        accent = p.accent,
-                        added = added,
-                        addedLabel = L.common.added,
-                        // REA can be added more than once (different tool groups)
-                        enabled = isRea || (!added && !busy),
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                    ) {
-                        when {
-                            req != null -> addDraft = req
-                            isRea -> showReaDialog = true
-                            p.name == L.claude.settings.customServer -> addDraft = ClaudeMcpAddRequest(name = "")
-                            else -> chooseWebViewExtension = true
+        val grid: @Composable (List<ClaudeMcpPreset>) -> Unit = { list ->
+            list.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { p ->
+                        val req = p.request
+                        val isRea = p.name == "REA" && req == null
+                        // The plugin developer may already be added under its old name
+                        val added = if (isRea) reaServers.isNotEmpty()
+                            else req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
+                        val busy = req != null && req.name in ops
+                        ai.antigem.ui.settings.McpPresetTile(
+                            name = p.name,
+                            subtitle = if (busy) L.claude.settings.adding else p.subtitle,
+                            icon = p.icon,
+                            accent = p.accent,
+                            added = added,
+                            addedLabel = L.common.added,
+                            // REA can be added more than once (different tool groups)
+                            enabled = isRea || (!added && !busy),
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        ) {
+                            when {
+                                req != null -> addDraft = req
+                                isRea -> showReaDialog = true
+                                p.name == L.claude.settings.customServer -> addDraft = ClaudeMcpAddRequest(name = "")
+                                else -> chooseWebViewExtension = true
+                            }
                         }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
+        val individual = tiles.filter { it.individual }
+        ai.antigem.ui.settings.IndividualKirinoServersSection(
+            addedCount = individual.count { p ->
+                val req = p.request
+                req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
+            },
+            modifier = Modifier.searchableSetting(
+                SettingsSection.CLAUDE_PAGE, L.settings.kirinoMcp.individualServers,
+                hint = L.settings.kirinoMcp.individualServersHint,
+                keywords = "individual kirino servers browser terminal android notes jarvis theme language pets mini app plugin developer",
+                page = "MCP"
+            )
+        ) { grid(individual) }
+        grid(tiles.filterNot { it.individual })
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1400,5 +1416,7 @@ private data class ClaudeMcpPreset(
     val subtitle: String,
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
     val accent: Color,
-    val request: ClaudeMcpAddRequest?
+    val request: ClaudeMcpAddRequest?,
+    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
+    val individual: Boolean = false
 )

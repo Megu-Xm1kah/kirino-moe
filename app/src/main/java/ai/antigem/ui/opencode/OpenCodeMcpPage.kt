@@ -95,7 +95,15 @@ private data class McpDraft(
     val isNew: Boolean = true
 )
 
-private class OpenCodeMcpPreset(val name: String, val subtitle: String, val icon: ImageVector, val accent: Color, val draft: McpDraft?)
+private class OpenCodeMcpPreset(
+    val name: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accent: Color,
+    val draft: McpDraft?,
+    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
+    val individual: Boolean = false
+)
 
 private fun lines(map: Map<String, String>) = map.entries.joinToString("\n") { "${it.key}: ${it.value}" }
 
@@ -155,17 +163,17 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
     val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
         OpenCodeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        OpenCodeMcpPreset(L.common.pluginDeveloper, L.opencode.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
-        OpenCodeMcpPreset(L.common.miniAppDeveloper, L.opencode.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer")),
-        OpenCodeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser")),
-        OpenCodeMcpPreset(L.common.terminal, L.opencode.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal")),
-        OpenCodeMcpPreset(L.opencode.mcp.android, L.opencode.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android")),
+        OpenCodeMcpPreset(L.common.pluginDeveloper, L.opencode.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
+        OpenCodeMcpPreset(L.common.miniAppDeveloper, L.opencode.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
+        OpenCodeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
+        OpenCodeMcpPreset(L.common.terminal, L.opencode.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
+        OpenCodeMcpPreset(L.opencode.mcp.android, L.opencode.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
         OpenCodeMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
-        OpenCodeMcpPreset(L.common.notesToDos, L.opencode.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes")),
-        OpenCodeMcpPreset(L.common.jarvis, L.opencode.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis")),
-        OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme")),
-        OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language")),
-        OpenCodeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet")),
+        OpenCodeMcpPreset(L.common.notesToDos, L.opencode.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
+        OpenCodeMcpPreset(L.common.jarvis, L.opencode.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
+        OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
+        OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+        OpenCodeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         OpenCodeMcpPreset(L.common.stitch, L.opencode.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
@@ -173,11 +181,15 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
         OpenCodeMcpPreset(L.opencode.mcp.customServer, L.opencode.mcp.anyRemoteHttpOrLocalCommand, Icons.Outlined.Add, OpenCodeAccent, McpDraft())
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
+    val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
+        ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
+    val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+        context, ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE
+    )
     if (chooseKirinoTools && kirinoToolsAvailable) {
         ai.antigem.ui.settings.KirinoMcpPicker(
             profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE,
-            sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-                ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
+            sectionTitles = sectionTitles,
             connect = { url, key ->
                 backend.client.mcpList().fold(
                     onSuccess = { configured ->
@@ -268,36 +280,51 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
             ai.antigem.ui.settings.KirinoUltraMaxHero(
                 accent = OpenCodeAccent,
                 enabled = kirinoToolsAvailable,
-                toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
-                    context, ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE
-                ).size,
+                toolsOn = kirinoAllowed.size,
+                activeGroups = ai.antigem.ui.settings.activeKirinoGroups(kirinoAllowed, sectionTitles),
                 onClick = { chooseKirinoTools = true }
             )
-            presets.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { p ->
-                        val d = p.draft
-                        val name = d?.name.orEmpty()
-                        val isRea = p.name == "REA" && d == null
-                        val added = if (isRea) reaServers.isNotEmpty()
-                            else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
-                        ai.antigem.ui.settings.McpPresetTile(
-                            name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
-                            added = added, addedLabel = L.common.added,
-                            // REA can be added more than once (different tool groups)
-                            enabled = isRea || !added,
-                            modifier = Modifier.weight(1f).fillMaxHeight()
-                        ) {
-                            when {
-                                isRea -> showReaDialog = true
-                                d == null -> choosePlugin = true
-                                else -> draft = d
+            val grid: @Composable (List<OpenCodeMcpPreset>) -> Unit = { list ->
+                list.chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { p ->
+                            val d = p.draft
+                            val name = d?.name.orEmpty()
+                            val isRea = p.name == "REA" && d == null
+                            val added = if (isRea) reaServers.isNotEmpty()
+                                else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                            ai.antigem.ui.settings.McpPresetTile(
+                                name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
+                                added = added, addedLabel = L.common.added,
+                                // REA can be added more than once (different tool groups)
+                                enabled = isRea || !added,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            ) {
+                                when {
+                                    isRea -> showReaDialog = true
+                                    d == null -> choosePlugin = true
+                                    else -> draft = d
+                                }
                             }
                         }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+            val individual = presets.filter { it.individual }
+            ai.antigem.ui.settings.IndividualKirinoServersSection(
+                addedCount = individual.count { p ->
+                    val name = p.draft?.name.orEmpty()
+                    name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                },
+                modifier = Modifier.searchableSetting(
+                    SettingsSection.OPENCODE_PAGE, L.settings.kirinoMcp.individualServers,
+                    hint = L.settings.kirinoMcp.individualServersHint,
+                    keywords = "individual kirino servers browser terminal android notes jarvis theme language pets mini app plugin developer",
+                    page = "MCP"
+                )
+            ) { grid(individual) }
+            grid(presets.filterNot { it.individual })
         }
     }
 

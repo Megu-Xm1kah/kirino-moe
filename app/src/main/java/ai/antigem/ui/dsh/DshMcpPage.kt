@@ -113,7 +113,9 @@ private class DshMcpPreset(
     val icon: ImageVector,
     val accent: Color,
     val draft: DshMcpDraft?,
-    val rea: Boolean = false
+    val rea: Boolean = false,
+    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
+    val individual: Boolean = false
 )
 
 private fun dshHeaderLines(map: Map<String, String>) = map.entries.joinToString("\n") { "${it.key}: ${it.value}" }
@@ -273,17 +275,17 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
     val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
         DshMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        DshMcpPreset(L.common.pluginDeveloper, L.codex.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
-        DshMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer")),
-        DshMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser")),
-        DshMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal")),
-        DshMcpPreset(L.codex.mcp.android, L.codex.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android")),
+        DshMcpPreset(L.common.pluginDeveloper, L.codex.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
+        DshMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
+        DshMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
+        DshMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
+        DshMcpPreset(L.codex.mcp.android, L.codex.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
         DshMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
-        DshMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes")),
-        DshMcpPreset(L.common.jarvis, L.codex.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis")),
-        DshMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme")),
-        DshMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language")),
-        DshMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet")),
+        DshMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
+        DshMcpPreset(L.common.jarvis, L.codex.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
+        DshMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
+        DshMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+        DshMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
@@ -291,11 +293,15 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
         DshMcpPreset(L.codex.mcp.customServer, L.codex.mcp.anyRemoteHttpOrLocalCommand, Icons.Outlined.Add, DshAccent, DshMcpDraft())
     )
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
+    val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
+        ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
+    val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
+        context, ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH
+    )
     if (chooseKirinoTools && kirinoToolsAvailable) {
         ai.antigem.ui.settings.KirinoMcpPicker(
             profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH,
-            sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-                ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup),
+            sectionTitles = sectionTitles,
             connect = { url, key ->
                 suspendCancellableCoroutine { cont ->
                     val name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME
@@ -376,35 +382,50 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
                 ai.antigem.ui.settings.KirinoUltraMaxHero(
                     accent = DshAccent,
                     enabled = kirinoToolsAvailable,
-                    toolsOn = ai.antigem.data.remote.KirinoMcpAccess.allowed(
-                        context, ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH
-                    ).size,
+                    toolsOn = kirinoAllowed.size,
+                    activeGroups = ai.antigem.ui.settings.activeKirinoGroups(kirinoAllowed, sectionTitles),
                     onClick = { chooseKirinoTools = true }
                 )
-                presets.chunked(2).forEach { row ->
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { p ->
-                            val d = p.draft
-                            val name = d?.name.orEmpty()
-                            val added = if (p.rea) reaServers.isNotEmpty()
-                                else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
-                            ai.antigem.ui.settings.McpPresetTile(
-                                name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
-                                added = added, addedLabel = L.common.added,
-                                // REA can be added more than once (different tool groups)
-                                enabled = loaded && busy == null && (p.rea || !added),
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            ) {
-                                when {
-                                    p.rea -> showReaDialog = true
-                                    d == null -> choosePlugin = true
-                                    else -> draft = d
+                val grid: @Composable (List<DshMcpPreset>) -> Unit = { list ->
+                    list.chunked(2).forEach { row ->
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { p ->
+                                val d = p.draft
+                                val name = d?.name.orEmpty()
+                                val added = if (p.rea) reaServers.isNotEmpty()
+                                    else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                                ai.antigem.ui.settings.McpPresetTile(
+                                    name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
+                                    added = added, addedLabel = L.common.added,
+                                    // REA can be added more than once (different tool groups)
+                                    enabled = loaded && busy == null && (p.rea || !added),
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                ) {
+                                    when {
+                                        p.rea -> showReaDialog = true
+                                        d == null -> choosePlugin = true
+                                        else -> draft = d
+                                    }
                                 }
                             }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+                val individual = presets.filter { it.individual }
+                ai.antigem.ui.settings.IndividualKirinoServersSection(
+                    addedCount = individual.count { p ->
+                        val name = p.draft?.name.orEmpty()
+                        name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                    },
+                    modifier = Modifier.searchableSetting(
+                        SettingsSection.DSH_PAGE, L.settings.kirinoMcp.individualServers,
+                        hint = L.settings.kirinoMcp.individualServersHint,
+                        keywords = "individual kirino servers browser terminal android notes jarvis theme language pets mini app plugin developer",
+                        page = "MCP"
+                    )
+                ) { grid(individual) }
+                grid(presets.filterNot { it.individual })
             }
         }
 

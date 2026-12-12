@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
@@ -38,6 +39,7 @@ internal fun KirinoUltraMaxHero(
     accent: Color,
     enabled: Boolean,
     toolsOn: Int,
+    activeGroups: List<String> = emptyList(),
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -78,10 +80,15 @@ internal fun KirinoUltraMaxHero(
                     }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        if (!enabled) L.settings.kirinoMcp.localOnly
-                        else if (toolsOn > 0) L.settings.kirinoMcp.toolsOn(toolsOn)
-                        else L.settings.kirinoMcp.subtitle,
+                        when {
+                            !enabled -> L.settings.kirinoMcp.localOnly
+                            toolsOn > 0 -> L.settings.kirinoMcp.toolsOn(toolsOn) +
+                                if (activeGroups.isNotEmpty()) " · " + activeGroups.joinToString(", ") else ""
+                            else -> L.settings.kirinoMcp.subtitle
+                        },
                         fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }

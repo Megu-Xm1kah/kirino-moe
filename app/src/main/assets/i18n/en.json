@@ -11610,7 +11610,11 @@
     "teams.teamChat.thinkingAndTools": "Thinking and tools",
     "teams.memberEditor.skills": "Skills",
     "settings.kirinoMcp.recommended": "Recommended",
-    "settings.kirinoMcp.toolsOn": "{count} tools on"
+    "settings.kirinoMcp.toolsOn": "{count} tools on",
+    "settings.kirinoMcp.chatGroup": "Chats",
+    "settings.kirinoMcp.individualServers": "Individual Kirino servers",
+    "settings.kirinoMcp.individualServersHint": "The same tools as Ultra Max, one server at a time",
+    "settings.kirinoMcp.individualServersAdded": "{count} already added"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",
