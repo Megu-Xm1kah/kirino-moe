@@ -160,6 +160,9 @@ object JarvisDriver {
      * [prompt] goes in at once when given, and the backend is released after it has been idle for a while.
      */
     suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null): String {
+        // the prompt carries the new chat's own id, hidden, so it can name itself as a parent in chat_new
+        fun identified(chatId: String, text: String): String =
+            ai.antigem.data.remote.PromptExpansion.chatIdentity(chatId)?.let { "$text\n\n$it" } ?: text
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
@@ -171,7 +174,7 @@ object JarvisDriver {
                     ?: ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path ?: home
                 hub.startCascade(chatId, enum, if (ws.startsWith("file://")) ws else "file://$ws").getOrThrow()
                 vm.agyBackend.rememberChatModel(chatId, chosen)
-                if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, prompt, enum).getOrThrow()
+                if (!prompt.isNullOrBlank()) hub.sendUserPrompt(chatId, identified(chatId, prompt), enum).getOrThrow()
                 JarvisController.scopeForDrivers.launch {
                     delay(2500)
                     runCatching { vm.agyBackend.syncAgyConversations(force = true) }
@@ -185,7 +188,7 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 claude[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -200,7 +203,7 @@ object JarvisDriver {
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -211,7 +214,7 @@ object JarvisDriver {
             AgentKind.CODEX -> {
                 val b = newCodex()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
-                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
@@ -222,7 +225,7 @@ object JarvisDriver {
             AgentKind.DSH -> {
                 val b = newDsh()
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
-                if (!prompt.isNullOrBlank()) b.sendMessage(prompt)
+                if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
                 dsh[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)

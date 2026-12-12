@@ -1979,7 +1979,8 @@ private fun ChatHistoryItemRow(
                             imageVector = Icons.Outlined.ChatBubbleOutline,
                             contentDescription = null,
                             tint = agentAccent.copy(alpha = if (isSelected) 1f else 0.85f),
-                            modifier = Modifier.size(12.dp)
+                            // the same size as a parent chat's icon
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }

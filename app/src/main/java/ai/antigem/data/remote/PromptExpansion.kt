@@ -89,6 +89,11 @@ object PromptExpansion {
     /** Instructions for the model that the chat never shows (the block collapses to nothing for display). */
     fun hidden(body: String) = block("", body)
 
+    /** The hidden line that tells an agent which chat it runs in: chat_new takes it back as a started chat's parent. */
+    fun chatIdentity(chatId: String?) = chatId?.takeIf { it.isNotBlank() }?.let {
+        hidden("Your chat id: $it (pass it as parent to chat_new when you start another chat).")
+    }
+
     /** [body] goes to the model, the chat shows only [label] in its place (e.g. a one-line summary of Jarvis' events). */
     fun labeled(label: String, body: String) = block(label, body.replace("</$TAG>", "</$TAG\u2060>"))
 

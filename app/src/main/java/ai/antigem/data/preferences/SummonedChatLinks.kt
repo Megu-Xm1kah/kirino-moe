@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
  * changing any agent's session data. Promoting it to a real parent later is a copy of this map.
  */
 object SummonedChatLinks {
-    private const val KEY = "links"
+    // v2: the first key held guessed parents (the chat on screen), so it is dropped instead of migrated
+    private const val KEY = "links_v2"
     private var sp: SharedPreferences? = null
     private val _links = MutableStateFlow<Map<String, String>>(emptyMap())
 

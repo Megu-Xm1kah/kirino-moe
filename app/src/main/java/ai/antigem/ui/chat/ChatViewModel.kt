@@ -758,11 +758,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 placement == HiddenPlacement.HOLD -> expanded
                 else -> withGlobalContext(chatId, expanded, after = placement == HiddenPlacement.AFTER)
             }
-            dispatch(when {
+            val outgoing = when {
                 memory == null -> prompt
                 placement == HiddenPlacement.AFTER -> prompt + "\n\n" + PromptExpansion.hidden(memory)
                 else -> PromptExpansion.hidden(memory) + prompt
-            })
+            }
+            // the chat's own id rides along, hidden: chat_new takes it as the parent of a chat it starts
+            dispatch(if (normal && placement != HiddenPlacement.HOLD) {
+                PromptExpansion.chatIdentity(chatId)?.let { outgoing + "\n\n" + it } ?: outgoing
+            } else outgoing)
         }
         // Settings → Agents → Agent memory: a chat's first message also carries the memory text from the bridge (it
         // waits for it briefly); messages typed meanwhile go after it, in order

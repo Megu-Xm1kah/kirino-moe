@@ -29,6 +29,7 @@ object ChatMcp {
 
     const val INSTRUCTIONS = "Works with the Kirino app's chats, not its page: list them (chat_list), read one " +
         "(chat_status, chat_messages), stop one (chat_stop), or start a new one (chat_new). " +
+        "chat_new takes parent (the chat that started it): pass your own chat id from the hidden line in your messages. " +
         "Only the chat the user has open is live; the others are read from their agent and get a backend of their own. " +
         "A new chat starts in the background and joins the chat list in a few seconds; the page does not move. " +
         "The app must be running on this phone; nothing here touches other apps."
@@ -151,6 +152,7 @@ object ChatMcp {
                 "the list in a few seconds. Give text to prompt it right away.",
             emptyList(),
             "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
+            "parent" to prop("string", "The chat that started it: your own chat id, from the hidden line in your messages (default: the chat working on the call, when it can be told)"),
             "text" to prop("string", "The first prompt (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)")))
@@ -575,20 +577,21 @@ object ChatMcp {
 
     /**
      * The chat that called this tool. The MCP connection does not say which chat it belongs to (OpenCode and
-     * Antigravity share one connection across all their chats), so it is the chat a window shows, and only when
-     * that is unambiguous: the one working on a turn if exactly one is, else the only one open.
+     * Antigravity share one connection across all their chats), so it is the chat working on a turn if exactly
+     * one is, else the only chat open. Several turns at once: null, never a guess.
      */
     private fun callerChatId(vm: ChatViewModel): String? {
         val windows = listOfNotNull(ChatViewModelHolder.peek(), ChatViewModelHolder.peekFloating())
             .ifEmpty { listOf(vm) }
-        val shown = windows.mapNotNull { it.currentConversation.value }.distinctBy { it.id }
-        val running = shown.filter { it.isRunning }
-        return when {
-            running.size == 1 -> running[0].id
-            running.isEmpty() && shown.size == 1 -> shown[0].id
-            // several windows busy or open: never guess the parent
-            else -> null
-        }
+        // every chat working right now, in either window: the caller is one of them, even in the background
+        val running = windows.flatMap { it.allConversations.value }
+            .filter { it.isRunning }
+            .distinctBy { it.id }
+        if (running.size == 1) return running[0].id
+        // several turns at once: never guess
+        if (running.isNotEmpty()) return null
+        // nothing running: only a single open chat is sure enough
+        return windows.mapNotNull { it.currentConversation.value }.distinctBy { it.id }.singleOrNull()?.id
     }
 
     private suspend fun new(vm: ChatViewModel, args: JSONObject): JSONObject {
@@ -607,8 +610,10 @@ object ChatMcp {
                 model = args.optString("model").trim().takeIf { it.isNotBlank() }
             )
         }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
-        // a chat started by another chat (this one) nests under it in the sidebar: display only
-        val parentId = callerChatId(vm)
+        // a chat started by another chat (this one) nests under it in the sidebar: display only.
+        // The agent's own id (the hidden line in its messages) is exact; the fallback never guesses.
+        val explicitParent = args.optString("parent").trim().takeIf { it.isNotBlank() && it != chatId }
+        val parentId = explicitParent ?: callerChatId(vm)
         if (!parentId.isNullOrBlank() && parentId != chatId) {
             ai.antigem.data.preferences.SummonedChatLinks.init(vm.getApplication())
             ai.antigem.data.preferences.SummonedChatLinks.link(parentId, chatId)
