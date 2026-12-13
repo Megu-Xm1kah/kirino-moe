@@ -2893,6 +2893,8 @@
     "drawer.chatHistoryDrawer.codexChat": "Codex chat",
     "drawer.chatHistoryDrawer.collapseSubagents": "Collapse subagents",
     "drawer.chatHistoryDrawer.expandSubagents": "Expand subagents",
+    "drawer.chatHistoryDrawer.showMoreChildren": "Show {count} more",
+    "drawer.chatHistoryDrawer.showFewerChildren": "Show fewer",
     "drawer.chatHistoryDrawer.running": "RUNNING",
     "drawer.chatHistoryDrawer.renameChat": "Rename chat",
     "drawer.chatHistoryDrawer.unpin": "Unpin",

@@ -166,6 +166,9 @@ object DrawerFilterSelection {
 /** The Teams tree's expanded member rows, kept across drawer instances like the filter choice. */
 object DrawerTreeExpansion {
     var members by mutableStateOf(listOf<String>())
+
+    /** Parents whose full worker list the user chose to show (a few children show otherwise). */
+    var showAllChildren by mutableStateOf(setOf<String>())
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -468,8 +471,16 @@ fun ChatHistoryDrawer(
             var foundIndex = -1
             for ((_, sectionChats) in chatSections) {
                 index++ // item(key = "sec_…")
-                val sectionTree = buildVisibleChatTree(sectionChats, subagentsByParent, expandedParentIds, hiddenAncestorsById, crossHarnessIds)
-                val idxInTree = sectionTree.indexOfFirst { it.conv.id == currentConversationId }
+                val sectionTree = buildVisibleChatTree(
+                    sectionChats,
+                    subagentsByParent,
+                    expandedParentIds,
+                    hiddenAncestorsById,
+                    crossHarnessIds,
+                    showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                    currentConversationId = currentConversationId
+                )
+                val idxInTree = sectionTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
                 if (idxInTree != -1) {
                     foundIndex = index + idxInTree
                     break
@@ -516,8 +527,16 @@ fun ChatHistoryDrawer(
                 index++ // item(key = "hdr_$groupName")
                 val isExp = currentExpanded.contains(groupName)
                 val displayChats = if (isExp) chats else chats.take(5)
-                val groupTree = buildVisibleChatTree(displayChats, subagentsByParent, expandedParentIds, hiddenAncestorsById, crossHarnessIds)
-                val idxInTree = groupTree.indexOfFirst { it.conv.id == currentConversationId }
+                val groupTree = buildVisibleChatTree(
+                    displayChats,
+                    subagentsByParent,
+                    expandedParentIds,
+                    hiddenAncestorsById,
+                    crossHarnessIds,
+                    showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                    currentConversationId = currentConversationId
+                )
+                val idxInTree = groupTree.indexOfFirst { !it.isMoreRow && it.conv.id == currentConversationId }
                 if (idxInTree != -1) {
                     foundIndex = index + idxInTree
                     break
@@ -1271,8 +1290,33 @@ fun ChatHistoryDrawer(
                                     DateSectionHeader(section, first = sectionIndex == 0)
                                 }
                                 val visibleTree =
-                                    buildVisibleChatTree(sectionChats, subagentsByParent, expandedParentIds, hiddenAncestorsById, crossHarnessIds)
-                                items(visibleTree, key = { it.conv.id }) { item ->
+                                    buildVisibleChatTree(
+                                        sectionChats,
+                                        subagentsByParent,
+                                        expandedParentIds,
+                                        hiddenAncestorsById,
+                                        crossHarnessIds,
+                                        showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                                        currentConversationId = currentConversationId
+                                    )
+                                items(visibleTree, key = { it.key }) { item ->
+                                    if (item.isMoreRow) {
+                                        MoreChildrenRow(
+                                            depth = item.depth,
+                                            guides = item.guides,
+                                            hiddenCount = item.moreHiddenCount,
+                                            showingAll = item.moreShowingAll,
+                                            onToggle = {
+                                                val parentId = item.moreForParent?.id
+                                                if (parentId != null) {
+                                                    DrawerTreeExpansion.showAllChildren =
+                                                        if (item.moreShowingAll) DrawerTreeExpansion.showAllChildren - parentId
+                                                        else DrawerTreeExpansion.showAllChildren + parentId
+                                                }
+                                            }
+                                        )
+                                        return@items
+                                    }
                                     val conv = item.conv
                                     val isSelected = conv.id == currentConversationId
                                     val activeInst = activeInstances.find { it.conversationId == conv.id }
@@ -1291,8 +1335,8 @@ fun ChatHistoryDrawer(
                                         hiddenAncestors = item.hiddenAncestors,
                                         guides = item.guides,
                                         isCrossHarness = item.isCrossHarness,
-                                        crossHarnessCount = item.crossHarnessCount,
                                         descendantCount = item.descendantCount,
+                                        runningDescendantCount = item.runningDescendantCount,
                                         pending = pendingByChat[conv.id].orEmpty(),
                                         hasPendingBelow = conv.id in pendingBelowIds,
                                         displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
@@ -1397,8 +1441,33 @@ fun ChatHistoryDrawer(
                                     }
 
                                     val groupTree =
-                                        buildVisibleChatTree(displayChats, subagentsByParent, expandedParentIds, hiddenAncestorsById, crossHarnessIds)
-                                    items(groupTree, key = { it.conv.id }) { item ->
+                                        buildVisibleChatTree(
+                                            displayChats,
+                                            subagentsByParent,
+                                            expandedParentIds,
+                                            hiddenAncestorsById,
+                                            crossHarnessIds,
+                                            showAllChildrenFor = DrawerTreeExpansion.showAllChildren,
+                                            currentConversationId = currentConversationId
+                                        )
+                                    items(groupTree, key = { it.key }) { item ->
+                                        if (item.isMoreRow) {
+                                            MoreChildrenRow(
+                                                depth = item.depth,
+                                                guides = item.guides,
+                                                hiddenCount = item.moreHiddenCount,
+                                                showingAll = item.moreShowingAll,
+                                                onToggle = {
+                                                    val parentId = item.moreForParent?.id
+                                                    if (parentId != null) {
+                                                        DrawerTreeExpansion.showAllChildren =
+                                                            if (item.moreShowingAll) DrawerTreeExpansion.showAllChildren - parentId
+                                                            else DrawerTreeExpansion.showAllChildren + parentId
+                                                    }
+                                                }
+                                            )
+                                            return@items
+                                        }
                                         val conv = item.conv
                                         val isSelected = conv.id == currentConversationId
                                         val activeInst = activeInstances.find { it.conversationId == conv.id }
@@ -1417,8 +1486,8 @@ fun ChatHistoryDrawer(
                                             hiddenAncestors = item.hiddenAncestors,
                                             guides = item.guides,
                                             isCrossHarness = item.isCrossHarness,
-                                            crossHarnessCount = item.crossHarnessCount,
                                             descendantCount = item.descendantCount,
+                                            runningDescendantCount = item.runningDescendantCount,
                                             pending = pendingByChat[conv.id].orEmpty(),
                                             hasPendingBelow = conv.id in pendingBelowIds,
                                             displayName = if (item.depth > 0) conv.subagentRole?.takeIf { it.isNotBlank() }
@@ -1884,6 +1953,9 @@ private fun DateSectionHeader(section: DateSection, first: Boolean) {
     }
 }
 
+/** How many worker rows an expanded parent shows before collapsing the idle rest. */
+private const val MAX_VISIBLE_CHILDREN = 5
+
 private data class VisibleChatTreeItem(
     val conv: Conversation,
     val depth: Int,
@@ -1891,15 +1963,26 @@ private data class VisibleChatTreeItem(
     val isExpanded: Boolean,
     /** Rows between this chat and its nearest rendered ancestor that a harness tab hides. */
     val hiddenAncestors: Int = 0,
-    /** Direct children that run on another harness (summoned from this chat). */
-    val crossHarnessCount: Int = 0,
     /** Every chat underneath, at any depth and harness, expanded or not. */
     val descendantCount: Int = 0,
+    /** Chats underneath that are running now (the count pill shows "running/total"). */
+    val runningDescendantCount: Int = 0,
     /** This chat runs on another harness than the chat it is nested under. */
     val isCrossHarness: Boolean = false,
     /** Per rendered ancestor level: its thread line continues below this row (a later chat in that branch). */
-    val guides: List<Boolean> = emptyList()
-)
+    val guides: List<Boolean> = emptyList(),
+    /** Set on a "Show N more / Show fewer" row: the parent whose workers it reveals. */
+    val moreForParent: Conversation? = null,
+    /** Workers still hidden while collapsed (0 when every one shows). */
+    val moreHiddenCount: Int = 0,
+    /** The parent's full worker list is shown: the row offers "Show fewer". */
+    val moreShowingAll: Boolean = false
+) {
+    val isMoreRow: Boolean get() = moreForParent != null
+
+    /** Stable LazyColumn key: a chat's id, or the parent's id for its more row. */
+    val key: String get() = moreForParent?.let { "more_${it.id}" } ?: conv.id
+}
 
 private fun buildVisibleChatTree(
     rootChats: List<Conversation>,
@@ -1907,18 +1990,16 @@ private fun buildVisibleChatTree(
     expandedParentIds: Set<String>,
     hiddenAncestorsById: Map<String, Int> = emptyMap(),
     crossHarnessIds: Set<String> = emptySet(),
+    /** Parents the user expanded to their full worker list. */
+    showAllChildrenFor: Set<String> = emptySet(),
+    /** The open chat: its branch stays visible even when a parent collapses its idle workers. */
+    currentConversationId: String? = null,
     depth: Int = 0,
     /** Per ancestor level: a sibling of that branch comes after this row (its thread line runs on). */
     continues: List<Boolean> = emptyList()
 ): List<VisibleChatTreeItem> {
     val result = mutableListOf<VisibleChatTreeItem>()
-    // a thread line continues below a row when any level from there down has a later sibling
-    val guides = MutableList(continues.size) { false }
-    var anyBelow = false
-    for (level in continues.indices.reversed()) {
-        anyBelow = anyBelow || continues[level]
-        guides[level] = anyBelow
-    }
+    val guides = guidesFor(continues)
     for ((index, conv) in rootChats.withIndex()) {
         // newest first as the list comes, with cross-harness children kept above same-harness ones
         val allChildren = subagentsByParent[conv.id] ?: emptyList()
@@ -1931,27 +2012,86 @@ private fun buildVisibleChatTree(
                 subagents = children,
                 isExpanded = isExpanded,
                 hiddenAncestors = hiddenAncestorsById[conv.id] ?: 0,
-                crossHarnessCount = children.count { it.agent != conv.agent },
                 descendantCount = descendantCountOf(conv.id, subagentsByParent),
+                runningDescendantCount = runningDescendantCountOf(conv.id, subagentsByParent),
                 isCrossHarness = conv.id in crossHarnessIds,
-                guides = guides.toList()
+                guides = guides
             )
         )
         if (isExpanded && children.isNotEmpty()) {
+            val childContinues = continues + (index < rootChats.lastIndex)
+            val showAll = conv.id in showAllChildrenFor
+            val visibleChildren =
+                if (showAll) children else collapsedChildren(children, subagentsByParent, currentConversationId)
+            val hiddenCount = children.size - visibleChildren.size
             result.addAll(
                 buildVisibleChatTree(
-                    rootChats = children,
+                    rootChats = visibleChildren,
                     subagentsByParent = subagentsByParent,
                     expandedParentIds = expandedParentIds,
                     hiddenAncestorsById = hiddenAncestorsById,
                     crossHarnessIds = crossHarnessIds,
+                    showAllChildrenFor = showAllChildrenFor,
+                    currentConversationId = currentConversationId,
                     depth = depth + 1,
-                    continues = continues + (index < rootChats.lastIndex)
+                    continues = childContinues
                 )
             )
+            // a long branch folds to a few rows: offer the rest (or folding again once all show)
+            if (children.size > MAX_VISIBLE_CHILDREN && (hiddenCount > 0 || showAll)) {
+                result.add(
+                    VisibleChatTreeItem(
+                        conv = conv,
+                        depth = depth + 1,
+                        subagents = emptyList(),
+                        isExpanded = false,
+                        guides = guidesFor(childContinues),
+                        moreForParent = conv,
+                        moreHiddenCount = hiddenCount,
+                        moreShowingAll = showAll
+                    )
+                )
+            }
         }
     }
     return result
+}
+
+/**
+ * The worker rows shown while a parent is collapsed: active/running branches (and the open chat)
+ * first, then the most recent idle ones, up to [MAX_VISIBLE_CHILDREN] in total.
+ */
+private fun collapsedChildren(
+    children: List<Conversation>,
+    subagentsByParent: Map<String, List<Conversation>>,
+    currentConversationId: String?
+): List<Conversation> {
+    val (active, idle) = children.partition { subtreeHasActiveChat(it, subagentsByParent, currentConversationId) }
+    val roomForIdle = (MAX_VISIBLE_CHILDREN - active.size).coerceAtLeast(0)
+    return active + idle.sortedByDescending { it.updatedAt }.take(roomForIdle)
+}
+
+/** This chat or anything below it is running or is the open chat (cycle-safe). */
+private fun subtreeHasActiveChat(
+    conv: Conversation,
+    subagentsByParent: Map<String, List<Conversation>>,
+    currentConversationId: String?,
+    seen: MutableSet<String> = mutableSetOf()
+): Boolean {
+    if (conv.id == currentConversationId || conv.isRunning) return true
+    if (!seen.add(conv.id)) return false
+    return subagentsByParent[conv.id].orEmpty().any { subtreeHasActiveChat(it, subagentsByParent, currentConversationId, seen) }
+}
+
+/** Per ancestor level: its thread line runs on when any level from there down has a later sibling. */
+private fun guidesFor(continues: List<Boolean>): List<Boolean> {
+    val guides = MutableList(continues.size) { false }
+    var anyBelow = false
+    for (level in continues.indices.reversed()) {
+        anyBelow = anyBelow || continues[level]
+        guides[level] = anyBelow
+    }
+    return guides
 }
 
 /** Every chat below [id], at any depth, counted once even if bad data makes a cycle. */
@@ -1961,6 +2101,67 @@ private fun descendantCountOf(id: String, subagentsByParent: Map<String, List<Co
         if (seen.add(child.id)) 1 + walk(child.id) else 0
     }
     return walk(id)
+}
+
+/** Running chats below [id], at any depth, counted once even if bad data makes a cycle. */
+private fun runningDescendantCountOf(id: String, subagentsByParent: Map<String, List<Conversation>>): Int {
+    val seen = mutableSetOf<String>()
+    fun walk(parent: String): Int = (subagentsByParent[parent] ?: emptyList()).sumOf { child ->
+        if (!seen.add(child.id)) 0 else (if (child.isRunning) 1 else 0) + walk(child.id)
+    }
+    return walk(id)
+}
+
+/** The "Show N more / Show fewer" line under a parent's worker list, on the same tree rail. */
+@Composable
+private fun MoreChildrenRow(
+    depth: Int,
+    guides: List<Boolean>,
+    hiddenCount: Int,
+    showingAll: Boolean,
+    onToggle: () -> Unit
+) {
+    // the same indent step as a worker row at this depth, so the label lines up with their titles
+    val startPadding = (12 + depth * 16).dp
+    val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val levels = guides.size
+                if (levels == 0) return@drawBehind
+                val step = 16.dp.toPx()
+                val x0 = 12.dp.toPx()
+                val stroke = 1.dp.toPx()
+                val mid = size.height / 2f
+                for (level in 0 until levels) {
+                    val x = x0 + level * step
+                    drawLine(railColor, Offset(x, 0f), Offset(x, if (guides[level]) size.height else mid), stroke)
+                }
+                val x = x0 + (levels - 1) * step
+                drawLine(railColor, Offset(x, mid), Offset(x + 6.dp.toPx(), mid), stroke)
+            }
+            .padding(start = startPadding, top = 1.dp, bottom = 1.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (showingAll) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = ClaudeTerracotta.copy(alpha = 0.85f),
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = if (showingAll) L.drawer.chatHistoryDrawer.showFewerChildren
+            else L.drawer.chatHistoryDrawer.showMoreChildren(hiddenCount),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = ClaudeTerracotta
+        )
+    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1974,14 +2175,14 @@ private fun ChatHistoryItemRow(
     isActivelyRunning: Boolean,
     isScheduledOrBackground: Boolean,
     depth: Int = 0,
-    /** Ancestors a harness tab hides above this row (stacked arrows, no ghost rows). */
+    /** Ancestors a harness tab hides above this row (extra rail levels, no ghost rows). */
     hiddenAncestors: Int = 0,
     /** This chat runs on another harness than the one it is nested under. */
     isCrossHarness: Boolean = false,
-    /** Direct cross-harness children, shown before the subagent total in the pill. */
-    crossHarnessCount: Int = 0,
     /** All chats underneath, at any depth, for the pill. */
     descendantCount: Int = 0,
+    /** Running chats underneath: the pill reads "running/total" when there are any. */
+    runningDescendantCount: Int = 0,
     /** Waiting on the user in this chat (from the attention feed): a question or an approval. */
     pending: List<ai.antigem.data.attention.AttentionHub.Item> = emptyList(),
     /** A chat below this one is waiting: a small dot, even when the child is collapsed. */
@@ -2003,7 +2204,8 @@ private fun ChatHistoryItemRow(
     claudeActions: ClaudeDrawerActions? = null
 ) {
     val isSubagent = depth > 0 || hiddenAncestors > 0
-    val startPadding = if (isSubagent) (12 + ((depth + hiddenAncestors) * 14)).dp else 0.dp
+    // one fixed step per nesting level: a grandchild's title always sits right of its parent's
+    val startPadding = if (isSubagent) (12 + ((depth + hiddenAncestors) * 16)).dp else 0.dp
     val statusDotColor = when {
         isActivelyRunning -> ai.antigem.theme.AppColors.success
         isScheduledOrBackground -> ai.antigem.theme.AppColors.warning
@@ -2025,7 +2227,7 @@ private fun ChatHistoryItemRow(
                 if (!isSubagent) return@drawBehind
                 val levels = guides.size + hiddenAncestors
                 if (levels == 0) return@drawBehind
-                val step = 14.dp.toPx()
+                val step = 16.dp.toPx()
                 val x0 = 12.dp.toPx()
                 val stroke = 1.dp.toPx()
                 val mid = size.height / 2f
@@ -2071,7 +2273,7 @@ private fun ChatHistoryItemRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isSubagent) {
-            // the agent's colour: on the arrow when selected, always on a cross-harness chat's icon
+            // One harness icon per worker: the tree rail already shows the nesting, so no branch arrow.
             val agentAccent = when (conv.agent) {
                 ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
                 ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
@@ -2081,48 +2283,24 @@ private fun ChatHistoryItemRow(
                 else -> MaterialTheme.colorScheme.onSurface
             }
             Box(contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // one arrow per ancestor a harness tab hides (double, triple stacking)
-                    repeat(hiddenAncestors.coerceAtMost(3)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.CallSplit,
-                            contentDescription = L.drawer.chatHistoryDrawer.subagent,
-                            // a selected subagent keeps its agent's colour (white for Antigravity)
-                            tint = if (!isSelected) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else agentAccent,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        if (statusDotColor != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 2.dp, y = (-2).dp)
-                                    .background(statusDotColor, CircleShape)
-                            )
-                        }
-                    }
-                    // a chat summoned from another harness: its own chat icon, in its own colour
-                    if (isCrossHarness) {
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.ChatBubbleOutline,
-                            contentDescription = null,
-                            tint = agentAccent.copy(alpha = if (isSelected) 1f else 0.85f),
-                            // the same size as a parent chat's icon
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                Icon(
+                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                    contentDescription = L.drawer.chatHistoryDrawer.subagent,
+                    // the harness colour; a cross-harness chat keeps it at full strength
+                    tint = agentAccent.copy(alpha = if (isSelected || isCrossHarness) 1f else 0.8f),
+                    modifier = Modifier.size(17.dp)
+                )
+                if (statusDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp)
+                            .background(statusDotColor, CircleShape)
+                    )
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
         } else {
             Box(contentAlignment = Alignment.Center) {
                 // Claude chats are marked by an orange chat icon (instead of a "Claude" text badge)
@@ -2199,11 +2377,12 @@ private fun ChatHistoryItemRow(
                             .clickable { onToggleSubagents?.invoke() }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = if (crossHarnessCount > 0) 8.dp else 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (crossHarnessCount > 0) "$crossHarnessCount • $descendantCount" else "${subagents.size}",
+                                // one clear total; "running/total" while workers below are active
+                                text = if (runningDescendantCount > 0) "$runningDescendantCount/$descendantCount" else "$descendantCount",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isSubagentsExpanded) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
