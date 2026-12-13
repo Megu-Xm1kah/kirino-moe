@@ -1890,29 +1890,17 @@ object ChatMcp {
                 Delivery(target, replyTo, callbackGuards[key] ?: guard)
             }
             val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut)
-            var moved = false
-            // take the canonical guard first, then re-check the pair inside it: never aliasLock then guard.lock
-            val sent = start.guard.lock.withLock {
-                val current = synchronized(aliasLock) {
-                    val target = resolveIdLocked(rawTarget)
-                    val replyTo = resolveIdLocked(rawReplyTo)
-                    val key = "$target->$replyTo"
-                    val canonicalGuard = callbackGuards[key]
-                    if (target != start.target || replyTo != start.replyTo ||
-                        (canonicalGuard != null && canonicalGuard !== start.guard) || watches[key] != token
-                    ) {
-                        moved = true
-                        null
-                    } else {
-                        target to replyTo
-                    }
-                }
-                if (current == null) false
-                else deliverCallbackLocked(current.first, current.second, token, prompt)
+            // take the canonical guard first, then validate the pair and check delivery rules in one aliasLock section
+            val outcome = start.guard.lock.withLock {
+                deliverCallbackLocked(rawTarget, rawReplyTo, start, token, prompt)
             }
-            if (sent) return
-            // the pair moved while the prompt was generated or the guard was awaited: regenerate for the new one
-            if (moved) continue
+            when (outcome) {
+                DeliveryOutcome.SENT -> return
+                // the pair moved while the prompt was generated or the guard was awaited: regenerate for the new one
+                DeliveryOutcome.MOVED -> continue
+                DeliveryOutcome.STOP -> return
+                DeliveryOutcome.BUSY -> Unit
+            }
             if (waitedForIdle) return
             waitedForIdle = true
             // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), re-resolving every poll
@@ -1993,20 +1981,28 @@ object ChatMcp {
         return CallbackPrompt(text, identity)
     }
 
-    /** One send under the pair's lock; true when it went. */
+    private enum class DeliveryOutcome { SENT, MOVED, STOP, BUSY }
+
+    /** One send under the pair's lock; validates pair/guard and delivery rules in a single [aliasLock] section. */
     private suspend fun deliverCallbackLocked(
-        target: String, replyTo: String, token: Long, prompt: CallbackPrompt
-    ): Boolean {
+        rawTarget: String, rawReplyTo: String, expected: Delivery, token: Long, prompt: CallbackPrompt
+    ): DeliveryOutcome {
         val now = System.currentTimeMillis()
-        // lookup, pruning and the loop check are one critical section with the migration; the send is outside it
-        val sendTo = synchronized(aliasLock) {
-            val liveTarget = resolveIdLocked(target)
-            val liveReplyTo = resolveIdLocked(replyTo)
+        // pair/guard validation, delivery lookup, pruning and the loop check are one critical section with migration
+        var sendTo: String? = null
+        val preflight = synchronized(aliasLock) {
+            val liveTarget = resolveIdLocked(rawTarget)
+            val liveReplyTo = resolveIdLocked(rawReplyTo)
             val key = "$liveTarget->$liveReplyTo"
+            val canonicalGuard = callbackGuards[key]
             // a newer watch for the same pair replaced this one: it reports, not both
-            if (watches[key] != token) return false
+            if (watches[key] != token) return@synchronized DeliveryOutcome.STOP
+            // the pair or its canonical guard moved while prompt was built or lock was awaited: regenerate prompt
+            if (liveTarget != expected.target || liveReplyTo != expected.replyTo ||
+                (canonicalGuard != null && canonicalGuard !== expected.guard)
+            ) return@synchronized DeliveryOutcome.MOVED
             // the exact same settle/waiting state was already reported for this pair: a replacement does not report it again
-            if (callbackDelivered[key]?.first == prompt.identity) return false
+            if (callbackDelivered[key]?.first == prompt.identity) return@synchronized DeliveryOutcome.STOP
             // old entries are only a loop guard: let them go
             callbackWoken.entries.toList().forEach { (k, v) ->
                 if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v)
@@ -2015,17 +2011,21 @@ object ChatMcp {
                 if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v)
             }
             val woken = callbackWoken[liveTarget]
-            if (woken != null && woken.first == liveReplyTo && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return false
-            liveReplyTo
+            if (woken != null && woken.first == liveReplyTo && now - woken.second < CALLBACK_LOOP_WINDOW_MS) {
+                return@synchronized DeliveryOutcome.STOP
+            }
+            sendTo = liveReplyTo
+            null
         }
-        if (!JarvisDriver.send(sendTo, prompt.text).isSuccess) return false
+        if (preflight != null) return preflight
+        if (!JarvisDriver.send(sendTo!!, prompt.text).isSuccess) return DeliveryOutcome.BUSY
         synchronized(aliasLock) {
-            val liveTarget = resolveIdLocked(target)
-            val liveReplyTo = resolveIdLocked(replyTo)
+            val liveTarget = resolveIdLocked(rawTarget)
+            val liveReplyTo = resolveIdLocked(rawReplyTo)
             callbackWoken[liveReplyTo] = liveTarget to now
             callbackDelivered["$liveTarget->$liveReplyTo"] = prompt.identity to now
         }
-        return true
+        return DeliveryOutcome.SENT
     }
 
     /**
