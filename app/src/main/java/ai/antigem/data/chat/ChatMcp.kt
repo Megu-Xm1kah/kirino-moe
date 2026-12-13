@@ -56,7 +56,7 @@ object ChatMcp {
     private const val QUESTION_CHARS = 1_000
     /** How deep a chat tree may nest (edges from the root), and how many chats it may hold in all. */
     private const val MAX_TREE_DEPTH = 4
-    private const val MAX_TREE_DESCENDANTS = 30
+    private const val MAX_TREE_DESCENDANTS = 1_000
     /** The longest chat_wait: the bridge socket gives up after 30 seconds. */
     private const val WAIT_MAX_SECONDS = 20.0
     /** chat_prompt images: how many at most, and the largest file read (it is shrunk before it is sent). */
@@ -317,7 +317,14 @@ object ChatMcp {
         }
     }
 
-    private fun list(vm: ChatViewModel, args: JSONObject): JSONObject {
+    private fun list(vm: ChatViewModel, args: JSONObject): JSONObject =
+        try {
+            listChecked(vm, args)
+        } catch (e: BadArgument) {
+            error(e.message ?: "A chat_list argument has the wrong JSON type.")
+        }
+
+    private fun listChecked(vm: ChatViewModel, args: JSONObject): JSONObject {
         val rawAgent = args.optString("agent").trim().lowercase()
         val agent = if (rawAgent.isBlank()) null else agentOf(rawAgent)
             ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, local.")
@@ -342,7 +349,7 @@ object ChatMcp {
         }
         // archived (a tri-state) overrides include_archived when it is given
         val includeArchived = if (archivedFilter.isEmpty()) {
-            args.optBoolean("include_archived", false)
+            boolArg(args, "include_archived") ?: false
         } else {
             archivedFilter != "active"
         }
@@ -350,7 +357,7 @@ object ChatMcp {
         val updatedAfter = longArg(args, "updated_after")
         val updatedBefore = longArg(args, "updated_before")
         val withinMinutes = doubleArg(args, "updated_within_minutes")
-        if (withinMinutes != null && (withinMinutes.isNaN() || withinMinutes.isInfinite() || withinMinutes <= 0)) {
+        if (withinMinutes != null && withinMinutes <= 0) {
             return error("updated_within_minutes must be a positive number of minutes.")
         }
         val withinCutoff = withinMinutes?.let { System.currentTimeMillis() - (it * 60_000).toLong() }
@@ -360,19 +367,30 @@ object ChatMcp {
             return error("Unknown sort \"$rawSort\". Valid: recent, oldest, pinned, running, title.")
         }
         val tree = chatTree(vm)
-        // pending approvals once for the whole list, so row() does not rescan allPending() for every chat
-        val pendingByChat = JarvisController.allPending().groupingBy { it.chatId }.eachCount()
-        // a chat waits when an approval or a question is pending; read once per chat, also used by the filters and sort
-        val waitingMemo = HashMap<String, Boolean>()
-        fun waitingNow(c: Conversation): Boolean = waitingMemo.getOrPut(c.id) {
-            (pendingByChat[c.id] ?: 0) > 0 || hasWaitingQuestion(vm, c.id)
+        // pending approvals once for the whole list, with their keys so a hub item is never counted twice
+        val pending = JarvisController.allPending()
+        val pendingKeysByChat = pending.groupBy { it.chatId }
+            .mapValues { (_, ps) -> ps.mapTo(HashSet()) { waitingKey(it) } }
+        // what a chat waits on, read once per chat and shared by the waiting filter, the running sort and the row
+        val waitingMemo = HashMap<String, Pair<Int, Int>>()
+        fun countsOf(id: String): Pair<Int, Int> = waitingMemo.getOrPut(id) {
+            val questionKeys = waitingQuestions(liveMessages(vm, id).orEmpty())
+                .mapTo(HashSet()) { waitingKey(id, it.stepIndex, it.id) }
+            waitingFrom(id, pendingKeysByChat[id].orEmpty(), questionKeys)
         }
+        fun waitingNow(c: Conversation): Boolean = countsOf(c.id).let { it.first > 0 || it.second > 0 }
 
-        // a chat chat_new started that the list has not picked up yet is listed too, marked unstarted
+        // the pin store is read once: filtering, sorting and the rows all see the same snapshot
+        ai.antigem.data.preferences.PinnedChats.init(vm.getApplication())
+        val pinnedIds = ai.antigem.data.preferences.PinnedChats.ids.value
+        // a chat the list knows now is not kept as a pending creation; a deleted one is dropped in delete()
         val listedIds = vm.allConversations.value.mapTo(HashSet()) { it.id }
+        listedIds.forEach { created.remove(it) }
         val hidden = ai.antigem.data.agent.HiddenChats.hiddenFromList.value
-        val base = (vm.conversations.value + created.values.filter { it.id !in listedIds && it.id !in hidden })
-            .distinctBy { it.id }
+        val enabled = vm.enabledAgents.value
+        // the same visibility allConversations applies: a disabled agent's cached chat is not listed
+        val unstarted = created.values.filter { it.id !in listedIds && it.id !in hidden && it.agent in enabled }
+        val base = (vm.conversations.value + unstarted).distinctBy { it.id }
 
         // with recursive: every descendant of parent, breadth first, with its depth (cycle-safe, parent excluded)
         val depthOf = HashMap<String, Int>()
@@ -395,7 +413,7 @@ object ChatMcp {
             .filter { agent == null || it.agent == agent }
             .filter { if (archivedOnly) it.archived else includeArchived || !it.archived }
             .filter { onlyRunning == null || it.isRunning == onlyRunning }
-            .filter { onlyPinned == null || isPinned(vm, it.id) == onlyPinned }
+            .filter { onlyPinned == null || (it.id in pinnedIds) == onlyPinned }
             .filter { rootsOnly == null || (tree.parentOf[it.id] == null) == rootsOnly }
             .filter { parentId == null || (if (recursive) depthOf.containsKey(it.id) else tree.parentOf[it.id] == parentId) }
             .filter { project == null || inProject(it, project) }
@@ -410,7 +428,7 @@ object ChatMcp {
         val ordered = when (sort) {
             "oldest" -> matched.sortedWith(compareBy { it.updatedAt })
             "pinned" -> matched.sortedWith(
-                compareByDescending<Conversation> { isPinned(vm, it.id) }.thenByDescending { it.updatedAt }
+                compareByDescending<Conversation> { it.id in pinnedIds }.thenByDescending { it.updatedAt }
             )
             "running" -> matched.sortedWith(
                 compareByDescending<Conversation> { it.isRunning }
@@ -423,9 +441,13 @@ object ChatMcp {
             else -> matched.sortedWith(compareByDescending { it.updatedAt })
         }
         val rows = ordered.map { conv ->
-            row(vm, conv, tree, pendingByChat, unstarted = conv.id !in listedIds).apply {
-                depthOf[conv.id]?.let { put("depth", it) }
-            }
+            row(
+                vm, conv, tree,
+                waitingCounts = countsOf(conv.id),
+                pinnedIds = pinnedIds,
+                // a prompted chat has a session already; it is only waiting for the sidebar to sync
+                unstarted = conv.id !in listedIds && conv.id !in prompted
+            ).apply { depthOf[conv.id]?.let { put("depth", it) } }
         }
         return json(paged("chats", rows, args))
     }
@@ -1147,8 +1169,17 @@ object ChatMcp {
             if (sendsText) prompted.add(chatId)
             if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
             val listed = vm.allConversations.value.firstOrNull { it.id == chatId }
+            // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
             val conv = listed
-                ?: Conversation(id = chatId, title = title.orEmpty(), sessionId = chatId, agent = agent).also { created[chatId] = it }
+                ?: Conversation(
+                    id = chatId,
+                    title = title.orEmpty(),
+                    modelId = args.optString("model").trim(),
+                    sessionId = chatId,
+                    agent = agent,
+                    workspaceUri = args.optString("project").trim().takeIf { it.isNotBlank() }
+                        ?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty()
+                ).also { created[chatId] = it }
             return json(row(vm, conv).apply {
                 put("started", true)
                 put("parent", parentId)
@@ -1459,18 +1490,36 @@ object ChatMcp {
         })
     }
 
+    /**
+     * Approvals and questions waiting in [id]: its pending approval keys and live question keys, plus the
+     * hub/drawer items an off-screen AGY chat reports (its steps are not loaded here). One request has one
+     * [waitingKey], so the same request in two sources is counted once.
+     */
+    private fun waitingFrom(id: String, pendingKeys: Set<String>, questionKeys: Set<String>): Pair<Int, Int> {
+        val hub = ai.antigem.data.attention.AttentionHub.chats.value[id]?.waiting.orEmpty()
+        val approvals = pendingKeys.size + hub.count {
+            it.kind != ai.antigem.data.attention.AttentionHub.QUESTION && waitingKey(id, it) !in pendingKeys
+        }
+        val questions = questionKeys.size + hub.count {
+            it.kind == ai.antigem.data.attention.AttentionHub.QUESTION && waitingKey(id, it) !in questionKeys
+        }
+        return approvals to questions
+    }
+
+    /** What chat [id] waits on now, read from memory: the fallback when a caller has no snapshot. */
+    private fun waitingOf(vm: ChatViewModel, id: String): Pair<Int, Int> = waitingFrom(
+        id,
+        JarvisController.allPending().filter { it.chatId == id }.mapTo(HashSet()) { waitingKey(it) },
+        waitingQuestions(liveMessages(vm, id).orEmpty()).mapTo(HashSet()) { waitingKey(id, it.stepIndex, it.id) }
+    )
+
     /** One chat's state right now, from what is already in memory. */
     private fun stateOf(vm: ChatViewModel, id: String): JSONObject {
         val conv = vm.allConversations.value.firstOrNull { it.id == id } ?: created[id]
-        val pending = JarvisController.allPending().filter { it.chatId == id }
-        val liveQuestions = waitingQuestions(liveMessages(vm, id).orEmpty())
-        // the hub/drawer state knows what an off-screen AGY chat waits on (its steps are not loaded here)
-        val hubWaiting = ai.antigem.data.attention.AttentionHub.chats.value[id]?.waiting.orEmpty()
-        val pendingKeys = pending.map { waitingKey(it) }.toSet()
-        val questionKeys = liveQuestions.map { waitingKey(id, it.stepIndex, it.id) }.toSet()
-        val hub = hubWaiting.map { waitingKey(id, it) to it.kind }
-        val approvals = pendingKeys.size + hub.count { (k, kind) -> kind != ai.antigem.data.attention.AttentionHub.QUESTION && k !in pendingKeys }
-        val questions = questionKeys.size + hub.count { (k, kind) -> kind == ai.antigem.data.attention.AttentionHub.QUESTION && k !in questionKeys }
+        val pendingKeys = JarvisController.allPending().filter { it.chatId == id }.mapTo(HashSet()) { waitingKey(it) }
+        val questionKeys = waitingQuestions(liveMessages(vm, id).orEmpty())
+            .mapTo(HashSet()) { waitingKey(id, it.stepIndex, it.id) }
+        val (approvals, questions) = waitingFrom(id, pendingKeys, questionKeys)
         val busy = JarvisDriver.isBusy(id) || conv?.isRunning == true || conv?.notFullyIdle == true
         return JSONObject().apply {
             put("id", id)
@@ -1768,7 +1817,8 @@ object ChatMcp {
         vm: ChatViewModel,
         c: Conversation,
         known: Tree? = null,
-        pendingByChat: Map<String, Int>? = null,
+        waitingCounts: Pair<Int, Int>? = null,
+        pinnedIds: Set<String>? = null,
         unstarted: Boolean = false
     ) = JSONObject().apply {
         val tree = known ?: chatTree(vm)
@@ -1785,20 +1835,16 @@ object ChatMcp {
         put("updated", ago(c.updatedAt))
         put("updated_at_ms", c.updatedAt)
         put("archived", c.archived)
-        put("pinned", isPinned(vm, c.id))
+        put("pinned", if (pinnedIds != null) c.id in pinnedIds else isPinned(vm, c.id))
         // either lock counts: an agent's own read-only chat, or one an orchestrator marked
         put("read_only", c.readOnly || ChatReadOnly.isReadOnly(c.id))
         tree.parentOf[c.id]?.let { put("parent", it) }
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)
-        val waiting = if (pendingByChat != null) {
-            pendingByChat[c.id] ?: 0
-        } else {
-            JarvisController.allPending().count { it.chatId == c.id }
-        }
-        if (waiting > 0) put("waiting", waiting)
-        // only what a live backend already holds: an idle chat is not scanned for this
-        if (hasWaitingQuestion(vm, c.id)) put("waiting_question", true)
+        // approvals and questions, the hub's off-screen AGY items included (a caller may pass a snapshot)
+        val (approvals, questions) = waitingCounts ?: waitingOf(vm, c.id)
+        if (approvals > 0) put("waiting", approvals)
+        if (questions > 0) put("waiting_question", true)
         if (unstarted) put("unstarted", true)
     }
 
@@ -1809,17 +1855,36 @@ object ChatMcp {
         return path.substringAfterLast('/') == query || path == query || path.endsWith("/$query")
     }
 
-    /** An optional boolean argument: null when it is absent or JSON null (so null never reads as false). */
-    private fun boolArg(args: JSONObject, name: String): Boolean? =
-        if (args.has(name) && !args.isNull(name)) args.optBoolean(name) else null
+    /** An argument with the wrong JSON type: [list] turns it into an error reply instead of coercing it. */
+    private class BadArgument(message: String) : Exception(message)
 
-    /** An optional whole-number argument: null when it is absent or JSON null (so null never reads as 0). */
-    private fun longArg(args: JSONObject, name: String): Long? =
-        if (args.has(name) && !args.isNull(name)) args.optLong(name) else null
+    /**
+     * An optional boolean argument: null when it is absent or JSON null, and a non-boolean is refused
+     * (a string "false" or an object never silently reads as false).
+     */
+    private fun boolArg(args: JSONObject, name: String): Boolean? {
+        if (!args.has(name) || args.isNull(name)) return null
+        return args.opt(name) as? Boolean ?: throw BadArgument("$name must be a boolean (true or false).")
+    }
 
-    /** An optional decimal argument: null when it is absent or JSON null (a bad value reads as NaN). */
-    private fun doubleArg(args: JSONObject, name: String): Double? =
-        if (args.has(name) && !args.isNull(name)) args.optDouble(name, Double.NaN) else null
+    /** An optional whole-number argument (epoch ms): null when absent or JSON null; a string, object or fraction is refused. */
+    private fun longArg(args: JSONObject, name: String): Long? {
+        if (!args.has(name) || args.isNull(name)) return null
+        val value = args.opt(name) as? Number ?: throw BadArgument("$name must be a number (epoch ms).")
+        val d = value.toDouble()
+        if (!d.isFinite()) throw BadArgument("$name must be a finite number.")
+        if (d % 1.0 != 0.0) throw BadArgument("$name must be a whole number (epoch ms).")
+        return value.toLong()
+    }
+
+    /** An optional decimal argument: null when absent or JSON null; a string or object is refused, as is NaN or infinity. */
+    private fun doubleArg(args: JSONObject, name: String): Double? {
+        if (!args.has(name) || args.isNull(name)) return null
+        val value = args.opt(name) as? Number ?: throw BadArgument("$name must be a number.")
+        val d = value.toDouble()
+        if (!d.isFinite()) throw BadArgument("$name must be a finite number.")
+        return d
+    }
 
     /** Whether the sidebar shows chat [id] pinned (the app-level pin store is loaded once). */
     private fun isPinned(vm: ChatViewModel, id: String): Boolean {
