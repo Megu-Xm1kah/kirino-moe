@@ -504,7 +504,7 @@ class CodexChatBackend(
     }
 
     /** Installs ([action] "install") or updates ("update") Codex on the server and follows the job's log. */
-    fun startCliJob(action: String) {
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null) {
         backendScope.launch {
             client.startCliJob(action)
                 .onSuccess { job ->
@@ -521,11 +521,15 @@ class CodexChatBackend(
                                 refreshModels()
                                 refreshThreads()
                             }
+                            onFinished?.invoke(ok)
                             break
                         }
                     }
                 }
-                .onFailure { _toasts.tryEmit("Could not start the $action: ${it.message}") }
+                .onFailure {
+                    _toasts.tryEmit("Could not start the $action: ${it.message}")
+                    onFinished?.invoke(false)
+                }
         }
     }
 

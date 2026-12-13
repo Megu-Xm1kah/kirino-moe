@@ -131,20 +131,22 @@ object BridgeInfo {
      * agy was installed the server restarts right away (chats running a reply are stopped); already up to date:
      * nothing restarts.
      */
-    fun updateAgy(context: Context) {
+    fun updateAgy(context: Context, onFinished: ((Boolean) -> Unit)? = null) {
         val app = context.applicationContext
         runAgyJob("update") { ok ->
             // the bridge writes "Updated agy <old> -> <new>." only when the version changed
             val to = _job.value?.log?.let { log ->
                 Regex("""^Updated agy (\S+) -> (\S+)\.$""", RegexOption.MULTILINE).findAll(log).lastOrNull()?.groupValues?.get(2)
             }
-            if (!ok || to == null) return@runAgyJob
-            _agyUpdatedTo.value = to
-            ai.antigem.ui.components.AppToastHelper.showToast(
-                "agy updated to $to. Restarting the server to use it…",
-                ai.antigem.ui.components.ChatToastType.SUCCESS
-            )
-            ai.antigem.data.local.LocalServerManager.restartServer(app)
+            if (ok && to != null) {
+                _agyUpdatedTo.value = to
+                ai.antigem.ui.components.AppToastHelper.showToast(
+                    "agy updated to $to. Restarting the server to use it…",
+                    ai.antigem.ui.components.ChatToastType.SUCCESS
+                )
+                ai.antigem.data.local.LocalServerManager.restartServer(app)
+            }
+            onFinished?.invoke(ok)
         }
     }
 
@@ -159,9 +161,14 @@ object BridgeInfo {
                     JSONObject(r.body?.string().orEmpty())
                 }
             }
-            val o = started.getOrElse { _agyError.value = L.remote.bridgeInfo.labelFailedToStartMessage(label, it.message); return@launch }
+            val o = started.getOrElse {
+                _agyError.value = L.remote.bridgeInfo.labelFailedToStartMessage(label, it.message)
+                onFinished(false)
+                return@launch
+            }
             if (!o.optBoolean("success")) {
                 _agyError.value = o.optString("error").ifBlank { L.remote.bridgeInfo.labelFailedToStart(label) }
+                onFinished(false)
                 return@launch
             }
             _agyError.value = null

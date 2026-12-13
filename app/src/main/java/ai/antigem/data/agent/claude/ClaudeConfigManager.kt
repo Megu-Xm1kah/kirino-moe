@@ -355,27 +355,34 @@ class ClaudeConfigManager(
     /** Called when an install/update finishes. */
     var onCliChanged: () -> Unit = {}
 
-    fun startCliJob(action: String) {
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null) {
         scope.launch {
             client.startCliJob(action)
                 .onSuccess { resp ->
                     if (!resp.success) {
                         _messages.tryEmit(resp.error ?: "$action failed to start")
+                        onFinished?.invoke(false)
                         return@onSuccess
                     }
                     _cliJob.value = resp.job
+                    var ok = false
                     while (true) {
                         delay(1500)
                         val job = client.cliJob().getOrNull()?.job ?: break
                         _cliJob.value = job
                         if (!job.running) {
-                            _messages.tryEmit(if (job.exit_code == 0) "Claude Code $action finished" else "Claude Code $action failed (exit ${job.exit_code})")
+                            ok = job.exit_code == 0
+                            _messages.tryEmit(if (ok) "Claude Code $action finished" else "Claude Code $action failed (exit ${job.exit_code})")
                             onCliChanged()
                             break
                         }
                     }
+                    onFinished?.invoke(ok)
                 }
-                .onFailure { _messages.tryEmit("$action failed: ${it.message}") }
+                .onFailure {
+                    _messages.tryEmit("$action failed: ${it.message}")
+                    onFinished?.invoke(false)
+                }
         }
     }
 }

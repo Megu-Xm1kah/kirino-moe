@@ -8,6 +8,7 @@ import ai.antigem.data.remote.core.LocalDirectProxySelector
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -323,7 +324,15 @@ object HarnessUpdateManager {
 
     // --------------------------------------------------------------------------------------------- updating
 
-    private data class JobView(val kind: String, val running: Boolean, val exitCode: Int?, val log: String, val token: Any)
+    /** True while the harness's backend already runs an install/update (the jobs carry no stable id). */
+    private fun jobRunning(kind: AgentKind, vm: ChatViewModel): Boolean = when (kind) {
+        AgentKind.AGY -> BridgeInfo.job.value?.running == true
+        AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.running == true
+        AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.running == true
+        AgentKind.CODEX -> vm.codexBackend.cliJob.value?.running == true
+        AgentKind.DSH -> vm.dshBackend.cliJob.value?.running == true
+        AgentKind.LOCAL -> false
+    }
 
     private suspend fun runUpdate(context: Context, vm: ChatViewModel, kind: AgentKind) {
         synchronized(activeUpdates) {
@@ -338,29 +347,29 @@ object HarnessUpdateManager {
                 setItem(kind) { it.copy(status = Status.NOT_INSTALLED, message = null) }
                 return
             }
-            val previousInstalled = installedVersion(kind, vm)
-            // captured before the trigger, so an older job can never count as this update
-            val previousJob = jobOf(kind, vm)
-            if (previousJob?.running == true) {
-                // the jobs carry no stable id: a second update could only alias the running one
+            if (jobRunning(kind, vm)) {
+                // a second update could only alias the running job
                 setItem(kind) { it.copy(status = Status.ERROR, message = L.common.failed) }
                 return
             }
+            val previousInstalled = installedVersion(kind, vm)
+            // completed by the backend for this exact run, not guessed from a polled job
+            val finished = CompletableDeferred<Boolean>()
             setItem(kind) { it.copy(status = Status.UPDATING, message = null) }
-            val started = runCatching { startUpdate(context, vm, kind) }
+            val started = runCatching { startUpdate(context, vm, kind) { ok -> finished.complete(ok) } }
             if (started.isFailure) {
                 setItem(kind) {
                     it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.couldNotStartTheUpdate(shortError(started.exceptionOrNull()!!)))
                 }
                 return
             }
-            val finished = awaitJob(kind, vm, previousJob)
-            if (finished == null) {
+            val ok = withTimeoutOrNull(600_000L) { finished.await() }
+            if (ok == null) {
                 setItem(kind) { it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.updateTimedOut) }
                 return
             }
-            if (finished.exitCode != 0) {
-                setItem(kind) { it.copy(status = Status.ERROR, message = failureMessage(finished)) }
+            if (!ok) {
+                setItem(kind) { it.copy(status = Status.ERROR, message = L.common.failed) }
                 return
             }
             refreshOne(kind, vm)
@@ -384,7 +393,7 @@ object HarnessUpdateManager {
                     toLatest != null -> it.copy(
                         installedVersion = installed,
                         status = Status.ERROR,
-                        message = failureMessage(finished)
+                        message = L.common.failed
                     )
                     // no latest to compare with (agy): Updated only when the version really advanced
                     advanced == null -> it.copy(status = Status.ERROR, message = L.common.failed)
@@ -402,62 +411,15 @@ object HarnessUpdateManager {
         }
     }
 
-    private fun startUpdate(context: Context, vm: ChatViewModel, kind: AgentKind) {
+    private fun startUpdate(context: Context, vm: ChatViewModel, kind: AgentKind, onFinished: (Boolean) -> Unit) {
         when (kind) {
-            AgentKind.AGY -> BridgeInfo.updateAgy(context)
-            AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update")
-            AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update")
-            AgentKind.CODEX -> vm.codexBackend.startCliJob("update")
-            AgentKind.DSH -> vm.dshBackend.startCliJob("update")
-            AgentKind.LOCAL -> Unit
+            AgentKind.AGY -> BridgeInfo.updateAgy(context, onFinished)
+            AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update", onFinished)
+            AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update", onFinished)
+            AgentKind.CODEX -> vm.codexBackend.startCliJob("update", onFinished)
+            AgentKind.DSH -> vm.dshBackend.startCliJob("update", onFinished = onFinished)
+            AgentKind.LOCAL -> onFinished(false)
         }
-    }
-
-    /**
-     * Waits for the update job started after [before] to appear (30 s) and finish (ten minutes); null on timeout.
-     * A job that was already there before the trigger is never taken for this update.
-     */
-    private suspend fun awaitJob(kind: AgentKind, vm: ChatViewModel, before: JobView?): JobView? {
-        val appearDeadline = System.currentTimeMillis() + 30_000
-        var running: JobView? = null
-        while (System.currentTimeMillis() < appearDeadline) {
-            delay(1_000)
-            val job = jobOf(kind, vm) ?: continue
-            if (job.kind != "update") continue
-            if (before != null && job.token === before.token) continue
-            if (job.running) {
-                running = job
-                break
-            }
-            // a job that started and finished between two polls. A refreshed snapshot of the old job has the same
-            // log and exit code (the jobs carry no id), so it is not taken for this update.
-            if (before != null && job.log == before.log && job.exitCode == before.exitCode) continue
-            return job
-        }
-        if (running == null) return null
-        val finishDeadline = System.currentTimeMillis() + 10 * 60_000
-        while (System.currentTimeMillis() < finishDeadline) {
-            delay(1_000)
-            val job = jobOf(kind, vm) ?: continue
-            if (job.kind != "update") continue
-            if (before != null && job.token === before.token) continue
-            if (!job.running) return job
-        }
-        return null
-    }
-
-    /** The update log's last line (the harness's own reason), or the exit code. */
-    private fun failureMessage(job: JobView): String =
-        job.log.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(120)
-            ?: L.agents.agentStatusUi.updateFailedWithExit(job.exitCode ?: -1)
-
-    private fun jobOf(kind: AgentKind, vm: ChatViewModel): JobView? = when (kind) {
-        AgentKind.AGY -> BridgeInfo.job.value?.let { JobView(it.kind, it.running, it.exitCode, it.log, it) }
-        AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
-        AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
-        AgentKind.CODEX -> vm.codexBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
-        AgentKind.DSH -> vm.dshBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
-        AgentKind.LOCAL -> null
     }
 
     private suspend fun refreshOne(kind: AgentKind, vm: ChatViewModel) {
@@ -491,9 +453,11 @@ object HarnessUpdateManager {
     /** Core and pre-release identifiers are kept as text: a number may be bigger than an Int. */
     private data class Semver(val core: List<String>, val pre: List<String>)
 
-    private fun isNumericIdentifier(id: String) = id.all(Char::isDigit)
+    // SemVer is ASCII only: Char.isDigit() / isLetterOrDigit() would also accept Unicode digits and letters.
+    private fun isNumericIdentifier(id: String) = id.isNotEmpty() && id.all { it in '0'..'9' }
 
-    private fun validIdentifier(id: String) = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' }
+    private fun validIdentifier(id: String) =
+        id.isNotEmpty() && id.all { it in '0'..'9' || it in 'A'..'Z' || it in 'a'..'z' || it == '-' }
 
     /** SemVer 2.0: exactly `MAJOR.MINOR.PATCH[-prerelease][+build]`; null when the text is not a version. */
     private fun parseSemver(raw: String): Semver? {

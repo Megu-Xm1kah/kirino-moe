@@ -361,7 +361,7 @@ class DshChatBackend(
     }
 
     /** Installs ([action] "install"), updates ("update") or removes ("remove") dsh on the server and follows the log. */
-    fun startCliJob(action: String, deleteSettings: Boolean = false) {
+    fun startCliJob(action: String, deleteSettings: Boolean = false, onFinished: ((Boolean) -> Unit)? = null) {
         backendScope.launch {
             client.startCliJob(action, deleteSettings)
                 .onSuccess { job ->
@@ -381,11 +381,15 @@ class DshChatBackend(
                                 settings.load()
                                 refreshSessions()
                             }
+                            onFinished?.invoke(ok)
                             break
                         }
                     }
                 }
-                .onFailure { _toasts.tryEmit(L.agent.dshChatBackend.couldNotStartIt(it.message)) }
+                .onFailure {
+                    _toasts.tryEmit(L.agent.dshChatBackend.couldNotStartIt(it.message))
+                    onFinished?.invoke(false)
+                }
         }
     }
 
