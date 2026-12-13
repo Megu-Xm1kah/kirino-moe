@@ -77,7 +77,7 @@ fun Color.readableAccentOn(surface: Color, minContrast: Float = 4.5f): Color {
         if (contrastRatio(next, surface) >= minContrast) return next
         result = next
     }
-    return result
+    return target
 }
 
 /** [accentColor] made safe as text on [surface]. */
