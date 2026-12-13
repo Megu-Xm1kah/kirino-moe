@@ -2947,12 +2947,13 @@ private fun buildRichAnnotatedString(
                 builder.pop()
             } else {
                 builder.pushStyle(
+                    // a quiet tint instead of a heavy pill: inline code is frequent in dense technical text
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = ai.antigem.theme.AppColors.warning.copy(alpha = 0.14f),
-                        fontWeight = FontWeight.SemiBold,
-                        color = ClaudeTerracotta,
-                        fontSize = 12.5.sp
+                        background = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.08f),
+                        fontWeight = FontWeight.Normal,
+                        color = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.92f),
+                        fontSize = 13.sp
                     )
                 )
                 builder.append(" $codeContent ")

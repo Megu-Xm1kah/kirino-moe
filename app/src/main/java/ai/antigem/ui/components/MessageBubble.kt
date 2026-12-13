@@ -491,7 +491,8 @@ fun UserMessageBubble(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 0. Who sent it, when another agent did: the chip above the clean body
-                agentPrompt?.let { AgentPromptBadge(it) }
+                // (a callback draws its own compact header, with the status inline)
+                agentPrompt?.takeIf { !it.isCallback }?.let { AgentPromptBadge(it) }
 
                 // 1. Audio attachments player
                 val audioAtts = remember(message.attachments) { message.attachments.filter { it.isAudio } }
@@ -566,7 +567,9 @@ fun UserMessageBubble(
                         }
                     }
                 }
-                if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
+                if (agentPrompt != null && agentPrompt.isCallback) {
+                    CallbackPromptCard(agentPrompt)
+                } else if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
                     // the text, and under it the Show more / Show less toggle, placed only when the text is cut (known
                     // while the text is measured, so both come in the same frame)
                     androidx.compose.ui.layout.Layout(content = {
@@ -796,6 +799,100 @@ fun UserMessageBubble(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * A callback from another agent, kept compact: the sender badge and status share one header row, the task title is
+ * one line, and the latest reply is a two-line preview with a slim toggle. The full reply is still one tap away.
+ */
+@Composable
+private fun CallbackPromptCard(view: AgentPromptView, modifier: Modifier = Modifier) {
+    val accent = view.agent?.accent() ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val reply = remember(view.latestReply) {
+        view.latestReply.replace(Regex("\\n\\s*\\n\\s*\\n+"), "\n\n").trim()
+    }
+    var expanded by remember(view) { mutableStateOf(false) }
+    var replyOverflows by remember(view) { mutableStateOf(false) }
+    val statusText = buildString {
+        append(view.status)
+        if (view.timedOut) {
+            if (isNotEmpty()) append(" · ")
+            append(L.components.messageBubble.agentTimedOut)
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AgentPromptBadge(view)
+            if (statusText.isNotBlank()) {
+                Text(
+                    text = statusText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.10f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        if (view.title.isNotBlank()) {
+            Text(
+                text = view.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (reply.isNotBlank()) {
+            Text(
+                text = reply,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!expanded) replyOverflows = it.hasVisualOverflow }
+            )
+            if (expanded || replyOverflows) {
+                Text(
+                    text = if (expanded) L.components.messageBubble.showLess
+                    else L.components.messageBubble.showMoreLinecountLines(reply.lines().size),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ClaudeTerracotta,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        .semantics { stateDescription = if (expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
+                )
+            }
+        }
+
+        if (view.waiting.isNotBlank()) {
+            Text(
+                text = L.components.messageBubble.waitingOn(view.waiting),
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

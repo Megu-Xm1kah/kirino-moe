@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -235,11 +236,14 @@ fun AgentToolCallCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                // a quiet hairline, so a stack of tool rows reads as one calm column
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
                 // TalkBack: "Expanded" / "Collapsed", and "double-tap to expand / collapse"
                 .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                 .clickable(onClickLabel = if (isExpanded) L.common.collapse else L.common.expand) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
-                .padding(horizontal = 4.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Frontend Expand Chevron (-> / rotating arrow)
@@ -247,7 +251,7 @@ fun AgentToolCallCard(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 // the row says Expanded / Collapsed
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier
                     .size(16.dp)
                     .rotate(rotation)
@@ -323,7 +327,9 @@ fun AgentToolCallCard(
                 text = actionPrefix,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = actionColor
+                color = actionColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.width(6.dp))
