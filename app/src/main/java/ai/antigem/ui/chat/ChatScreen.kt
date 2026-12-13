@@ -2492,7 +2492,8 @@ fun ChatScreen(
                                     expanded = statusMenuOpen,
                                     onDismiss = { statusMenuOpen = false },
                                     onOpenServerLogs = { showLocalServerOutputDialog = true },
-                                    onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) }
+                                    onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+                                    viewModel = viewModel
                                 )
                             }
                             // the floating window: one tap from any chat, hidden inside the window itself

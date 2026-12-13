@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,20 +18,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +48,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,10 +71,12 @@ import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
+import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
@@ -558,7 +572,8 @@ fun AgentActionPill(text: String, color: Color, onClick: () -> Unit, spokenLabel
 fun AgentStatusIndicator(
     entries: List<AgentStatusEntry>,
     onOpenServerLogs: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewModel: ChatViewModel? = null
 ) {
     var open by remember { mutableStateOf(false) }
     val talkBackOn = rememberTalkBackOn()
@@ -587,7 +602,7 @@ fun AgentStatusIndicator(
             size = if (colors.distinct().size > 1) 12.dp else 11.dp,
             pulsing = entries.any { it.pending }
         )
-        AgentStatusMenu(entries, expanded = open, onDismiss = { open = false }, onOpenServerLogs = onOpenServerLogs)
+        AgentStatusMenu(entries, expanded = open, onDismiss = { open = false }, onOpenServerLogs = onOpenServerLogs, viewModel = viewModel)
     }
 }
 
@@ -601,7 +616,8 @@ fun AgentStatusMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onOpenServerLogs: () -> Unit,
-    onRestartServer: (() -> Unit)? = null
+    onRestartServer: (() -> Unit)? = null,
+    viewModel: ChatViewModel? = null
 ) {
     var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
     DropdownMenu(
@@ -666,6 +682,13 @@ fun AgentStatusMenu(
                 Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             }
         }
+        if (viewModel != null) {
+            HorizontalDivider(
+                Modifier.padding(top = 4.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            )
+            HarnessUpdateSection(viewModel)
+        }
     }
     stopEntry?.let { e ->
         AlertDialog(
@@ -689,6 +712,219 @@ fun AgentStatusMenu(
             dismissButton = {
                 TextButton(onClick = { stopEntry = null }) { Text(L.common.cancel) }
             }
+        )
+    }
+}
+
+/**
+ * Harness updates inside the agents menu: a check row with a gear for the harness selection, then the per-harness
+ * results. The results are bounded and scrollable so the menu never overflows a small screen.
+ */
+@Composable
+private fun HarnessUpdateSection(viewModel: ChatViewModel) {
+    val context = LocalContext.current
+    val selected by HarnessUpdateManager.selectedHarnesses.collectAsState()
+    val items by HarnessUpdateManager.items.collectAsState()
+    var showSelector by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { HarnessUpdateManager.init(context) }
+
+    val kinds = HarnessUpdateManager.HARNESSES
+    val checking = kinds.any { items[it]?.status == HarnessUpdateManager.Status.CHECKING }
+    val shown = kinds.mapNotNull { kind ->
+        items[kind]?.takeIf { kind in selected && it.status != HarnessUpdateManager.Status.IDLE }?.let { kind to it }
+    }
+    val available = shown.count { it.second.status == HarnessUpdateManager.Status.UPDATE_AVAILABLE }
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { HarnessUpdateManager.checkForUpdates(context, viewModel) }
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Outlined.Refresh, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (checking) L.common.checking else L.common.checkForUpdates,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        IconButton(onClick = { showSelector = !showSelector }, modifier = Modifier.size(36.dp)) {
+            Icon(
+                Icons.Outlined.Settings,
+                contentDescription = L.agents.agentStatusUi.chooseHarnesses,
+                tint = if (showSelector) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+
+    if (showSelector) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+            kinds.forEach { kind ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Checkbox) { HarnessUpdateManager.toggleHarness(context, kind) }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HarnessCheck(kind in selected)
+                    Spacer(Modifier.width(9.dp))
+                    Text(kind.label(), fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            if (selected.isEmpty()) {
+                Text(
+                    L.agents.agentStatusUi.noHarnessSelected,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+
+    if (shown.isNotEmpty()) {
+        Column(Modifier.padding(horizontal = 14.dp)) {
+            if (available >= 2) {
+                TextButton(
+                    onClick = { HarnessUpdateManager.updateAllAvailable(context, viewModel) },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) { Text(L.agents.agentStatusUi.updateAll, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
+            Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                shown.forEach { (kind, item) -> HarnessUpdateRow(kind, item, viewModel, context) }
+            }
+        }
+    }
+}
+
+/** Compact checkbox of the harness selector (the whole row toggles, so it draws only). */
+@Composable
+private fun HarnessCheck(checked: Boolean) {
+    val outline = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+    Box(
+        Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
+            .background(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .border(1.dp, outline, RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(12.dp))
+    }
+}
+
+/** One checked harness: its name, the version comparison and what can be done. */
+@Composable
+private fun HarnessUpdateRow(
+    kind: AgentKind,
+    item: HarnessUpdateManager.HarnessUpdateItem,
+    viewModel: ChatViewModel,
+    context: android.content.Context
+) {
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                kind.label(),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(6.dp))
+            when (item.status) {
+                HarnessUpdateManager.Status.CHECKING -> {
+                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(L.common.checking, fontSize = 10.5.sp, color = muted)
+                }
+                HarnessUpdateManager.Status.UPDATE_AVAILABLE -> {
+                    VersionText(listOfNotNull(item.installedVersion, item.latestVersion).joinToString(" → "))
+                    Spacer(Modifier.width(6.dp))
+                    UpdatePill { HarnessUpdateManager.updateHarness(context, viewModel, kind) }
+                }
+                HarnessUpdateManager.Status.UP_TO_DATE -> {
+                    VersionText(item.installedVersion ?: "")
+                    Spacer(Modifier.width(6.dp))
+                    Text(L.agents.agentStatusUi.upToDate, fontSize = 10.5.sp, color = muted)
+                }
+                HarnessUpdateManager.Status.CHECK_ONLY -> {
+                    item.installedVersion?.let {
+                        VersionText(it)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (item.canUpdate) UpdatePill { HarnessUpdateManager.updateHarness(context, viewModel, kind) }
+                }
+                HarnessUpdateManager.Status.UPDATING -> {
+                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(L.agents.agentStatusUi.updating, fontSize = 10.5.sp, color = muted)
+                }
+                HarnessUpdateManager.Status.UPDATED -> {
+                    VersionText(item.installedVersion ?: item.latestVersion ?: "")
+                    Spacer(Modifier.width(6.dp))
+                    Text(L.agents.agentStatusUi.updated, fontSize = 10.5.sp, color = ai.antigem.theme.AppColors.success)
+                }
+                HarnessUpdateManager.Status.NOT_INSTALLED -> Text(L.common.notInstalled, fontSize = 10.5.sp, color = muted)
+                HarnessUpdateManager.Status.ERROR -> TextButton(
+                    onClick = {
+                        if (item.installedVersion != null) HarnessUpdateManager.updateHarness(context, viewModel, kind)
+                        else HarnessUpdateManager.checkForUpdates(context, viewModel)
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) { Text(L.common.retry, fontSize = 10.5.sp) }
+                HarnessUpdateManager.Status.IDLE -> Unit
+            }
+        }
+        item.message
+            ?.takeIf { item.status == HarnessUpdateManager.Status.CHECK_ONLY || item.status == HarnessUpdateManager.Status.ERROR }
+            ?.let {
+                Text(
+                    it,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    color = if (item.status == HarnessUpdateManager.Status.ERROR) MaterialTheme.colorScheme.error else muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+    }
+}
+
+@Composable
+private fun VersionText(text: String) {
+    Text(
+        text,
+        fontSize = 10.5.sp,
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun UpdatePill(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    ) {
+        Text(
+            L.common.update,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
