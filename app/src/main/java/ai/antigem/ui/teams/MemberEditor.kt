@@ -90,7 +90,16 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var role by remember { mutableStateOf(old?.role.orEmpty()) }
     var about by remember { mutableStateOf(old?.about.orEmpty()) }
-    var agent by remember { mutableStateOf(old?.agentKindOrNull ?: agents.firstOrNull() ?: AgentKind.CLAUDE) }
+    // a legacy member on a harness this build no longer has starts unselected: it must be reassigned, never
+    // silently moved to another harness with its old model settings
+    var agent by remember {
+        mutableStateOf(
+            when {
+                old == null -> agents.firstOrNull() ?: AgentKind.CLAUDE
+                else -> old?.agentKindOrNull
+            }
+        )
+    }
     var model by remember { mutableStateOf(old?.talk?.model.orEmpty()) }
     var effort by remember { mutableStateOf(old?.talk?.effort.orEmpty()) }
     var separateWork by remember { mutableStateOf(old?.work != null) }
@@ -115,22 +124,24 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     // the chosen agent's model list and its skills, even when no chat was opened yet
     var skillNames by remember { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(agent) {
-        MemberHealth.ensureModels(vm, agent)
-        skillNames = ai.antigem.data.skills.AgentSkillsClient.list(agent).getOrNull()
+        val chosen = agent ?: run { skillNames = emptyList(); return@LaunchedEffect }
+        MemberHealth.ensureModels(vm, chosen)
+        skillNames = ai.antigem.data.skills.AgentSkillsClient.list(chosen).getOrNull()
             ?.skills?.mapNotNull { it.name.takeIf { n -> n.isNotBlank() } }.orEmpty()
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         TeamsTopBar(title = if (old == null) L.teams.memberEditor.newMember else L.teams.memberEditor.editName(old.name), onBack = { onDone(null) }) {
-            TextButton(onClick = {
+            TextButton(enabled = agent != null, onClick = {
+                val chosen = agent ?: return@TextButton
                 val preview = Member(id = old?.id ?: "", name = TeamCore.cleanName(name), role = role.trim(), about = about.trim(), look = look, skills = skills,
-                    agent = agent.name, talk = ModelChoice(model, effort),
+                    agent = chosen.name, talk = ModelChoice(model, effort),
                     work = if (separateWork) ModelChoice(workModel, workEffort) else null, access = access,
                     accessCeiling = if (Access.rank(access) > Access.rank(old?.accessCeiling ?: Access.EDIT)) access else old?.accessCeiling ?: Access.EDIT,
                     folder = folder.trim().ifBlank { null })
                 val existing = old
                 if (existing == null) {
-                    TeamCore.createMember(TeamCore.NewMember(name = name, agent = agent, role = role, about = about, skills = skills, model = model, effort = effort,
+                    TeamCore.createMember(TeamCore.NewMember(name = name, agent = chosen, role = role, about = about, skills = skills, model = model, effort = effort,
                         soul = soul, access = access, folder = preview.folder, look = look,
                         workModel = if (separateWork) workModel else "", workEffort = if (separateWork) workEffort else ""))
                         .onSuccess { created ->
@@ -142,7 +153,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                 } else {
                     val photo = pickedPhoto?.let { uri -> MemberPhotos.save(context, existing.id, uri) }
                     TeamCore.updateMember(existing.copy(name = preview.name, role = preview.role, about = preview.about, skills = skills,
-                        look = if (photo != null) look.copy(kind = "photo", photo = photo) else look, agent = agent.name,
+                        look = if (photo != null) look.copy(kind = "photo", photo = photo) else look, agent = chosen.name,
                         talk = preview.talk, work = preview.work, access = access, accessCeiling = preview.accessCeiling, folder = preview.folder))
                         .onSuccess {
                             TeamCore.writeFile(existing.id, "SOUL.md", soul.trim() + "\n")
@@ -166,7 +177,10 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                         .border(if (look.kind != "photo") 3.dp else 0.dp, if (look.kind != "photo") MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
                         .selectable(selected = look.kind != "photo", role = Role.RadioButton) { look = look.copy(kind = "agent") },
                     contentAlignment = Alignment.Center
-                ) { AgentMark(agent, size = 40.dp) }
+                ) {
+                    agent?.let { AgentMark(it, size = 40.dp) }
+                        ?: Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
+                }
                 // a picture of the user's own, through the same picker as the chat's + menu
                 Box(
                     Modifier.size(52.dp).clip(CircleShape)
@@ -231,7 +245,9 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                 Text(L.teams.memberEditor.changingTheAgentStartsNewChats(old.name),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            ModelPicker(vm, agent, L.teams.memberEditor.modelForChats, model, effort, { model = it; effort = "" }, { effort = it })
+            agent?.let { chosen ->
+                ModelPicker(vm, chosen, L.teams.memberEditor.modelForChats, model, effort, { model = it; effort = "" }, { effort = it })
+            }
             Row(Modifier.fillMaxWidth().toggleRowSemantics(separateWork, { separateWork = it }).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(L.teams.memberEditor.aDifferentModelForTasks, style = MaterialTheme.typography.bodyMedium)
@@ -240,7 +256,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                 }
                 Switch(checked = separateWork, onCheckedChange = { separateWork = it }, modifier = Modifier.mergedIntoRow())
             }
-            if (separateWork) ModelPicker(vm, agent, L.teams.memberEditor.modelForTasks, workModel, workEffort, { workModel = it; workEffort = "" }, { workEffort = it })
+            if (separateWork) agent?.let { chosen -> ModelPicker(vm, chosen, L.teams.memberEditor.modelForTasks, workModel, workEffort, { workModel = it; workEffort = "" }, { workEffort = it }) }
             Label(L.teams.memberEditor.personalitySoul)
             OutlinedTextField(value = soul, onValueChange = { soul = it }, placeholder = { Text(L.teams.memberEditor.whoIsThisMemberHowDo) },
                 minLines = 4, modifier = Modifier.fillMaxWidth())
