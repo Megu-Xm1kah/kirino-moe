@@ -1817,9 +1817,8 @@ class CodexChatBackend(
             if (!CodexTranscript.isAsyncQuestionToolId(toolCall.id)) return@launch
             // only a card of the chat on screen, and only a real answer: a stale tap closes nothing and sends nowhere
             val threadId = attachedId ?: return@launch
+            val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX && it.id == threadId } ?: return@launch
             val itemId = transcript.asyncQuestionItemId(toolCall.id) ?: return@launch
-            val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX && it.id == threadId }
-                ?: _conversations.value.firstOrNull { it.id == threadId } ?: return@launch
             val (reply, card) = asyncAnswerOf(toolCall, responses)
             if (reply.isBlank()) return@launch
             transcript.dismissQuestion(itemId, card)
