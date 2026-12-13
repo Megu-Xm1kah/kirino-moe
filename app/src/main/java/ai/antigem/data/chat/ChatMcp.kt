@@ -90,14 +90,27 @@ object ChatMcp {
 
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("chat_list",
-            "List the app's chats, newest first: id, title, agent, whether it is running, whether it is read-only, " +
-                "the model, the project, how long ago it changed, and the open approvals in it.",
+            "List the app's chats, newest first by default: id, title, agent, whether it is running, whether it is " +
+                "read-only, the model, the project and workspace, how long ago it changed, and the open approvals in " +
+                "it. Filters combine; the tree filters walk the sidebar tree, and sort changes the order.",
             emptyList(),
             "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
             "pinned" to prop("boolean", "Only pinned (true) or unpinned (false) chats"),
-            "parent" to prop("string", "Only the direct children of this chat id"),
-            "include_archived" to prop("boolean", "Include archived chats (default false)"),
+            "parent" to prop("string", "Only the direct children of this chat id (with recursive: every descendant)"),
+            "roots_only" to prop("boolean", "true: only top-level chats, false: only nested ones (not with parent)"),
+            "recursive" to prop("boolean", "With parent: list every descendant and its depth (default false)"),
+            "include_archived" to prop("boolean", "Include archived chats (default false; archived overrides it)"),
+            "archived" to prop("string", "active, archived or all (case-insensitive; overrides include_archived)"),
+            "project" to prop("string", "Only chats in this workspace: its folder name, full path or a path suffix"),
+            "waiting" to prop("boolean", "true: only chats waiting on an approval or a question, false: only chats waiting on nothing"),
+            "read_only" to prop("boolean", "Only read-only (true) or writable (false) chats"),
+            "query" to prop("string", "Only chats whose title or id contains this text"),
+            "model" to prop("string", "Only chats whose model id contains this text"),
+            "updated_after" to prop("number", "Only chats changed at or after this time (epoch ms)"),
+            "updated_before" to prop("number", "Only chats changed at or before this time (epoch ms)"),
+            "updated_within_minutes" to prop("number", "Only chats changed in the last N minutes (positive)"),
+            "sort" to prop("string", "recent (default), oldest, pinned, running, title"),
             "limit" to prop("number", "How many to return (default 15, at most 50)"),
             "offset" to prop("number", "How many to skip (default 0)")))
         put(tool("chat_status",
@@ -305,21 +318,115 @@ object ChatMcp {
     }
 
     private fun list(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val raw = args.optString("agent").trim().lowercase()
-        val agent = if (raw.isBlank()) null else agentOf(raw)
-            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
-        val onlyRunning = if (args.has("running")) args.optBoolean("running") else null
-        val onlyPinned = if (args.has("pinned")) args.optBoolean("pinned") else null
-        val archived = args.optBoolean("include_archived", false)
+        val rawAgent = args.optString("agent").trim().lowercase()
+        val agent = if (rawAgent.isBlank()) null else agentOf(rawAgent)
+            ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, local.")
+        val onlyRunning = boolArg(args, "running")
+        val onlyPinned = boolArg(args, "pinned")
         val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }
+        val rootsOnly = boolArg(args, "roots_only")
+        if (rootsOnly == true && parentId != null) {
+            return error("roots_only=true and parent cannot be combined: a direct child is never a root.")
+        }
+        val recursive = boolArg(args, "recursive") ?: false
+        if (recursive && parentId == null) return error("recursive needs parent: the chat whose descendants to list.")
+        val project = args.optString("project").trim().takeIf { it.isNotBlank() }?.lowercase()
+        val onlyWaiting = boolArg(args, "waiting")
+        val onlyReadOnly = boolArg(args, "read_only")
+        val query = args.optString("query").trim().takeIf { it.isNotBlank() }?.lowercase()
+        val model = args.optString("model").trim().takeIf { it.isNotBlank() }?.lowercase()
+        val rawArchived = args.optString("archived").trim()
+        val archivedFilter = rawArchived.lowercase()
+        if (archivedFilter !in setOf("", "active", "archived", "all")) {
+            return error("Unknown archived filter \"$rawArchived\". Valid: active, archived, all.")
+        }
+        // archived (a tri-state) overrides include_archived when it is given
+        val includeArchived = if (archivedFilter.isEmpty()) {
+            args.optBoolean("include_archived", false)
+        } else {
+            archivedFilter != "active"
+        }
+        val archivedOnly = archivedFilter == "archived"
+        val updatedAfter = longArg(args, "updated_after")
+        val updatedBefore = longArg(args, "updated_before")
+        val withinMinutes = doubleArg(args, "updated_within_minutes")
+        if (withinMinutes != null && (withinMinutes.isNaN() || withinMinutes.isInfinite() || withinMinutes <= 0)) {
+            return error("updated_within_minutes must be a positive number of minutes.")
+        }
+        val withinCutoff = withinMinutes?.let { System.currentTimeMillis() - (it * 60_000).toLong() }
+        val rawSort = args.optString("sort").trim()
+        val sort = rawSort.lowercase().ifBlank { "recent" }
+        if (sort !in setOf("recent", "oldest", "pinned", "running", "title")) {
+            return error("Unknown sort \"$rawSort\". Valid: recent, oldest, pinned, running, title.")
+        }
         val tree = chatTree(vm)
-        val rows = vm.conversations.value
+        // pending approvals once for the whole list, so row() does not rescan allPending() for every chat
+        val pendingByChat = JarvisController.allPending().groupingBy { it.chatId }.eachCount()
+        // a chat waits when an approval or a question is pending; read once per chat, also used by the filters and sort
+        val waitingMemo = HashMap<String, Boolean>()
+        fun waitingNow(c: Conversation): Boolean = waitingMemo.getOrPut(c.id) {
+            (pendingByChat[c.id] ?: 0) > 0 || hasWaitingQuestion(vm, c.id)
+        }
+
+        // a chat chat_new started that the list has not picked up yet is listed too, marked unstarted
+        val listedIds = vm.allConversations.value.mapTo(HashSet()) { it.id }
+        val hidden = ai.antigem.data.agent.HiddenChats.hiddenFromList.value
+        val base = (vm.conversations.value + created.values.filter { it.id !in listedIds && it.id !in hidden })
+            .distinctBy { it.id }
+
+        // with recursive: every descendant of parent, breadth first, with its depth (cycle-safe, parent excluded)
+        val depthOf = HashMap<String, Int>()
+        if (recursive && parentId != null) {
+            val queue = ArrayDeque<String>()
+            val visited = HashSet<String>().apply { add(parentId) }
+            tree.childrenOf[parentId].orEmpty().forEach { child ->
+                if (visited.add(child)) { depthOf[child] = 1; queue.add(child) }
+            }
+            while (queue.isNotEmpty()) {
+                val id = queue.removeFirst()
+                val depth = depthOf[id] ?: 0
+                tree.childrenOf[id].orEmpty().forEach { child ->
+                    if (visited.add(child)) { depthOf[child] = depth + 1; queue.add(child) }
+                }
+            }
+        }
+
+        val matched = base
             .filter { agent == null || it.agent == agent }
-            .filter { archived || !it.archived }
+            .filter { if (archivedOnly) it.archived else includeArchived || !it.archived }
             .filter { onlyRunning == null || it.isRunning == onlyRunning }
             .filter { onlyPinned == null || isPinned(vm, it.id) == onlyPinned }
-            .filter { parentId == null || tree.parentOf[it.id] == parentId }
-            .map { row(vm, it, tree) }
+            .filter { rootsOnly == null || (tree.parentOf[it.id] == null) == rootsOnly }
+            .filter { parentId == null || (if (recursive) depthOf.containsKey(it.id) else tree.parentOf[it.id] == parentId) }
+            .filter { project == null || inProject(it, project) }
+            .filter { onlyReadOnly == null || (it.readOnly || ChatReadOnly.isReadOnly(it.id)) == onlyReadOnly }
+            .filter { query == null || it.title.lowercase().contains(query) || it.id.lowercase().contains(query) }
+            .filter { model == null || it.modelId.lowercase().contains(model) }
+            .filter { updatedAfter == null || it.updatedAt >= updatedAfter }
+            .filter { updatedBefore == null || it.updatedAt <= updatedBefore }
+            .filter { withinCutoff == null || it.updatedAt >= withinCutoff }
+            .filter { onlyWaiting == null || waitingNow(it) == onlyWaiting }
+
+        val ordered = when (sort) {
+            "oldest" -> matched.sortedWith(compareBy { it.updatedAt })
+            "pinned" -> matched.sortedWith(
+                compareByDescending<Conversation> { isPinned(vm, it.id) }.thenByDescending { it.updatedAt }
+            )
+            "running" -> matched.sortedWith(
+                compareByDescending<Conversation> { it.isRunning }
+                    .thenByDescending { waitingNow(it) }
+                    .thenByDescending { it.updatedAt }
+            )
+            "title" -> matched.sortedWith(
+                compareBy<Conversation> { it.title.lowercase() }.thenByDescending { it.updatedAt }
+            )
+            else -> matched.sortedWith(compareByDescending { it.updatedAt })
+        }
+        val rows = ordered.map { conv ->
+            row(vm, conv, tree, pendingByChat, unstarted = conv.id !in listedIds).apply {
+                depthOf[conv.id]?.let { put("depth", it) }
+            }
+        }
         return json(paged("chats", rows, args))
     }
 
@@ -1657,17 +1764,26 @@ object ChatMcp {
     /** The compact first line of a delivered prompt: which agent and chat sent it. */
     private fun senderTag(agent: AgentKind, chatId: String) = "[from ${agent.name.lowercase()} chat $chatId]"
 
-    private fun row(vm: ChatViewModel, c: Conversation, known: Tree? = null) = JSONObject().apply {
+    private fun row(
+        vm: ChatViewModel,
+        c: Conversation,
+        known: Tree? = null,
+        pendingByChat: Map<String, Int>? = null,
+        unstarted: Boolean = false
+    ) = JSONObject().apply {
         val tree = known ?: chatTree(vm)
         put("id", c.id)
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
         put("running", c.isRunning)
         if (c.workspaceUri.isNotBlank()) {
-            put("project", c.workspaceUri.removePrefix("file://").trimEnd('/').substringAfterLast('/'))
+            val workspace = c.workspaceUri.removePrefix("file://").trimEnd('/')
+            put("project", workspace.substringAfterLast('/'))
+            put("workspace", workspace)
         }
         if (c.modelId.isNotBlank()) put("model", c.modelId)
         put("updated", ago(c.updatedAt))
+        put("updated_at_ms", c.updatedAt)
         put("archived", c.archived)
         put("pinned", isPinned(vm, c.id))
         // either lock counts: an agent's own read-only chat, or one an orchestrator marked
@@ -1675,11 +1791,35 @@ object ChatMcp {
         tree.parentOf[c.id]?.let { put("parent", it) }
         put("child_count", tree.childrenOf[c.id]?.size ?: 0)
         put("on_screen", vm.currentConversation.value?.id == c.id)
-        val waiting = JarvisController.allPending().count { it.chatId == c.id }
+        val waiting = if (pendingByChat != null) {
+            pendingByChat[c.id] ?: 0
+        } else {
+            JarvisController.allPending().count { it.chatId == c.id }
+        }
         if (waiting > 0) put("waiting", waiting)
         // only what a live backend already holds: an idle chat is not scanned for this
         if (hasWaitingQuestion(vm, c.id)) put("waiting_question", true)
+        if (unstarted) put("unstarted", true)
     }
+
+    /** Whether [c]'s workspace is the project [query] names: its folder, full path, or a path suffix (already lowercase). */
+    private fun inProject(c: Conversation, query: String): Boolean {
+        if (c.workspaceUri.isBlank()) return false
+        val path = c.workspaceUri.removePrefix("file://").trimEnd('/').lowercase()
+        return path.substringAfterLast('/') == query || path == query || path.endsWith("/$query")
+    }
+
+    /** An optional boolean argument: null when it is absent or JSON null (so null never reads as false). */
+    private fun boolArg(args: JSONObject, name: String): Boolean? =
+        if (args.has(name) && !args.isNull(name)) args.optBoolean(name) else null
+
+    /** An optional whole-number argument: null when it is absent or JSON null (so null never reads as 0). */
+    private fun longArg(args: JSONObject, name: String): Long? =
+        if (args.has(name) && !args.isNull(name)) args.optLong(name) else null
+
+    /** An optional decimal argument: null when it is absent or JSON null (a bad value reads as NaN). */
+    private fun doubleArg(args: JSONObject, name: String): Double? =
+        if (args.has(name) && !args.isNull(name)) args.optDouble(name, Double.NaN) else null
 
     /** Whether the sidebar shows chat [id] pinned (the app-level pin store is loaded once). */
     private fun isPinned(vm: ChatViewModel, id: String): Boolean {

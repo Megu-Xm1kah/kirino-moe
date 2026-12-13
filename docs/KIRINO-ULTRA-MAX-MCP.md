@@ -228,7 +228,7 @@ does), so nothing here moves what the user is looking at.
 
 | Tool | Tier | Description |
 |---|---|---|
-| `chat_list` | R | Chats newest first: id, title, agent, running, `read_only`, model, project, parent, child count, `pinned`, open approvals, `waiting_question`; filter by `pinned` |
+| `chat_list` | R | Chats newest first: id, title, agent, running, `read_only`, model, `project` (folder) and `workspace` (full path), parent, child count, `pinned`, `updated_at_ms`, open approvals, `waiting_question`, `unstarted`, and `depth` when recursive. Filters: `agent`, `running`, `pinned`, `parent` (with `recursive`, every descendant by BFS), `roots_only`, `project` (folder, full path or suffix), `waiting`, `read_only`, `query` (title or id), `model`, `archived` (`active`/`archived`/`all`, overriding `include_archived`), `updated_after` / `updated_before` / `updated_within_minutes`, `limit` / `offset`. `sort`: `recent` (default), `oldest`, `pinned`, `running`, `title` |
 | `chat_status` | R | One chat: busy, `read_only`, `pinned`, waiting approvals and questions, on screen, older messages, context used and limit when the backend has them |
 | `chat_messages` | R | A chat's messages, newest first, with tool calls and waiting questions on request |
 | `chat_models` | R | The harnesses and the models each offers now, the selected one marked |
