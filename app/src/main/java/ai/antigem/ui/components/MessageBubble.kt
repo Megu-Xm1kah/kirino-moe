@@ -21,12 +21,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AttachMoney
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
@@ -43,9 +48,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -96,6 +103,7 @@ fun MessageBubble(
     insetContent: Boolean = true
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
 
     if (message.role == MessageRole.SUMMARY) {
         Box(
@@ -331,6 +339,7 @@ fun MessageBubble(
                         ) {
                             IconButton(
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) Toast.makeText(context, L.components.messageBubble.copiedResponse, Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
@@ -1133,27 +1142,24 @@ fun TokenUsageTelemetryPill(
         ((usage.cachedTokens.toDouble() / (usage.promptTokens + usage.cachedTokens)) * 100).toInt().coerceIn(0, 100)
     } else 0
 
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val inputColor = ai.antigem.theme.AppColors.info
-    val outputColor = ai.antigem.theme.AppColors.success
-    val cacheColor = ai.antigem.theme.AppColors.warning
+    val inputColor = ai.antigem.theme.AppColors.info.copy(alpha = 0.9f)
+    val outputColor = ai.antigem.theme.AppColors.success.copy(alpha = 0.9f)
+    val cacheColor = ai.antigem.theme.AppColors.warning.copy(alpha = 0.9f)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
     val showCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
 
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.45f else 0.7f),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.12f else 0.18f)),
+    Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClickLabel = L.common.details, role = Role.Button) { showDetails = true }
     ) {
-        // one line, always: the model name gives way (…) before anything wraps
+        // one quiet line, always: the model name gives way (…) before anything wraps
         Row(
             modifier = Modifier
-                .padding(horizontal = 7.dp, vertical = 3.dp)
-                // TalkBack: exact counts in words, not "inbox tray 12k, outbox tray 3k, high voltage…"
+                .padding(horizontal = 3.dp, vertical = 2.dp)
+                // TalkBack: exact counts in words, not the icon names
                 .clearAndSetSemantics {
                     contentDescription = buildList {
                         add(L.components.a11y.tokenUsage(usage.promptTokens, usage.outputTokens))
@@ -1164,66 +1170,29 @@ fun TokenUsageTelemetryPill(
                     }.joinToString(", ")
                 },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "📥 ${formatCompactTokens(usage.promptTokens)}",
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                color = inputColor,
-                maxLines = 1,
-                softWrap = false
-            )
-            Text(
-                text = "📤 ${formatCompactTokens(usage.outputTokens)}",
-                fontSize = 10.5.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold,
-                color = outputColor,
-                maxLines = 1,
-                softWrap = false
-            )
+            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputColor)
+            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputColor)
             if (usage.cachedTokens > 0) {
-                Text(
-                    text = "⚡ ${formatCompactTokens(usage.cachedTokens)} ($cachePct%)",
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = cacheColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheColor)
             }
             if (usage.durationMs > 0) {
-                Text(
-                    text = "⏱️ ${formatDuration(usage.durationMs)}",
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), muted)
             }
             // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on
             // (off by default: the details sheet shows it either way)
             if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
-                Text(
-                    text = formatCost(cost),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = ai.antigem.theme.AppColors.accentTeal,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                TelemetryMetric(Icons.Outlined.AttachMoney, formatCost(cost), ai.antigem.theme.AppColors.accentTeal)
             }
             usage.model?.takeIf { it.isNotBlank() }?.let { model ->
                 Text(
                     text = shortModelName(model),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = muted.copy(alpha = 0.8f)
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -1232,9 +1201,11 @@ fun TokenUsageTelemetryPill(
             if (usage.isEstimated) {
                 Text(
                     text = "(est.)",
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.5.sp,
+                        color = muted.copy(alpha = 0.7f)
+                    ),
                     maxLines = 1,
                     softWrap = false
                 )
@@ -1243,6 +1214,38 @@ fun TokenUsageTelemetryPill(
     }
     if (showDetails) {
         TokenUsageDetailsSheet(usage, onViewPayload) { showDetails = false }
+    }
+}
+
+/** One icon + figure of the telemetry row: small, muted, and tabular so the numbers line up. */
+@Composable
+private fun TelemetryMetric(
+    icon: ImageVector,
+    text: String,
+    tint: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint.copy(alpha = 0.8f),
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+                color = tint
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

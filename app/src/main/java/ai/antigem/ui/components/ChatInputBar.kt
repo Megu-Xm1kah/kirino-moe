@@ -12,7 +12,13 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -74,6 +80,8 @@ import androidx.compose.ui.semantics.stateDescription
 import android.net.Uri
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -257,6 +265,9 @@ fun ChatInputBar(
     val keyboardController = LocalSoftwareKeyboardController.current
     val coroutineScope = rememberCoroutineScope()
     val isDark = isAppInDarkTheme()
+    val haptic = LocalHapticFeedback.current
+    // one crisp theme-derived hairline around the composer
+    val composerBorder = ai.antigem.theme.AppColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
 
     // Audio recording & Speech-to-Text state
     var recordMode by remember { mutableStateOf(AudioRecordMode.VOICE_NOTE) }
@@ -697,10 +708,7 @@ fun ChatInputBar(
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
                 shape = RoundedCornerShape(24.dp),
                 color = ai.antigem.theme.AppColors.card,
-                border = BorderStroke(
-                    1.dp,
-                    if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                )
+                border = BorderStroke(1.dp, composerBorder)
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -1495,28 +1503,18 @@ fun ChatInputBar(
 
                         // Action Button (Send / Stop / Voice Recorder). While the agent works, a typed message is
                         // sent (it is queued, or injected by Claude); Stop shows when the box is empty.
-                        if (isStreaming && !canSend) {
-                            Surface(
-                                onClick = onStopStreaming,
-                                shape = CircleShape,
-                                color = ClaudeTerracotta,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Stop,
-                                        contentDescription = L.common.stop,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        } else if (canSend) {
+                        val showStop = isStreaming && !canSend
+                        if (showStop || canSend) {
                             // can't send yet (signed out, offline, attachments loading): the same faint circle as the inactive
                             // Send, so the arrow (textSecondary) stays visible; it used to be textSecondary on textSecondary
                             val sendBlocked = !isAuth || !isOnline || attachmentsBusy
-                            val sendBtnColor = if (sendBlocked) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else if (isBackgroundActive) ai.antigem.theme.AppColors.warning else ClaudeTerracotta
-                            val sendStateDesc = when {
+                            val actionColor = when {
+                                showStop -> ClaudeTerracotta
+                                sendBlocked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                isBackgroundActive -> ai.antigem.theme.AppColors.warning
+                                else -> ClaudeTerracotta
+                            }
+                            val sendStateDesc = if (showStop) null else when {
                                 !isAuth -> L.common.needsSignIn
                                 attachmentsBusy -> L.components.chatInputBar.preparingAttachment
                                 !isOnline -> offlineMessage
@@ -1524,38 +1522,58 @@ fun ChatInputBar(
                             }
                             Surface(
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (showStop) {
+                                        onStopStreaming()
+                                        return@Surface
+                                    }
                                     val trimmed = textFieldState.text.toString().trim()
-                                        if (!isAuth) {
-                                            Toast.makeText(context, L.components.chatInputBar.pleaseSignInFirstToSend, Toast.LENGTH_SHORT).show()
-                                            return@Surface
-                                        }
-                                        if (attachmentsBusy) {
-                                            Toast.makeText(context, L.components.chatInputBar.waitUntilTheAttachmentsAreReady, Toast.LENGTH_SHORT).show()
-                                            return@Surface
-                                        }
-                                        if (!isOnline) {
-                                            Toast.makeText(context, offlineMessage, Toast.LENGTH_SHORT).show()
-                                            return@Surface
-                                        }
-                                        if (isLiveDictating) {
-                                            stopLiveDictation()
-                                        }
-                                        onSendMessage(trimmed)
-                                        textFieldState.clearText()
+                                    if (!isAuth) {
+                                        Toast.makeText(context, L.components.chatInputBar.pleaseSignInFirstToSend, Toast.LENGTH_SHORT).show()
+                                        return@Surface
+                                    }
+                                    if (attachmentsBusy) {
+                                        Toast.makeText(context, L.components.chatInputBar.waitUntilTheAttachmentsAreReady, Toast.LENGTH_SHORT).show()
+                                        return@Surface
+                                    }
+                                    if (!isOnline) {
+                                        Toast.makeText(context, offlineMessage, Toast.LENGTH_SHORT).show()
+                                        return@Surface
+                                    }
+                                    if (isLiveDictating) {
+                                        stopLiveDictation()
+                                    }
+                                    onSendMessage(trimmed)
+                                    textFieldState.clearText()
                                 },
                                 shape = CircleShape,
-                                color = sendBtnColor,
+                                color = actionColor,
                                 modifier = Modifier
                                     .size(36.dp)
                                     .then(if (sendStateDesc != null) Modifier.semantics { stateDescription = sendStateDesc } else Modifier)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowUpward,
-                                        contentDescription = L.common.send,
-                                        tint = if (sendBlocked) ai.antigem.theme.AppColors.textSecondary else if (isBackgroundActive) ai.antigem.theme.AppColors.onBackground else Color.White,
-                                        modifier = Modifier.size(19.dp)
-                                    )
+                                    AnimatedContent(
+                                        targetState = showStop,
+                                        transitionSpec = {
+                                            (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.82f))
+                                                .togetherWith(fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.82f))
+                                        },
+                                        contentAlignment = Alignment.Center,
+                                        label = "sendStop"
+                                    ) { stop ->
+                                        Icon(
+                                            imageVector = if (stop) Icons.Default.Stop else Icons.Default.ArrowUpward,
+                                            contentDescription = if (stop) L.common.stop else L.common.send,
+                                            tint = when {
+                                                stop -> Color.White
+                                                sendBlocked -> ai.antigem.theme.AppColors.textSecondary
+                                                isBackgroundActive -> ai.antigem.theme.AppColors.onBackground
+                                                else -> Color.White
+                                            },
+                                            modifier = Modifier.size(if (stop) 18.dp else 19.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else if (!voiceEnabled || !voiceNotesEnabled) {

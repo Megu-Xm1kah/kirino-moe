@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -149,6 +150,9 @@ fun ControlChip(
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null
 ) {
+    // passive chips are borderless ghosts; an active mode keeps its accent fill and a crisp edge
+    val active = highlighted
+    val contentColor = if (active) color else color.copy(alpha = minOf(color.alpha, 0.68f))
     Surface(
         // TalkBack on: a tappable chip is at least 48dp (nothing changes otherwise)
         modifier = modifier.a11yMinTouchTarget(LocalTalkBackOn.current && (onClick != null || onLongClick != null)).clip(RoundedCornerShape(14.dp)).then(
@@ -165,15 +169,24 @@ fun ControlChip(
         shape = RoundedCornerShape(14.dp),
         // the tint mixed onto the background, solid: over a theme's wallpaper a see-through tint let the picture
         // show through and the chip's text got hard to read (OpenCode's green Thinking chip on Mountain Mist)
-        color = if (highlighted) color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background) else MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, if (highlighted) color.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+        color = if (active) color.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.background)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        border = if (active) BorderStroke(1.dp, color.copy(alpha = 0.45f)) else null
     ) {
         Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+                Icon(icon, null, tint = contentColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+            Text(
+                text,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                // tabular figures: live values ("Context 25%") never jitter sideways
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
         }
     }
 }

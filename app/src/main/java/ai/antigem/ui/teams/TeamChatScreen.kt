@@ -1,5 +1,8 @@
 package ai.antigem.ui.teams
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -84,7 +87,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -642,9 +647,18 @@ private fun SkippedTurnsRow(lines: List<ChatLine>) {
     var open by rememberSaveable(lines.first().seq) { mutableStateOf(false) }
     val names = remember(lines) { lines.map { speakerName(it) }.distinct() }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "skippedChevron")
-    Column(Modifier.fillMaxWidth().padding(start = 40.dp, end = 4.dp)) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier.fillMaxWidth()
+            // only the user's expand/collapse: the names never stream
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+            .padding(start = 40.dp, end = 4.dp)
+    ) {
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(horizontal = 8.dp, vertical = 4.dp),
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                open = !open
+            }.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -889,10 +903,19 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
 private fun CompactStepChip(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, thoughts: Int, durationMs: Long?) {
     val hasThought = messages.any { it.thoughtText != null }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "compactStepsChevron")
-    Column(Modifier.padding(vertical = 2.dp)) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier
+            // only the user's expand/collapse: a finished thought chip never streams
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+            .padding(vertical = 2.dp)
+    ) {
         Row(
             Modifier.clip(RoundedCornerShape(8.dp))
-                .then(if (hasThought) Modifier.clickable(onClick = onToggle) else Modifier)
+                .then(if (hasThought) Modifier.clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggle()
+                } else Modifier)
                 .padding(horizontal = 6.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -901,6 +924,8 @@ private fun CompactStepChip(messages: List<ChatMessage>, open: Boolean, onToggle
             Text(
                 durationMs?.takeIf { it > 0 }?.let { formatDuration(it) }
                     ?: if (thoughts == 1) "1 thought" else "$thoughts thoughts",
+                // tabular digits: the duration does not jitter as it changes
+                style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (hasThought) {

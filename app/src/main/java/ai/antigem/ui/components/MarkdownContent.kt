@@ -3018,9 +3018,10 @@ private fun buildRichAnnotatedString(
                     // 13sp next to the 14sp body is ~93%: identifiers stay distinct without shouting.
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = ai.antigem.theme.AppColors.fill.copy(alpha = 0.8f),
+                        // a whisper of the theme's fill: readable in both themes without a dark sticker
+                        background = ai.antigem.theme.AppColors.fill.copy(alpha = if (isDark) 0.32f else 0.48f),
                         fontWeight = FontWeight.Normal,
-                        color = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.92f),
+                        color = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.90f),
                         fontSize = 13.sp
                     )
                 )
