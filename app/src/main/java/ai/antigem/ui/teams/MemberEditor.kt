@@ -152,9 +152,13 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                         }.onFailure { error = it.message }
                 } else {
                     val photo = pickedPhoto?.let { uri -> MemberPhotos.save(context, existing.id, uri) }
+                    val harnessChanged = existing.agent != chosen.name
                     TeamCore.updateMember(existing.copy(name = preview.name, role = preview.role, about = preview.about, skills = skills,
                         look = if (photo != null) look.copy(kind = "photo", photo = photo) else look, agent = chosen.name,
-                        talk = preview.talk, work = preview.work, access = access, accessCeiling = preview.accessCeiling, folder = preview.folder))
+                        talk = preview.talk, work = preview.work, access = access, accessCeiling = preview.accessCeiling, folder = preview.folder,
+                        // a model list and a summary model belong to the harness they were picked on: never carry them over
+                        backupModels = if (harnessChanged) emptyList() else existing.backupModels,
+                        fresh = if (harnessChanged) existing.fresh?.copy(summaryModel = "") else existing.fresh))
                         .onSuccess {
                             TeamCore.writeFile(existing.id, "SOUL.md", soul.trim() + "\n")
                             onDone(null)
