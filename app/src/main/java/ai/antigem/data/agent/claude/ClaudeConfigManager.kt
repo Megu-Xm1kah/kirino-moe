@@ -413,6 +413,7 @@ class ClaudeConfigManager(
 
     /** Re-reads the CLI job (a finished one must not keep blocking a retry). */
     fun refreshCliJob() {
-        scope.launch { _cliJob.value = client.cliJob().getOrNull()?.job }
+        // a successful answer without a job clears the cached one; a failed request leaves it
+        scope.launch { client.cliJob().onSuccess { _cliJob.value = it.job } }
     }
 }

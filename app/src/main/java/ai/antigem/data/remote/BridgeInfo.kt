@@ -113,7 +113,13 @@ object BridgeInfo {
                 res.onSuccess { o ->
                     _agyCli.value = AgyCli(o.optBoolean("installed"), o.optString("path"), agyVersionOf(o.optString("version")))
                     _agyError.value = null
-                    parseJob(o.optJSONObject("job"))?.let { if (replaceRunningJob || _job.value?.running != true) _job.value = it }
+                    val job = parseJob(o.optJSONObject("job"))
+                    if (job != null) {
+                        if (replaceRunningJob || _job.value?.running != true) _job.value = job
+                    } else if (replaceRunningJob) {
+                        // a confirmed empty answer: the cached running job is gone
+                        _job.value = null
+                    }
                 }.onFailure {
                     _agyError.value = L.remote.bridgeInfo.cannotReachTheBridgeValue(it.message ?: it.javaClass.simpleName)
                 }

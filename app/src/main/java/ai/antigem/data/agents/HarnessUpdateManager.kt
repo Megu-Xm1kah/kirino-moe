@@ -15,7 +15,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -416,8 +415,11 @@ object HarnessUpdateManager {
                 }
             }
         } finally {
-            // timed out or cancelled: stop the backend's polling and wait for its cleanup before the guard is released
-            if (!finished.isCompleted) withContext(NonCancellable) { backendJob?.cancelAndJoin() }
+            // the callback can complete before the backend's own finally: always join it before the guard is released
+            withContext(NonCancellable) {
+                if (!finished.isCompleted) backendJob?.cancel()
+                backendJob?.join()
+            }
             synchronized(activeUpdates) { activeUpdates.remove(kind) }
         }
     }

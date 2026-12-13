@@ -553,7 +553,8 @@ class CodexChatBackend(
 
     /** Picks up a job that is still running (the settings page was reopened). */
     fun refreshCliJob() {
-        backendScope.launch { client.cliJob().getOrNull()?.let { _cliJob.value = it } }
+        // a successful answer without a job clears the cached one; a failed request leaves it
+        backendScope.launch { client.cliJob().onSuccess { _cliJob.value = it } }
     }
 
     fun restartServer(onDone: (String?) -> Unit = {}) {
