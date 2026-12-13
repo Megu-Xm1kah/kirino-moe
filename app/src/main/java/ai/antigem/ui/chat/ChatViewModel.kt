@@ -1285,6 +1285,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .distinctBy { it.id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** True when a listed conversation is backed by a real session (not Claude's temporary empty local row). */
+    fun isConfirmedListed(c: Conversation): Boolean =
+        c.agent != AgentKind.CLAUDE || claudeBackend.isConfirmedSession(c.id)
+
     /**
      * An empty chat leaves the draft store the moment its real session is listed, so a chat started or deleted by
      * hand after a restart never resurfaces from a stale draft.
@@ -1293,9 +1297,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             listedConversations.collect { listed ->
                 // Claude lists a temporary local row for an empty chat: only a session on disk evicts its draft
-                val confirmed = listed.filter {
-                    it.agent != AgentKind.CLAUDE || claudeBackend.isConfirmedSession(it.id)
-                }
+                val confirmed = listed.filter(::isConfirmedListed)
                 ai.antigem.data.chat.PendingChatDrafts.prune(confirmed.mapTo(HashSet()) { it.id })
             }
         }

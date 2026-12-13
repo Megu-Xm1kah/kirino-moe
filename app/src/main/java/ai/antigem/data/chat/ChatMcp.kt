@@ -1241,9 +1241,9 @@ object ChatMcp {
                     if (vm.allConversations.value.any { live -> live.id == chatId }) created.remove(chatId)
                 }
             ai.antigem.data.chat.PendingChatDrafts.init(vm.getApplication())
-            if (listed == null) {
-                // an empty chat its agent does not list yet: kept (with what it was started with) so the sidebar
-                // still has it after a restart, until the real session is listed or the chat is deleted
+            if (listed == null || !vm.isConfirmedListed(listed)) {
+                // an empty chat its agent does not list yet (or only as a temporary local row): kept with what it was
+                // started with so the sidebar still has it after a restart, until the real session is confirmed or deleted
                 val parent = parentId.takeIf { it != chatId }
                 ai.antigem.data.chat.PendingChatDrafts.put(
                     conv.copy(title = conv.title.ifBlank { title ?: "New Chat" }, parentConversationId = parent),
@@ -1257,10 +1257,13 @@ object ChatMcp {
                         createdAt = conv.createdAt
                     )
                 )
-                // the list may have picked the session up between the read above and this save
-                ai.antigem.data.chat.PendingChatDrafts.prune(vm.listedConversations.value.mapTo(HashSet()) { it.id })
+                // the list may have picked up a confirmed session between the read above and this save
+                val confirmedIds = vm.listedConversations.value
+                    .filter(vm::isConfirmedListed)
+                    .mapTo(HashSet()) { it.id }
+                ai.antigem.data.chat.PendingChatDrafts.prune(confirmedIds)
             } else {
-                // it is a real listed session: a draft left from an earlier run is not needed
+                // it is a real confirmed session: a draft left from an earlier run is not needed
                 ai.antigem.data.chat.PendingChatDrafts.remove(chatId)
             }
             return json(row(vm, conv).apply {
