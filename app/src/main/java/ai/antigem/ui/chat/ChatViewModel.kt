@@ -116,6 +116,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             store.currentConversation.map { it?.agent?.name ?: "none" }.distinctUntilChanged()
                 .collect { ai.antigem.crash.CrashBreadcrumbs.chatAgent = it }
         }
+        // Codex replaces a new chat's temporary id with its thread id on the first turn. A caller that was handed
+        // the temporary id (the hidden "Your chat id" line) keeps using it, so record the alias for chat_mcp.
+        viewModelScope.launch {
+            val seen = LinkedHashMap<String, Conversation>()
+            combine(codexBackend.conversations, store.currentConversation) { list, cur -> list to cur }
+                .collect { (list, cur) ->
+                    if (cur != null && cur.id.startsWith("codex-new-")) seen[cur.id] = cur
+                    list.filter { it.id.startsWith("codex-new-") }.forEach { seen[it.id] = it }
+                    val currentIds = list.mapTo(HashSet()) { it.id }
+                    val real = list.filter { !it.id.startsWith("codex-new-") }
+                    for (oldId in seen.keys.filter { it !in currentIds }) {
+                        val old = seen[oldId] ?: continue
+                        // the remap keeps the row's identity (its creation time and agent): that is the same chat
+                        val match = real.firstOrNull { it.createdAt == old.createdAt && it.agent == old.agent } ?: continue
+                        ai.antigem.data.chat.ChatMcp.remapId(oldId, match.id)
+                        seen.remove(oldId)
+                    }
+                    // a bounded cache: only a caller still holding a temporary id needs it
+                    while (seen.size > 128) seen.remove(seen.keys.first())
+                }
+        }
     }
 
     private val isClaudeActive get() = store.currentConversation.value?.agent == AgentKind.CLAUDE

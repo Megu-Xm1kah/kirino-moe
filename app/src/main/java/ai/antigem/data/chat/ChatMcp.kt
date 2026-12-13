@@ -76,6 +76,10 @@ object ChatMcp {
     private const val CALLBACK_REPLY_CHARS = 700
     /** A callback that just prompted a chat is not answered by a callback back into it within this window (ping-pong). */
     private const val CALLBACK_LOOP_WINDOW_MS = 5 * 60_000L
+    /** How many temporary-id aliases are kept at most: the map is a session cache, not a store. */
+    private const val MAX_ID_ALIASES = 512
+    /** How many links one alias chain is followed: a cycle or a runaway chain stops there. */
+    private const val MAX_ID_ALIAS_HOPS = 16
 
     private fun prop(type: String, description: String) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -333,7 +337,7 @@ object ChatMcp {
             ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, local.")
         val onlyRunning = boolArg(args, "running")
         val onlyPinned = boolArg(args, "pinned")
-        val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }
+        val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }?.let { resolveId(it) }
         val rootsOnly = boolArg(args, "roots_only")
         if (rootsOnly == true && parentId != null) {
             return error("roots_only=true and parent cannot be combined: a direct child is never a root.")
@@ -648,6 +652,70 @@ object ChatMcp {
     /** Of those, the ones that already got a prompt, so they have a session and can be opened or copied. */
     private val prompted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * Temporary chat ids an agent has replaced with real ones (a new Codex chat gets its thread id on the first
+     * turn). Callers keep using the id they were given, so every tool argument is resolved through this map.
+     */
+    private val idAliases = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Records that [oldId] is now [newId]. A chained remap is collapsed onto the newest id, and a remap that would
+     * close a cycle is ignored. The cache is bounded: it only bridges callers still holding a temporary id.
+     */
+    fun remapId(oldId: String, newId: String) {
+        val old = oldId.trim()
+        val new = newId.trim()
+        if (old.isEmpty() || new.isEmpty() || old == new) return
+        val from = resolveId(old)
+        val to = resolveId(new)
+        if (from == to) return
+        // never point a chain back into itself
+        var cur = to
+        val seen = HashSet<String>()
+        var hops = 0
+        while (hops++ < MAX_ID_ALIAS_HOPS && seen.add(cur)) {
+            if (cur == from) return
+            cur = idAliases[cur] ?: break
+        }
+        if (idAliases.size >= MAX_ID_ALIASES) idAliases.keys.firstOrNull()?.let { idAliases.remove(it) }
+        idAliases[from] = to
+        // the cached row and the prompt mark move with the chat
+        created.remove(from)?.let { c -> created.putIfAbsent(to, c.copy(id = to, sessionId = to)) }
+        if (prompted.remove(from)) prompted.add(to)
+        // callback bookkeeping is keyed by chat id: follow the chat so a temporary id never lingers
+        callbackWoken.entries.toList().forEach { (chat, value) ->
+            val newChat = resolveId(chat)
+            val newTarget = resolveId(value.first)
+            if (newChat != chat || newTarget != value.first) {
+                callbackWoken.remove(chat, value)
+                callbackWoken[newChat] = newTarget to value.second
+            }
+        }
+        callbackDelivered.entries.toList().forEach { (key, value) ->
+            val parts = key.split("->", limit = 2)
+            if (parts.size != 2) return@forEach
+            val newKey = "${resolveId(parts[0])}->${resolveId(parts[1])}"
+            if (newKey != key) {
+                callbackDelivered.remove(key, value)
+                callbackDelivered[newKey] = value
+            }
+        }
+    }
+
+    /** [id] as it is known now: a temporary id follows its aliases to the real one (a cycle stops at its first id). */
+    fun resolveId(id: String): String {
+        var cur = id.trim()
+        if (cur.isEmpty()) return id
+        val seen = HashSet<String>()
+        var hops = 0
+        while (hops++ < MAX_ID_ALIAS_HOPS && seen.add(cur)) {
+            val next = idAliases[cur] ?: break
+            if (next == cur) { idAliases.remove(cur); break }
+            cur = next
+        }
+        return cur
+    }
+
     /** The VM whose chat list is watched for created-chat eviction, and that watch (one per VM, never duplicated). */
     private val createdWatchVm = java.util.concurrent.atomic.AtomicReference<ChatViewModel?>(null)
     private val createdWatchJob = java.util.concurrent.atomic.AtomicReference<Job?>(null)
@@ -730,7 +798,7 @@ object ChatMcp {
     }
 
     private suspend fun open(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val id = args.optString("id").trim()
+        val id = resolveId(args.optString("id").trim())
         if (id.isBlank()) return error("Pass id: the chat to show. Nothing moves by default.")
         val listed = vm.allConversations.value.firstOrNull { it.id == id }
         if (listed == null) {
@@ -865,7 +933,7 @@ object ChatMcp {
 
     /** Reads the chat modes of a chat or harness, and switches a chat's mode when `mode` is given. */
     private suspend fun chatMode(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val id = args.optString("id").trim()
+        val id = resolveId(args.optString("id").trim())
         val rawAgent = args.optString("agent").trim().lowercase()
         val wanted = if (rawAgent.isBlank()) null else agentOf(rawAgent)
             ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh.")
@@ -1102,13 +1170,13 @@ object ChatMcp {
         val attachments = loaded.getOrThrow()
         if (text.isBlank() && attachments.isEmpty()) return error("Pass text, images, or both: what to send.")
         // who sends: the same rule as parent on chat_new, so a prompt always says which agent/chat pinged
-        val fromId = args.optString("from").trim()
+        val fromId = resolveId(args.optString("from").trim())
         if (fromId.isBlank()) {
             return error("from is required: pass your own chat id from the hidden line \"Your chat id: ...\" in your messages.")
         }
         val from = knownChat(vm, fromId)
             ?: return error("No chat with id \"$fromId\": from must be your own chat id from the hidden line in your messages.")
-        val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }
+        val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }?.let { resolveId(it) }
         if (replyTo != null) {
             if (replyTo == conv.id) return error("reply_to must be another chat: a chat cannot call itself back.")
             if (knownChat(vm, replyTo) == null) return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
@@ -1182,7 +1250,7 @@ object ChatMcp {
         // Every chat an agent starts nests under the chat that started it: only the New Chat button makes
         // roots. The parent is required and must be a real chat, checked before anything is created; a
         // missing or made-up id is refused, never guessed.
-        val parentId = args.optString("parent").trim()
+        val parentId = resolveId(args.optString("parent").trim())
         if (parentId.isBlank()) {
             return error("parent is required: pass your own chat id from the hidden line \"Your chat id: ...\" in your messages.")
         }
@@ -1198,7 +1266,7 @@ object ChatMcp {
         if (refusal != null) return refusal
         try {
             val sendsText = args.optString("text").trim().isNotBlank()
-            val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }
+            val replyTo = args.optString("reply_to").trim().takeIf { it.isNotBlank() }?.let { resolveId(it) }
             if (replyTo != null && knownChat(vm, replyTo) == null) {
                 return error("No chat with id \"$replyTo\": reply_to must be a chat that exists.")
             }
@@ -1287,10 +1355,10 @@ object ChatMcp {
 
     /** Moves a chat under another in the sidebar tree (the summon links), or detaches it back to a root. */
     private fun reparent(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val id = args.optString("id").trim()
+        val id = resolveId(args.optString("id").trim())
         if (id.isBlank()) return error("Pass id: the chat to move. Nothing moves by default.")
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
-        val parentId = args.optString("parent").trim()
+        val parentId = resolveId(args.optString("parent").trim())
         val store = ai.antigem.data.preferences.SummonedChatLinks
         store.init(vm.getApplication())
         if (parentId.isNotBlank()) {
@@ -1477,7 +1545,7 @@ object ChatMcp {
     private fun kv(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
         val op = args.optString("op").trim().lowercase()
         if (op !in setOf("get", "set", "list", "delete")) return error("Pass op: get, set, list or delete.")
-        val named = args.optString("root").trim().ifBlank { vm.currentConversation.value?.id.orEmpty() }
+        val named = resolveId(args.optString("root").trim().ifBlank { vm.currentConversation.value?.id.orEmpty() })
         if (named.isBlank()) return error("Pass root: a chat id in the tree (or open a chat, so it can name the tree).")
         val root = chatTree(vm).rootOf(named)
         if (op == "list") {
@@ -1518,7 +1586,7 @@ object ChatMcp {
     /** The latest assistant message of each chat, with its state. */
     private suspend fun results(vm: ChatViewModel, args: JSONObject): JSONObject {
         val arr = args.optJSONArray("ids") ?: return error("Pass ids: the chats to read.")
-        val ids = (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }.distinct()
+        val ids = (0 until arr.length()).map { resolveId(arr.optString(it).trim()) }.filter { it.isNotBlank() }.distinct()
         if (ids.isEmpty()) return error("Pass ids: the chats to read.")
         if (ids.size > 20) return error("At most 20 ids per call.")
         val max = args.optInt("max_chars", 800).coerceIn(100, 30_000)
@@ -1557,7 +1625,7 @@ object ChatMcp {
     /** Waits on several chats, returning as soon as one settles (idle or waiting). */
     private suspend fun wait(vm: ChatViewModel, args: JSONObject): JSONObject {
         val arr = args.optJSONArray("ids") ?: return error("Pass ids: the chats to watch.")
-        val ids = (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }.distinct()
+        val ids = (0 until arr.length()).map { resolveId(arr.optString(it).trim()) }.filter { it.isNotBlank() }.distinct()
         if (ids.isEmpty()) return error("Pass ids: the chats to watch.")
         val seconds = args.optDouble("timeout", 10.0).coerceIn(0.0, WAIT_MAX_SECONDS)
         val timeoutMs = (seconds * 1000).toLong()
@@ -1879,7 +1947,8 @@ object ChatMcp {
 
     /** The chat [args] names, else the chat on screen (null: neither). */
     private fun resolve(vm: ChatViewModel, args: JSONObject): Conversation? {
-        val id = args.optString("id").trim()
+        // a temporary id an agent has since replaced still names its chat
+        val id = resolveId(args.optString("id").trim())
         if (id.isBlank()) return vm.currentConversation.value
         val listed = vm.allConversations.value.firstOrNull { it.id == id }
         if (listed != null) {
@@ -1891,10 +1960,12 @@ object ChatMcp {
     }
 
     /** A chat the app knows by id: listed, one of Jarvis' chats, or one chat_new started that the list has not picked up. */
-    private fun knownChat(vm: ChatViewModel, id: String): Conversation? =
-        vm.allConversations.value.firstOrNull { it.id == id }
-            ?: vm.jarvisConversations.value.firstOrNull { it.id == id }
-            ?: created[id]
+    private fun knownChat(vm: ChatViewModel, id: String): Conversation? {
+        val resolved = resolveId(id)
+        return vm.allConversations.value.firstOrNull { it.id == resolved }
+            ?: vm.jarvisConversations.value.firstOrNull { it.id == resolved }
+            ?: created[resolved]
+    }
 
     /** The compact first line of a delivered prompt: which agent and chat sent it. */
     private fun senderTag(agent: AgentKind, chatId: String) = "[from ${agent.name.lowercase()} chat $chatId]"
