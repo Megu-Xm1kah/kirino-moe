@@ -3,9 +3,20 @@ package ai.antigem.ui.teams
 import androidx.compose.ui.graphics.Color
 import ai.antigem.data.teams.Member
 
-/** The fixed choices offered in the member editor, as stored in look.color. */
+/**
+ * The fixed choices offered in the member editor, as stored in look.color.
+ * Ordered so neighbouring palette slots differ in hue (warm → cool → neutral), which keeps
+ * members that land on adjacent slots easy to tell apart.
+ */
 val memberColorChoices = listOf(
-    "#7FD1B9", "#8AB4F8", "#F2B880", "#E6E6E6", "#C792EA", "#F28FAD", "#A8D08D", "#FFD166"
+    "#E5738F", // rose
+    "#3FB59A", // teal
+    "#D98A3D", // orange
+    "#5B8FE8", // blue
+    "#C9A227", // amber
+    "#A874D8", // violet
+    "#6FAF52", // green
+    "#9AA0A6" // neutral
 )
 
 /**
@@ -15,6 +26,16 @@ val memberColorChoices = listOf(
  */
 private val memberPalette = memberColorChoices.map { Color(android.graphics.Color.parseColor(it)) }
 
+/** FNV-1a: better spread than String.hashCode, so ids that differ only slightly rarely share a slot. */
+private fun stableSlot(id: String, size: Int): Int {
+    var hash = 0x811C9DC5.toInt()
+    for (ch in id) {
+        hash = hash xor ch.code
+        hash *= 0x01000193
+    }
+    return (hash and Int.MAX_VALUE) % size
+}
+
 fun Member.accentColor(): Color {
     val stored = look.color.trim()
     if (stored.isNotEmpty()) {
@@ -22,5 +43,5 @@ fun Member.accentColor(): Color {
             Color(android.graphics.Color.parseColor(if (stored.startsWith("#")) stored else "#$stored"))
         }.getOrNull()?.let { return it }
     }
-    return memberPalette[(id.hashCode() and Int.MAX_VALUE) % memberPalette.size]
+    return memberPalette[stableSlot(id, memberPalette.size)]
 }

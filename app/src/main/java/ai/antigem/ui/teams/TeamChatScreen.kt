@@ -85,6 +85,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -350,6 +352,28 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
         }
         (lines + pending).sortedWith(compareBy({ it.createdAt }, { it.speaker }, { it.seq }))
     }
+    // runs of "had nothing to add" fold into one small expandable row; live rows stay on their own
+    val timelineEntries = remember(timeline, itemsByLine, showAll) {
+        fun silent(l: ChatLine): Boolean =
+            l.seq != 0L && l.speaker != "user" && l.speaker != "core" &&
+                ai.antigem.data.teams.chats.ChatRouter.isPass(l.text) &&
+                itemsByLine[l.seq].orEmpty().shownMessages(showAll).isEmpty()
+        buildList<TimelineEntry> {
+            var i = 0
+            while (i < timeline.size) {
+                val line = timeline[i]
+                if (silent(line)) {
+                    var end = i
+                    while (end < timeline.size && silent(timeline[end])) end++
+                    add(TimelineEntry.Skipped(timeline.subList(i, end).toList()))
+                    i = end
+                } else {
+                    add(TimelineEntry.Single(line))
+                    i++
+                }
+            }
+        }
+    }
     val needs by TeamNeeds.items.collectAsState()
     val chatNeeds = remember(needs, chatId) { TeamNeeds.forChat(chatId) }
     val listState = rememberLazyListState()
@@ -414,7 +438,8 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize().nestedScroll(drag), state = listState, contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 8.dp),
+            LazyColumn(Modifier.fillMaxSize().nestedScroll(drag), state = listState,
+                contentPadding = PaddingValues(start = 12.dp, top = 8.dp, end = 12.dp, bottom = if (followTail) 8.dp else 60.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (lines.isEmpty()) item {
                     Text(
@@ -424,14 +449,25 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                         modifier = Modifier.fillMaxWidth().padding(24.dp)
                     )
                 }
-                items(timeline, key = { line ->
-                    if (line.speaker == "user" || line.speaker == "core" || (line.speaker to line.createdAt) in repeatedTimes) "line-${line.seq}"
-                    else "${line.speaker}:${line.createdAt}"
-                }) { line ->
-                    val running = line.seq == 0L
-                    val items = if (running) liveState.value[chatId]?.get(line.speaker)?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
-                    Box(Modifier.animateItem()) {
-                        LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
+                items(timelineEntries, key = { entry ->
+                    when (entry) {
+                        is TimelineEntry.Single -> entry.line.let { line ->
+                            if (line.speaker == "user" || line.speaker == "core" || (line.speaker to line.createdAt) in repeatedTimes) "line-${line.seq}"
+                            else "${line.speaker}:${line.createdAt}"
+                        }
+                        is TimelineEntry.Skipped -> "skipped-${entry.lines.first().seq}"
+                    }
+                }) { entry ->
+                    when (entry) {
+                        is TimelineEntry.Single -> {
+                            val line = entry.line
+                            val running = line.seq == 0L
+                            val items = if (running) liveState.value[chatId]?.get(line.speaker)?.items.orEmpty() else itemsByLine[line.seq].orEmpty()
+                            Box(Modifier.animateItem()) {
+                                LineRow(line, lines, items, showAll, running, company.collapseSteps) { replyTo = line }
+                            }
+                        }
+                        is TimelineEntry.Skipped -> Box(Modifier.animateItem()) { SkippedTurnsRow(entry.lines) }
                     }
                 }
                 if (chatNeeds.isNotEmpty()) item(key = "needs") {
@@ -446,9 +482,21 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 }
                 item(key = "tail") { Spacer(Modifier.height(1.dp)) }
             }
-            if (!followTail) Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
-                shape = RoundedCornerShape(24.dp), tonalElevation = 4.dp) {
-                TextButton(onClick = { followTail = true }) { Text(L.chat.screen.jumpToBottom) }
+            if (!followTail) Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 12.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    Modifier.clickable { followTail = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(L.chat.screen.jumpToBottom, style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
         // one presence row: overlapping faces (the speaker ringed green), who is answering, the harness
@@ -486,7 +534,6 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
                 },
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            if (activeIds.isNotEmpty()) TextButton(onClick = { ChatEngine.stop(chatId) }) { Text(L.teams.teamChat.stop) }
             shownHarness?.let { h ->
                 val accent = h.agentKind.accent()
                 Surface(shape = RoundedCornerShape(8.dp), color = accent.copy(alpha = 0.14f)) {
@@ -525,8 +572,14 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
         ChatInputBar(
             selectedModel = AiModel(
                 id = shownHarness?.talk?.model?.ifBlank { "default" } ?: "default",
-                displayName = shownHarness?.talk?.model?.takeIf { it.isNotBlank() }?.substringAfterLast('/')
-                    ?: shownHarness?.let { MemberHealth.agentName(it.agentKind) } ?: L.common.teams
+                // a group names the room (not one member's model); non-breaking spaces keep the whole
+                // hint in the bar's "Reply to …" placeholder, which only keeps the first word
+                displayName = if (chat.memberIds.size > 1) {
+                    chat.title.replace(' ', '\u00A0') + "\u00A0·\u00A0@\u00A0to\u00A0mention"
+                } else {
+                    shownHarness?.talk?.model?.takeIf { it.isNotBlank() }?.substringAfterLast('/')
+                        ?: shownHarness?.let { MemberHealth.agentName(it.agentKind) } ?: L.common.teams
+                }
             ),
             quota = null,
             thinkingPreference = ThinkingPreference(),
@@ -560,6 +613,59 @@ private fun speakerName(l: ChatLine) = when (l.speaker) {
     "user" -> "you"
     "core" -> "Kirino"
     else -> TeamCore.member(l.speaker)?.name ?: L.teams.teamChat.aFormerMember
+}
+
+/** One timeline row: a real line, or a run of silent turns folded together. */
+private sealed interface TimelineEntry {
+    data class Single(val line: ChatLine) : TimelineEntry
+    data class Skipped(val lines: List<ChatLine>) : TimelineEntry
+}
+
+/** "4 skipped turns ▾": the members who had nothing to add, expandable to say who passed. */
+@Composable
+private fun SkippedTurnsRow(lines: List<ChatLine>) {
+    if (lines.isEmpty()) return
+    var open by rememberSaveable(lines.first().seq) { mutableStateOf(false) }
+    val names = remember(lines) { lines.map { speakerName(it) }.distinct() }
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "skippedChevron")
+    Column(Modifier.fillMaxWidth().padding(start = 40.dp, end = 4.dp)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable { open = !open }.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (lines.size == 1) "1 skipped turn" else "${lines.size} skipped turns",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp).rotate(rotation))
+        }
+        if (open) names.forEach { name ->
+            Text("$name passed", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 1.dp))
+        }
+    }
+}
+
+/** The user's own text, with @mentions in the same member colors the incoming lines use. */
+@Composable
+private fun OutgoingMessageText(text: String) {
+    val mentionColors = ai.antigem.ui.components.LocalMentionColors.current
+    val base = MaterialTheme.colorScheme.onPrimaryContainer
+    val allColor = MaterialTheme.colorScheme.primary
+    val annotated = remember(text, mentionColors, base, allColor) {
+        buildAnnotatedString {
+            append(text)
+            Regex("@([\\p{L}\\p{N}_-]+)").findAll(text).forEach { match ->
+                val token = match.groupValues[1]
+                val color = mentionColors.entries.firstOrNull { it.key.equals(token, ignoreCase = true) }?.value
+                    ?: if (token.equals("all", ignoreCase = true)) allColor else null
+                if (color != null) addStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
+            }
+        }
+    }
+    Text(annotated, color = base, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -599,7 +705,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                     .combinedClickable(onClick = {}, onLongClick = { menu = true }).padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 replied?.let { Text("↪ ${speakerName(it)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer) }
-                Text(l.text, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
+                OutgoingMessageText(l.text)
             }
             LineMenu(menu, l, onDismiss = { menu = false }, onReply = onReply, onTellWrong = {}, context = context)
         }
@@ -719,6 +825,11 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
     if (messages.isEmpty()) return
     val thoughts = messages.count { it.thoughtText != null }
     val toolCalls = messages.sumOf { it.toolCalls.size }
+    // a finished turn that only thought (no tools): one quiet chip instead of a full-width card
+    if (!live && toolCalls == 0 && thoughts > 0) {
+        CompactStepChip(messages, open, onToggle, thoughts, durationMs)
+        return
+    }
     val title = buildList {
         if (durationMs != null && durationMs > 0) add("Worked ${formatDuration(durationMs)}")
         if (toolCalls > 0) add(if (toolCalls == 1) "1 tool call" else "$toolCalls tool calls")
@@ -753,6 +864,37 @@ private fun StepGroupCard(messages: List<ChatMessage>, open: Boolean, onToggle: 
                     MessageBubble(message = message, showStats = false, showActions = false)
                 }
             }
+        }
+    }
+}
+
+/** A completed thought-only step group: a small "✓ 6.7s" line, expanding to the thought when tapped. */
+@Composable
+private fun CompactStepChip(messages: List<ChatMessage>, open: Boolean, onToggle: () -> Unit, thoughts: Int, durationMs: Long?) {
+    val hasThought = messages.any { it.thoughtText != null }
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "compactStepsChevron")
+    Column(Modifier.padding(vertical = 2.dp)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp))
+                .then(if (hasThought) Modifier.clickable(onClick = onToggle) else Modifier)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.DoneAll, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                durationMs?.takeIf { it > 0 }?.let { formatDuration(it) }
+                    ?: if (thoughts == 1) "1 thought" else "$thoughts thoughts",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (hasThought) {
+                Spacer(Modifier.width(2.dp))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp).rotate(rotation))
+            }
+        }
+        if (open) messages.forEach { message ->
+            MessageBubble(message = message, showStats = false, showActions = false)
         }
     }
 }
