@@ -13,7 +13,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ai.antigem.data.remote.CustomSlashCommand
 import ai.antigem.data.remote.CustomSlashCommands
-import ai.antigem.ui.browser.BrowserExtensionManager
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchableSetting
 
@@ -47,7 +46,6 @@ fun CustomSlashCommandsScreen() {
                         }
                     }
                     if (command.description.isNotBlank()) Text(command.description, style = MaterialTheme.typography.bodySmall)
-                    if (command.pluginId.isNotBlank()) Text(L.settings.customSlashCommands.pluginPluginidValue(command.pluginId, if (command.skill.isNotBlank()) " · skill: ${command.skill}" else ""), style = MaterialTheme.typography.bodySmall)
                     if (command.expansion.isNotBlank()) Text(command.expansion, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -75,12 +73,7 @@ private fun CustomSlashCommandDialog(initial: CustomSlashCommand?, onDismiss: ()
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var expansion by remember { mutableStateOf(initial?.expansion.orEmpty()) }
-    var pluginId by remember { mutableStateOf(initial?.pluginId.orEmpty()) }
-    var skill by remember { mutableStateOf(initial?.skill.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
-    val plugins = BrowserExtensionManager.instance.extensions.filter { it.isEnabled || it.id == pluginId }
-    val plugin = plugins.firstOrNull { it.id == pluginId }
-    val skills = plugin?.skills.orEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -91,33 +84,13 @@ private fun CustomSlashCommandDialog(initial: CustomSlashCommand?, onDismiss: ()
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text(L.settings.customSlashCommands.descriptionShownInTheList) }, singleLine = true)
                 OutlinedTextField(value = expansion, onValueChange = { expansion = it }, label = { Text(L.settings.customSlashCommands.expandsTo) },
                     placeholder = { Text(L.settings.customSlashCommands.eGReviewArgumentsForBugs) }, minLines = 4, maxLines = 10)
-                Choice(L.settings.customSlashCommands.plugin, plugin?.let { "${it.folderName} (${it.name})" } ?: L.settings.customSlashCommands.none,
-                    listOf("" to L.settings.customSlashCommands.none) + plugins.map { it.id to "${it.folderName} (${it.name})" }) { pluginId = it; skill = "" }
-                if (plugin != null && skills.isNotEmpty()) Choice(L.settings.customSlashCommands.skill, skill.ifBlank { L.settings.customSlashCommands.noneWholePlugin },
-                    listOf("" to L.settings.customSlashCommands.noneWholePlugin) + skills.map { it.name to it.name }) { skill = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = { TextButton(onClick = {
-            runCatching { CustomSlashCommands.save(CustomSlashCommand(name, description.trim(), expansion.trim(), pluginId, skill), initial?.name) }
+            runCatching { CustomSlashCommands.save(CustomSlashCommand(name, description.trim(), expansion.trim()), initial?.name) }
                 .onSuccess { onDismiss() }.onFailure { error = it.message }
         }) { Text(L.common.save) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
-}
-
-@Composable
-private fun Choice(label: String, current: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { (value, text) -> DropdownMenuItem(text = { Text(text) }, onClick = { onPick(value); open = false }) }
-            }
-        }
-    }
 }

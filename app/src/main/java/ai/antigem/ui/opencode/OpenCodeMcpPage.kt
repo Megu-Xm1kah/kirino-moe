@@ -135,7 +135,6 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
     var error by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<McpDraft?>(null) }
     var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
-    var choosePlugin by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
 
     suspend fun reload() {
@@ -149,16 +148,11 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
     fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = lines(deviceHeaders))
-    // the Network Interceptor preset only while it is on (Settings → Network Interceptor)
-    val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
         OpenCodeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        OpenCodeMcpPreset(L.common.pluginDeveloper, L.opencode.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
         OpenCodeMcpPreset(L.common.miniAppDeveloper, L.opencode.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
         OpenCodeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
         OpenCodeMcpPreset(L.common.terminal, L.opencode.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
-        OpenCodeMcpPreset(L.opencode.mcp.android, L.opencode.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
-        OpenCodeMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
         OpenCodeMcpPreset(L.common.notesToDos, L.opencode.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
         OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
@@ -169,7 +163,7 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-        ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
+        ("app_mcp" to L.settings.kirinoMcp.appGroup)
     val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
         context, ai.antigem.data.remote.KirinoMcpAccess.Profile.OPENCODE
     )
@@ -213,11 +207,6 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
             }
         )
     }
-    if (choosePlugin) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { choosePlugin = false }) { extension ->
-        val m = ai.antigem.ui.browser.BrowserExtensionManager.instance
-        draft = McpDraft(name = m.mcpServerName(extension.id), url = m.mcpUrl(extension.id), headers = lines(deviceHeaders))
-        choosePlugin = false
-    }
 
     ClaudeCard {
         McpHeaderContent(
@@ -258,17 +247,14 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
                         row.forEach { p ->
                             val d = p.draft
                             val name = d?.name.orEmpty()
-                            val added = name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                            val added = name.isNotBlank() && servers.any { it.name == name }
                             ai.antigem.ui.settings.McpPresetTile(
                                 name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
                                 added = added, addedLabel = L.common.added,
                                 enabled = !added,
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             ) {
-                                when {
-                                    d == null -> choosePlugin = true
-                                    else -> draft = d
-                                }
+                                d?.let { draft = it }
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -279,7 +265,7 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
             ai.antigem.ui.settings.IndividualKirinoServersSection(
                 addedCount = individual.count { p ->
                     val name = p.draft?.name.orEmpty()
-                    name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                    name.isNotBlank() && servers.any { it.name == name }
                 },
                 modifier = Modifier.searchableSetting(
                     SettingsSection.OPENCODE_PAGE, L.settings.kirinoMcp.individualServers,

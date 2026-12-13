@@ -6,8 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Rect
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,7 +14,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.Window
-import android.view.accessibility.AccessibilityNodeInfo
 import ai.antigem.MainActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,9 +21,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
-import ai.antigem.data.automation.AutomationAccessibilityService
 import ai.antigem.data.jarvis.JarvisController
-import ai.antigem.data.netcap.NetcapFeature
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
@@ -55,10 +50,10 @@ object KirinoAppMcp {
         "Each call reports what the app shows after it, and whether the change landed yet. Call these directly by name. " +
         "app_ui_snapshot, app_ui_tap, app_ui_swipe and app_ui_key work the screen itself: coordinates are the " +
         "snapshot's pixels, and they need the app in front. " +
-        "The app must be running on this phone; nothing here touches other apps (that is android_automation_mcp)."
+        "The app must be running on this phone; nothing here touches other apps."
 
     /** The pages MainActivity can show; the same names jarvis_open_screen accepts. */
-    private val PAGES = listOf("chat", "ide", "terminal", "browser", "notes", "files", "run", "teams", "network")
+    private val PAGES = listOf("chat", "ide", "terminal", "browser", "notes", "files", "run", "teams")
 
     /** A page switch is applied by the UI on its next composition: 600 ms is plenty, and never more than 3 s. */
     private const val DEFAULT_WAIT_MS = 600L
@@ -145,27 +140,6 @@ object KirinoAppMcp {
             listOf("name"),
             "name" to prop("string", "new_chat or new_chat_agent"),
             "value" to prop("string", "The agent for the command")))
-        put(tool("app_ui_find",
-            "Find the app's elements by their text or description, with a ref for each. Refs last until the " +
-                "next snapshot or find. Needs the accessibility service (Settings, Android automation) for the nodes.",
-            listOf("query"),
-            "query" to prop("string", "What the element says, or part of it"),
-            "limit" to prop("number", "How many to return (default 20, at most 80)")))
-        put(tool("app_ui_click_ref",
-            "Click the element a ref names, through the accessibility service, so its own action runs (not a blind " +
-                "pixel). A ref that is not clickable is tapped in its middle instead.",
-            listOf("ref"), "ref" to prop("string", "The ref from app_ui_snapshot or app_ui_find")))
-        put(tool("app_ui_set_text_ref",
-            "Put text into the field a ref names, through the accessibility service's ACTION_SET_TEXT. An empty text clears it.",
-            listOf("ref", "text"),
-            "ref" to prop("string", "The field's ref"),
-            "text" to prop("string", "What to put in it (empty clears it)")))
-        put(tool("app_ui_scroll",
-            "Scroll the element a ref names, with its own scroll action, so a long list can be walked page by page. " +
-                "Refs are dropped after it: take a new snapshot.",
-            listOf("ref"),
-            "ref" to prop("string", "The scrollable element's ref"),
-            "direction" to prop("string", "down (default), up, left or right")))
         put(tool("app_ui_type",
             "Type into the field the user is in: the text goes in through paste (so emoji and other scripts " +
                 "survive), and a field that refuses paste gets nothing. The user sees it.",
@@ -188,7 +162,7 @@ object KirinoAppMcp {
         return when (name) {
             "app_screen" -> json(screen(surfaceVm(surfaceOf(args), vm)))
             "app_state" -> json(state(surfaceVm(surfaceOf(args), vm)))
-            "app_navigate" -> navigate(context, vm, args)
+            "app_navigate" -> navigate(vm, args)
             "app_open_settings" -> openSettings(vm, args)
             "app_back" -> back(vm, args)
             "app_wait" -> waitFor(vm, args)
@@ -197,10 +171,6 @@ object KirinoAppMcp {
             "app_ui_tap" -> tap(vm, args)
             "app_ui_swipe" -> swipe(vm, args)
             "app_ui_key" -> key(vm, args)
-            "app_ui_find" -> find(context, vm, args)
-            "app_ui_click_ref" -> clickRef(vm, args)
-            "app_ui_set_text_ref" -> setTextRef(vm, args)
-            "app_ui_scroll" -> scrollRef(vm, args)
             "app_ui_type" -> type(vm, args)
             "app_ui_click" -> click(vm, args)
             "app_ui_wait" -> waitForUi(vm, args)
@@ -274,12 +244,9 @@ object KirinoAppMcp {
     private fun pendingSettings(vm: ChatViewModel, surface: ChatViewModel.Surface): String? =
         if (surface == ChatViewModel.Surface.FLOATING) vm.requestedSettingsSectionFloating.value else vm.requestedSettingsSection.value
 
-    private fun navigate(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
+    private fun navigate(vm: ChatViewModel, args: JSONObject): JSONObject {
         val page = args.optString("page").trim().lowercase()
         if (page !in PAGES) return error("Unknown page \"$page\". Pages: ${PAGES.joinToString()}.")
-        if (page == "network" && !NetcapFeature.isActive(context)) {
-            return error("The Network page needs the Network Interceptor, which is not active.")
-        }
         val surface = surfaceOf(args)
         val target = surfaceVm(surface, vm)
         // a Settings page asked for earlier must not open later, when the window returns to chat
@@ -434,7 +401,6 @@ object KirinoAppMcp {
             out.toByteArray()
         }
         // the elements of the same window, for clicks by ref (they need the accessibility service)
-        val nodes = collectNodes(activity.applicationContext)
         val info = JSONObject().apply {
             put("image_width", shotWidth)
             put("image_height", shotHeight)
@@ -443,10 +409,6 @@ object KirinoAppMcp {
             put("page", JarvisController.screen.value)
             put("png_kb", bytes.size / 1024)
             put("note", "app_ui_tap and app_ui_swipe take this picture's pixels.")
-            if (nodes != null) put("nodes", nodes) else put(
-                "nodes_unavailable",
-                "The elements need the accessibility service (Settings, Android automation) and the app in front."
-            )
         }
         return JSONObject().put("content", JSONArray().apply {
             put(JSONObject().put("type", "image").put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)).put("mimeType", "image/png"))
@@ -592,197 +554,6 @@ object KirinoAppMcp {
             }
             else -> error("Unknown command \"$name\". Commands: new_chat, new_chat_agent.")
         }
-    }
-
-    // ---------------- element refs (the accessibility tree of the app's window)
-
-    /** The app's nodes by ref, until the next snapshot or find. */
-    private val uiNodes = java.util.concurrent.ConcurrentHashMap<String, AccessibilityNodeInfo>()
-
-    /**
-     * The app's own elements from the accessibility tree, with a ref for each. Compose builds that tree only while
-     * an accessibility service asks for it, so without the service this answers null and the tools say why.
-     */
-    private suspend fun collectNodes(context: Context): JSONArray? = withContext(Dispatchers.Main) {
-        uiNodes.clear()
-        val service = AutomationAccessibilityService.instance ?: return@withContext null
-        val root = service.rootInActiveWindow?.takeIf { it.packageName == context.packageName } ?: return@withContext null
-        val out = JSONArray()
-        val rect = Rect()
-        var ref = 0
-        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 24 || ref >= 80) return
-            if (node.isVisibleToUser) {
-                val hint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                    node.hintText?.toString()?.trim().orEmpty()
-                } else {
-                    ""
-                }
-                val label = node.text?.toString()?.trim().orEmpty()
-                    .ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
-                    .ifEmpty { hint }
-                val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
-                val usable = node.isClickable || node.isEditable || node.isCheckable || node.isScrollable || label.isNotBlank()
-                if (usable) {
-                    val id = "n${++ref}"
-                    uiNodes[id] = node
-                    node.getBoundsInScreen(rect)
-                    out.put(JSONObject().apply {
-                        put("ref", id)
-                        put("role", cls)
-                        if (label.isNotBlank()) put("text", label.take(120))
-                        put("enabled", node.isEnabled)
-                        if (node.isClickable) put("clickable", true)
-                        // some scroll containers say so only by what they can do, not by isScrollable
-                        if (node.isScrollable || node.canScroll()) put("scrollable", true)
-                        if (node.isEditable) put("editable", true)
-                        if (node.isCheckable) put("checked", node.isChecked)
-                        put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
-                    })
-                }
-            }
-            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
-        }
-        walk(root, 0)
-        out
-    }
-
-    /** The node takes a scroll action, forward or backward. */
-    private fun AccessibilityNodeInfo.canScroll(): Boolean = actionList.any {
-        it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-    }
-
-    private suspend fun find(context: Context, vm: ChatViewModel, args: JSONObject): JSONObject {
-        val query = args.optString("query").trim()
-        if (query.isBlank()) return error("Pass query: what the element says, or part of it.")
-        val limit = args.optInt("limit", 20).coerceIn(1, 80)
-        val all = collectNodes(context.applicationContext)
-            ?: return error("The app's elements need the accessibility service (Settings, Android automation) and the app in front.")
-        val matches = JSONArray()
-        for (i in 0 until all.length()) {
-            if (matches.length() >= limit) break
-            val node = all.optJSONObject(i) ?: continue
-            if (node.optString("text").contains(query, ignoreCase = true)) matches.put(node)
-        }
-        return json(JSONObject().apply {
-            put("query", query)
-            put("total", matches.length())
-            put("nodes", matches)
-            put("page", JarvisController.screen.value)
-        })
-    }
-
-    private suspend fun clickRef(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val ref = args.optString("ref").trim()
-        if (ref.isBlank()) return error("Pass ref: the element to click.")
-        val node = uiNodes[ref] ?: return error("No element with that ref. Take a new snapshot or find; refs last until the next one.")
-        val rect = Rect()
-        runCatching { node.getBoundsInScreen(rect) }
-        val clicked = withContext(Dispatchers.Main) {
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK) ||
-                (node.isEditable && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
-        }
-        if (!clicked) {
-            // not clickable through the service: tap its middle, the way a finger would
-            val activity = frontActivity() ?: return error("The element does not take a click, and the app is not in front to tap it.")
-            val tapped = rawTap(activity, rect.centerX().toFloat(), rect.centerY().toFloat())
-            if (!tapped) return error("The element does not take a click, and its middle could not be tapped either.")
-        }
-        return json(screen(vm).apply {
-            put("ref", ref)
-            put("clicked", clicked)
-            put("tapped", !clicked)
-            put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
-        })
-    }
-
-    private suspend fun setTextRef(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val ref = args.optString("ref").trim()
-        if (ref.isBlank()) return error("Pass ref: the field.")
-        // empty is allowed: it clears the field
-        val text = args.optString("text")
-        val node = uiNodes[ref] ?: return error("No element with that ref. Take a new snapshot or find; refs last until the next one.")
-        if (!node.isEditable) return error("That element is not a text field.")
-        val done = withContext(Dispatchers.Main) {
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            node.performAction(
-                AccessibilityNodeInfo.ACTION_SET_TEXT,
-                Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-            )
-        }
-        return json(screen(vm).apply {
-            put("ref", ref)
-            put("typed", done)
-            put("chars", text.length)
-            if (!done) put("note", "That field refused ACTION_SET_TEXT; app_ui_type may fill it by paste.")
-        })
-    }
-
-    private suspend fun scrollRef(vm: ChatViewModel, args: JSONObject): JSONObject {
-        val ref = args.optString("ref").trim()
-        if (ref.isBlank()) return error("Pass ref: the scrollable element.")
-        val node = uiNodes[ref] ?: return error("No element with that ref. Take a new snapshot or find; refs last until the next one.")
-        val direction = args.optString("direction", "down").trim().lowercase()
-        if (direction !in listOf("down", "up", "left", "right")) return error("Pass direction: down, up, left or right.")
-        val forward = direction == "down" || direction == "right"
-        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val scrolled = withContext(Dispatchers.Main) { node.performAction(action) }
-        var swiped = false
-        if (!scrolled) {
-            val activity = frontActivity()
-            val rect = Rect().also { node.getBoundsInScreen(it) }
-            if (activity != null && !rect.isEmpty) {
-                val cx = rect.centerX().toFloat()
-                val cy = rect.centerY().toFloat()
-                val delta = (if (direction == "up" || direction == "down") rect.height() else rect.width()) * 0.5f
-                val (x2, y2) = when (direction) {
-                    "down" -> cx to (cy - delta)
-                    "up" -> cx to (cy + delta)
-                    "right" -> (cx - delta) to cy
-                    else -> (cx + delta) to cy
-                }
-                swiped = rawSwipe(activity, cx, cy, x2, y2, 250)
-            }
-        }
-        // after a scroll the composed rows may be other rows: every ref is stale
-        uiNodes.clear()
-        return json(screen(vm).apply {
-            put("ref", ref)
-            put("scrolled", scrolled)
-            put("swiped", swiped)
-            put("note", "Take a new snapshot: the list may have recycled its rows.")
-        })
-    }
-
-    /** A real drag at points of the screen (not of a snapshot). */
-    private suspend fun rawSwipe(activity: MainActivity, x1: Float, y1: Float, x2: Float, y2: Float, ms: Int): Boolean = withContext(Dispatchers.Main) {
-        val decor = activity.window.peekDecorView() ?: return@withContext false
-        if (!decor.isAttachedToWindow) return@withContext false
-        val now = SystemClock.uptimeMillis()
-        val events = mutableListOf(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x1, y1, 0))
-        val steps = 12
-        for (i in 1..steps) {
-            val f = i.toFloat() / steps
-            events += MotionEvent.obtain(now, now + (ms.toLong() * i / steps), MotionEvent.ACTION_MOVE, x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, 0)
-        }
-        events += MotionEvent.obtain(now, now + ms, MotionEvent.ACTION_UP, x2, y2, 0)
-        events.forEach { decor.dispatchTouchEvent(it) }
-        events.forEach { it.recycle() }
-        true
-    }
-
-    /** A real touch at a point of the screen (not of a snapshot). */
-    private suspend fun rawTap(activity: MainActivity, x: Float, y: Float): Boolean = withContext(Dispatchers.Main) {
-        val decor = activity.window.peekDecorView() ?: return@withContext false
-        if (!decor.isAttachedToWindow) return@withContext false
-        val now = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-        val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
-        decor.dispatchTouchEvent(down)
-        decor.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
-        true
     }
 
     private suspend fun type(vm: ChatViewModel, args: JSONObject): JSONObject {

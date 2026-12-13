@@ -28,9 +28,6 @@ class AndroidLocalBridgeServer private constructor() {
     enum class McpEndpoint(val serverName: String) {
         BROWSER("browser_mcp"),
         TERMINAL("terminal_mcp"),
-        GOOGLE_FLOW("google_flow_mcp"),
-        EXTENSION_DEVELOPER("custom_plugin_developer_mcp"),
-        ANDROID("android_automation_mcp"),
         NOTES("notes_mcp"),
         APP("app_mcp"),
         CHAT("chat_mcp"),
@@ -49,17 +46,10 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     companion object {
-        /** The plugin developer MCP's preset name; older installs added it as [LEGACY_DEVELOPER_MCP_NAME] (same URL, still works). */
-        const val DEVELOPER_MCP_NAME = "custom_plugin_developer_mcp"
-        const val LEGACY_DEVELOPER_MCP_NAME = "webview_extension_developer_mcp"
-        const val ANDROID_AUTOMATION_MCP_NAME = "android_automation_mcp"
         const val NOTES_MCP_NAME = "notes_mcp"
         const val THEME_MCP_NAME = "theme_mcp"
         const val LANGUAGE_MCP_NAME = "language_mcp"
         const val MINI_APP_DEVELOPER_MCP_NAME = "mini_app_developer_mcp"
-        /** network_mcp lives in the Network Interceptor engine (Go); /network forwards to it (NetcapManager). */
-        const val NETWORK_MCP_NAME = "network_mcp"
-        fun isDeveloperMcpName(name: String) = name == DEVELOPER_MCP_NAME || name == LEGACY_DEVELOPER_MCP_NAME
         private const val TAG = "AndroidBridgeServer"
         private const val MAX_HEADER_BYTES = 64 * 1024
         /** Uploads arrive as base64 in JSON: allow large bodies, but not unbounded ones. */
@@ -87,9 +77,7 @@ class AndroidLocalBridgeServer private constructor() {
         LocalServerAuth.key(context) // created now, so the first request does not wait for it
         BrowserSessionManager.instance.init(context)
         LocalTerminalBridge.instance.init(context)
-        ai.antigem.ui.browser.BrowserExtensionManager.instance.init(context)
         ai.antigem.data.remote.CustomSlashCommands.init(context)
-        ai.antigem.ui.browser.PluginRepositories.init(context)
 
         serverScope.launch {
             try {
@@ -281,9 +269,6 @@ class AndroidLocalBridgeServer private constructor() {
                     kirinoProfile != null -> handleMcpHttp(null, method, body, out, headers["mcp-session-id"], kirinoProfile)
                     path == "/browser" -> handleMcpHttp(McpEndpoint.BROWSER, method, body, out)
                     path == "/terminal" -> handleMcpHttp(McpEndpoint.TERMINAL, method, body, out)
-                    path == "/extension_developer" -> handleMcpHttp(McpEndpoint.EXTENSION_DEVELOPER, method, body, out)
-                    path == "/google_flow" -> handleMcpHttp(McpEndpoint.GOOGLE_FLOW, method, body, out)
-                    path == "/android" -> handleMcpHttp(McpEndpoint.ANDROID, method, body, out)
                     path == "/notes" -> handleMcpHttp(McpEndpoint.NOTES, method, body, out)
                     path == "/app" -> handleMcpHttp(McpEndpoint.APP, method, body, out)
                     path == "/chat" -> handleMcpHttp(McpEndpoint.CHAT, method, body, out)
@@ -299,11 +284,6 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/team" || path.startsWith("/team/") -> {
                         val (code, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp(path, method, body)
                         sendResponse(out, code, "application/json", text)
-                    }
-                    path == "/network" -> {
-                        val (code, type, text) = ai.antigem.data.netcap.NetcapManager.proxyMcp(ctx, method, body)
-                        if (code == 202 && text.isEmpty()) sendResponse(out, 202, "application/json", "")
-                        else sendResponse(out, code, type, text)
                     }
                     path == "/api/health" -> {
                         val res = JSONObject().apply {
@@ -336,7 +316,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/mcp" || path == "/network" || path == "/team" || path.startsWith("/team/")) {
+                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/mcp" || path == "/team" || path.startsWith("/team/")) {
                         val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -407,19 +387,6 @@ class AndroidLocalBridgeServer private constructor() {
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 
-    private suspend fun networkMcpRequest(context: Context, request: JSONObject): JSONObject {
-        val (_, _, response) = ai.antigem.data.netcap.NetcapManager.proxyMcp(context, "POST", request.toString())
-        return runCatching { JSONObject(response) }.getOrElse {
-            jsonRpcError(request.opt("id"), -32001, "Network Interceptor is unavailable")
-        }
-    }
-
-    private suspend fun networkMcpTools(context: Context): List<JSONObject> {
-        if (!ai.antigem.data.netcap.NetcapFeature.active.value) return emptyList()
-        return networkMcpRequest(context, JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/list"))
-            .optJSONObject("result")?.optJSONArray("tools")?.objects().orEmpty()
-    }
-
     internal suspend fun kirinoMcpCatalog(): KirinoMcpAccess.Catalog {
         val context = checkNotNull(appContext) { "Kirino tool bridge is unavailable" }
         val tools = mutableListOf<KirinoMcpAccess.Tool>()
@@ -432,12 +399,6 @@ class AndroidLocalBridgeServer private constructor() {
                     unavailable += KirinoMcpAccess.UnavailableGroup(endpoint.serverName, it.message ?: it.javaClass.simpleName)
                 }
         }
-        runCatching { networkMcpTools(context) }
-            .onSuccess { for (tool in it) tools += describeKirinoTool(NETWORK_MCP_NAME, tool) }
-            .onFailure {
-                Log.w(TAG, "$NETWORK_MCP_NAME tools unavailable: ${it.message}")
-                unavailable += KirinoMcpAccess.UnavailableGroup(NETWORK_MCP_NAME, it.message ?: it.javaClass.simpleName)
-            }
         return KirinoMcpAccess.Catalog(tools, unavailable)
     }
 
@@ -482,11 +443,6 @@ class AndroidLocalBridgeServer private constructor() {
                             .getOrNull()?.let { append(endpoint.serverName, it.objects()) }
                     }
                 }
-                if (allowed.any { it.startsWith("$NETWORK_MCP_NAME/") }) {
-                    runCatching { networkMcpTools(context) }
-                        .onFailure { Log.w(TAG, "$NETWORK_MCP_NAME tools unavailable: ${it.message}") }
-                        .getOrNull()?.let { append(NETWORK_MCP_NAME, it) }
-                }
                 response(JSONObject().put("tools", tools))
             }
             "tools/call" -> {
@@ -494,8 +450,6 @@ class AndroidLocalBridgeServer private constructor() {
                 val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$name" in allowed }
                 when {
                     endpoint != null -> runMcpRequest(request, endpoint)
-                    "$NETWORK_MCP_NAME/$name" in allowed && ai.antigem.data.netcap.NetcapFeature.active.value ->
-                        networkMcpRequest(context, request)
                     else -> jsonRpcError(id, -32601, "Tool '$name' is not enabled in Kirino MCP")
                 }
             }
@@ -517,7 +471,7 @@ class AndroidLocalBridgeServer private constructor() {
         // harness and the Kirino grants: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
             it.serverName == serverName && it != McpEndpoint.APP &&
-                it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER &&
+                it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER &&
                 it != McpEndpoint.TEAM && it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES &&
                 it != McpEndpoint.X11 && it != McpEndpoint.MCP_MANAGER
         } ?: return null
@@ -591,11 +545,6 @@ class AndroidLocalBridgeServer private constructor() {
             if (id != null) put("id", id)
         }
 
-        // Android automation can control the whole phone, so it refuses to connect until the user grants it in Settings → Android Automation
-        if (endpoint == McpEndpoint.ANDROID && method != "ping") {
-            ai.antigem.data.automation.AndroidAutomation.notReadyMessage(appContext!!)?.let { return jsonRpcError(id, -32001, it) }
-        }
-
         // Teams' calls keep the whole request: identity comes from the path token, `me`, or OpenCode's `_meta` session id,
         // and only a live member turn counts (TeamMcp). Its tools are the member ones; the admin tools stay on /team/admin.
         if (endpoint == McpEndpoint.TEAM && method == "tools/call") {
@@ -609,7 +558,6 @@ class AndroidLocalBridgeServer private constructor() {
             "initialize" -> {
                 val result = JSONObject().apply {
                     put("protocolVersion", "2024-11-05")
-                    if (endpoint == McpEndpoint.ANDROID) put("instructions", ai.antigem.data.automation.AndroidAutomation.instructions(appContext!!))
                     if (endpoint == McpEndpoint.NOTES) put("instructions", ai.antigem.data.notes.NotesMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.APP) put("instructions", ai.antigem.data.app.KirinoAppMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.CHAT) put("instructions", ai.antigem.data.chat.ChatMcp.INSTRUCTIONS)
@@ -623,7 +571,6 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) put("instructions", ai.antigem.ui.miniapps.MiniAppDevMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.TEAM) put("instructions", ai.antigem.data.teams.mcp.TeamMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
                     put("capabilities", JSONObject().apply {
                         put("tools", JSONObject())
                     })
@@ -670,8 +617,6 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     private suspend fun getMcpToolsList(endpoint: McpEndpoint): JSONArray {
-        if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) return ai.antigem.ui.browser.WebViewExtensionDeveloper.tools(appContext!!)
-        if (endpoint == McpEndpoint.ANDROID) return ai.antigem.data.automation.AndroidAutomation.tools(appContext!!)
         if (endpoint == McpEndpoint.NOTES) return ai.antigem.data.notes.NotesMcp.tools()
         if (endpoint == McpEndpoint.APP) return ai.antigem.data.app.KirinoAppMcp.tools()
         if (endpoint == McpEndpoint.CHAT) return ai.antigem.data.chat.ChatMcp.tools()
@@ -688,7 +633,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.TEAM) return ai.antigem.data.teams.mcp.TeamTools.tools()
         val tools = JSONArray()
         val terminalEnabled = endpoint == McpEndpoint.TERMINAL
-        val flowEnabled = endpoint == McpEndpoint.GOOGLE_FLOW
 
     if (terminalEnabled) {
             // 10. Terminal List Sessions
@@ -778,24 +722,11 @@ class AndroidLocalBridgeServer private constructor() {
             })
         }
 
-        if (flowEnabled) {
-            // The Flow tools come from a browser extension that may be disabled or not loaded; that must not
-            // hide every other tool, here or in the Kirino picker's catalog.
-            val extensionTools = runCatching { ai.antigem.ui.browser.BrowserExtensionManager.instance.tools("google-flow") }
-                .onFailure { Log.w(TAG, "Google Flow tools unavailable: ${it.message}") }
-                .getOrElse { JSONArray() }
-            for (i in 0 until extensionTools.length()) {
-                val tool = extensionTools.getJSONObject(i)
-                if (tool.optString("name").startsWith("flow_")) tools.put(tool)
-            }
-        }
 
         return tools
     }
 
     private suspend fun executeMcpToolCall(toolName: String, args: JSONObject): JSONObject {
-        if (toolName.startsWith("webview_extension_")) return ai.antigem.ui.browser.WebViewExtensionDeveloper.call(appContext!!, toolName, args)
-        if (toolName.startsWith("android_")) return ai.antigem.data.automation.AndroidAutomation.call(appContext!!, toolName, args)
         if (toolName.startsWith("notes_")) return ai.antigem.data.notes.NotesMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("app_")) return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("chat_")) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
@@ -809,9 +740,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("miniapp_")) return ai.antigem.ui.miniapps.MiniAppDevMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("browser_")) return ai.antigem.ui.browser.mcp.BrowserMcp.call(appContext!!, toolName, args)
 
-        if (toolName.startsWith("flow_")) {
-            return ai.antigem.ui.browser.BrowserExtensionManager.instance.callTool("google-flow", toolName, args)
-        }
 
         val tBridge = LocalTerminalBridge.instance
         val content = JSONArray()
@@ -958,17 +886,6 @@ class AndroidLocalBridgeServer private constructor() {
                 }
                 sendResponse(out, 200, "application/json", response.toString())
             }
-            "devtools" -> {
-                val tab = withContext(Dispatchers.Main) {
-                    val found = bManager.tabs.firstOrNull { it.id == bodyJson.optString("tab_id") } ?: throw IllegalArgumentException("Tab not found")
-                    // the plugin host asks for a tab's DevTools socket: plugins hold debugging on (WebDebug)
-                    ai.antigem.ui.browser.WebDebug.hold("plugins")
-                    if (found.webView == null) bManager.ensureWebViewAttached(appContext!!, found, false)
-                    found
-                }
-                bManager.evaluateJs(tab.id, "window.__antigemTabId=${JSONObject.quote(tab.id)}").getOrThrow()
-                sendResponse(out, 200, "application/json", JSONObject().put("socket", "webview_devtools_remote_${android.os.Process.myPid()}").toString())
-            }
             "zoom" -> {
                 withContext(Dispatchers.Main) {
                     val tab = bManager.tabs.firstOrNull { it.id == bodyJson.optString("tab_id") } ?: throw IllegalArgumentException("Tab not found")
@@ -1109,7 +1026,7 @@ class AndroidLocalBridgeServer private constructor() {
                 }.toString())
             }
             "upload" -> {
-                // chrome.antigem.uploadFiles from extensions; paths were checked by the extension host
+                // file uploads from the browser; paths were checked before
                 val paths = bodyJson.optJSONArray("file_paths")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
                 val res = bManager.uploadFiles(
                     bodyJson.optString("tab_id").ifBlank { null }, paths, bodyJson.optString("selector").ifBlank { null },
@@ -1167,55 +1084,6 @@ class AndroidLocalBridgeServer private constructor() {
                         }.toString())
                     }
                 }
-            }
-            "extensions" -> {
-                val extMgr = ai.antigem.ui.browser.BrowserExtensionManager.instance
-                val list = extMgr.loadExtensions()
-                val arr = JSONArray()
-                for (ext in list) {
-                    arr.put(ext.toJsonObject())
-                }
-                val res = JSONObject().apply {
-                    put("success", true)
-                    put("extensions", arr)
-                }
-                sendResponse(out, 200, "application/json", res.toString())
-            }
-            "extensions/refresh" -> {
-                val manager = ai.antigem.ui.browser.BrowserExtensionManager.instance
-                manager.refreshExtensions()
-                sendResponse(out, 200, "application/json", "{\"success\":true}")
-            }
-            "extensions/rename" -> {
-                val extension = ai.antigem.ui.browser.BrowserExtensionManager.instance.renameFolder(
-                    bodyJson.getString("id"), bodyJson.getString("folder_name")
-                )
-                sendResponse(out, 200, "application/json", extension.toJsonObject().toString())
-            }
-            "extensions/install" -> {
-                // The IDE bridge checks the ZIP is in the terminal home or shared storage, unpacks and installs it
-                val extension = ai.antigem.ui.browser.BrowserExtensionManager.instance.installDraft(
-                    null, bodyJson.getString("zip_path"), bodyJson.getString("folder_name"),
-                    bodyJson.optString("update_id").takeIf { it.isNotBlank() }
-                )
-                sendResponse(out, 200, "application/json", extension.toJsonObject().toString())
-            }
-            "extensions/toggle" -> {
-                val extMgr = ai.antigem.ui.browser.BrowserExtensionManager.instance
-                val id = bodyJson.optString("id", "")
-                val enabled = bodyJson.optBoolean("enabled", true)
-                if (id.isNotBlank()) {
-                    extMgr.setEnabled(id, enabled)
-                    sendResponse(out, 200, "application/json", "{\"success\": true}")
-                } else {
-                    sendResponse(out, 400, "application/json", "{\"error\": \"Extension id required\"}")
-                }
-            }
-            "extensions/reload" -> {
-                val extMgr = ai.antigem.ui.browser.BrowserExtensionManager.instance
-                val id = bodyJson.optString("id", "")
-                extMgr.reload(id)
-                sendResponse(out, 200, "application/json", "{\"success\": true}")
             }
             else -> {
                 sendResponse(out, 404, "application/json", "{\"error\": \"Unknown browser API\"}")

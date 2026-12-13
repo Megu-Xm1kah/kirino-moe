@@ -1268,7 +1268,6 @@ class AuthPreferences(private val context: Context) {
 
     val floatingSwitcherItems: Flow<List<String>> = context.dataStore.data
         .map {
-            // Network (the Network Interceptor's page) is off until ticked in Settings → Appearance
             val raw = it[FLOATING_SWITCHER_ITEMS] ?: "chat,ide,terminal,browser,notes,files,private"
             withNotesSwitcherItem(raw.split(",").map { s -> s.trim() }.filter { s -> s.isNotEmpty() })
         }
@@ -1278,9 +1277,10 @@ class AuthPreferences(private val context: Context) {
         return withNotesSwitcherItem(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() })
     }
 
-    /** Lists saved before Notes / Files / Private Space existed get them at the end, until the user customizes the switcher items themselves (Network is never added: it is opt-in). */
+    /** Lists saved before Notes / Files / Private Space existed get them at the end, until the user customizes the switcher items themselves. */
     private fun withNotesSwitcherItem(items: List<String>): List<String> {
-        val withNotes = if ("notes" in items || syncPrefs.getBoolean("floating_switcher_items_has_notes", false)) items else items + "notes"
+        val kept = items.filter { it != "network" }
+        val withNotes = if ("notes" in kept || syncPrefs.getBoolean("floating_switcher_items_has_notes", false)) kept else kept + "notes"
         val withFiles = if ("files" in withNotes || syncPrefs.getBoolean("floating_switcher_items_has_files", false)) withNotes else withNotes + "files"
         val withPrivate = if ("private" in withFiles || syncPrefs.getBoolean("floating_switcher_items_has_private", false)) withFiles else withFiles + "private"
         return if ("teams" in withPrivate || syncPrefs.getBoolean("floating_switcher_items_has_teams", false)) withPrivate else withPrivate + "teams"

@@ -346,9 +346,6 @@ fun AgentToolCallCard(
                 modifier = Modifier.weight(1f)
             )
 
-            // an Android Automation tool while the virtual screen runs: watch it live
-            if (isMcp && toolCall.name.contains("android_")) ai.antigem.ui.vscreen.VScreenWatchLink()
-
             // Pristine Circular Terminate (Stop) Button while Running
             if (isRunning && onTerminate != null && isBash) {
                 Box(

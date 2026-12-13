@@ -370,7 +370,7 @@ object BrowserCdp {
         // DevTools on before the socket is asked for (off again once no tab has a session: drop below)
         withContext(Dispatchers.Main) { ai.antigem.ui.browser.WebDebug.hold("cdp") }
         repeat(2) {
-            // The same tag the extension host uses to tell WebViews apart; a navigation can wipe it, hence the retry
+            // The same tag the DevTools bridge uses to tell WebViews apart; a navigation can wipe it, hence the retry
             manager.evaluateJs(tab.id, "window.__antigemTabId=${JSONObject.quote(tab.id)};true").getOrElse { return null }
             val currentUrl = withContext(Dispatchers.Main) { tab.webView?.url.orEmpty() }
             val claimed = sessions.values.filter { !it.closed }.map { it.targetId }.toSet()

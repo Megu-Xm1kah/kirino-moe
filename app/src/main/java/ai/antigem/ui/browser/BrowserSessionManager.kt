@@ -607,7 +607,7 @@ class BrowserSessionManager private constructor() {
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        // no longer on for good: only while plugins, browser_mcp or REA use DevTools (WebDebug); debug builds keep it on
+        // no longer on for good: only while browser_mcp or REA use DevTools (WebDebug); debug builds keep it on
         if (ai.antigem.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         loadShortcutsIfNeeded(context)
         // the Automation endpoint listens again if the user left it on (off the main thread; once)
@@ -870,9 +870,9 @@ class BrowserSessionManager private constructor() {
         }
     }
 
-    /** Whether a DevTools session (the extension host's or the browser MCP's) may be attached to [tab]. */
+    /** Whether a DevTools session (the browser MCP's) may be attached to [tab]. */
     private fun hasDevTools(tab: BrowserTabSession) =
-        BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id) ||
+        BrowserCdp.isAttached(tab.id) ||
             ai.antigem.ui.browser.mcp.CdpBridge.hasDevTools(tab.id)
 
     /** Detaches every DevTools session from [tab] (Google sign-in must load without one), then runs [then] on the main thread. */
@@ -880,7 +880,7 @@ class BrowserSessionManager private constructor() {
         // REA's and the Automation endpoint's connections to this tab (closing a socket does not block)
         ai.antigem.ui.browser.mcp.CdpBridge.releaseTab(tab.id)
         BrowserCdp.releaseThen(tab.id) {
-            if (BrowserExtensionManager.instance.isHostRunning()) BrowserExtensionManager.instance.releaseTab(tab, then) else then()
+            then()
         }
     }
 
@@ -1262,7 +1262,7 @@ class BrowserSessionManager private constructor() {
                     val uri = request?.url ?: return false
                     val scheme = uri.scheme?.lowercase() ?: return false
                     if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "about" || scheme == "data") {
-                        // Detach DevTools sessions (extension host, browser MCP) before Google sign-in loads,
+                        // Detach DevTools sessions (browser MCP) before Google sign-in loads,
                         // so its bot checks never see an attached debugger. GET only: a POST cannot be replayed.
                         val target = uri.toString()
                         if (request.isForMainFrame && request.method.equals("GET", ignoreCase = true) &&
@@ -1433,7 +1433,7 @@ class BrowserSessionManager private constructor() {
         // A popup WebView must stay unused until WebViewTransport hands it to the opener
         if (!loadInitialUrl) return wv
         if (tab.url.isNotBlank() && tab.url != "about:blank") {
-            BrowserExtensionManager.instance.loadWithExtensions(tab, wv, tab.url)
+            wv.loadUrl(tab.url)
         } else {
             wv.loadUrl("about:blank")
         }
@@ -1897,10 +1897,10 @@ class BrowserSessionManager private constructor() {
     }
 
     /**
-     * Native input/gesture lock for Flow automation; JavaScript focus and trusted touch still work. Like the agent lock
+     * Native input/gesture lock for AI automation; JavaScript focus and trusted touch still work. Like the agent lock
      * ([ai.antigem.ui.browser.mcp.BrowserAgentLock]) only this tab's page is cut off from the keyboard (no focus, no
-     * input connection, inputmode=none): the app window is left alone so chat and Jarvis keep their keyboard while a
-     * plugin drives the browser.
+     * input connection, inputmode=none): the app window is left alone so chat and Jarvis keep their keyboard while an
+     * agent drives the browser.
      */
     fun setAutomationInput(tab: BrowserTabSession, enabled: Boolean) {
         mainHandler.post {

@@ -1,6 +1,6 @@
 package ai.antigem.ui.browser
 
-/** Input and viewport control shared by all browser extensions. */
+/** Input and viewport control shared by all browser automation scripts. */
 object BrowserAutomationScripts {
     fun inputLock(enabled: Boolean) = """
         (function () {

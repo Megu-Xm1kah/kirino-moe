@@ -3321,15 +3321,11 @@ fun ChatScreen(
                         }
                     }
 
-                    // `/plu:` browses custom AntiGem plugins and their skills; custom commands join the normal list
+                    // custom commands join the normal list
                     val customCommands = ai.antigem.data.remote.CustomSlashCommands.commands.toList() +
                         ai.antigem.data.remote.FileSlashCommands.commands.toList()
-                    val installedPlugins = ai.antigem.ui.browser.BrowserExtensionManager.instance.extensions.toList()
-                    val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins, slashAgent) {
+                    val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, slashAgent) {
                         if (!isSlashActive) emptyList()
-                        else if (slashQuery.startsWith("plu:", ignoreCase = true)) {
-                            ai.antigem.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4)).map { SlashMenuEntry(it, null) }
-                        }
                         else {
                             val globals = ai.antigem.data.remote.PromptExpansion.baseSlashItems().map { SlashMenuEntry(it, null) }
                             val commands = effectiveSlashCommands.map { SlashMenuEntry(it, slashAgent) }

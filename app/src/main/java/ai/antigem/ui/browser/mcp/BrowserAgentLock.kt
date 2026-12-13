@@ -74,7 +74,7 @@ import kotlin.math.roundToInt
  *   every tab the agent uses while it is on, and every tab opened meanwhile (new tabs, popups from clicks). Locked tabs
  *   also block the user's touches, pin the zoom and show an Unlock pill. browser_lock locked=false releases them all.
  *   A tab the user unlocks (or the agent releases by id) stays unlocked until the agent locks that tab again.
- * Tabs owned by a browser extension (Flow) keep the extension's own lock and are left alone.
+ * Tabs owned by another automation keep its lock and are left alone.
  */
 object BrowserAgentLock {
     private const val AUTO_MS = 3_000L

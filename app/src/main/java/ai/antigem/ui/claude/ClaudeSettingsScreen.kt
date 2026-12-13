@@ -634,39 +634,23 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     fun local(name: String, path: String) =
         ClaudeMcpAddRequest(name = name, transport = "http", url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = deviceHeaders)
-    // the Network Interceptor preset only while it is on (Settings → Network Interceptor)
-    val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
-        ClaudeMcpPreset(L.common.pluginDeveloper, L.claude.settings.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
         ClaudeMcpPreset(L.common.miniAppDeveloper, L.claude.settings.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
         ClaudeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
         ClaudeMcpPreset(L.common.terminal, L.claude.settings.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
-        ClaudeMcpPreset(L.claude.settings.android, L.claude.settings.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
-        ClaudeMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
         ClaudeMcpPreset(L.common.notesToDos, L.claude.settings.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
         ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
         ClaudeMcpPreset(L.common.stitch, L.claude.settings.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             ClaudeMcpAddRequest(name = "stitch", transport = "http", url = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
     )
-    var chooseWebViewExtension by remember { mutableStateOf(false) }
-    val extensionManager = remember { ai.antigem.ui.browser.BrowserExtensionManager.instance }
-    if (chooseWebViewExtension) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { chooseWebViewExtension = false }) { extension ->
-        addDraft = ClaudeMcpAddRequest(
-            name = extensionManager.mcpServerName(extension.id), transport = "http",
-            url = extensionManager.mcpUrl(extension.id), headers = deviceHeaders
-        )
-        chooseWebViewExtension = false
-    }
     Text(
         L.common.quickPresets, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
         modifier = Modifier.searchableSetting(
             SettingsSection.CLAUDE_PAGE, L.common.quickPresets, keywords = "add mcp server browser terminal", page = "MCP"
         )
     )
-    val tiles = listOf(
-        ClaudeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-    ) + presets +
+    val tiles = presets +
         ClaudeMcpPreset(L.claude.settings.customServer, L.claude.settings.anyStdioHttpOrSseServer, Icons.Outlined.Add, ClaudeAccent, null)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val grid: @Composable (List<ClaudeMcpPreset>) -> Unit = { list ->
@@ -674,8 +658,7 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { p ->
                         val req = p.request
-                        // The plugin developer may already be added under its old name
-                        val added = req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
+                        val added = req != null && servers.any { it.name == req.name }
                         val busy = req != null && req.name in ops
                         ai.antigem.ui.settings.McpPresetTile(
                             name = p.name,
@@ -690,7 +673,6 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
                             when {
                                 req != null -> addDraft = req
                                 p.name == L.claude.settings.customServer -> addDraft = ClaudeMcpAddRequest(name = "")
-                                else -> chooseWebViewExtension = true
                             }
                         }
                     }
@@ -702,7 +684,7 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
         ai.antigem.ui.settings.IndividualKirinoServersSection(
             addedCount = individual.count { p ->
                 val req = p.request
-                req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
+                req != null && servers.any { it.name == req.name }
             },
             modifier = Modifier.searchableSetting(
                 SettingsSection.CLAUDE_PAGE, L.settings.kirinoMcp.individualServers,

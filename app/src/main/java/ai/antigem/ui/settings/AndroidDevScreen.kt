@@ -51,7 +51,6 @@ fun AndroidDevScreen(
     cardBg: Color,
     cardBorder: BorderStroke,
     onOpenAdbConnect: () -> Unit,
-    onOpenPlugins: () -> Unit
 ) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
@@ -158,10 +157,6 @@ fun AndroidDevScreen(
             StepCard(4, L.settings.androidDev.useIt, null, cardBg, cardBorder) {
                 UseGuide(state)
             }
-        }
-
-        SearchableSetting(SettingsSection.ANDROID_DEV, L.settings.androidDev.androidDevelopmentSkillForAgents, hint = L.settings.androidDev.aSkillsOnlyPluginFromThe, keywords = "plugin skill install") {
-            SkillCard(state, busy, cardBg, cardBorder, onOpenPlugins)
         }
 
         SearchableSetting(SettingsSection.ANDROID_DEV, L.settings.androidDev.installOnThisPhone, hint = L.settings.androidDev.theInstallButtonsAboveOpenAndroids, keywords = "adb apk device") {
@@ -466,31 +461,11 @@ private fun UseGuide(state: AndroidDevManager.State) {
     ).forEach { DevCopyLine(it) }
 }
 
-@Composable
-private fun SkillCard(state: AndroidDevManager.State, busy: Boolean, cardBg: Color, cardBorder: BorderStroke, onOpenPlugins: () -> Unit) {
-    DevInfoCard(
-        L.settings.androidDev.androidDevelopmentSkillForAgents, cardBg, cardBorder,
-        pill = if (state.pluginInstalled) "v${state.pluginVersion ?: "?"}" to QuotaGreen else L.common.recommended to MaterialTheme.colorScheme.primary
-    ) {
-        Hint(L.settings.androidDev.aSkillsOnlyPluginFromThe)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy, onClick = AndroidDevManager::installSkillPlugin) {
-                Icon(Icons.Outlined.Extension, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                Text(if (state.pluginInstalled) L.settings.androidDev.updateSkill else L.settings.androidDev.installSkill)
-            }
-            TextButton(onClick = onOpenPlugins) { Text(L.common.plugins) }
-        }
-        TaskOutput(state, "plugin")
-        if (state.pluginInstalled) {
-            Hint(L.settings.androidDev.toGiveAnAgentTheSkill)
-        }
-    }
-}
 
 @Composable
 private fun TerminalCard(state: AndroidDevManager.State, cardBg: Color, cardBorder: BorderStroke) {
     var open by remember { mutableStateOf(false) }
-    val repo = runCatching { ai.antigem.ui.browser.PluginRepositories.parse(state.source) }.getOrNull()
+    val repo = runCatching { AndroidDevManager.RepoRef.parse(state.source) }.getOrNull()
     val raw = "https://raw.githubusercontent.com/${repo?.slug ?: "antigem/antigem_plugins"}/${repo?.ref?.ifBlank { "main" } ?: "main"}/android-dev/skills/android-dev/scripts"
     val s = "\$PREFIX/share/antigem-android/android-setup.sh"
     // In the Ubuntu chroot the script runs inside it, as root (AntiGem copies the files to /opt/antigem/share/antigem-android)

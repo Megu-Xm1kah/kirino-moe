@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
 import ai.antigem.data.adb.AdbConnectManager
-import ai.antigem.data.updater.PluginUpdateCheckWorker
 import ai.antigem.data.updater.UpdateCheckWorker
 import com.telemetrydeck.sdk.Signal
 import com.telemetrydeck.sdk.SignalCache
@@ -123,7 +122,6 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         // the app language (Settings → Language), from its cache, before the first screen draws
         ai.antigem.i18n.LanguageManager.init(this)
         UpdateCheckWorker.schedule(this)
-        PluginUpdateCheckWorker.schedule(this)
         // mini app reminders and exact-time tasks: alarms again (Android may have dropped them), off the main thread
         ai.antigem.data.miniapps.MiniAppScheduler.rearmAsync(this)
         // automation_mcp's scheduled prompts and commands: stored deadlines kept, overdue ones run, off the main thread

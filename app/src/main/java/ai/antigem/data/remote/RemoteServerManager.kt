@@ -26,7 +26,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import ai.antigem.i18n.L
 
 /**
@@ -251,7 +250,7 @@ object RemoteServerManager {
         val active = mutableListOf<String>()
         syncLocalForwards(s, active)
 
-        // reverse: the agents/plugin host on the server reach the phone's MCP server (browser, Android, notes ...)
+        // reverse: the agents on the server reach the phone's MCP server (browser, notes ...)
         val remotePort = AndroidLocalBridgeServer.DEFAULT_PORT
         val localPort = AndroidLocalBridgeServer.instance.boundPort
         try { s.delPortForwardingR("127.0.0.1", remotePort) } catch (_: Exception) {}
@@ -263,17 +262,6 @@ object RemoteServerManager {
         } catch (e: Exception) {
             Log.w(TAG, "Reverse forward $remotePort failed: ${e.message}")
             active += "port $remotePort not forwarded (${e.message?.take(60)})"
-        }
-
-        // local: the app talks to the browser-plugin host that runs on the server
-        val hostPort = ai.antigem.ui.browser.BrowserExtensionManager.instance.hostPort()
-        try { s.delPortForwardingL("127.0.0.1", hostPort) } catch (_: Exception) {}
-        try {
-            s.setPortForwardingL("127.0.0.1", hostPort, "127.0.0.1", hostPort)
-            active += "phone 127.0.0.1:$hostPort → server :$hostPort (plugin host)"
-        } catch (e: Exception) {
-            Log.w(TAG, "Local forward $hostPort failed: ${e.message}")
-            active += "plugin host port $hostPort not forwarded (${e.message?.take(60)})"
         }
         _tunnels.value = active
     }
@@ -764,12 +752,11 @@ object RemoteServerManager {
                 delay(250)
             }
         }
-        extensionHostReady = false // the plugin host session is killed below too
         val pat = q(bridgePattern(context))
         // The bracket in [a] keeps these patterns from matching the shell that runs them.
         exec(
             s,
-            "tmux kill-session -t $TMUX_SESSION 2>/dev/null; tmux kill-session -t $EXT_TMUX 2>/dev/null; " +
+            "tmux kill-session -t $TMUX_SESSION 2>/dev/null; " +
                 "pids=\$(pgrep -f $pat); " +
                 "if [ -n \"\$pids\" ]; then kill \$pids 2>/dev/null; sleep 1; " +
                 "pids=\$(pgrep -f $pat); [ -n \"\$pids\" ] && kill -9 \$pids 2>/dev/null; fi; true",
@@ -788,187 +775,6 @@ object RemoteServerManager {
             runCatching { exec(s, "tmux kill-session -t $name 2>/dev/null; true", 10_000) }
         }
     }
-
-    // ---------------------------------------------------------------------------------------------------------
-    // Browser-plugin host (Node.js) on the server
-    // ---------------------------------------------------------------------------------------------------------
-
-    private const val EXT_TMUX = "antigem-exthost"
-    private val extLock = Mutex()
-
-    /** True once the plugin host answers on the server. */
-    @Volatile
-    var extensionHostReady: Boolean = false
-        private set
-
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    /** Writes a small file on the server: over SFTP, or `cat > file` when sshd has no SFTP subsystem. */
-    private fun uploadBytes(s: Session, bytes: ByteArray, remotePath: String) {
-        try {
-            val sftp = s.openChannel("sftp") as ChannelSftp
-            sftp.connect(15_000)
-            try { sftp.put(java.io.ByteArrayInputStream(bytes), remotePath, ChannelSftp.OVERWRITE) } finally { sftp.disconnect() }
-        } catch (e: Exception) {
-            val ch = s.openChannel("exec") as ChannelExec
-            ch.setCommand("cat > ${q(remotePath)}")
-            val out = ch.outputStream
-            ch.connect(15_000)
-            try {
-                out.write(bytes); out.flush(); out.close()
-                var waited = 0
-                while (!ch.isClosed && waited < 20_000) { Thread.sleep(50); waited += 50 }
-            } finally {
-                ch.disconnect()
-            }
-        }
-    }
-
-    /**
-     * Writes a secret file on the server that only the SSH user can read: folder 0700, file 0600. The content goes
-     * through stdin, never on a command line (other users on the server see command lines with `ps`).
-     */
-    private fun writePrivateFile(s: Session, dir: String, name: String, bytes: ByteArray) {
-        val path = "$dir/$name"
-        val tmp = "$path.tmp"
-        val ch = s.openChannel("exec") as ChannelExec
-        ch.setCommand("sh -c ${q("umask 077 && mkdir -p ${q(dir)} && chmod 700 ${q(dir)} && cat > ${q(tmp)} && chmod 600 ${q(tmp)} && mv -f ${q(tmp)} ${q(path)}")} 2>&1")
-        val output = ch.inputStream
-        val stdin = ch.outputStream
-        ch.connect(15_000)
-        try {
-            stdin.write(bytes); stdin.flush(); stdin.close()
-            var waited = 0
-            while (!ch.isClosed && waited < 20_000) { Thread.sleep(50); waited += 50 }
-            if (!ch.isClosed) throw IllegalStateException("Could not write $path on the server (timed out).")
-            if (ch.exitStatus != 0) {
-                val msg = runCatching { output.readBytes().toString(Charsets.UTF_8).trim() }.getOrDefault("")
-                throw IllegalStateException("Could not write $path on the server. $msg".trim())
-            }
-        } finally {
-            ch.disconnect()
-        }
-    }
-
-    /** The bridge reads its token from here when started without --token (`security.ResolveToken`). */
-    private fun tokenDir(home: String) = "$home/.antigem_bridge"
-    private const val TOKEN_FILE = "csrf_token.txt"
-    /** The phone tools key for the plugin host on the server (next to the token, in the same 0700 folder). */
-    private const val DEVICE_KEY_FILE = "phone_tools_key.txt"
-
-    /** `AGY_DEVICE_ID="$(cat file)" `: the shell reads the key, so it never appears in a command line. */
-    private fun deviceKeyEnv(keyFile: String) = "AGY_DEVICE_ID=\"\$(cat ${q(keyFile)})\" "
-
-    private fun extensionHostHealthy(s: Session, node: String, port: Int, keyFile: String): Boolean {
-        val script = "fetch('http://127.0.0.1:$port/health',{method:'POST',headers:{'x-device-id':process.env.AGY_DEVICE_ID||'','content-type':'application/json'},body:'{}'})" +
-            ".then(r=>r.text()).then(t=>console.log(t)).catch(()=>{})"
-        val (_, out) = exec(s, "${deviceKeyEnv(keyFile)}${q(node)} -e ${q(script)}", 10_000)
-        return out.replace(" ", "").contains("\"ready\":true")
-    }
-
-    /**
-     * Browser plugins (the Node.js "extension host") run on the server, next to the plugin folders the bridge manages
-     * there. This installs the runtime (only Node's built-in modules), starts it in tmux and leaves the app talking to
-     * it through the local forward; the host reaches the phone's browser/MCP server through the reverse tunnel.
-     * Throws a readable message when Node.js is missing on the server.
-     */
-    suspend fun ensureExtensionHost(context: Context) = extLock.withLock { withContext(Dispatchers.IO) {
-        extensionHostReady = false
-        if (AuthPreferences.pcOverride != null) {
-            throw IllegalStateException(L.remote.serverManager.browserPluginsDontRunOnA)
-        }
-        appContext = context.applicationContext
-        val hostPort = ai.antigem.ui.browser.BrowserExtensionManager.instance.hostPort()
-        val mcpPort = AndroidLocalBridgeServer.DEFAULT_PORT
-        val s = session()
-
-        // Node.js: PATH of a non-interactive SSH login is short, so look in the usual places too
-        val findNode = "c=\$(command -v node 2>/dev/null); [ -x \"\$c\" ] && { echo \"\$c\"; exit 0; }; " +
-            "for c in \"\$HOME/.local/bin/node\" /usr/local/bin/node /usr/bin/node; do [ -x \"\$c\" ] && { echo \"\$c\"; exit 0; }; done; " +
-            "for c in \"\$HOME\"/.nvm/versions/node/*/bin/node; do [ -x \"\$c\" ] && last=\"\$c\"; done; [ -n \"\$last\" ] && echo \"\$last\"; true"
-        val node = exec(s, findNode, 15_000).second.lines().lastOrNull { it.startsWith("/") }?.trim()
-            ?: throw IllegalStateException(
-                "Node.js is not installed on the server. Browser plugins need Node.js 18 or newer there " +
-                    "(for example: sudo apt install nodejs, or install it with nvm for the SSH user)."
-            )
-        val version = exec(s, "${q(node)} --version", 10_000).second.trim()
-        val major = version.removePrefix("v").substringBefore('.').toIntOrNull() ?: 0
-        if (major < 18) throw IllegalStateException(L.remote.serverManager.nodeJsVersionOnTheServer(version))
-
-        val home = exec(s, "printf %s \"\$HOME\"").second.trim()
-        if (home.isBlank()) throw IllegalStateException(L.remote.serverManager.couldNotReadTheServersHome)
-        val base = "$home/.antigem"
-        val runtimeDir = "$base/browser-runtime"
-        val rootDir = "$base/browser-extensions"
-        exec(s, "mkdir -p ${q(runtimeDir)} ${q(rootDir)}")
-
-        // the phone tools key goes to a 0600 file (written every time: it may have been renewed in Settings); the host
-        // gets it in AGY_DEVICE_ID, so it is never in a command line other users on the server can see
-        writePrivateFile(s, tokenDir(home), DEVICE_KEY_FILE, LocalServerAuth.key(context).toByteArray())
-        val keyFile = "${tokenDir(home)}/$DEVICE_KEY_FILE"
-
-        // runtime files: upload what differs
-        _detail.value = L.remote.serverManager.installingTheBrowserPluginHost
-        val remoteHashes = exec(s, "cd ${q(runtimeDir)} 2>/dev/null && sha256sum *.mjs 2>/dev/null").second.lines()
-            .mapNotNull { l -> l.trim().split(Regex("\\s+")).takeIf { it.size >= 2 }?.let { it[1].removePrefix("*") to it[0] } }.toMap()
-        var changed = false
-        for (name in context.assets.list("browser-runtime").orEmpty().filter { it.endsWith(".mjs") }) {
-            val bytes = context.assets.open("browser-runtime/$name").use { it.readBytes() }
-            if (remoteHashes[name] != sha256Hex(bytes)) {
-                uploadBytes(s, bytes, "$runtimeDir/$name")
-                changed = true
-            }
-        }
-
-        // a host started by an older version has the key in its command line (--device-id): start it again
-        val oldArgv = exec(s, "pgrep -f ${q("[e]xtension-host.mjs --serve --port $hostPort .*--device-id")} >/dev/null 2>&1 && echo yes || echo no", 8_000)
-            .second.trim().endsWith("yes")
-        if (!changed && !oldArgv && extensionHostHealthy(s, node, hostPort, keyFile)) {
-            _detail.value = ""
-            syncTunnels(s)
-            extensionHostReady = true
-            return@withContext
-        }
-
-        // only the built-in plugins (--root) load as a whole at start; ~/extensions' plugins load one by one once the
-        // bridge says the user approved them (refreshExtensions)
-        val log = "$base/extension-host.log"
-        val core = buildString {
-            append(q(node)).append(" --experimental-vm-modules ").append(q("$runtimeDir/extension-host.mjs"))
-            append(" --serve --port ").append(hostPort)
-            append(" --root ").append(q(rootDir))
-            append(" --bridge-url http://127.0.0.1:").append(mcpPort)
-        }
-        _detail.value = L.remote.serverManager.startingTheBrowserPluginHost
-        val launch = """
-            tmux kill-session -t $EXT_TMUX 2>/dev/null
-            pids=${'$'}(pgrep -f '[e]xtension-host.mjs --serve --port $hostPort'); [ -n "${'$'}pids" ] && kill ${'$'}pids 2>/dev/null
-            [ "${'$'}(wc -c < ${q(log)} 2>/dev/null || echo 0)" -gt 2000000 ] && : > ${q(log)}
-            cd "${'$'}HOME"
-            if command -v tmux >/dev/null 2>&1; then
-              tmux new-session -d -s $EXT_TMUX ${q("sh -c " + q("${deviceKeyEnv(keyFile)}$core 2>&1 | tee -a ${q(log)}"))}
-            else
-              ${deviceKeyEnv(keyFile)}nohup setsid $core >> ${q(log)} 2>&1 < /dev/null &
-            fi
-            true
-        """.trimIndent()
-        val (code, out) = exec(s, launch, 20_000)
-        if (code != 0) throw IllegalStateException(L.remote.serverManager.couldNotStartTheBrowserPlugin(out))
-
-        var up = false
-        for (i in 0 until 60) {
-            if (extensionHostHealthy(s, node, hostPort, keyFile)) { up = true; break }
-            delay(500)
-        }
-        _detail.value = ""
-        if (!up) {
-            val tail = exec(s, "tail -n 12 ${q(log)} 2>/dev/null", 8_000).second
-            throw IllegalStateException(L.remote.serverManager.theBrowserPluginHostDidNot + if (tail.isNotBlank()) "\n$tail" else "")
-        }
-        syncTunnels(s)
-        extensionHostReady = true
-    } }
 
     // ---------------------------------------------------------------------------------------------------------
     // Log

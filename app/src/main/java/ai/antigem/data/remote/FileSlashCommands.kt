@@ -15,8 +15,6 @@ import java.io.File
  * ```
  * ---
  * description: What the command does
- * plugin: optional-plugin-id
- * skill: optional-skill-name
  * ---
  * What the command sends instead of /name. $ARGUMENTS is what the user typed after the name.
  * ```
@@ -66,8 +64,6 @@ object FileSlashCommands {
             return null
         }
         var description = ""
-        var pluginId = ""
-        var skill = ""
         var body = text.trim()
         if (text.startsWith("---")) {
             val end = text.indexOf("\n---", startIndex = 3)
@@ -79,8 +75,6 @@ object FileSlashCommands {
                     val value = line.substring(i + 1).trim()
                     when (key) {
                         "description" -> description = value
-                        "plugin" -> pluginId = value
-                        "skill" -> skill = value
                     }
                 }
                 body = text.substring(end + 4).trim()
@@ -90,8 +84,8 @@ object FileSlashCommands {
             description = first
             body = body.removePrefix(first).trim()
         }
-        if (body.isBlank() && pluginId.isBlank()) return null
-        return CustomSlashCommand(name, description, body, pluginId, skill)
+        if (body.isBlank()) return null
+        return CustomSlashCommand(name, description, body)
     }
 
     /** Writes the command as a file (Settings → Slash Commands saves both). */
@@ -102,8 +96,6 @@ object FileSlashCommands {
             val text = buildString {
                 appendLine("---")
                 if (command.description.isNotBlank()) appendLine("description: ${command.description}")
-                if (command.pluginId.isNotBlank()) appendLine("plugin: ${command.pluginId}")
-                if (command.skill.isNotBlank()) appendLine("skill: ${command.skill}")
                 appendLine("---")
                 appendLine(command.expansion)
             }

@@ -131,7 +131,7 @@ object PrivateSpace {
     private val _needsNewPassword = MutableStateFlow(false)
     val needsNewPassword: StateFlow<Boolean> = _needsNewPassword.asStateFlow()
 
-    /** The Private Space page is on screen (AndroidAutomation won't read or picture AntiGem's screen then). */
+    /** The Private Space page is on screen (it is not pictured or read while it is). */
     @Volatile var pageOpen: Boolean = false
         private set
 

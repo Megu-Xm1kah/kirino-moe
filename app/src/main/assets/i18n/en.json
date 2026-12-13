@@ -5424,7 +5424,7 @@
     "settings.adbConnect.pairManuallyInstead": "Pair manually instead",
     "settings.adbConnect.useThisOnASplitScreen": "Use this on a split screen, or for another device: enter the port and code shown in the pairing dialog.",
     "settings.adbConnect.pair": "Pair",
-    "settings.adbConnect.androidAutomationUsesTheOnePicked": "Android Automation uses the one picked here. In chat, you can ask for any one that's set up: \"use adb\" (adb shell …), \"use shizuku\" (rish -c …), \"use su\" ({su} …).",
+    "settings.adbConnect.androidAutomationUsesTheOnePicked": "Agents and tools use the one picked here. In chat, you can ask for any one that's set up: \"use adb\" (adb shell …), \"use shizuku\" (rish -c …), \"use su\" ({su} …).",
     "settings.adbConnect.wirelessDebuggingNeedsAndroid11Or": "Wireless debugging needs Android 11 or newer. On this phone, run \"adb tcpip 5555\" from a computer once, then connect to localhost port 5555 below.",
     "settings.adbConnect.readyWirelessDebuggingUsesANew": "Ready. Wireless debugging uses a new port each time it turns on; Kirino finds it for you.",
     "settings.adbConnect.tapPairDeviceWithPairingCode": "Tap \"Pair device with pairing code\".",

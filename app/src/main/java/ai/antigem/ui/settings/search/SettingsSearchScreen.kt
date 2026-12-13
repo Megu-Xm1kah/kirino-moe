@@ -164,10 +164,8 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.LOCAL -> Icons.Outlined.Memory to ai.antigem.ui.components.LocalAccent
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo
         SettingsSection.JARVIS -> Icons.Outlined.RecordVoiceOver to c.accentTeal
-        SettingsSection.WEBVIEW_EXTENSIONS -> Icons.Outlined.Extension to c.accentAlt
         SettingsSection.SLASH_COMMANDS -> Icons.Outlined.Bolt to c.warning
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal to c.accentIndigo
-        SettingsSection.NETWORK_INTERCEPTOR -> Icons.Outlined.NetworkCheck to c.accentTeal
         SettingsSection.BACKUPS -> Icons.Outlined.Backup to c.info
         SettingsSection.DATA_PROTECTION -> Icons.Outlined.Security to c.success
         SettingsSection.PROJECT_CHECKPOINTS -> Icons.Outlined.History to c.info
@@ -179,7 +177,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.UTILITIES -> Icons.Outlined.Handyman to c.accentTeal
         SettingsSection.GITHUB -> Icons.Outlined.AccountTree to c.accentAlt
         SettingsSection.ANDROID_DEV -> Icons.Outlined.Android to c.success
-        SettingsSection.ADB_CONNECT, SettingsSection.ANDROID_AUTOMATION -> Icons.Outlined.PhoneAndroid to c.accentTeal
+        SettingsSection.ADB_CONNECT -> Icons.Outlined.PhoneAndroid to c.accentTeal
         SettingsSection.TROUBLESHOOT -> Icons.Outlined.HealthAndSafety to c.warning
         SettingsSection.ABOUT -> Icons.Outlined.Info to c.accentAlt
         SettingsSection.DEVELOPER -> Icons.Outlined.DeveloperMode to c.accentIndigo

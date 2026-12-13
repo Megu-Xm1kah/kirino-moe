@@ -590,7 +590,6 @@ internal fun ServersSubScreen(
                         ai.antigem.data.remote.LocalServerAuth.rotate(context)
                         // what the app hands the key to itself follows; the agents' MCP servers are left for the user to add again
                         coroutineScope.launch(Dispatchers.IO) { runCatching { ai.antigem.data.adb.DeviceAccess.ensureTerminalCommands(context) } }
-                        ai.antigem.ui.browser.BrowserExtensionManager.instance.restartHost()
                         Toast.makeText(context, L.settings.serversSettings.newKeyMadeRemoveTheAntigem, Toast.LENGTH_LONG).show()
                     },
                     shape = RoundedCornerShape(8.dp)
@@ -1030,7 +1029,6 @@ internal fun ServersSubScreen(
                     AuthPreferences.normalizeServerUrl(bridgeText, BuildConfig.BRIDGE_PORT)?.let { runCatching { java.net.URI(it).port }.getOrNull() }?.takeIf { it > 0 }?.let(::add)
                     AuthPreferences.normalizeServerUrl(hubText, BuildConfig.HUB_PORT)?.let { runCatching { java.net.URI(it).port }.getOrNull() }?.takeIf { it > 0 }?.let(::add)
                 }
-                add(ai.antigem.ui.browser.BrowserExtensionManager.instance.hostPort())
                 add(ai.antigem.data.remote.AndroidLocalBridgeServer.instance.boundPort)
             }
             PortForwardsCard(cardBg, cardBorder, subtle, reservedPorts)

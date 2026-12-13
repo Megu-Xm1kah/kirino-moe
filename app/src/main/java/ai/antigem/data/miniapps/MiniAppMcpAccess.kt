@@ -23,17 +23,14 @@ object MiniAppMcpAccess {
      * grants (`mcp_mcp`).
      */
     val BLOCKED = setOf(
-        "custom_plugin_developer_mcp", "webview_extension_developer_mcp", "app_mcp", "mini_app_developer_mcp",
+        "app_mcp", "mini_app_developer_mcp",
         "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp", "chat_mcp", "x11_mcp", "mcp_mcp"
     )
 
-    /**
-     * Servers that run commands, drive the phone or read what's in the browser. Every plugin server (extension_<id>)
-     * too: plugins run with AntiGem's full access (browser tabs, cookies, files), whatever their id says.
-     */
-    fun isSensitive(server: String): Boolean = server == "terminal_mcp" || server == "android_automation_mcp" || server == "browser_mcp" ||
-        server == "x11_mcp" || server == "mcp_mcp" || server == "google_flow_mcp" || server.startsWith("extension_") ||
-        listOf("terminal", "android", "browser", "shell").any { server.contains(it) }
+    /** Servers that run commands, drive the phone or read what's in the browser. */
+    fun isSensitive(server: String): Boolean = server == "terminal_mcp" || server == "browser_mcp" ||
+        server == "x11_mcp" || server == "mcp_mcp" ||
+        listOf("terminal", "browser", "shell").any { server.contains(it) }
 
     /** Servers whose reading tools are harmless but whose writing tools change what every chat, agent or app shows. */
     private val WRITE_GUARDED = setOf("language_mcp", "theme_mcp", "notes_mcp", "team_mcp")

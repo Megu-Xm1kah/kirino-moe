@@ -49,7 +49,6 @@ import ai.antigem.data.miniapps.MiniAppPermissions
 import ai.antigem.data.miniapps.MiniAppRuntime
 import ai.antigem.data.miniapps.MiniApps
 import ai.antigem.theme.ThemeManager
-import ai.antigem.ui.browser.BrowserExtensionManager
 import ai.antigem.ui.browser.ErudaHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -736,11 +735,6 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
     private val mcpTools = HashMap<String, JSONArray>()
 
     private suspend fun mcpRaw(server: String, list: Boolean, tool: String = "", args: JSONObject = JSONObject()): Any? {
-        if (server.startsWith("extension_")) {
-            val ext = BrowserExtensionManager.instance
-            val id = server.removePrefix("extension_")
-            return withContext(Dispatchers.IO) { if (list) ext.tools(id) else ext.callTool(id, tool, args) }
-        }
         val req = JSONObject().put("jsonrpc", "2.0").put("id", 1)
             .put("method", if (list) "tools/list" else "tools/call")
             .put("params", if (list) JSONObject() else JSONObject().put("name", tool).put("arguments", args))

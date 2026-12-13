@@ -6,7 +6,7 @@ import java.security.SecureRandom
 
 /**
  * The key of the app's local MCP / REST server ([AndroidLocalBridgeServer]), which its clients send in the
- * `X-Device-Id` header: the agents' AntiGem MCP presets, rish / android-su and the browser-plugin host.
+ * `X-Device-Id` header: the agents' Kirino MCP presets and rish / android-su.
  *
  *  - An install that existed before this key keeps its old value (the phone's ANDROID_ID), so the MCP servers already
  *    added to the agents keep working. A new install gets a random key.

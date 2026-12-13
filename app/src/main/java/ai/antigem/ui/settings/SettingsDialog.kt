@@ -125,7 +125,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     STEM_RENDERING({ L.settings.dialog.stemDiagrams }, { L.settings.dialog.chemistryGraphsGeometrySimulations }),
     SERVERS({ L.settings.dialog.whereAgentsRun }, { L.settings.dialog.thisPhoneAntigemOrUbuntuChroot }),
     CONNECT_PC({ L.settings.dialog.connectToPc }, { L.settings.dialog.useTheAgentsOnYourPc }),
-    WEBVIEW_EXTENSIONS({ L.settings.dialog.customAntigemPlugins }, { L.settings.dialog.installAndManagePluginsMcpTools }),
     SLASH_COMMANDS({ L.settings.dialog.slashCommands }, { L.settings.dialog.yourOwnCommandsAndWhatThey }),
     MCP({ L.settings.dialog.mcpServers }, { L.settings.dialog.modelContextProtocolToolsIntegrations }),
     SKILLS_PLUGINS({ L.settings.dialog.skillsPlugins }, { L.settings.dialog.agentCapabilitiesGooglePluginsAnd }),
@@ -164,8 +163,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     UTILITIES({ L.settings.dialog.utilities }, { L.settings.dialog.handyDeviceTools }),
     GITHUB({ "GitHub" }, { L.settings.dialog.signInWithTheGithubCli }),
     ADB_CONNECT({ L.settings.dialog.adbConnect }, { L.settings.dialog.shellAccessToThisPhoneThrough }),
-    ANDROID_AUTOMATION({ L.settings.dialog.androidAutomation }, { L.settings.dialog.letAiAgentsSeeAndControl }),
-    NETWORK_INTERCEPTOR({ L.settings.dialog.networkInterceptor }, { L.settings.dialog.networkInterceptorSubtitle }),
     ANDROID_DEV({ L.settings.dialog.androidDevelopment }, { L.settings.dialog.buildKotlinComposeFlutterAndReact }),
     TERMUX_SUPPORT({ L.settings.dialog.termuxSupport }, { L.settings.dialog.termuxApiAndTheX11Desktop }),
     TERMUX_API({ "Termux:API" }, { L.settings.dialog.howTermuxApiCommandsAreHandled }),
@@ -828,7 +825,6 @@ fun SettingsDialog(
 
                     SettingsSection.CONNECT_PC -> ai.antigem.ui.pc.ConnectPcScreen(cardBg = cardBg, cardBorder = cardBorder)
 
-                    SettingsSection.WEBVIEW_EXTENSIONS -> WebViewExtensionsScreen(onChanged = onRefreshMcpServers)
 
                     SettingsSection.SLASH_COMMANDS -> CustomSlashCommandsScreen()
 
@@ -1073,15 +1069,6 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
-                    SettingsSection.ANDROID_AUTOMATION -> AndroidAutomationScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
-                    )
-                    SettingsSection.NETWORK_INTERCEPTOR -> NetcapSettingsScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder
-                    )
                     SettingsSection.TERMUX_SUPPORT -> TermuxSupportMenu(
                         cardBg = cardBg,
                         onNavigate = { currentSection = it }
@@ -1098,8 +1085,7 @@ fun SettingsDialog(
                     SettingsSection.ANDROID_DEV -> AndroidDevScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT },
-                        onOpenPlugins = { currentSection = SettingsSection.WEBVIEW_EXTENSIONS }
+                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
                     )
                     SettingsSection.ABOUT -> AboutSubScreen(
                         cardBg = cardBg,
@@ -1294,7 +1280,6 @@ private fun MainSettingsMenu(
         // works (Termux Support is Termux-only there), so its row takes the place of the menu
         if (chrootRunsPhone()) rememberX11Row(onNavigate)
         else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
-        row(SettingsSection.NETWORK_INTERCEPTOR, Icons.Outlined.NetworkCheck, c.accentTeal),
         // Utilities only shows once it has something in it (its old items are rows of their own now)
         if (utilities.isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
     )
@@ -1378,9 +1363,7 @@ private fun MainSettingsMenu(
             SettingsSectionSpec(
                 title = L.settings.dialog.extensionsTools,
                 items = listOf(
-                    row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
                     row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
-                    deviceTools.automation,
                     stemRow
                 )
             ),
@@ -1612,7 +1595,7 @@ private fun rememberAndroidDevRow(onNavigate: (SettingsSection) -> Unit): Settin
 }
 
 /** The ADB Connect and Android Automation rows of the main settings page, with their live state. */
-private class DeviceToolRows(val adb: SettingsRowItem, val automation: SettingsRowItem)
+private class DeviceToolRows(val adb: SettingsRowItem)
 
 @Composable
 private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): DeviceToolRows {
@@ -1628,13 +1611,6 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     val accessMode by ai.antigem.data.adb.DeviceAccess.mode.collectAsState()
     val shizuku by ai.antigem.data.adb.ShizukuShell.status.collectAsState()
     val root by ai.antigem.data.adb.RootShell.state.collectAsState()
-    var automationAllowed by remember { mutableStateOf(ai.antigem.data.automation.AndroidAutomation.isServiceRunning()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            automationAllowed = ai.antigem.data.automation.AndroidAutomation.isServiceRunning()
-            delay(1000)
-        }
-    }
     val c = ai.antigem.theme.AppColors
     return DeviceToolRows(
         adb = SettingsRowItem(
@@ -1656,11 +1632,7 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
                 ai.antigem.data.adb.DeviceAccess.Mode.ROOT ->
                     if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) QuotaGreen else c.warning
             }
-        ) { onNavigate(SettingsSection.ADB_CONNECT) },
-        automation = SettingsRowItem(
-            Icons.Outlined.TouchApp, c.accentAlt, SettingsSection.ANDROID_AUTOMATION.title,
-            if (automationAllowed) L.common.allowed else L.common.off, if (automationAllowed) QuotaGreen else null
-        ) { onNavigate(SettingsSection.ANDROID_AUTOMATION) }
+        ) { onNavigate(SettingsSection.ADB_CONNECT) }
     )
 }
 
@@ -2636,11 +2608,8 @@ private fun AppearanceSubScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Network only while the Network Interceptor is on (Settings → Network Interceptor)
-                val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
-                val allAvailable = listOf("chat", "ide", "terminal", "browser", "notes", "files", "run", "private", "teams", "network")
-                    .filter { it != "network" || netcapOn }
-                val visibleItems = floatingSwitcherItems.filter { it != "network" || netcapOn }
+                val allAvailable = listOf("chat", "ide", "terminal", "browser", "notes", "files", "run", "private", "teams")
+                val visibleItems = floatingSwitcherItems
                 val currentItems = if ("settings" in visibleItems) visibleItems else visibleItems + "settings"
                 val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
 
@@ -2656,7 +2625,6 @@ private fun AppearanceSubScreen(
                         "files" -> L.settings.dialog.filesFileExplorer
                         "run" -> L.settings.dialog.runBuildRunCommands
                         "private" -> L.privateSpace.settings.switcherLabel
-                        "network" -> L.netcap.ui.switcherLabel
                         "teams" -> L.common.teams
                         else -> itemId
                     }
@@ -2670,7 +2638,6 @@ private fun AppearanceSubScreen(
                         "files" -> Icons.Outlined.FolderOpen
                         "run" -> Icons.Outlined.PlayCircle
                         "private" -> Icons.Outlined.Shield
-                        "network" -> Icons.Outlined.SwapVert
                         "teams" -> Icons.Outlined.Groups
                         else -> Icons.Outlined.ChatBubbleOutline
                     }
@@ -3261,7 +3228,6 @@ private fun McpSubScreen(
     onInstallCascadePlugin: (ai.antigem.data.remote.dto.AvailableCascadePluginDto) -> Unit = {}
 ) {
     var showDialog by remember { mutableStateOf(false) }
-    var chooseWebViewExtension by remember { mutableStateOf(false) }
     var showCascadeCatalogDialog by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<ai.antigem.domain.model.McpServerSpec?>(null) }
@@ -3481,41 +3447,21 @@ private fun McpSubScreen(
         run {
             val context = LocalContext.current
             val deviceId = remember(context) { ai.antigem.data.remote.LocalServerAuth.key(context) }
-            val extensionManager = remember { ai.antigem.ui.browser.BrowserExtensionManager.instance }
-            if (chooseWebViewExtension) WebViewExtensionMcpPicker(onDismiss = { chooseWebViewExtension = false }) { extension ->
-                serverToEdit = ai.antigem.domain.model.McpServerSpec(
-                    serverName = extensionManager.mcpServerName(extension.id),
-                    serverUrl = extensionManager.mcpUrl(extension.id),
-                    headers = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
-                )
-                chooseWebViewExtension = false
-                showDialog = true
-            }
             val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
             val local = "http://127.0.0.1:${bridge.DEFAULT_PORT}"
             val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
             val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
             fun localSpec(name: String, path: String) =
                 ai.antigem.domain.model.McpServerSpec(serverName = name, serverUrl = "$local$path", headers = deviceHeaders)
-            // Already added (the plugin developer also under its old name): edit that one instead of adding a duplicate
+            // Already added: edit that one instead of adding a duplicate
             fun existing(spec: ai.antigem.domain.model.McpServerSpec) = mcpServers.firstOrNull {
-                it.name == spec.serverName || (bridge.isDeveloperMcpName(spec.serverName) && bridge.isDeveloperMcpName(it.name))
+                it.name == spec.serverName
             }
-            // the Network Interceptor preset only while it is on (Settings → Network Interceptor)
-            val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
             val presets = listOfNotNull(
-                // No spec: opens the picker for an installed plugin's own MCP
-                McpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-                McpPreset(L.common.pluginDeveloper, L.settings.dialog.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple,
-                    localSpec(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
                 McpPreset(L.common.miniAppDeveloper, L.settings.dialog.buildTestSignMiniApps, androidx.compose.material.icons.Icons.Outlined.Apps, GeminiBlue,
                     localSpec(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
                 McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec("browser_mcp", "/browser"), individual = true),
                 McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec("terminal_mcp", "/terminal"), individual = true),
-                McpPreset(L.settings.dialog.android, L.settings.dialog.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal,
-                    localSpec(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
-                McpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo,
-                    localSpec(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
                 McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
                 McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme"), individual = true),
                 McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
@@ -3523,7 +3469,7 @@ private fun McpSubScreen(
                     ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
             ).filterNotNull()
             val sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
-                ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
+                ("app_mcp" to L.settings.kirinoMcp.appGroup)
             val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
                 context.applicationContext, ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY
             )
@@ -3561,10 +3507,8 @@ private fun McpSubScreen(
                             row.forEach { p ->
                                 val found = p.spec?.let { existing(it) }
                                 McpPresetTile(p.name, p.subtitle, p.icon, p.accent, added = found != null || p.added, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    if (p.spec == null) {
-                                        chooseWebViewExtension = true
-                                    } else {
-                                        serverToEdit = found?.spec ?: p.spec
+                                    p.spec?.let { spec ->
+                                        serverToEdit = found?.spec ?: spec
                                         showDialog = true
                                     }
                                 }

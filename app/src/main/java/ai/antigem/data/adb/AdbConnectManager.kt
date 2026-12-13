@@ -548,7 +548,7 @@ object AdbConnectManager {
         report(L.adb.connectManager.disconnectedSerial(serial))
     }
 
-    // ---------------- for other features (android_automation_mcp) ----------------
+    // ---------------- for other features (X11, REA, Android development) ----------------
 
     /** The connected device, connecting first when it was paired and Wireless debugging is on. Null when adb isn't usable. */
     suspend fun ensureConnected(): Device? {

@@ -135,7 +135,6 @@ fun CodexMcpPage(backend: CodexChatBackend) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf<McpDraft?>(null) }
-    var choosePlugin by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
     var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
 
@@ -150,16 +149,11 @@ fun CodexMcpPage(backend: CodexChatBackend) {
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
     fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = lines(deviceHeaders))
-    // the Network Interceptor preset only while it is on (Settings → Network Interceptor)
-    val netcapOn by ai.antigem.data.netcap.NetcapFeature.active.collectAsState()
     val presets = listOfNotNull(
         CodexMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        CodexMcpPreset(L.common.pluginDeveloper, L.codex.mcp.buildTestAntigemPlugins, Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer"), individual = true),
         CodexMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
         CodexMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
         CodexMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
-        CodexMcpPreset(L.codex.mcp.android, L.codex.mcp.tapTypeReadThisPhone, Icons.Outlined.PhoneAndroid, ai.antigem.theme.AppColors.accentTeal, local(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android"), individual = true),
-        CodexMcpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo, local(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
         CodexMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
         CodexMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         CodexMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
@@ -168,8 +162,7 @@ fun CodexMcpPage(backend: CodexChatBackend) {
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-        ("app_mcp" to L.settings.kirinoMcp.appGroup) +
-        ("google_flow_mcp" to "Google Flow")
+        ("app_mcp" to L.settings.kirinoMcp.appGroup)
     val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
         context, ai.antigem.data.remote.KirinoMcpAccess.Profile.CODEX
     )
@@ -203,11 +196,6 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                 scope.launch { reload() }
             }
         )
-    }
-    if (choosePlugin) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { choosePlugin = false }) { extension ->
-        val m = ai.antigem.ui.browser.BrowserExtensionManager.instance
-        draft = McpDraft(name = m.mcpServerName(extension.id), url = m.mcpUrl(extension.id), headers = lines(deviceHeaders))
-        choosePlugin = false
     }
 
     Column(
@@ -253,17 +241,14 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                             row.forEach { p ->
                                 val d = p.draft
                                 val name = d?.name.orEmpty()
-                                val added = name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                                val added = name.isNotBlank() && servers.any { it.name == name }
                                 ai.antigem.ui.settings.McpPresetTile(
                                     name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
                                     added = added, addedLabel = L.common.added,
                                     enabled = !added,
                                     modifier = Modifier.weight(1f).fillMaxHeight()
                                 ) {
-                                    when {
-                                        d == null -> choosePlugin = true
-                                        else -> draft = d
-                                    }
+                                    d?.let { draft = it }
                                 }
                             }
                             if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -274,7 +259,7 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                 ai.antigem.ui.settings.IndividualKirinoServersSection(
                     addedCount = individual.count { p ->
                         val name = p.draft?.name.orEmpty()
-                        name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                        name.isNotBlank() && servers.any { it.name == name }
                     },
                     modifier = Modifier.searchableSetting(
                         SettingsSection.CODEX_PAGE, L.settings.kirinoMcp.individualServers,

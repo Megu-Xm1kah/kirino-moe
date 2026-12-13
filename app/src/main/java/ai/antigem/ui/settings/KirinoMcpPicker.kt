@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
@@ -93,7 +92,6 @@ private fun iconFor(server: String): ImageVector = when (server) {
     "files_mcp" -> Icons.Outlined.Folder
     "browser_mcp" -> Icons.Outlined.Language
     "terminal_mcp" -> Icons.Outlined.Terminal
-    "android_automation_mcp" -> Icons.Outlined.PhoneAndroid
     "theme_mcp" -> Icons.Outlined.Palette
     "language_mcp" -> Icons.Outlined.Translate
     "team_mcp" -> Icons.Outlined.Groups

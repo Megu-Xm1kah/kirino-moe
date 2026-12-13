@@ -12,8 +12,6 @@ import ai.antigem.data.local.TermuxRelocation
 import ai.antigem.data.local.chroot.ChrootInstall
 import ai.antigem.data.local.chroot.ChrootManager
 import ai.antigem.data.local.chroot.ChrootSetup
-import ai.antigem.ui.browser.BrowserExtensionManager
-import ai.antigem.ui.browser.PluginRepositories
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,10 +49,28 @@ object AndroidDevManager {
     private const val TAG = "AndroidDevManager"
     private const val PREFS = "android_dev_settings"
 
-    /** Where the setup files and the skill plugin come from (owner/repo@branch). */
+    /** Where the setup files come from (owner/repo@branch). */
     const val DEFAULT_SOURCE = "antigem/antigem_plugins@main"
+
+    /** A GitHub repository the Android setup files come from. */
+    data class RepoRef(val owner: String, val name: String, val ref: String = "") {
+        val slug get() = "$owner/$name"
+        val label get() = if (ref.isBlank()) slug else "$slug@$ref"
+
+        companion object {
+            private const val NAME = "[A-Za-z0-9_.-]+"
+            fun parse(input: String): RepoRef {
+                val text = input.trim().removeSuffix("/").removeSuffix(".git").replace(Regex("^(https?://)?(www\\.)?github\\.com/"), "")
+                val tree = Regex("^($NAME)/($NAME)/tree/(.+)$").find(text)
+                val plain = Regex("^($NAME)/($NAME)(?:@(.+))?$").find(text)
+                val match = tree ?: plain ?: throw IllegalArgumentException("Use owner/repo, owner/repo@branch or a github.com repository URL")
+                val ref = match.groupValues[3]
+                require(ref.none { it.isWhitespace() } && ref.split('/').none { it.isEmpty() || it == ".." } || ref.isEmpty()) { "Invalid branch or tag: $ref" }
+                return RepoRef(match.groupValues[1], match.groupValues[2], ref)
+            }
+        }
+    }
     private const val SCRIPTS_PATH = "android-dev/skills/android-dev/scripts"
-    const val PLUGIN_ID = "android-dev"
     const val CONTAINER = "ubuntu"
     /** Where the test builds (and, by default, agents' new projects) go, under the Termux home. */
     const val PROJECTS_DIR = "AndroidProjects"
@@ -145,7 +161,7 @@ object AndroidDevManager {
         val flutterVersion: String? = null,
         val nodeVersion: String? = null,
         val platforms: List<String> = emptyList(),
-        /** What is running (a [Component] step, "files", "batch", "doctor", "test-<framework>", "plugin", "uninstall"…). */
+        /** What is running (a [Component] step, "files", "batch", "doctor", "test-<framework>", "uninstall"…). */
         val task: String? = null,
         val installing: Component? = null,
         val batch: List<Component> = emptyList(),
@@ -157,8 +173,6 @@ object AndroidDevManager {
         val isError: Boolean = false,
         /** APKs the test builds made, by framework key. */
         val testApks: Map<String, String> = emptyMap(),
-        val pluginInstalled: Boolean = false,
-        val pluginVersion: String? = null
     ) {
         val filesReady: Boolean get() = filesVersion != null
         val busy: Boolean get() = task != null
@@ -239,7 +253,6 @@ object AndroidDevManager {
         val filesVersion = runCatching { JSONObject(File(shareDir, "files.json").readText()).optString("version").ifBlank { null } }
             .getOrNull()?.takeIf { File(shareDir, "android-setup.sh").exists() }
         val testApks = Framework.entries.mapNotNull { f -> status["apk_${f.key}"]?.ifBlank { null }?.let { f.key to it } }.toMap()
-        val plugin = BrowserExtensionManager.instance.extensions.firstOrNull { it.id == PLUGIN_ID }
         _state.update {
             it.copy(
                 ready = true,
@@ -254,8 +267,6 @@ object AndroidDevManager {
                 nodeVersion = status["node_version"]?.ifBlank { null },
                 platforms = status["platforms"].orEmpty().split(' ').filter { p -> p.isNotBlank() }.sorted(),
                 testApks = testApks,
-                pluginInstalled = plugin != null,
-                pluginVersion = plugin?.version
             )
         }
     }
@@ -313,7 +324,6 @@ object AndroidDevManager {
         val filesVersion = runCatching { JSONObject(File(shareDir, "files.json").readText()).optString("version").ifBlank { null } }
             .getOrNull()?.takeIf { File(shareDir, "android-setup.sh").exists() }
         val testApks = Framework.entries.mapNotNull { f -> testApk(f)?.takeIf { File(it).exists() }?.let { f.key to it } }.toMap()
-        val plugin = BrowserExtensionManager.instance.extensions.firstOrNull { it.id == PLUGIN_ID }
         _state.update {
             it.copy(
                 ready = true,
@@ -331,8 +341,6 @@ object AndroidDevManager {
                 nodeVersion = nodeVersion,
                 platforms = File(sdk, "platforms").list()?.sorted().orEmpty(),
                 testApks = testApks,
-                pluginInstalled = plugin != null,
-                pluginVersion = plugin?.version
             )
         }
     }
@@ -351,14 +359,14 @@ object AndroidDevManager {
 
     fun setSource(source: String) {
         val value = source.trim().ifBlank { DEFAULT_SOURCE }
-        val parsed = PluginRepositories.parse(value)
+        val parsed = RepoRef.parse(value)
         val label = if (parsed.ref.isBlank()) "${parsed.slug}@main" else parsed.label
         prefs.edit().putString("source", label).apply()
         _state.update { it.copy(source = label, filesUpdate = null) }
     }
 
     private fun rawUrl(file: String): String {
-        val repo = PluginRepositories.parse(_state.value.source)
+        val repo = RepoRef.parse(_state.value.source)
         val ref = repo.ref.ifBlank { "main" }
         return "https://raw.githubusercontent.com/${repo.slug}/$ref/$SCRIPTS_PATH/$file"
     }
@@ -398,12 +406,24 @@ object AndroidDevManager {
         if (Component.LAUNCHER in _state.value.installed) shellTask(L.androiddev.manager.updatingTheAdevCommands, "launcher", 600)
     }
 
+    /** Dotted numeric versions (part by part): > 0 when [a] is newer, 0 when equal, null when either is not numeric. */
+    private fun compareVersions(a: String, b: String): Int? {
+        if (a.isBlank() || b.isBlank()) return null
+        val x = a.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: return null }
+        val y = b.removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: return null }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val d = x.getOrElse(i) { 0 }.compareTo(y.getOrElse(i) { 0 })
+            if (d != 0) return d
+        }
+        return 0
+    }
+
     fun checkForUpdate() = scope.launch {
         runCatching { JSONObject(httpGet(rawUrl("files.json"))).optString("version") }
             .onSuccess { remote ->
                 val local = _state.value.filesVersion
                 // only a newer version is an update (a repository behind the downloaded files is no downgrade offer)
-                val newer = remote.isNotBlank() && (local == null || (ai.antigem.ui.browser.PluginVersions.compare(remote, local) ?: 0) > 0)
+                val newer = remote.isNotBlank() && (local == null || (compareVersions(remote, local) ?: 0) > 0)
                 _state.update { it.copy(filesUpdate = remote.takeIf { newer }) }
             }
             .onFailure { Log.w(TAG, "update check failed: ${it.message}") }
@@ -525,33 +545,6 @@ object AndroidDevManager {
 
     fun uninstall() = runTask("uninstall") {
         if (shellTask(L.androiddev.manager.removingTheAndroidTools, "uninstall", 900)) report(L.androiddev.manager.removedTheAndroidSdkFlutterGradles)
-    }
-
-    // ---------------- the skill plugin ----------------
-
-    /** Installs (or updates) the Android Development skill plugin from the source repository. */
-    fun installSkillPlugin() = runTask("plugin") {
-        PluginRepositories.init(appContext)
-        val wanted = PluginRepositories.parse(_state.value.source)
-        _state.update { it.copy(progress = L.androiddev.manager.addingLabelToThePluginRepositories(wanted.label)) }
-        val repo = PluginRepositories.repos.firstOrNull { it.slug.equals(wanted.slug, ignoreCase = true) }
-            ?: withContext(Dispatchers.Main) {
-                val plain = if (wanted.ref == "main") wanted.copy(ref = "") else wanted
-                PluginRepositories.add(plain)
-                plain
-            }
-        appendLog(L.androiddev.manager.repositoryLabel(repo.label))
-        _state.update { it.copy(progress = L.androiddev.manager.readingRepo(repo.label)) }
-        PluginRepositories.refresh(repo)
-        val listing = PluginRepositories.listings[repo.label]
-            ?: throw IllegalStateException(PluginRepositories.errors[repo.label] ?: L.androiddev.manager.couldNotReadRepo(repo.label))
-        val plugin = listing.plugins.firstOrNull { it.id == PLUGIN_ID || it.path.substringAfterLast('/') == PLUGIN_ID }
-            ?: throw IllegalStateException(L.androiddev.manager.repoHasNoAndroidDevelopmentPlugin(repo.label))
-        val existing = PluginRepositories.installedFor(repo, plugin)
-        _state.update { it.copy(progress = L.androiddev.manager.installingTheAndroidDevelopmentSkill(plugin.version)) }
-        val result = PluginRepositories.install(repo, plugin, existing?.folderName ?: PLUGIN_ID, existing?.id)
-        appendLog("✓ ${result.name} ${result.version} in ${result.dirPath}")
-        report(L.androiddev.manager.androidDevelopmentSkillVersionInstalled(result.version))
     }
 
     // ---------------- helpers ----------------

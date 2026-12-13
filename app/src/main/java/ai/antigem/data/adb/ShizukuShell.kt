@@ -112,7 +112,6 @@ object ShizukuShell {
         if (appOff && !_status.value.appOff) {
             // turned off while our helpers run: stop them too
             stopHelper()
-            stopVScreenHelper()
         }
         val running = !appOff && runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val tooOld = running && runCatching { Shizuku.isPreV11() }.getOrDefault(false)
@@ -221,29 +220,6 @@ object ShizukuShell {
             }
         }
         return binder ?: throw IllegalStateException("Shizuku didn't start $what within 20 seconds. Restart Shizuku and try again.")
-    }
-
-    // ---------------- the virtual screen helper (docs/vscreen) ----------------
-
-    private val vscreenLock = Mutex()
-    @Volatile private var vscreenService: IBinder? = null
-    private var vscreenConnection: ServiceConnection? = null
-
-    private fun vscreenArgs() = userServiceArgs(ai.antigem.data.vscreen.VScreenService::class.java.name, "vscreen")
-
-    /** Starts the virtual screen helper ([ai.antigem.data.vscreen.VScreenService]) through Shizuku. */
-    suspend fun bindVScreenHelper(): IBinder = vscreenLock.withLock {
-        notReadyMessage()?.let { throw IllegalStateException(it) }
-        vscreenService?.takeIf { it.pingBinder() }?.let { return it }
-        bindUserService(vscreenArgs(), "the virtual screen helper", { vscreenConnection = it }, { vscreenService = it })
-    }
-
-    /** Stops the virtual screen helper's process (Shizuku asks it to destroy itself). */
-    fun stopVScreenHelper() {
-        val conn = vscreenConnection ?: return
-        vscreenConnection = null
-        vscreenService = null
-        runCatching { Shizuku.unbindUserService(vscreenArgs(), conn, true) }
     }
 
     /** Stops the helper process (it is started again by the next command). */

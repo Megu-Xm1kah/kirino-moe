@@ -494,7 +494,7 @@ object BrowserMcp {
     /** Another automation (e.g. the Google Flow extension) owns this tab: don't send input into it. */
     private fun ensureUnlocked(tab: BrowserTabSession) {
         if (tab.aiBusy || tab.aiLocked) {
-            throw ToolError("This tab is being automated by a browser extension (e.g. Google Flow), so no input was sent. Use another tab: browser_open_url with new_tab=true.")
+            throw ToolError("This tab is being automated by another tool, so no input was sent. Use another tab: browser_open_url with new_tab=true.")
         }
     }
 
