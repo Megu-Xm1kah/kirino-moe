@@ -2,26 +2,23 @@ package ai.antigem.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,18 +31,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.ToolCall
@@ -54,127 +47,134 @@ import ai.antigem.theme.AppColors
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.components.MarkdownBlock
+import ai.antigem.ui.components.formatDuration
+import ai.antigem.ui.teams.readableAccentOn
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
 /**
- * A run of agent steps folded into one pill: "Working 12s · 5 tool calls · 2 running" while the agent works,
- * "Worked 40s · 5 tool calls · 2 thoughts" when done, with the latest step on a second line (open or closed, so the
- * pill keeps one height). A tap opens the steps below it.
+ * A run of agent steps folded into one borderless compact row, matching the Teams step chip: while the agent works
+ * it shows the live dot, the elapsed clock and what is running now; when done it shows the outcome (thoughts, tools
+ * or failures) and the elapsed time. A tap opens the steps below it.
  *
  * Kept cheap: no animation while working (a still dot, not a spinner), the counts are worked out only when the steps
- * change, and the clock is its own small text, so the once-a-second tick redraws only "Working 12s".
+ * change, and the clock is its own small text, so the once-a-second tick redraws only the clock.
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val summary = remember(group.steps) { summarize(group.steps) }
-    val accent = ClaudeTerracotta
-    val danger = AppColors.danger
-    val worked = !group.live && group.startedAt > 0 && group.endedAt > group.startedAt
-    val hasClock = group.live || worked
-    // "5 tool calls · 2 running" (the clock before it is a separate text)
-    val counts = remember(summary, hasClock, accent, danger) {
-        buildAnnotatedString {
-            val parts = mutableListOf<Pair<String, Color?>>()
-            if (summary.tools > 0) parts += plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls) to null
-            if (summary.thoughts > 0) parts += plural(summary.thoughts, "thought", "thoughts") to null
-            if (summary.running > 0) parts += "${summary.running} running" to accent
-            else if (summary.thinking) parts += "thinking" to accent
-            if (summary.failed > 0) parts += "${summary.failed} failed" to danger
-            parts.forEachIndexed { i, (text, color) ->
-                if (i > 0 || hasClock) append(" · ")
-                if (color != null) withStyle(SpanStyle(color = color)) { append(text) } else append(text)
-            }
+    val liveText = remember(group.steps) {
+        liveStepLabel(group.steps) ?: when {
+            summary.running > 0 -> "${summary.running} running"
+            summary.thinking -> L.chat.stepGroupPill.thinking
+            else -> null
         }
     }
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    // tabular digits: the clock does not change width (and push the counts) as the seconds go by
-    val titleStyle = remember(onSurface) {
-        TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = onSurface, fontFeatureSettings = "tnum")
+
+    val background = MaterialTheme.colorScheme.background
+    // every foreground is adjusted to stay readable (>= 4.5:1) on both themes
+    val textColor = MaterialTheme.colorScheme.onSurface.readableAccentOn(background)
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
+    val successColor = QuotaGreen.readableAccentOn(background)
+    val errorColor = AppColors.danger.readableAccentOn(background)
+    val liveColor = ClaudeTerracotta.readableAccentOn(background)
+
+    // tabular digits: clocks and counts never change width as the numbers change
+    val textStyle = remember(textColor) {
+        TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = textColor, fontFeatureSettings = "tnum")
     }
+    val liveStyle = remember(liveColor, textStyle) { textStyle.copy(color = liveColor) }
+    val errorStyle = remember(errorColor, textStyle) { textStyle.copy(color = errorColor) }
 
     val rotation by animateFloatAsState(
-        targetValue = if (group.expanded) 90f else 0f,
+        targetValue = if (group.expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 180),
         label = "step_group_chevron"
     )
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val haptic = LocalHapticFeedback.current
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = onSurface.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)),
+    Row(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .a11yMinTouchTarget(LocalTalkBackOn.current)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(
-                    onClickLabel = if (group.expanded) L.chat.stepGroupPill.hideSteps else L.chat.stepGroupPill.showSteps,
-                    role = Role.Button,
-                    onClick = {
-                        // a deliberate expand/collapse, not the streaming text around it
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggle()
-                    }
-                )
-                // TalkBack: "…, Collapsed, Button, double-tap to show steps" (the ticking clock is not in here on purpose)
-                .semantics { stateDescription = if (group.expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                when {
-                    group.live -> Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(accent, CircleShape)
-                    )
-                    summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = danger, modifier = Modifier.size(14.dp))
-                    else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
+            .a11yMinTouchTarget(LocalTalkBackOn.current)
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                onClickLabel = if (group.expanded) L.chat.stepGroupPill.hideSteps else L.chat.stepGroupPill.showSteps,
+                role = Role.Button,
+                onClick = {
+                    // a deliberate expand/collapse, not the streaming text around it
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggle()
                 }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                        group.live && group.startedAt > 0 -> WorkingClock(group.startedAt, titleStyle)
-                        group.live -> Text(L.chat.stepGroupPill.working, style = titleStyle, maxLines = 1)
-                        worked -> Text(L.chat.stepGroupPill.workedElapsed(elapsed(group.endedAt - group.startedAt)), style = titleStyle, maxLines = 1)
-                    }
-                    Text(
-                        text = counts,
-                        style = titleStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                // the latest step, open or closed (an empty line when there is none): the pill keeps one height
-                Text(
-                    text = summary.latest,
-                    fontSize = 11.sp,
-                    color = muted.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = muted.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(rotation)
             )
+            // TalkBack: "…, Collapsed, Button, double-tap to show steps" (the ticking clock is not in here on purpose)
+            .semantics { stateDescription = if (group.expanded) L.components.a11y.expanded else L.components.a11y.collapsed }
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        when {
+            group.live -> Box(Modifier.size(7.dp).background(liveColor, CircleShape))
+            summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = errorColor, modifier = Modifier.size(13.dp))
+            else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
         }
+        Spacer(Modifier.width(5.dp))
+        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+            if (group.live) {
+                if (group.startedAt > 0) {
+                    WorkingClock(group.startedAt, liveStyle)
+                    if (liveText != null) {
+                        Text(" · ", style = textStyle, maxLines = 1)
+                        Text(liveText, style = liveStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Text(L.chat.stepGroupPill.working, style = liveStyle, maxLines = 1)
+                }
+            } else {
+                val duration = if (group.startedAt > 0 && group.endedAt > group.startedAt) {
+                    formatDuration(group.endedAt - group.startedAt)
+                } else ""
+                when {
+                    summary.failed > 0 -> {
+                        if (duration.isNotEmpty()) {
+                            Text(duration, style = textStyle, maxLines = 1)
+                            Text(" · ", style = textStyle, maxLines = 1)
+                        }
+                        Text("${summary.failed} failed", style = errorStyle, maxLines = 1)
+                    }
+                    summary.tools > 0 -> {
+                        if (duration.isNotEmpty()) {
+                            Text(duration, style = textStyle, maxLines = 1)
+                            Text(" · ", style = textStyle, maxLines = 1)
+                        }
+                        Text(plural(summary.tools, "tool", "tools"), style = textStyle, maxLines = 1)
+                    }
+                    else -> Text(
+                        if (duration.isNotEmpty()) duration else if (summary.thoughts > 0) plural(summary.thoughts, "thought", "thoughts") else L.common.done,
+                        style = textStyle,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowDown,
+            contentDescription = null,
+            tint = mutedColor,
+            modifier = Modifier.size(14.dp).rotate(rotation)
+        )
+    }
+}
+
+/** What the live row says after the clock: the running tool, or that a thought is streaming (never its text). */
+private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
+    val step = steps.lastOrNull() ?: return null
+    return when (val block = step.block) {
+        is MarkdownBlock.AgentTool -> if (block.toolCall.status == "RUNNING") stepLabel(step) else null
+        is MarkdownBlock.AgentThought -> if (block.isStreaming) L.chat.stepGroupPill.thinking else null
+        else -> null
     }
 }
 
