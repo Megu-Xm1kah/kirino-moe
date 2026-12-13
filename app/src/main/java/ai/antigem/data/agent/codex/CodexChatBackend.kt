@@ -1048,6 +1048,8 @@ class CodexChatBackend(
         val turnPlanMode = _planMode.value
         backendScope.launch(worker) {
             if (attachedId != conv.id) switchTo(conv.id)
+            // a prompt goes out: an async question still open is no longer waiting for an answer
+            transcript.dismissOpenAsyncQuestions()
             val isNew = conv.id.startsWith("codex-new-")
             val busy = !isNew && transcript.isTurnActive
             val notes = mutableListOf<String>()
@@ -1777,26 +1779,66 @@ class CodexChatBackend(
 
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
-            val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id } ?: return@launch
-            val questions = p.params.a("questions").orEmpty().mapNotNull { it.obj() }
-            val answers = buildJsonObject {
-                for (r in responses) {
-                    if (r.skipped == true) continue
-                    val q = questions.firstOrNull { (it.str("question") ?: it.str("header")) == r.question } ?: continue
-                    val qid = q.str("id") ?: continue
-                    val list = r.selectedOptionIds.orEmpty() + listOfNotNull(r.writeInResponse?.trim()?.takeIf { it.isNotBlank() })
-                    put(qid, buildJsonObject { put("answers", JsonArray(list.map { JsonPrimitive(it) })) })
+            val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id }
+            if (p != null) {
+                val questions = p.params.a("questions").orEmpty().mapNotNull { it.obj() }
+                val answers = buildJsonObject {
+                    for (r in responses) {
+                        if (r.skipped == true) continue
+                        val q = questions.firstOrNull { (it.str("question") ?: it.str("header")) == r.question } ?: continue
+                        val qid = q.str("id") ?: continue
+                        val list = r.selectedOptionIds.orEmpty() + listOfNotNull(r.writeInResponse?.trim()?.takeIf { it.isNotBlank() })
+                        put(qid, buildJsonObject { put("answers", JsonArray(list.map { JsonPrimitive(it) })) })
+                    }
                 }
+                answer(p, buildJsonObject { put("answers", answers) })
+                return@launch
             }
-            answer(p, buildJsonObject { put("answers", answers) })
+            // an async question (request_user_input_async) has no pending RPC: the answer goes back as a user message
+            if (!CodexTranscript.isAsyncQuestionToolId(toolCall.id)) return@launch
+            val itemId = transcript.asyncQuestionItemId(toolCall.id) ?: return@launch
+            val (reply, card) = asyncAnswerOf(toolCall, responses)
+            transcript.dismissQuestion(itemId, card.ifBlank { L.components.choiceQuestionnaireCard.skipped })
+            emitNow()
+            if (reply.isBlank()) return@launch
+            val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX && it.id == attachedId }
+                ?: _conversations.value.firstOrNull { it.id == attachedId } ?: return@launch
+            send(reply, emptyList(), conv)
         }
     }
 
     fun cancelChoices(toolCall: ToolCall) {
         backendScope.launch(worker) {
-            val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id } ?: return@launch
-            answer(p, buildJsonObject { put("answers", JsonObject(emptyMap())) })
+            val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id }
+            if (p != null) {
+                answer(p, buildJsonObject { put("answers", JsonObject(emptyMap())) })
+                return@launch
+            }
+            // an async question: nothing to reply to, the card just closes
+            if (!CodexTranscript.isAsyncQuestionToolId(toolCall.id)) return@launch
+            val itemId = transcript.asyncQuestionItemId(toolCall.id) ?: return@launch
+            transcript.dismissQuestion(itemId, L.components.choiceQuestionnaireCard.skipped)
+            emitNow()
         }
+    }
+
+    /** The user reply to send back, and the card's summary, for an async question's answers. */
+    private fun asyncAnswerOf(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>): Pair<String, String> {
+        val questionnaire = toolCall.questionnaire ?: return "" to ""
+        val pairs = questionnaire.questions.mapIndexedNotNull { index, question ->
+            val r = responses.getOrNull(index)?.takeIf { it.question == question.prompt }
+                ?: responses.firstOrNull { it.question == question.prompt } ?: return@mapIndexedNotNull null
+            if (r.skipped == true) return@mapIndexedNotNull null
+            val answers = r.selectedOptionIds.orEmpty().map { id -> question.options.firstOrNull { it.id == id }?.label ?: id } +
+                listOfNotNull(r.writeInResponse?.trim()?.takeIf { it.isNotBlank() })
+            if (answers.isEmpty()) return@mapIndexedNotNull null
+            question.prompt to answers
+        }
+        if (pairs.isEmpty()) return "" to ""
+        val reply = if (pairs.size == 1) "${pairs.first().first}: ${pairs.first().second.joinToString(", ")}"
+        else pairs.joinToString("\n") { (prompt, answers) -> "$prompt: ${answers.joinToString(", ")}" }
+        val card = pairs.joinToString("\n") { (prompt, answers) -> "• $prompt: ${answers.joinToString(", ")}" }
+        return reply to card
     }
 
     // ------------------------------------------------------------------ queue

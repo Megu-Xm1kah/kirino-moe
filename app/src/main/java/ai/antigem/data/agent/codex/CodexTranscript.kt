@@ -79,11 +79,18 @@ class CodexTranscript(var threadId: String = "") {
     /** A question Codex asked (`item/tool/requestUserInput`), answered in the chat's question card. */
     class Question(val key: String, val turnId: String?, val questions: List<JsonObject>)
 
+    /** One question of an async question message (`request_user_input_async`), normalized from either wire shape. */
+    private class AsyncQuestion(val title: String, val options: List<ChoiceOption>, val multiSelect: Boolean)
+
     private val turns = LinkedHashMap<String, Turn>()
     private val localPrompts = LinkedHashMap<String, LocalPrompt>()
     private val errorCards = mutableListOf<Pair<Long, Pair<String, String>>>()
     /** A prompt was sent and its turn has not started yet. */
     private var awaitingStart = false
+    /** Async questions already answered or cancelled: their cards stay closed for the session. */
+    private val dismissedQuestions = mutableSetOf<String>()
+    /** What was answered on each async question (its card's summary), by item id. */
+    private val questionAnswers = mutableMapOf<String, String>()
 
     /** The model of the chat (Codex does not say per reply). */
     var model: String? = null
@@ -102,6 +109,8 @@ class CodexTranscript(var threadId: String = "") {
         localPrompts.clear()
         errorCards.clear()
         awaitingStart = false
+        dismissedQuestions.clear()
+        questionAnswers.clear()
         model = null
     }
 
@@ -271,6 +280,26 @@ class CodexTranscript(var threadId: String = "") {
     fun addError(title: String, message: String) {
         errorCards.add(System.currentTimeMillis() to (title to message))
         awaitingStart = false
+    }
+
+    /** The async question item shown as card [toolId] (null: none). */
+    fun asyncQuestionItemId(toolId: String): String? = turns.values.firstNotNullOfOrNull { t ->
+        t.items.values.firstOrNull { it.type == "agentMessage" && asyncQuestionToolId(it.id) == toolId }?.id
+    }
+
+    /** Closes an async question's card for the session: [answer] is its summary (none for a cancelled one). */
+    fun dismissQuestion(itemId: String, answer: String? = null) {
+        dismissedQuestions.add(itemId)
+        if (answer != null) questionAnswers[itemId] = answer else questionAnswers.putIfAbsent(itemId, "")
+    }
+
+    /** A prompt is being sent: async questions still open are no longer waiting for an answer. */
+    fun dismissOpenAsyncQuestions() {
+        for (t in turns.values) for (it in t.items.values) {
+            if (it.type != "agentMessage" || questionsOf(it.json).isEmpty()) continue
+            dismissedQuestions.add(it.id)
+            questionAnswers.putIfAbsent(it.id, "")
+        }
     }
 
     private fun turn(id: String?): Turn? {
@@ -577,6 +606,11 @@ class CodexTranscript(var threadId: String = "") {
             for (part in item.summary) { mixRef(part); mixInt(part.length) }
             mixInt(if (item.streaming) 1 else 0)
             mixInt(if (item.detailPending) 1 else 0)
+            // an async question's card changes when it stops waiting (a follow-up turn) or is answered
+            if (item.type == "agentMessage" && item.json.a("questions").orEmpty().isNotEmpty()) {
+                mixInt(if (isQuestionActive(item)) 1 else 0)
+                mixStr(questionAnswers[item.id])
+            }
             mixLong(item.startedAt ?: -1L); mixLong(item.completedAt ?: -1L)
         }
         return h
@@ -635,7 +669,21 @@ class CodexTranscript(var threadId: String = "") {
         val running = t.status == "inProgress"
         for (item in items) {
             when (item.type) {
-                "agentMessage", "plan" -> item.text.toString().trim().takeIf { it.isNotBlank() }?.let { content.add(it) }
+                "agentMessage", "plan" -> {
+                    // an async question (request_user_input_async) is an agent message carrying its questions
+                    val questions = if (item.type == "agentMessage") questionsOf(item.json) else emptyList()
+                    val text = if (questions.isEmpty()) item.text.toString().trim() else visibleQuestionText(item.text.toString(), questions)
+                    text.takeIf { it.isNotBlank() }?.let { content.add(it) }
+                    if (questions.isNotEmpty()) asyncQuestionnaireOf(questions)?.let { q ->
+                        val id = asyncQuestionToolId(item.id)
+                        val active = isQuestionActive(item)
+                        tools.add(ToolCall(id = id, name = "question", toolType = ToolType.ASK_CHOICE, command = q.title,
+                            status = if (active) "AWAITING_CHOICE" else "SUCCESS",
+                            output = if (active) "" else questionAnswers[item.id].orEmpty().ifBlank { L.components.choiceQuestionnaireCard.questionDismissed },
+                            interactionType = "codex", questionnaire = q))
+                        content.add("<!-- tool_call:$id -->")
+                    }
+                }
                 "reasoning" -> {
                     val text = item.summary.joinToString("\n\n") { it.toString().trim() }.trim().ifBlank { item.reasoning.toString().trim() }
                     if (text.isNotBlank()) {
@@ -831,6 +879,101 @@ class CodexTranscript(var threadId: String = "") {
             ))
         }
 
+    /** The questions of an async question message, normalized (title/question, options as strings or objects). */
+    private fun questionsOf(o: JsonObject): List<AsyncQuestion> = o.a("questions").orEmpty().mapIndexedNotNull { _, el ->
+        val q = el.obj() ?: return@mapIndexedNotNull null
+        val title = q.str("title") ?: q.str("question") ?: q.str("header") ?: return@mapIndexedNotNull null
+        val options = q.a("options").orEmpty().mapIndexedNotNull { _, opt ->
+            when (opt) {
+                is JsonPrimitive -> opt.contentOrNull?.takeIf { it.isNotBlank() }?.let { ChoiceOption(id = it, label = it) }
+                is JsonObject -> (opt.str("label") ?: opt.str("title") ?: opt.str("value"))?.takeIf { it.isNotBlank() }?.let { label ->
+                    ChoiceOption(id = opt.str("id") ?: label, label = label, description = opt.str("description"))
+                }
+                else -> null
+            }
+        }
+        AsyncQuestion(title, options, q.str("multiSelect") == "true" || q.str("multi_select") == "true")
+    }
+
+    private fun asyncQuestionnaireOf(questions: List<AsyncQuestion>): ChoiceQuestionnaire? {
+        if (questions.isEmpty()) return null
+        return ChoiceQuestionnaire(
+            title = L.agent.codexTranscript.codexHasAQuestion,
+            questions = questions.mapIndexed { i, q ->
+                ChoiceQuestion(
+                    id = "q${i + 1}",
+                    prompt = q.title,
+                    options = q.options,
+                    isMultiSelect = q.multiSelect,
+                    allowCustomAnswer = q.options.isEmpty()
+                )
+            },
+            allowCustomNote = false
+        )
+    }
+
+    /**
+     * The message text without the plain-text question Codex adds for clients that cannot draw a card (the card shows
+     * it): real prose before it is kept, a message that is only that fallback becomes empty.
+     */
+    private fun visibleQuestionText(text: String, questions: List<AsyncQuestion>): String {
+        val t = text.trim()
+        if (t.isEmpty()) return ""
+        for (candidate in questionFallbacks(questions)) {
+            val c = candidate.trim()
+            if (c.isEmpty()) continue
+            if (t == c) return ""
+            if (t.endsWith(c)) {
+                val rest = t.dropLast(c.length).trim()
+                if (rest.isNotEmpty()) return rest
+            }
+            if (t.startsWith(c)) {
+                val rest = t.drop(c.length).trim()
+                if (rest.isNotEmpty()) return rest
+            }
+        }
+        return t
+    }
+
+    /** The text Codex writes for an async question when it draws no card, in the shapes it has used. */
+    private fun questionFallbacks(questions: List<AsyncQuestion>): List<String> {
+        val out = mutableListOf<String>()
+        if (questions.size == 1) {
+            val q = questions.first()
+            out.add(q.title)
+            if (q.options.isNotEmpty()) {
+                val labels = q.options.map { it.label }
+                out.add(q.title + "\n" + labels.joinToString("\n") { "- $it" })
+                out.add(q.title + "\n\n" + labels.joinToString("\n") { "- $it" })
+                out.add(q.title + "\n" + labels.joinToString("\n") { "• $it" })
+                out.add(q.title + "\n" + labels.mapIndexed { i, o -> "${i + 1}. $o" }.joinToString("\n"))
+            }
+        } else {
+            out.add(questions.joinToString("\n\n") { q ->
+                q.title + if (q.options.isEmpty()) "" else "\n" + q.options.joinToString("\n") { "- ${it.label}" }
+            })
+            out.add(questions.joinToString("\n") { it.title })
+        }
+        return out
+    }
+
+    /**
+     * Whether an async question still waits for an answer: no user message came after it (a follow-up prompt or a
+     * steer), and it was not answered or cancelled in this session.
+     */
+    private fun isQuestionActive(item: Item): Boolean {
+        if (item.id in dismissedQuestions) return false
+        var after = false
+        for (turn in turns.values) for (i in turn.items.values) {
+            if (!after) {
+                if (i === item) after = true
+                continue
+            }
+            if (i.type == "userMessage") return false
+        }
+        return after
+    }
+
     private fun questionnaireOf(q: Question): ChoiceQuestionnaire? {
         val questions = q.questions.mapNotNull { o ->
             val qid = o.str("id") ?: return@mapNotNull null
@@ -857,6 +1000,11 @@ class CodexTranscript(var threadId: String = "") {
         fun safeId(raw: String): String = raw.replace(UNSAFE_ID, "_")
 
         fun questionToolId(key: String) = "codexq_" + safeId(key)
+
+        /** The card id of an async question (the agent message item carrying it). */
+        fun asyncQuestionToolId(itemId: String) = "codexaq_" + safeId(itemId)
+
+        fun isAsyncQuestionToolId(id: String) = id.startsWith("codexaq_")
 
         private fun planKey(turnId: String) = "plan_$turnId"
 
