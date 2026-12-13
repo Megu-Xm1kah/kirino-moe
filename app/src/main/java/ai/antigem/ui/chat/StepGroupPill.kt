@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
@@ -87,6 +88,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     }
     val liveStyle = remember(liveColor, textStyle) { textStyle.copy(color = liveColor) }
     val errorStyle = remember(errorColor, textStyle) { textStyle.copy(color = errorColor) }
+    val mutedStyle = remember(mutedColor, textStyle) { textStyle.copy(color = mutedColor) }
 
     val rotation by animateFloatAsState(
         targetValue = if (group.expanded) 180f else 0f,
@@ -117,6 +119,8 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         when {
             group.live -> Box(Modifier.size(7.dp).background(liveColor, CircleShape))
             summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = errorColor, modifier = Modifier.size(13.dp))
+            // rejected is not success: a neutral X, never the green double check
+            summary.rejected > 0 -> Icon(Icons.Default.Close, contentDescription = null, tint = mutedColor, modifier = Modifier.size(13.dp))
             else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = successColor, modifier = Modifier.size(13.dp))
         }
         Spacer(Modifier.width(5.dp))
@@ -143,12 +147,19 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
                         }
                         Text("${summary.failed} failed", style = errorStyle, maxLines = 1)
                     }
+                    summary.rejected > 0 -> {
+                        if (duration.isNotEmpty()) {
+                            Text(duration, style = textStyle, maxLines = 1)
+                            Text(" · ", style = textStyle, maxLines = 1)
+                        }
+                        Text("${summary.rejected} ${L.chat.stepGroupPill.rejected}", style = mutedStyle, maxLines = 1)
+                    }
                     summary.tools > 0 -> {
                         if (duration.isNotEmpty()) {
                             Text(duration, style = textStyle, maxLines = 1)
                             Text(" · ", style = textStyle, maxLines = 1)
                         }
-                        Text(plural(summary.tools, "tool", "tools"), style = textStyle, maxLines = 1)
+                        Text(plural(summary.tools, L.chat.stepGroupPill.toolCall, L.chat.stepGroupPill.toolCalls), style = textStyle, maxLines = 1)
                     }
                     else -> Text(
                         if (duration.isNotEmpty()) duration else if (summary.thoughts > 0) plural(summary.thoughts, "thought", "thoughts") else L.common.done,
@@ -199,6 +210,7 @@ private data class StepSummary(
     val running: Int,
     val thinking: Boolean,
     val failed: Int,
+    val rejected: Int,
     val latest: String
 )
 
@@ -208,11 +220,13 @@ private fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
     var running = 0
     var thinking = false
     var failed = 0
+    var rejected = 0
     for (step in steps) {
         when (val block = step.block) {
             is MarkdownBlock.AgentTool -> {
                 tools++
                 if (block.toolCall.status == "RUNNING") running++
+                if (block.toolCall.status == "REJECTED") rejected++
                 if (failed(block.toolCall)) failed++
             }
             is MarkdownBlock.AgentThought -> {
@@ -222,7 +236,7 @@ private fun summarize(steps: List<ChatFeedItem.AssistantBlock>): StepSummary {
             else -> {}
         }
     }
-    return StepSummary(tools, thoughts, running, thinking, failed, steps.lastOrNull()?.let { stepLabel(it) }.orEmpty())
+    return StepSummary(tools, thoughts, running, thinking, failed, rejected, steps.lastOrNull()?.let { stepLabel(it) }.orEmpty())
 }
 
 private fun plural(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
