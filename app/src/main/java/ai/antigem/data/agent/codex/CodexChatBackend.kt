@@ -807,9 +807,12 @@ class CodexChatBackend(
 
     /** The chats [parentId] spawned, stored for [publishConversations]; thread/list only returns them by parent. */
     private suspend fun fetchSubagents(parentId: String) {
-        if (parentId.startsWith("codex-new-")) return
+        // Codex only knows thread ids: a cross-harness parent (an OpenCode ses_ id, a temporary codex-new- chat)
+        // makes thread/list reject parentThreadId with -32600, so only a real UUID is asked about.
+        val threadId = if (parentId.startsWith("urn:uuid:", ignoreCase = true)) parentId.substring(9) else parentId
+        if (!THREAD_ID.matches(threadId)) return
         val data = client.rpc("thread/list", buildJsonObject {
-            put("limit", 100); put("sortKey", "updated_at"); put("parentThreadId", parentId)
+            put("limit", 100); put("sortKey", "updated_at"); put("parentThreadId", threadId)
         }).getOrNull()?.obj()?.a("data") ?: return
         subagentChats[parentId] = data.mapNotNull { conversationOf(it.obj(), false) }
     }
@@ -2241,6 +2244,8 @@ class CodexChatBackend(
         /** Messages of the open chat above which [trimToNewest] goes back to its newest turns. */
         private const val TRIM_MESSAGES = 80
         private const val TAG = "CodexBackend"
+        /** A Codex thread id: a strict UUID (Java's UUID.fromString accepts malformed segment lengths). */
+        private val THREAD_ID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
         /** Live copies kept of chats replying while not on screen. */
         private const val MAX_SHADOWS = 12
         /** Chats whose dismissed question cards are kept while the app runs. */

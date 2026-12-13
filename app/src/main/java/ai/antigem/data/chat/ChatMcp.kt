@@ -1972,13 +1972,52 @@ object ChatMcp {
                 })
             }
             if (reply.isNotBlank()) {
-                append("\nlatest reply: ").append(reply.take(CALLBACK_REPLY_CHARS))
-                if (reply.length > CALLBACK_REPLY_CHARS) append("…")
+                append("\nlatest reply: ").append(replyPreview(reply))
             }
             append("\nDetails: chat_status with id ").append(target)
+            // a cut reply says where the rest is, so a short callback is never mistaken for a short turn
+            if (reply.length > CALLBACK_REPLY_CHARS) {
+                append("; chat_messages with id ").append(target).append(" for the full reply")
+            }
             append("; continue: chat_prompt with id ").append(target).append(".")
         }
         return CallbackPrompt(text, identity)
+    }
+
+    /**
+     * The reply text in a callback: whole when it fits, else its start and its end, because a multi-step turn's
+     * verdict is at the end. The omission marker names the count and where the full reply is.
+     */
+    private fun replyPreview(reply: String): String {
+        if (reply.length <= CALLBACK_REPLY_CHARS) return reply
+        val headTarget = 120
+        var tailTarget = CALLBACK_REPLY_CHARS - headTarget
+        var marker = ""
+        // the marker's own length depends on the omitted count: settle head/tail so the preview stays in the cap
+        repeat(3) {
+            val omitted = (reply.length - headTarget - tailTarget).coerceAtLeast(0)
+            marker = "\n[… $omitted chars omitted; call chat_messages for the full reply …]\n"
+            tailTarget = (CALLBACK_REPLY_CHARS - headTarget - marker.length).coerceAtLeast(0)
+        }
+        val omitted = (reply.length - headTarget - tailTarget).coerceAtLeast(0)
+        marker = "\n[… $omitted chars omitted; call chat_messages for the full reply …]\n"
+        return headSafely(reply, headTarget) + marker + tailSafely(reply, tailTarget)
+    }
+
+    /** The first [n] UTF-16 units, backed off so a surrogate pair is never split. */
+    private fun headSafely(s: String, n: Int): String {
+        if (n >= s.length) return s
+        var end = n.coerceAtLeast(0)
+        if (end > 0 && Character.isHighSurrogate(s[end - 1])) end--
+        return s.substring(0, end)
+    }
+
+    /** The last [n] UTF-16 units, advanced so a surrogate pair is never split. */
+    private fun tailSafely(s: String, n: Int): String {
+        if (n >= s.length) return s
+        var start = (s.length - n).coerceAtLeast(0)
+        if (start < s.length && Character.isLowSurrogate(s[start])) start++
+        return s.substring(start)
     }
 
     private enum class DeliveryOutcome { SENT, MOVED, STOP, BUSY }
