@@ -144,7 +144,6 @@ internal fun LinuxSetupStep(
     authPreferences: AuthPreferences,
     standalone: Boolean,
     onDone: (FirstSetup.Linux) -> Unit,
-    onServerOrPc: () -> Unit,
     onSkip: () -> Unit,
     onInstallingChange: (Boolean) -> Unit = {}
 ) {
@@ -250,7 +249,7 @@ internal fun LinuxSetupStep(
         label = "linuxPhase"
     ) { shown ->
         when (shown) {
-            LinuxPhase.UNSUPPORTED -> UnsupportedPage(onServerOrPc = onServerOrPc, onSkip = onSkip)
+            LinuxPhase.UNSUPPORTED -> UnsupportedPage(onSkip = onSkip)
 
             LinuxPhase.PICK -> SetupPage(
                 icon = Icons.Outlined.Terminal,
@@ -267,10 +266,7 @@ internal fun LinuxSetupStep(
                         icon = Icons.Default.Download,
                         onClick = { installSelected(fallbackToFull = false) }
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        SetupTextButton(L.onboarding.linuxSetup.useServerOrPc, onServerOrPc, Modifier.weight(1f))
-                        SetupTextButton(L.settings.fullScreenLocalToolsInstaller.skipForNow, onSkip, Modifier.weight(1f))
-                    }
+                    SetupTextButton(L.settings.fullScreenLocalToolsInstaller.skipForNow, onSkip)
                 }
             ) {
                 SourcePicker(
@@ -421,9 +417,9 @@ internal fun LinuxSetupStep(
     }
 }
 
-/** 32-bit phone: nothing can be installed; the app still works with a server or a PC. */
+/** 32-bit phone: nothing can be installed here. */
 @Composable
-private fun UnsupportedPage(onServerOrPc: () -> Unit, onSkip: () -> Unit) {
+private fun UnsupportedPage(onSkip: () -> Unit) {
     val abis = remember { android.os.Build.SUPPORTED_ABIS?.joinToString(", ").orEmpty() }
     SetupPage(
         icon = Icons.Outlined.Memory,
@@ -431,7 +427,6 @@ private fun UnsupportedPage(onServerOrPc: () -> Unit, onSkip: () -> Unit) {
         title = L.onboarding.linuxSetup.unsupportedTitle,
         subtitle = L.onboarding.linuxSetup.unsupportedText,
         bottom = {
-            SetupPrimaryButton(L.onboarding.linuxSetup.useServerOrPc, onServerOrPc, icon = Icons.Outlined.Dns)
             SetupTextButton(L.settings.fullScreenLocalToolsInstaller.skipForNow, onSkip)
         }
     ) {
@@ -455,109 +450,13 @@ private fun UnsupportedPage(onServerOrPc: () -> Unit, onSkip: () -> Unit) {
 }
 
 /**
- * Server mode or Connect to PC, picked here and set up right after the setup (Settings opens on that page). On a
- * 32-bit phone it also says plainly that there is no other way, and offers to uninstall.
- */
-@Composable
-internal fun ServerOrPcStep(
-    unsupported: Boolean,
-    onChoose: (FirstSetup.Linux) -> Unit,
-    onSkip: () -> Unit
-) {
-    val context = LocalContext.current
-    var choice by rememberSaveable { mutableStateOf<FirstSetup.Linux?>(null) }
-    SetupPage(
-        icon = Icons.Outlined.Dns,
-        title = L.onboarding.linuxSetup.serverTitle,
-        subtitle = L.onboarding.linuxSetup.serverSubtitle,
-        bottom = {
-            SetupPrimaryButton(
-                text = when (choice) {
-                    FirstSetup.Linux.SERVER -> L.agents.setupUi.continueWithValue(L.onboarding.linuxSetup.serverModeTitle)
-                    FirstSetup.Linux.PC -> L.agents.setupUi.continueWithValue(L.settings.dialog.connectToPc)
-                    else -> L.onboarding.linuxSetup.pickOne
-                },
-                enabled = choice != null,
-                onClick = { choice?.let(onChoose) }
-            )
-            SetupTextButton(L.settings.fullScreenLocalToolsInstaller.skipForNow, onSkip)
-        }
-    ) {
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ChoiceCard(
-                icon = Icons.Outlined.Dns,
-                title = L.onboarding.linuxSetup.serverModeTitle,
-                tag = null,
-                description = L.onboarding.linuxSetup.serverModeText,
-                selected = choice == FirstSetup.Linux.SERVER,
-                onClick = { choice = FirstSetup.Linux.SERVER },
-                modifier = Modifier.staggerIn(2)
-            )
-            ChoiceCard(
-                icon = Icons.Outlined.Computer,
-                title = L.settings.dialog.connectToPc,
-                tag = null,
-                description = L.onboarding.linuxSetup.pcText,
-                selected = choice == FirstSetup.Linux.PC,
-                onClick = { choice = FirstSetup.Linux.PC },
-                modifier = Modifier.staggerIn(3)
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            L.onboarding.linuxSetup.serverNext,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            textAlign = TextAlign.Center,
-            color = AppColors.textSecondary,
-            modifier = Modifier.staggerIn(4)
-        )
-        if (unsupported) {
-            Spacer(Modifier.height(18.dp))
-            SetupCard(Modifier.staggerIn(5), tint = AppColors.warning) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = AppColors.warning, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(L.onboarding.linuxSetup.noServerTitle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(L.onboarding.linuxSetup.noServerText, fontSize = 13.sp, lineHeight = 19.sp, color = AppColors.onBackground.copy(alpha = 0.85f))
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {
-                        val pkg = Uri.parse("package:${context.packageName}")
-                        runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            .onFailure {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }
-                            }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, AppColors.danger.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = AppColors.danger, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(L.onboarding.linuxSetup.uninstall, color = AppColors.danger, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-/**
  * The Linux step on its own, after the setup: for someone who has not installed the Linux environment yet (and did
  * not skip it on purpose). [onFinished] with how it ended; Back (when not installing) only hides it for now.
  */
 @Composable
 fun LinuxInstallScreen(authPreferences: AuthPreferences, onFinished: (FirstSetup.Linux) -> Unit, onLater: () -> Unit) {
-    val unsupported = remember { LocalEnvironmentManager.isUnsupported32BitDevice() }
-    var serverPage by rememberSaveable { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
-    BackHandler(enabled = !installing) { if (serverPage) serverPage = false else onLater() }
+    BackHandler(enabled = !installing) { onLater() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(
             Modifier.fillMaxSize()
@@ -565,30 +464,15 @@ fun LinuxInstallScreen(authPreferences: AuthPreferences, onFinished: (FirstSetup
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            AnimatedContent(
-                targetState = serverPage,
-                transitionSpec = {
-                    val dir = if (targetState) 1 else -1
-                    (slideInHorizontally(tween(360, easing = EnterEasing)) { dir * it / 3 } + fadeIn(tween(300, delayMillis = 60))) togetherWith
-                        (slideOutHorizontally(tween(240, easing = ExitEasing)) { -dir * it / 3 } + fadeOut(tween(180)))
-                },
-                label = "linuxStandalone"
-            ) { server ->
-                Column(Modifier.fillMaxSize()) {
-                    Spacer(Modifier.height(12.dp))
-                    if (server) {
-                        ServerOrPcStep(unsupported = unsupported, onChoose = onFinished, onSkip = { onFinished(FirstSetup.Linux.SKIPPED) })
-                    } else {
-                        LinuxSetupStep(
-                            authPreferences = authPreferences,
-                            standalone = true,
-                            onDone = onFinished,
-                            onServerOrPc = { serverPage = true },
-                            onSkip = { onFinished(FirstSetup.Linux.SKIPPED) },
-                            onInstallingChange = { installing = it }
-                        )
-                    }
-                }
+            Column(Modifier.fillMaxSize()) {
+                Spacer(Modifier.height(12.dp))
+                LinuxSetupStep(
+                    authPreferences = authPreferences,
+                    standalone = true,
+                    onDone = onFinished,
+                    onSkip = { onFinished(FirstSetup.Linux.SKIPPED) },
+                    onInstallingChange = { installing = it }
+                )
             }
         }
     }

@@ -358,290 +358,18 @@ internal fun AgentsStep(selected: Set<AgentKind>, onSelect: (Set<AgentKind>) -> 
  * Step 4: light / dark / auto, the theme (with the wallpaper ones; tapping one recolors the whole app at once),
  * and the separate Terminal icon.
  */
-@Composable
-internal fun LookStep(
-    themeMode: String,
-    onThemeMode: (String) -> Unit,
-    terminalIcon: Boolean,
-    terminalStyle: String,
-    onTerminal: (Boolean, String) -> Unit,
-    onNext: () -> Unit
-) {
-    SetupPage(
-        icon = Icons.Outlined.Palette,
-        title = L.onboarding.steps.lookTitle,
-        subtitle = L.onboarding.steps.lookSubtitle,
-        bottom = { SetupPrimaryButton(L.common.continueText, onNext, icon = Icons.AutoMirrored.Filled.ArrowForward) }
-    ) {
-        // mode
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(AppColors.card).padding(4.dp).selectableGroup().staggerIn(2),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf("SYSTEM" to L.common.auto, "LIGHT" to L.settings.dialog.light, "DARK" to L.settings.dialog.dark).forEach { (mode, label) ->
-                val on = themeMode == mode
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
-                        .selectable(selected = on, role = Role.RadioButton) { onThemeMode(mode) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        label,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (on) MaterialTheme.colorScheme.onPrimary else AppColors.onBackground
-                    )
-                }
-            }
-        }
-
-        // themes of the side on screen
-        SetupSectionTitle(L.common.theme, Modifier.padding(top = 10.dp).staggerIn(3))
-        val dark = isAppInDarkTheme()
-        val custom = ThemeManager.customThemes
-        val themes = remember(dark, custom) { ThemeManager.all().filter { it.dark == dark } }
-        val selectedId = if (dark) ThemeManager.darkId else ThemeManager.lightId
-        val listState = rememberLazyListState(initialFirstVisibleItemIndex = themes.indexOfFirst { it.id == selectedId }.coerceAtLeast(0))
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-            modifier = Modifier.fillMaxWidth().selectableGroup().staggerIn(4)
-        ) {
-            items(themes, key = { it.id }) { t ->
-                ThemeTile(t, selected = t.id == selectedId) {
-                    ThemeManager.select(t, switchMode = false)
-                    // a theme's wallpaper shows only on "Theme's" (Settings → Themes → Chat wallpaper)
-                    if (themeHasWallpaper(t) && ChatWallpaper.mode == ChatWallpaper.Mode.NONE) ChatWallpaper.select(ChatWallpaper.Mode.THEME)
-                }
-            }
-        }
-        // a row that shows three themes must not look like all there are
-        ThemeRowScrollbar(listState, Modifier.fillMaxWidth().padding(horizontal = 4.dp).staggerIn(4))
-        Spacer(Modifier.height(6.dp))
-        Text(L.onboarding.steps.lookWallpaperNote, fontSize = 11.5.sp, lineHeight = 16.sp, color = AppColors.textSecondary, modifier = Modifier.fillMaxWidth().staggerIn(4))
-
-        // the separate Terminal icon
-        SetupSectionTitle(L.onboarding.steps.lookExtras, Modifier.padding(top = 10.dp).staggerIn(6))
-        SetupCard(Modifier.staggerIn(6)) {
-            SetupSwitchRow(
-                title = L.onboarding.terminalLauncherOnboarding.standaloneTerminalAppIcon,
-                subtitle = L.onboarding.terminalLauncherOnboarding.placesADedicatedIconInYour,
-                checked = terminalIcon,
-                onChange = { onTerminal(it, terminalStyle) },
-                leading = { RowIcon(Icons.Outlined.Terminal) }
-            )
-            AnimatedVisibility(visible = terminalIcon, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        TerminalLauncherManager.STYLE_ANTITERM to "AntiTerm",
-                        TerminalLauncherManager.STYLE_TERMUX to L.common.termux
-                    ).forEach { (style, name) ->
-                        val on = terminalStyle == style
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                            border = BorderStroke(if (on) 1.5.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else AppColors.border.copy(alpha = 0.6f)),
-                            modifier = Modifier.weight(1f).selectable(selected = on, role = Role.RadioButton) { onTerminal(true, style) }
-                        ) {
-                            Text(
-                                name,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                color = if (on) MaterialTheme.colorScheme.primary else AppColors.onBackground,
-                                modifier = Modifier.padding(vertical = 10.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * A thin scrollbar under the theme row: the thumb shows how much of the row is on screen and where, so there are
- * clearly more themes to the side. Drag it or tap the track to scroll. Hidden when every theme fits; TalkBack skips
- * it (the row itself scrolls for TalkBack). Drawn in the draw phase, so scrolling does not recompose it.
- */
-@Composable
-private fun ThemeRowScrollbar(state: LazyListState, modifier: Modifier = Modifier) {
-    val canScroll by remember(state) { derivedStateOf { state.canScrollForward || state.canScrollBackward } }
-    if (!canScroll) return
-    val thumbColor = MaterialTheme.colorScheme.primary
-    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val scope = rememberCoroutineScope()
-    Box(
-        modifier
-            .height(16.dp)
-            .clearAndSetSemantics { }
-            .pointerInput(state, rtl) {
-                detectTapGestures { tap ->
-                    val m = state.rowScroll() ?: return@detectTapGestures
-                    val w = size.width.toFloat()
-                    val thumb = m.thumbWidth(w, 28.dp.toPx())
-                    if (w <= thumb) return@detectTapGestures
-                    val x = if (rtl) w - tap.x else tap.x
-                    val target = ((x - thumb / 2) / (w - thumb)).coerceIn(0f, 1f) * (m.content - m.viewport)
-                    scope.launch { state.animateScrollBy(target - m.scrolled) }
-                }
-            }
-            .pointerInput(state, rtl) {
-                detectHorizontalDragGestures { change, dx ->
-                    val m = state.rowScroll() ?: return@detectHorizontalDragGestures
-                    change.consume()
-                    // the thumb follows the finger
-                    state.dispatchRawDelta((if (rtl) -dx else dx) * m.content / size.width)
-                }
-            }
-            .drawBehind {
-                val m = state.rowScroll() ?: return@drawBehind
-                val h = 5.dp.toPx()
-                val top = (size.height - h) / 2
-                val radius = CornerRadius(h / 2)
-                drawRoundRect(trackColor, Offset(0f, top), Size(size.width, h), radius)
-                val thumb = m.thumbWidth(size.width, 28.dp.toPx())
-                val progress = when {
-                    !state.canScrollBackward -> 0f
-                    !state.canScrollForward -> 1f
-                    else -> m.progress
-                }
-                val x = (size.width - thumb) * progress
-                drawRoundRect(thumbColor, Offset(if (rtl) size.width - x - thumb else x, top), Size(thumb, h), radius)
-            }
-    )
-}
-
-/** Where a row of same-width items is scrolled, in pixels: its whole length, the part on screen and how far it is in. */
-private class RowScroll(val content: Float, val viewport: Float, val scrolled: Float) {
-    val progress get() = (scrolled / (content - viewport)).coerceIn(0f, 1f)
-    fun thumbWidth(track: Float, min: Float) = (track * viewport / content).coerceIn(minOf(min, track), track)
-}
-
-private fun LazyListState.rowScroll(): RowScroll? {
-    val info = layoutInfo
-    val items = info.visibleItemsInfo
-    if (items.isEmpty()) return null
-    val step = items.sumOf { it.size }.toFloat() / items.size + info.mainAxisItemSpacing
-    val content = info.totalItemsCount * step - info.mainAxisItemSpacing + info.beforeContentPadding + info.afterContentPadding
-    val viewport = info.viewportSize.width.toFloat()
-    if (content <= viewport) return null
-    return RowScroll(content, viewport, firstVisibleItemIndex * step + firstVisibleItemScrollOffset)
-}
-
-/**
- * A theme as a small phone screen: its whole wallpaper (when it has one) on its background, a reply card, your
- * bubble and the input bar in its colors. The picked one is lifted a little and ticked. (The setup itself also shows
- * the picked theme's wallpaper behind every page.)
- */
-@Composable
-private fun ThemeTile(t: AppTheme, selected: Boolean, onClick: () -> Unit) {
-    val c = remember(t) { ThemeManager.resolvedColors(t).mapValues { Color(it.value.toInt()) } }
-    fun col(k: String, d: Color = Color.Gray) = c[k] ?: d
-    val accent = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(18.dp)
-    val lift by animateFloatAsState(if (selected) 1f else 0.95f, spring(dampingRatio = 0.6f), label = "tileLift")
-    val edge by animateDpAsState(if (selected) 2.5.dp else 1.dp, label = "tileEdge")
-    Column(
-        Modifier
-            .width(112.dp)
-            .graphicsLayer { scaleX = lift; scaleY = lift }
-            .clip(RoundedCornerShape(20.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier
-                .width(108.dp)
-                .height(192.dp)
-                .clip(shape)
-                .background(col("background"))
-                .themeCardWallpaper(t)
-                .border(edge, if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f), shape)
-                .padding(9.dp)
-        ) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                // the top bar
-                Box(Modifier.width(44.dp).height(6.dp).clip(RoundedCornerShape(50)).background(col("on_background").copy(alpha = 0.75f)))
-                Spacer(Modifier.height(4.dp))
-                // your message
-                Box(
-                    Modifier.align(Alignment.End).width(54.dp).height(16.dp)
-                        .clip(RoundedCornerShape(8.dp)).background(col("user_bubble", col("surface_variant")))
-                )
-                // the agent's reply
-                Column(
-                    Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(9.dp)).background(col("card", col("surface")).copy(alpha = 0.94f)).padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(Modifier.fillMaxWidth(0.9f).height(4.dp).clip(RoundedCornerShape(50)).background(col("on_background")))
-                    Box(Modifier.fillMaxWidth(0.65f).height(4.dp).clip(RoundedCornerShape(50)).background(col("text_secondary", col("on_surface_variant"))))
-                    Box(Modifier.width(26.dp).height(9.dp).clip(RoundedCornerShape(50)).background(col("primary")))
-                }
-            }
-            // the input bar
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(18.dp)
-                    .clip(RoundedCornerShape(50)).background(col("card", col("surface")).copy(alpha = 0.94f))
-            )
-            if (selected) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(accent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(13.dp))
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            t.name,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 // ------------------------------------------------------------------ safety (already done)
-
-/** Step 5 when the check was already answered (Back from the last page, or the setup opened again): its result. */
-@Composable
-internal fun SafetyDoneStep(result: FirstSetup.Safety, onNext: () -> Unit, onRetake: () -> Unit) {
-    val passed = result == FirstSetup.Safety.PASSED
-    SetupPage(
-        icon = if (passed) Icons.Outlined.VerifiedUser else Icons.Outlined.Shield,
-        tint = if (passed) AppColors.success else AppColors.warning,
-        title = if (passed) L.onboarding.securityReview.passedTitle else L.onboarding.steps.safetySkippedTitle,
-        subtitle = L.onboarding.steps.safetyDoneText,
-        bottom = {
-            SetupPrimaryButton(L.common.continueText, onNext, icon = Icons.AutoMirrored.Filled.ArrowForward)
-            SetupTextButton(L.onboarding.steps.takeAgain, onRetake)
-        }
-    ) {}
-}
 
 // ------------------------------------------------------------------ done
 
 /**
  * The last page: a check drawn in, one burst of confetti, a short vibration, and what was set up, row by row. The
- * only place that says "You're all set". [onFinish] opens the app (or Settings on the server / PC page).
+ * only place that says "You're all set". [onFinish] opens the app.
  */
 @Composable
 internal fun DoneStep(
     linux: FirstSetup.Linux?,
     agents: Set<AgentKind>,
-    terminalIcon: Boolean,
-    safety: FirstSetup.Safety?,
     finishing: Boolean,
     onFinish: () -> Unit
 ) {
@@ -659,11 +387,7 @@ internal fun DoneStep(
             subtitle = L.onboarding.steps.doneSubtitle,
             bottom = {
                 SetupPrimaryButton(
-                    text = when (linux) {
-                        FirstSetup.Linux.SERVER -> L.onboarding.steps.setUpServerMode
-                        FirstSetup.Linux.PC -> L.settings.dialog.connectToPc
-                        else -> L.onboarding.steps.startUsing
-                    },
+                    text = L.onboarding.steps.startUsing,
                     enabled = !finishing,
                     icon = Icons.AutoMirrored.Filled.ArrowForward,
                     color = AppColors.success,
@@ -680,39 +404,17 @@ internal fun DoneStep(
                             when (linux) {
                                 FirstSetup.Linux.INSTALLED -> L.onboarding.steps.sumLinuxInstalled
                                 FirstSetup.Linux.CHROOT -> L.common.ubuntuChroot
-                                FirstSetup.Linux.SERVER -> L.onboarding.steps.sumLinuxServer
-                                FirstSetup.Linux.PC -> L.onboarding.steps.sumLinuxPc
                                 FirstSetup.Linux.SKIPPED, null -> L.onboarding.steps.sumLinuxSkipped
                             },
                             linux == FirstSetup.Linux.INSTALLED || linux == FirstSetup.Linux.CHROOT
                         )
                     )
                     add(Triple(L.settings.dialog.agents, agents.joinToString(", ") { it.label() }, true))
-                    add(Triple(L.common.theme, ThemeManager.current.name, true))
-                    add(Triple(L.onboarding.steps.sumTerminalIcon, if (terminalIcon) L.common.on else L.common.off, true))
-                    add(
-                        Triple(
-                            L.onboarding.steps.sumSafety,
-                            if (safety == FirstSetup.Safety.PASSED) L.onboarding.steps.passed else L.onboarding.steps.skipped,
-                            safety == FirstSetup.Safety.PASSED
-                        )
-                    )
                 }
                 rows.forEachIndexed { i, (label, value, ok) ->
                     if (i > 0) HorizontalDivider(Modifier.padding(vertical = 2.dp), color = AppColors.border.copy(alpha = 0.4f))
                     SummaryRow(label, value, ok, Modifier.staggerIn(3 + i))
                 }
-            }
-            if (linux == FirstSetup.Linux.SERVER || linux == FirstSetup.Linux.PC) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    if (linux == FirstSetup.Linux.SERVER) L.onboarding.steps.doneNextServer else L.onboarding.steps.doneNextPc,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = AppColors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.staggerIn(10)
-                )
             }
         }
         ConfettiBurst()

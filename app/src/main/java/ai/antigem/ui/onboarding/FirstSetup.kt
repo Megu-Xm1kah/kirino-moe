@@ -21,16 +21,10 @@ object FirstSetup {
     private const val KEY_STEP = "step"
     private const val KEY_LINUX = "linux"
     private const val KEY_AGENTS = "agents"
-    private const val KEY_GEMMY = "gemmy"
-    private const val KEY_TERMINAL_ICON = "terminal_icon"
-    private const val KEY_TERMINAL_STYLE = "terminal_style"
-    private const val KEY_SAFETY = "safety"
     private const val KEY_MENU_TIP = "menu_tip"
 
     /** How the agents get a place to run: picked on the Linux step. */
-    enum class Linux { INSTALLED, CHROOT, SERVER, PC, SKIPPED }
-
-    enum class Safety { PASSED, SKIPPED }
+    enum class Linux { INSTALLED, CHROOT, SKIPPED }
 
     private var prefs: SharedPreferences? = null
 
@@ -62,7 +56,13 @@ object FirstSetup {
 
     /** What the Linux step ended with, also after the setup (a skipped install is not asked again at every start). */
     val linux: Linux?
-        get() = prefs?.getString(KEY_LINUX, null)?.let { v -> Linux.entries.firstOrNull { it.name == v } }
+        get() = prefs?.getString(KEY_LINUX, null)?.let { v ->
+            // old setups saved where agents ran as SERVER / PC; those pages are gone, so they count as skipped
+            when (v) {
+                "SERVER", "PC" -> Linux.SKIPPED
+                else -> Linux.entries.firstOrNull { it.name == v }
+            }
+        }
 
     fun setLinux(value: Linux?) {
         prefs?.edit()?.apply { if (value == null) remove(KEY_LINUX) else putString(KEY_LINUX, value.name) }?.apply()
@@ -77,22 +77,6 @@ object FirstSetup {
         prefs?.edit()?.putStringSet(KEY_AGENTS, value.map { it.name }.toSet())?.apply()
     }
 
-    val terminalIcon: Boolean get() = prefs?.getBoolean(KEY_TERMINAL_ICON, false) ?: false
-
-    val terminalStyle: String
-        get() = prefs?.getString(KEY_TERMINAL_STYLE, null) ?: ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-
-    fun setTerminalIcon(on: Boolean, style: String) {
-        prefs?.edit()?.putBoolean(KEY_TERMINAL_ICON, on)?.putString(KEY_TERMINAL_STYLE, style)?.apply()
-    }
-
-    val safety: Safety?
-        get() = prefs?.getString(KEY_SAFETY, null)?.let { v -> Safety.entries.firstOrNull { it.name == v } }
-
-    fun setSafety(value: Safety?) {
-        prefs?.edit()?.apply { if (value == null) remove(KEY_SAFETY) else putString(KEY_SAFETY, value.name) }?.apply()
-    }
-
     /** The last step was confirmed: the app opens (and its menu shows its tip once). */
     fun finish() {
         prefs?.edit()?.putBoolean(KEY_DONE, true)?.putBoolean(KEY_MENU_TIP, true)?.remove(KEY_STEP)?.commit()
@@ -102,14 +86,12 @@ object FirstSetup {
 
     /**
      * Developer options → Replay first-run setup: the setup opens again on its first page. Its answers start as the app
-     * is now ([agents], the Terminal icon), so going through it without changing anything keeps everything.
+     * is now ([agents]), so going through it without changing anything keeps everything.
      */
-    fun replay(agents: Set<AgentKind>, terminalIcon: Boolean, terminalStyle: String) {
+    fun replay(agents: Set<AgentKind>) {
         val p = prefs ?: return
         p.edit()
             .putStringSet(KEY_AGENTS, agents.map { it.name }.toSet())
-            .putBoolean(KEY_TERMINAL_ICON, terminalIcon)
-            .putString(KEY_TERMINAL_STYLE, terminalStyle)
             .remove(KEY_STEP)
             .putBoolean(KEY_DONE, false)
             .commit()

@@ -488,16 +488,11 @@ class MainActivity : ComponentActivity() {
                             viewModel = chatViewModel,
                             updateInfo = pendingUpdateInfo,
                             onOpenUpdate = { setupUpdateOpen = true },
-                            onFinished = { linux ->
+                            onFinished = { _ ->
                                 // what the setup did: notifications allowed, Linux installed (or another choice made)
                                 showPermissionsDialog = !ai.antigem.ui.components.PermissionUtils.hasNotificationPermission(context)
                                 isInstalledState = ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context)
                                 hasSkippedInstaller = true
-                                when (linux) {
-                                    ai.antigem.ui.onboarding.FirstSetup.Linux.SERVER -> chatViewModel.requestSettingsSection("SERVERS")
-                                    ai.antigem.ui.onboarding.FirstSetup.Linux.PC -> chatViewModel.requestSettingsSection("CONNECT_PC")
-                                    else -> Unit
-                                }
                             }
                         )
                         // a newer app version during the setup: from the welcome page's card, or at once when it is critical
@@ -525,11 +520,6 @@ class MainActivity : ComponentActivity() {
                                 isInstalledState = ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context)
                                 hasSkippedInstaller = true
                                 ai.antigem.ui.onboarding.FirstSetup.setLinux(linux)
-                                when (linux) {
-                                    ai.antigem.ui.onboarding.FirstSetup.Linux.SERVER -> chatViewModel.requestSettingsSection("SERVERS")
-                                    ai.antigem.ui.onboarding.FirstSetup.Linux.PC -> chatViewModel.requestSettingsSection("CONNECT_PC")
-                                    else -> Unit
-                                }
                                 // installed now: the server starts (the agents were chosen before)
                                 if (isInstalledState && ai.antigem.data.local.LocalServerManager.hasServerScript(context) &&
                                     ai.antigem.data.agent.AgentPreferences.hasChosenSync(context)
@@ -1173,15 +1163,9 @@ class MainActivity : ComponentActivity() {
 
                                 // The start-up notices, one at a time, a moment apart, never over another dialog (and never during
                                 // the first setup, which is on screen instead): the app's update, beta updates turned off, the
-                                // settings file rebuilt, the community language's update, then the ones for people who used the
-                                // app before the setup existed: the security review and the Terminal icon. When none is open or
-                                // waiting the app is "quiet" (StartupGate): the agy update question and the menu tip wait for that.
-                                val noticeScope = rememberCoroutineScope()
+                                // settings file rebuilt and the community language's update. When none is open or waiting the app
+                                // is "quiet" (StartupGate): the agy update question and the menu tip wait for that.
                                 val prefsForNotices = chatViewModel.authPreferences
-                                val securityReviewDone by prefsForNotices.hasCompletedSecurityReview.collectAsState(initial = true)
-                                val launcherQuestionDone by prefsForNotices.hasSeenTerminalLauncherOnboarding.collectAsState(initial = true)
-                                // answered now (their saved flag follows a moment later)
-                                var answeredNotices by remember { mutableStateOf(emptySet<String>()) }
                                 val otherDialogOpen = showNetworkInspectorDialog || showSwitcherToolsInstall || incomingFiles != null
                                 val dueNotice: String? = when {
                                     !appUpdateCheckDone -> null
@@ -1189,8 +1173,6 @@ class MainActivity : ComponentActivity() {
                                     showBetaOffNotice -> "beta_off"
                                     settingsResetNotice -> "settings_reset"
                                     languageUpdateOffer != null -> "language"
-                                    !securityReviewDone && "security" !in answeredNotices -> "security"
-                                    !launcherQuestionDone && "terminal_icon" !in answeredNotices -> "terminal_icon"
                                     else -> null
                                 }
                                 var shownNotice by remember { mutableStateOf<String?>(null) }
@@ -1233,30 +1215,6 @@ class MainActivity : ComponentActivity() {
                                             onDone = { ai.antigem.i18n.LanguageUpdateCheck.clear() }
                                         )
                                     }
-                                    "security" -> ai.antigem.ui.onboarding.SecurityReviewDialog(
-                                        onComplete = {
-                                            answeredNotices = answeredNotices + "security"
-                                            noticeScope.launch { prefsForNotices.setHasCompletedSecurityReview(true) }
-                                        }
-                                    )
-                                    // the separate Terminal icon became opt-in: asked again once, "hidden" preselected
-                                    "terminal_icon" -> ai.antigem.ui.onboarding.TerminalLauncherOnboardingDialog(
-                                        initialEnabled = remember { ai.antigem.data.preferences.TerminalLauncherManager.isLauncherEnabled(this@MainActivity) },
-                                        initialStyle = remember { ai.antigem.data.preferences.TerminalLauncherManager.getLauncherStyle(this@MainActivity) },
-                                        onConfirm = { enabled, style ->
-                                            answeredNotices = answeredNotices + "terminal_icon"
-                                            noticeScope.launch {
-                                                prefsForNotices.setTerminalLauncherEnabled(enabled)
-                                                prefsForNotices.setTerminalLauncherStyle(style)
-                                                prefsForNotices.setHasSeenTerminalLauncherOnboarding(true)
-                                                ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(this@MainActivity, enabled, style)
-                                            }
-                                        },
-                                        onDismiss = {
-                                            answeredNotices = answeredNotices + "terminal_icon"
-                                            noticeScope.launch { prefsForNotices.setHasSeenTerminalLauncherOnboarding(true) }
-                                        }
-                                    )
                                     else -> Unit
                                 }
                             }
@@ -1327,7 +1285,6 @@ class MainActivity : ComponentActivity() {
         launcher.applyLauncherSetting(this, enabled = false, style = launcher.getLauncherStyle(this))
         lifecycleScope.launch {
             prefs.setTerminalLauncherEnabled(false)
-            prefs.setHasSeenTerminalLauncherOnboarding(false)
         }
     }
 

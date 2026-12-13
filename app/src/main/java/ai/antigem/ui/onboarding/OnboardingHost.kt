@@ -1,7 +1,5 @@
 package ai.antigem.ui.onboarding
 
-import ai.antigem.data.local.LocalEnvironmentManager
-import ai.antigem.data.preferences.TerminalLauncherManager
 import ai.antigem.data.updater.AppUpdateInfo
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
@@ -31,7 +29,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,27 +47,24 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.launch
 
 /**
- * The setup's pages in order. [number]: its place in "Step x of 5" (0: not counted). The server / PC page is part of
- * the Linux step (it is the other answer to "where do the agents run").
+ * The setup's pages in order. [number]: its place in "Step x of 3" (0: not counted).
  */
-enum class SetupStep(val number: Int) { WELCOME(0), PERMISSIONS(1), LINUX(2), SERVER(2), AGENTS(3), LOOK(4), SAFETY(5), DONE(0) }
+enum class SetupStep(val number: Int) { WELCOME(0), PERMISSIONS(1), LINUX(2), AGENTS(3), DONE(0) }
 
-private const val TOTAL_STEPS = 5
+private const val TOTAL_STEPS = 3
 
 /**
  * The first-launch setup, one full screen with one page at a time (never dialogs on top of each other):
- * Welcome (with the language button) → 1 Permissions → 2 Linux environment (or a server / PC) → 3 Agents →
- * 4 Make it yours (theme, Terminal icon) → 5 Stay safe (the security check) → You're all set.
+ * Welcome (with the language button) → 1 Permissions → 2 Linux environment → 3 Agents → You're all set.
  *
  * Pages slide in the direction of travel (back slides the other way); the bar on top fills as steps are done. Back
- * goes to the page before, except while installing (nothing can leave an install halfway) and in the security quiz.
+ * goes to the page before, except while installing (nothing can leave an install halfway).
  * Every answer is kept as it is given ([FirstSetup]), so a setup closed halfway opens again on the same page. The
- * choices are applied when the last page is confirmed: the agents start, the Terminal icon is set, and the
- * questions meant for people who used the app before (Terminal icon, security review) are marked as done.
+ * choices are applied when the last page is confirmed: the agents start.
  * Nothing else pops up while it is open (MainActivity's start-up queue waits for [FirstSetup.done]).
  *
  * [updateInfo]: a newer app version, shown as a card on the welcome page; [onOpenUpdate] opens the update dialog.
- * [onFinished]: the setup is done; with where the agents run (Settings opens on the server / PC page for those).
+ * [onFinished]: the setup is done; with where the agents run.
  */
 @Composable
 fun OnboardingHost(
@@ -87,16 +81,9 @@ fun OnboardingHost(
     var forward by remember { mutableStateOf(true) }
     var linux by remember { mutableStateOf(FirstSetup.linux) }
     var agents by remember { mutableStateOf(FirstSetup.agents) }
-    var terminalIcon by remember { mutableStateOf(FirstSetup.terminalIcon) }
-    var terminalStyle by remember { mutableStateOf(FirstSetup.terminalStyle) }
-    var safety by remember { mutableStateOf(FirstSetup.safety) }
-    var retakeSafety by remember { mutableStateOf(false) }
-    var safetyAtIntro by remember { mutableStateOf(true) }
     var installing by remember { mutableStateOf(false) }
     var finishing by remember { mutableStateOf(false) }
     var languageOpen by rememberSaveable { mutableStateOf(false) }
-    val themeMode by viewModel.themeMode.collectAsState()
-    val unsupported = remember { LocalEnvironmentManager.isUnsupported32BitDevice() }
 
     fun go(to: SetupStep) {
         forward = to.ordinal > step.ordinal
@@ -113,15 +100,11 @@ fun OnboardingHost(
         SetupStep.WELCOME -> null
         SetupStep.PERMISSIONS -> SetupStep.WELCOME
         SetupStep.LINUX -> SetupStep.PERMISSIONS
-        SetupStep.SERVER -> SetupStep.LINUX
-        SetupStep.AGENTS -> if (linux == FirstSetup.Linux.SERVER || linux == FirstSetup.Linux.PC) SetupStep.SERVER else SetupStep.LINUX
-        SetupStep.LOOK -> SetupStep.AGENTS
-        SetupStep.SAFETY -> SetupStep.LOOK
-        SetupStep.DONE -> SetupStep.SAFETY
+        SetupStep.AGENTS -> SetupStep.LINUX
+        SetupStep.DONE -> SetupStep.AGENTS
     }
-    // no way back while installing, in the middle of the security quiz, or once the app is opening
-    val canGoBack = previous != null && !installing && !finishing &&
-        !(step == SetupStep.SAFETY && (safety == null || retakeSafety) && !safetyAtIntro)
+    // no way back while installing or once the app is opening
+    val canGoBack = previous != null && !installing && !finishing
     val back: (() -> Unit)? = if (canGoBack) ({ previous?.let { go(it) } }) else null
     BackHandler(enabled = back != null && !languageOpen) { back?.invoke() }
 
@@ -130,11 +113,6 @@ fun OnboardingHost(
         finishing = true
         scope.launch {
             val chosen = agents.ifEmpty { setOf(AgentKind.AGY) }
-            prefs.setTerminalLauncherEnabled(terminalIcon)
-            prefs.setTerminalLauncherStyle(terminalStyle)
-            prefs.setHasSeenTerminalLauncherOnboarding(true)
-            TerminalLauncherManager.applyLauncherSetting(context, terminalIcon, terminalStyle)
-            prefs.setHasCompletedSecurityReview(true)
             // the agents (and with them the local server) start now
             viewModel.applyAgents(chosen)
             FirstSetup.finish()
@@ -200,63 +178,20 @@ fun OnboardingHost(
                                 authPreferences = prefs,
                                 standalone = false,
                                 onDone = { setLinux(it); go(SetupStep.AGENTS) },
-                                onServerOrPc = { go(SetupStep.SERVER) },
                                 onSkip = { setLinux(FirstSetup.Linux.SKIPPED); go(SetupStep.AGENTS) },
                                 onInstallingChange = { installing = it }
-                            )
-
-                            SetupStep.SERVER -> ServerOrPcStep(
-                                unsupported = unsupported,
-                                onChoose = { setLinux(it); go(SetupStep.AGENTS) },
-                                onSkip = { setLinux(FirstSetup.Linux.SKIPPED); go(SetupStep.AGENTS) }
                             )
 
                             SetupStep.AGENTS -> AgentsStep(
                                 selected = agents,
                                 onSelect = { agents = it; FirstSetup.setAgents(it) },
                                 waitingForPlace = linux != FirstSetup.Linux.INSTALLED && linux != FirstSetup.Linux.CHROOT,
-                                onNext = { go(SetupStep.LOOK) }
+                                onNext = { go(SetupStep.DONE) }
                             )
-
-                            SetupStep.LOOK -> LookStep(
-                                themeMode = themeMode,
-                                onThemeMode = { viewModel.setThemeMode(it) },
-                                terminalIcon = terminalIcon,
-                                terminalStyle = terminalStyle,
-                                onTerminal = { on, style ->
-                                    terminalIcon = on
-                                    terminalStyle = style
-                                    FirstSetup.setTerminalIcon(on, style)
-                                },
-                                onNext = { go(SetupStep.SAFETY) }
-                            )
-
-                            SetupStep.SAFETY -> {
-                                val done = safety
-                                if (done != null && !retakeSafety) {
-                                    SafetyDoneStep(done, onNext = { go(SetupStep.DONE) }, onRetake = { retakeSafety = true; safetyAtIntro = true })
-                                } else {
-                                    SecurityReviewFlow(
-                                        continueLabel = L.common.continueText,
-                                        onComplete = { passed ->
-                                            val result = if (passed) FirstSetup.Safety.PASSED else FirstSetup.Safety.SKIPPED
-                                            safety = result
-                                            FirstSetup.setSafety(result)
-                                            retakeSafety = false
-                                            scope.launch { prefs.setHasCompletedSecurityReview(true) }
-                                            go(SetupStep.DONE)
-                                        },
-                                        onBackFromIntro = { if (retakeSafety) retakeSafety = false else go(SetupStep.LOOK) },
-                                        onIntroShown = { safetyAtIntro = it }
-                                    )
-                                }
-                            }
 
                             SetupStep.DONE -> DoneStep(
                                 linux = linux,
                                 agents = agents,
-                                terminalIcon = terminalIcon,
-                                safety = safety,
                                 finishing = finishing,
                                 onFinish = { finish() }
                             )
@@ -273,10 +208,7 @@ fun OnboardingHost(
 private fun titleOf(step: SetupStep): String = when (step) {
     SetupStep.PERMISSIONS -> L.common.permissions
     SetupStep.LINUX -> L.onboarding.host.titleLinux
-    SetupStep.SERVER -> L.onboarding.host.titleServer
     SetupStep.AGENTS -> L.onboarding.host.titleAgents
-    SetupStep.LOOK -> L.onboarding.steps.lookTitle
-    SetupStep.SAFETY -> L.onboarding.host.titleSafety
     SetupStep.WELCOME -> L.onboarding.steps.welcomeTitle
     SetupStep.DONE -> L.settings.fullScreenLocalToolsInstaller.youreAllSet
 }
@@ -286,12 +218,18 @@ private fun titleOf(step: SetupStep): String = when (step) {
  * halfway, or something changed meanwhile, e.g. notifications turned off).
  */
 private fun resumeStep(context: android.content.Context): SetupStep {
-    val saved = FirstSetup.savedStep()?.let { s -> SetupStep.entries.firstOrNull { it.name == s } } ?: return SetupStep.WELCOME
+    val raw = FirstSetup.savedStep() ?: return SetupStep.WELCOME
+    // pages of older setups (server / PC, look, safety) are gone: continue at the nearest one that is left
+    val saved = SetupStep.entries.firstOrNull { it.name == raw } ?: when (raw) {
+        // the server / PC page is gone: an answered one continues at the agents, an unanswered one at Linux
+        "SERVER" -> if (FirstSetup.linux == null) SetupStep.LINUX else SetupStep.AGENTS
+        "LOOK", "SAFETY" -> SetupStep.AGENTS
+        else -> return SetupStep.WELCOME
+    }
     return when {
         saved.ordinal > SetupStep.PERMISSIONS.ordinal && !PermissionUtils.hasNotificationPermission(context) -> SetupStep.PERMISSIONS
-        saved.ordinal > SetupStep.SERVER.ordinal && FirstSetup.linux == null -> SetupStep.LINUX
+        saved.ordinal > SetupStep.LINUX.ordinal && FirstSetup.linux == null -> SetupStep.LINUX
         saved.ordinal > SetupStep.AGENTS.ordinal && FirstSetup.agents.isEmpty() -> SetupStep.AGENTS
-        saved == SetupStep.DONE && FirstSetup.safety == null -> SetupStep.SAFETY
         else -> saved
     }
 }

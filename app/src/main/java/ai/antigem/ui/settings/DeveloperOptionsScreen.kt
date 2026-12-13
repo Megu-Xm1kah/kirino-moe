@@ -199,9 +199,6 @@ internal fun DeveloperOptionsScreen(
             ) {
                 DevActionRow(L.settings.developer.resetNotices, L.settings.developer.resetNoticesHint, L.settings.developer.showAgain) {
                     scope.launch {
-                        val prefs = ai.antigem.data.preferences.AuthPreferences(context.applicationContext)
-                        prefs.setHasCompletedSecurityReview(false)
-                        prefs.setHasSeenTerminalLauncherOnboarding(false)
                         ai.antigem.ui.onboarding.FirstSetup.showMenuTipAgain()
                         Toast.makeText(context, L.settings.developer.resetNoticesDone, Toast.LENGTH_SHORT).show()
                     }
@@ -223,8 +220,7 @@ internal fun DeveloperOptionsScreen(
 private suspend fun replaySetup(context: Context) {
     val app = context.applicationContext
     val agents = ai.antigem.data.agent.AgentPreferences.enabledSync(app)
-    val launcher = ai.antigem.data.preferences.TerminalLauncherManager
-    ai.antigem.ui.onboarding.FirstSetup.replay(agents, launcher.isLauncherEnabled(app), launcher.getLauncherStyle(app))
+    ai.antigem.ui.onboarding.FirstSetup.replay(agents)
 }
 
 /** Closes the app and opens it again (as the network inspector's restart does). */

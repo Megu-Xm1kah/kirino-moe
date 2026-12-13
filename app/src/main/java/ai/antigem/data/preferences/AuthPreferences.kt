@@ -136,8 +136,6 @@ class AuthPreferences(private val context: Context) {
         val AGY_BRIDGE_BINARY_PATH = stringPreferencesKey("agy_bridge_binary_path")
         val AGY_BINARY_PATH = stringPreferencesKey("agy_binary_path")
         val CLAUDE_BINARY_PATH = stringPreferencesKey("claude_binary_path")
-        val HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING = androidx.datastore.preferences.core.booleanPreferencesKey("has_seen_terminal_launcher_onboarding")
-        val HAS_COMPLETED_SECURITY_REVIEW = androidx.datastore.preferences.core.booleanPreferencesKey("has_completed_security_review")
         val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
         val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
         val ENVIRONMENT_TYPE = stringPreferencesKey("environment_type") // "TERMUX" or "UBUNTU_CHROOT"
@@ -1577,23 +1575,6 @@ class AuthPreferences(private val context: Context) {
 
     fun saveCodexBinaryPath(path: String) {
         syncPrefs.edit().putString("codex_binary_path", path.trim().ifBlank { getDefaultCodexBinaryPath() }).apply()
-    }
-
-    val hasSeenTerminalLauncherOnboarding: Flow<Boolean> = context.dataStore.data.map {
-        it[HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING] ?: false
-    }
-
-    suspend fun setHasSeenTerminalLauncherOnboarding(seen: Boolean) {
-        context.dataStore.edit { it[HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING] = seen }
-    }
-
-    /** The one-time AI security review (passed all 7 questions or explicitly accepted risk). */
-    val hasCompletedSecurityReview: Flow<Boolean> = context.dataStore.data.map {
-        it[HAS_COMPLETED_SECURITY_REVIEW] ?: false
-    }
-
-    suspend fun setHasCompletedSecurityReview(completed: Boolean) {
-        context.dataStore.edit { it[HAS_COMPLETED_SECURITY_REVIEW] = completed }
     }
 
     val terminalLauncherStyle: Flow<String> = context.dataStore.data.map {
