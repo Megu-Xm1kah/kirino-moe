@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -358,46 +359,60 @@ class ClaudeConfigManager(
     /** Called when an install/update finishes. */
     var onCliChanged: () -> Unit = {}
 
-    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job = scope.launch {
-        var ok = false
-        var completed = false
-        try {
-            client.startCliJob(action)
-                .onSuccess { resp ->
-                    if (!resp.success) {
-                        _messages.tryEmit(resp.error ?: "$action failed to start")
-                        return@onSuccess
-                    }
-                    _cliJob.value = resp.job
-                    var failures = 0
-                    while (true) {
-                        delay(1500)
-                        val job = client.cliJob().getOrNull()?.job
-                        if (job == null) {
-                            // a transient bridge/network blip must not end the update: retry a few times
-                            if (++failures >= 5) break
-                            continue
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job {
+        val reported = AtomicBoolean(false)
+        fun finish(ok: Boolean) {
+            if (reported.compareAndSet(false, true)) onFinished?.invoke(ok)
+        }
+        val job = scope.launch {
+            var ok = false
+            var completed = false
+            try {
+                client.startCliJob(action)
+                    .onSuccess { resp ->
+                        if (!resp.success) {
+                            _messages.tryEmit(resp.error ?: "$action failed to start")
+                            return@onSuccess
                         }
-                        failures = 0
-                        _cliJob.value = job
-                        if (!job.running) {
-                            ok = job.exit_code == 0
-                            completed = true
-                            _messages.tryEmit(if (ok) "Claude Code $action finished" else "Claude Code $action failed (exit ${job.exit_code})")
-                            onCliChanged()
-                            break
+                        _cliJob.value = resp.job
+                        var failures = 0
+                        while (true) {
+                            delay(1500)
+                            val job = client.cliJob().getOrNull()?.job
+                            if (job == null) {
+                                // a transient bridge/network blip must not end the update: retry a few times
+                                if (++failures >= 5) break
+                                continue
+                            }
+                            failures = 0
+                            _cliJob.value = job
+                            if (!job.running) {
+                                ok = job.exit_code == 0
+                                completed = true
+                                _messages.tryEmit(if (ok) "Claude Code $action finished" else "Claude Code $action failed (exit ${job.exit_code})")
+                                onCliChanged()
+                                break
+                            }
                         }
                     }
+                    .onFailure { _messages.tryEmit("$action failed: ${it.message}") }
+            } finally {
+                if (completed) {
+                    finish(ok)
+                } else {
+                    // cancelled or gave up: report it, and keep only a genuinely running job so retries are not blocked
+                    finish(false)
+                    withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.job?.takeIf { it.running } }
                 }
-                .onFailure { _messages.tryEmit("$action failed: ${it.message}") }
-        } finally {
-            if (completed) {
-                onFinished?.invoke(ok)
-            } else {
-                // cancelled or gave up: report it, and keep only a genuinely running job so retries are not blocked
-                onFinished?.invoke(false)
-                withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.job?.takeIf { it.running } }
             }
         }
+        // a job cancelled before its body starts never reaches the finally
+        job.invokeOnCompletion { finish(false) }
+        return job
+    }
+
+    /** Re-reads the CLI job (a finished one must not keep blocking a retry). */
+    fun refreshCliJob() {
+        scope.launch { _cliJob.value = client.cliJob().getOrNull()?.job }
     }
 }

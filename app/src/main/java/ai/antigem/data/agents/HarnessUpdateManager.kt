@@ -12,8 +12,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -351,6 +354,10 @@ object HarnessUpdateManager {
                 return
             }
             if (jobRunning(kind, vm)) {
+                // the cached job may be stale: a job that already finished remotely must not block a retry
+                refreshJobStatus(kind, vm)
+            }
+            if (jobRunning(kind, vm)) {
                 // a second update could only alias the running job
                 setItem(kind) { it.copy(status = Status.ERROR, message = L.common.failed) }
                 return
@@ -409,9 +416,37 @@ object HarnessUpdateManager {
                 }
             }
         } finally {
-            // timed out or cancelled: stop the backend's polling too (its finally re-reads the real job state)
-            if (!finished.isCompleted) backendJob?.cancel()
+            // timed out or cancelled: stop the backend's polling and wait for its cleanup before the guard is released
+            if (!finished.isCompleted) withContext(NonCancellable) { backendJob?.cancelAndJoin() }
             synchronized(activeUpdates) { activeUpdates.remove(kind) }
+        }
+    }
+
+    /** Re-reads the backend's CLI job so a stale cached "running" cannot block a retry. */
+    private suspend fun refreshJobStatus(kind: AgentKind, vm: ChatViewModel) {
+        when (kind) {
+            AgentKind.AGY -> {
+                BridgeInfo.refreshAgyCli(replaceRunningJob = true)
+                delay(250)
+                withTimeoutOrNull(5_000) { while (BridgeInfo.checking.value) delay(100) }
+            }
+            AgentKind.CLAUDE -> {
+                vm.claudeConfig.refreshCliJob()
+                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
+            }
+            AgentKind.OPENCODE -> {
+                vm.openCodeBackend.refreshCliJob()
+                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
+            }
+            AgentKind.CODEX -> {
+                vm.codexBackend.refreshCliJob()
+                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
+            }
+            AgentKind.DSH -> {
+                vm.dshBackend.refreshCliJob()
+                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
+            }
+            AgentKind.LOCAL -> Unit
         }
     }
 

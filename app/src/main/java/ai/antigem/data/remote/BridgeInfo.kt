@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import ai.antigem.i18n.L
 
 /**
@@ -91,8 +92,11 @@ object BridgeInfo {
     private fun agyVersionOf(raw: String): String =
         raw.lines().map { it.trim() }.firstOrNull { versionRe.matches(it) } ?: ""
 
-    /** Asks the bridge where `agy` is and which version it is (`agy --version`). */
-    fun refreshAgyCli() {
+    /**
+     * Asks the bridge where `agy` is and which version it is (`agy --version`). [replaceRunningJob]: also accept a
+     * finished job over a cached running one (a retry after the job finished remotely).
+     */
+    fun refreshAgyCli(replaceRunningJob: Boolean = false) {
         scope.launch {
             _checking.value = true
             try {
@@ -109,7 +113,7 @@ object BridgeInfo {
                 res.onSuccess { o ->
                     _agyCli.value = AgyCli(o.optBoolean("installed"), o.optString("path"), agyVersionOf(o.optString("version")))
                     _agyError.value = null
-                    parseJob(o.optJSONObject("job"))?.let { if (_job.value?.running != true) _job.value = it }
+                    parseJob(o.optJSONObject("job"))?.let { if (replaceRunningJob || _job.value?.running != true) _job.value = it }
                 }.onFailure {
                     _agyError.value = L.remote.bridgeInfo.cannotReachTheBridgeValue(it.message ?: it.javaClass.simpleName)
                 }
@@ -164,7 +168,11 @@ object BridgeInfo {
     private fun runAgyJob(action: String, onFinished: (Boolean) -> Unit): kotlinx.coroutines.Job {
         val label = action.replaceFirstChar { it.uppercase() }
         if (action == "update") _agyUpdatedTo.value = null
-        return scope.launch {
+        val reported = AtomicBoolean(false)
+        fun finish(ok: Boolean) {
+            if (reported.compareAndSet(false, true)) onFinished(ok)
+        }
+        val job = scope.launch {
             var done = false
             try {
                 val started = runCatching {
@@ -192,14 +200,14 @@ object BridgeInfo {
                     if (!j.running) {
                         _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
                         done = true
-                        onFinished(j.exitCode == 0)
+                        finish(j.exitCode == 0)
                         break
                     }
                 }
             } finally {
                 // cancelled or failed: report it, and re-read the real state so a stale running job cannot block a retry
                 if (!done) {
-                    onFinished(false)
+                    finish(false)
                     withContext(NonCancellable) {
                         val snap = fetchAgyCliSnapshot()
                         if (snap != null) applyAgyCliSnapshot(snap) else _job.value = null
@@ -207,6 +215,9 @@ object BridgeInfo {
                 }
             }
         }
+        // a job cancelled before its body starts never reaches the finally
+        job.invokeOnCompletion { finish(false) }
+        return job
     }
 
     /**

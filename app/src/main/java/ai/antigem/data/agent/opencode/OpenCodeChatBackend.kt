@@ -510,43 +510,52 @@ class OpenCodeChatBackend(
     }
 
     /** Installs ([action] "install") or updates ("update") OpenCode on the server and follows the job's log. */
-    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job = backendScope.launch {
-        var completed = false
-        var ok = false
-        try {
-            client.startCliJob(action)
-                .onSuccess { job ->
-                    _cliJob.value = job
-                    while (isActive) {
-                        delay(1_500)
-                        val j = client.cliJob().getOrNull() ?: continue
-                        _cliJob.value = j
-                        if (!j.running) {
-                            ok = j.exit_code == 0
-                            _toasts.tryEmit(if (ok) "OpenCode ${if (action == "install") "installed" else "is up to date"}" else "OpenCode $action failed")
-                            refreshStatus()
-                            if (ok) {
-                                // `opencode` works in an open terminal right away, not only after the next restart
-                                ai.antigem.data.local.LocalEnvironmentManager.ensureOpenCodeWrapper(application)
-                                refreshModels()
-                                refreshAgents()
-                                refreshSessions()
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job {
+        val reported = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun finish(ok: Boolean) {
+            if (reported.compareAndSet(false, true)) onFinished?.invoke(ok)
+        }
+        val job = backendScope.launch {
+            var completed = false
+            var ok = false
+            try {
+                client.startCliJob(action)
+                    .onSuccess { job ->
+                        _cliJob.value = job
+                        while (isActive) {
+                            delay(1_500)
+                            val j = client.cliJob().getOrNull() ?: continue
+                            _cliJob.value = j
+                            if (!j.running) {
+                                ok = j.exit_code == 0
+                                _toasts.tryEmit(if (ok) "OpenCode ${if (action == "install") "installed" else "is up to date"}" else "OpenCode $action failed")
+                                refreshStatus()
+                                if (ok) {
+                                    // `opencode` works in an open terminal right away, not only after the next restart
+                                    ai.antigem.data.local.LocalEnvironmentManager.ensureOpenCodeWrapper(application)
+                                    refreshModels()
+                                    refreshAgents()
+                                    refreshSessions()
+                                }
+                                completed = true
+                                break
                             }
-                            completed = true
-                            break
                         }
                     }
+                    .onFailure { _toasts.tryEmit("Could not start the $action: ${it.message}") }
+            } finally {
+                if (completed) {
+                    finish(ok)
+                } else {
+                    // cancelled or the bridge went away: report it, and keep only a genuinely running job
+                    finish(false)
+                    withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.takeIf { it.running } }
                 }
-                .onFailure { _toasts.tryEmit("Could not start the $action: ${it.message}") }
-        } finally {
-            if (completed) {
-                onFinished?.invoke(ok)
-            } else {
-                // cancelled or the bridge went away: report it, and keep only a genuinely running job
-                onFinished?.invoke(false)
-                withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.takeIf { it.running } }
             }
         }
+        // a job cancelled before its body starts never reaches the finally
+        job.invokeOnCompletion { finish(false) }
+        return job
     }
 
     /** Picks up a job that is still running (the settings page was reopened). */
