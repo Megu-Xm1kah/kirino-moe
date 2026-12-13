@@ -1,51 +1,62 @@
+<div align="center">
+
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="112" alt="Kirino logo" />
+
 # Kirino
 
-Kirino is an Android app for running local coding agents on your phone. It runs Antigravity, Claude Code, Codex and OpenCode inside a built-in Linux environment, with cross-agent MCP orchestration and a Teams workspace.
+**Run local coding agents on Android inside a built-in Linux environment.**
 
-[kirino.moe](https://kirino.moe) · [GitHub](https://github.com/Megu-Xm1kah/kirino-moe)
+[![Build APK](https://github.com/Megu-Xm1kah/kirino-moe/actions/workflows/build.yml/badge.svg?branch=custom)](https://github.com/Megu-Xm1kah/kirino-moe/actions/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Megu-Xm1kah/kirino-moe?label=release)](https://github.com/Megu-Xm1kah/kirino-moe/releases)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+[![Platform: Android](https://img.shields.io/badge/platform-Android-3DDC84.svg)](#download)
 
-It keeps the parts Kirino needs from the larger AntiGem project: the agent chats, the bridge, the Linux environment and the Teams workspace.
+[Download](#download) · [Features](#features) · [Build](#build) · [Contributing](#contributing)
 
-## Features
+</div>
 
-- **Multi-agent chats.** Use Antigravity, Claude Code, Codex and OpenCode from one app. Each one keeps its own models, sign-in and settings.
-- **Cross-agent MCP orchestration.** Agents call each other as tools. A parent chat can start child threads, and their results come back into the conversation.
-- **Teams workspace.** Work with AI members that have their own role, memory and agent, like colleagues on a project.
-- **Structured agent chat.** Replies stream as chat, with tool cards, approvals and questions instead of raw terminal output.
-- **Built-in Termux and Linux shell.** Run `pkg`, Python, Node, Git and Go without root. The agents use the same environment.
-- **In-app CLI updater.** Check the installed agent versions and update them from the agents menu, without opening each agent's settings page.
-- **Release APKs from GitHub CI.** GitHub Actions builds the APKs and publishes them to GitHub Releases.
+---
 
-The app runs these agent CLIs:
+Kirino is a trimmed, focused fork of [AntiGem](https://github.com/antigem/antigem) for running **Antigravity**, **Claude Code**, **Codex**, and **OpenCode** on your phone. It keeps the core workspace: agent chats, cross-agent MCP orchestration, Teams, X11, Ubuntu chroot, and the built-in Termux Linux shell.
+
+## ✨ Features
+
+- 🤖 **Multi-agent chats:** Run Antigravity, Claude Code, Codex, and OpenCode from one app, each with its own models, sign-in, and settings.
+- 🔗 **Cross-agent MCP orchestration:** Agents call each other as tools. A parent chat can spawn child chats and receive callbacks when they settle.
+- 👥 **Teams workspace:** Work with persistent AI members that have their own roles, memory, and assigned harness.
+- 💬 **Structured agent UI:** Stream replies with tool cards, diff previews, approvals, and interactive question cards instead of raw terminal text.
+- 🐧 **Built-in Termux, X11 & Chroot:** Run `pkg`, Python, Node, Git, and Go without root, plus optional X11 desktop apps and Ubuntu chroot support.
+- 🔄 **In-app CLI updater:** Check installed agent CLI versions and update them directly from the agents menu.
+- 📦 **GitHub CI releases:** Automated APK builds via GitHub Actions.
+
+### Supported agents
 
 | Agent | CLI |
 | :--- | :--- |
-| Antigravity | Google's `agy` |
-| Claude Code | Anthropic's `claude` |
-| Codex | OpenAI's `codex` |
-| OpenCode | the open-source `opencode` |
+| **Antigravity** | `agy` |
+| **Claude Code** | `claude` |
+| **Codex** | `codex` |
+| **OpenCode** | `opencode` |
 
-## How it works
+## 🏗️ How it works
 
-The Android app talks to a local Go bridge in `agy_ide_bridge/`. The bridge starts and supervises the agent CLIs and relays their output to the chat.
+The Android app (`app/`) talks to a local Go bridge (`agy_ide_bridge/`) that starts, supervises, and streams output from each agent CLI back into the chat UI.
 
-## Download
+## 📥 Download
 
-Get the latest APK from [Releases](https://github.com/Megu-Xm1kah/kirino-moe/releases).
+Grab the latest APK from [GitHub Releases](https://github.com/Megu-Xm1kah/kirino-moe/releases):
 
-- The arm64 Android APK for most phones.
-- The chroot APK for rooted phones that need the Ubuntu chroot bridge.
-- The x86_64 APK for emulators and Intel or AMD Chromebooks.
+- **arm64:** Standard Android APK for most phones.
+- **chroot:** For rooted phones using the Ubuntu chroot bridge.
+- **x86_64:** For emulators and Intel or AMD Chromebooks.
 
-The chroot and x86_64 variants are published only when the release includes them.
+> Chroot and x86_64 variants are included when published with a release. Android may prompt you to allow installs from your browser or file manager the first time.
 
-Install the APK like any other app. Android may ask you to allow installs from your browser or file manager the first time.
+## 🛠️ Build
 
-## Build
+GitHub Actions builds APKs in [`.github/workflows/build.yml`](.github/workflows/build.yml) and [`.github/workflows/release.yml`](.github/workflows/release.yml) using JDK 21, Go, and the `termux-am` submodule.
 
-GitHub Actions builds the APKs in [`.github/workflows/build.yml`](.github/workflows/build.yml) and [`.github/workflows/release.yml`](.github/workflows/release.yml). The build uses Java 21, Go for the bridge, and the `termux-am` submodule.
-
-To build locally, install JDK 21, the Android SDK and Go. The x86_64 build also needs the Android NDK.
+To build locally, install **JDK 21**, the **Android SDK**, and **Go** (plus the Android NDK for `x86_64`):
 
 ```bash
 git clone https://github.com/Megu-Xm1kah/kirino-moe.git
@@ -54,21 +65,24 @@ git submodule update --init --depth 1 termux-am
 ./gradlew assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/`. `./scripts/build_all_apks.sh` copies finished APKs to `output/`, and its `--release`, `--chroot` and `--x86_64` flags choose the build.
+Debug APKs are written to `app/build/outputs/apk/debug/`. `./scripts/build_all_apks.sh` copies finished APKs to `output/` and supports `--release`, `--chroot`, and `--x86_64`.
 
-## Project layout
+## 📂 Project layout
 
-- `app/`: the Android app, written in Kotlin with Jetpack Compose.
-- `agy_ide_bridge/`: the Go bridge that runs the agents.
-- `scripts/`: build and release helpers.
-- `.github/workflows/`: the GitHub Actions builds.
+```text
+kirino-moe/
+├── app/                # Android app (Kotlin + Jetpack Compose)
+├── agy_ide_bridge/     # Local Go bridge supervising agent CLIs
+├── scripts/            # Build and release helpers
+└── .github/workflows/  # GitHub Actions CI and releases
+```
 
-## Contributing
+## 🤝 Contributing
 
-Issues, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
+Issues, ideas, and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
 
-## Credits and license
+## 📜 Credits & License
 
-Kirino is forked and trimmed down from [AntiGem](https://github.com/antigem/antigem), the AI coding workspace for Android. The original design and code are the AntiGem authors' work.
+Kirino is forked and trimmed down from [AntiGem](https://github.com/antigem/antigem). The original design and codebase are the work of the AntiGem authors.
 
-Kirino is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
+Licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
