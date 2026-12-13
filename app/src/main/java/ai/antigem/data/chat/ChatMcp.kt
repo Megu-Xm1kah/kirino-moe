@@ -700,6 +700,22 @@ object ChatMcp {
                     callbackGuards[moved] = guard
                 }
             }
+            // callback bookkeeping is keyed by chat id too: move it under the same lock as the watches
+            callbackWoken.entries.toList().forEach { (chat, value) ->
+                val newChat = resolveIdLocked(chat)
+                val newTarget = resolveIdLocked(value.first)
+                if (newChat != chat || newTarget != value.first) {
+                    callbackWoken.remove(chat, value)
+                    callbackWoken.merge(newChat, newTarget to value.second) { a, b -> if (a.second >= b.second) a else b }
+                }
+            }
+            callbackDelivered.entries.toList().forEach { (key, value) ->
+                val moved = resolvePairKeyLocked(key) ?: return@forEach
+                if (moved != key) {
+                    callbackDelivered.remove(key, value)
+                    callbackDelivered.merge(moved, value) { a, b -> if (a.second >= b.second) a else b }
+                }
+            }
         }
         // the cached row and the prompt mark move with the chat (also from an intermediate id of the chain)
         val target = resolveId(new)
@@ -710,22 +726,6 @@ object ChatMcp {
         }
         prompted.toList().forEach { id ->
             if (id != target && resolveId(id) == target && prompted.remove(id)) prompted.add(target)
-        }
-        // callback bookkeeping is keyed by chat id: follow the chat so a temporary id never lingers
-        callbackWoken.entries.toList().forEach { (chat, value) ->
-            val newChat = resolveId(chat)
-            val newTarget = resolveId(value.first)
-            if (newChat != chat || newTarget != value.first) {
-                callbackWoken.remove(chat, value)
-                callbackWoken.merge(newChat, newTarget to value.second) { a, b -> if (a.second >= b.second) a else b }
-            }
-        }
-        callbackDelivered.entries.toList().forEach { (key, value) ->
-            val moved = resolvePairKey(key) ?: return@forEach
-            if (moved != key) {
-                callbackDelivered.remove(key, value)
-                callbackDelivered.merge(moved, value) { a, b -> if (a.second >= b.second) a else b }
-            }
         }
     }
 
@@ -745,9 +745,7 @@ object ChatMcp {
         return cur
     }
 
-    /** "target->reply_to" with both ids resolved, or null when the key is not a pair. */
-    private fun resolvePairKey(key: String): String? = synchronized(aliasLock) { resolvePairKeyLocked(key) }
-
+    /** "target->reply_to" with both ids resolved, or null when the key is not a pair (under [aliasLock]). */
     private fun resolvePairKeyLocked(key: String): String? {
         val parts = key.split("->", limit = 2)
         if (parts.size != 2) return null
@@ -1772,7 +1770,7 @@ object ChatMcp {
     private data class CallbackPrompt(val text: String, val identity: String)
 
     /** The canonical endpoints and guard of one delivery attempt. */
-    private data class Delivery(val target: String, val replyTo: String, val key: String, val guard: CallbackGuard)
+    private data class Delivery(val target: String, val replyTo: String, val guard: CallbackGuard)
 
     /** What one target/reply pair shares: the lock that orders watch registration and callback delivery. */
     private class CallbackGuard {
@@ -1805,9 +1803,13 @@ object ChatMcp {
             // reserved now and atomically (merge keeps the max): concurrent watches never overwrite a newer token
             watches.merge(key, token) { a, b -> if (a >= b) a else b }
         }
-        // old entries are only a short-lived guard: let them go
+        // old entries are only a short-lived guard: let them go under the alias lock, like their migration
         val now = System.currentTimeMillis()
-        callbackDelivered.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v) }
+        synchronized(aliasLock) {
+            callbackDelivered.entries.toList().forEach { (k, v) ->
+                if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v)
+            }
+        }
         JarvisController.scopeForDrivers.launch {
             val guard = synchronized(aliasLock) {
                 // a remap may have moved the pair since registration: take the guard of where it is now
@@ -1876,17 +1878,43 @@ object ChatMcp {
     private suspend fun deliverCallback(
         vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
     ) {
-        var attempt = 0
-        while (attempt < 2) {
-            attempt++
-            // re-resolve for every attempt: a remap may have moved the chat while we waited
-            val delivery = deliveryOf(rawTarget, rawReplyTo, token, guard) ?: return
-            val prompt = callbackPrompt(vm, delivery.target, delivery.replyTo, timedOut)
-            // the send is under the pair's canonical lock: a replacement watch registers only after it
-            if (delivery.guard.lock.withLock {
-                    deliverCallbackLocked(delivery.target, delivery.replyTo, token, prompt)
-                }) return
-            if (attempt == 2) return
+        var retries = 0
+        var waitedForIdle = false
+        while (retries++ < 8) {
+            // resolve the pair and its guard together: a remap cannot split them
+            val start = synchronized(aliasLock) {
+                val target = resolveIdLocked(rawTarget)
+                val replyTo = resolveIdLocked(rawReplyTo)
+                val key = "$target->$replyTo"
+                if (watches[key] != token) return
+                Delivery(target, replyTo, callbackGuards[key] ?: guard)
+            }
+            val prompt = callbackPrompt(vm, start.target, start.replyTo, timedOut)
+            var moved = false
+            // take the canonical guard first, then re-check the pair inside it: never aliasLock then guard.lock
+            val sent = start.guard.lock.withLock {
+                val current = synchronized(aliasLock) {
+                    val target = resolveIdLocked(rawTarget)
+                    val replyTo = resolveIdLocked(rawReplyTo)
+                    val key = "$target->$replyTo"
+                    val canonicalGuard = callbackGuards[key]
+                    if (target != start.target || replyTo != start.replyTo ||
+                        (canonicalGuard != null && canonicalGuard !== start.guard) || watches[key] != token
+                    ) {
+                        moved = true
+                        null
+                    } else {
+                        target to replyTo
+                    }
+                }
+                if (current == null) false
+                else deliverCallbackLocked(current.first, current.second, token, prompt)
+            }
+            if (sent) return
+            // the pair moved while the prompt was generated or the guard was awaited: regenerate for the new one
+            if (moved) continue
+            if (waitedForIdle) return
+            waitedForIdle = true
             // replyTo may be mid-turn with no queue: wait for it to go idle (no lock held), re-resolving every poll
             val deadline = System.currentTimeMillis() + 60_000
             while (System.currentTimeMillis() < deadline) {
@@ -1907,16 +1935,6 @@ object ChatMcp {
                 }) return
         }
     }
-
-    /** The canonical endpoints, pair key and guard of a delivery, or null when this watch no longer owns it. */
-    private fun deliveryOf(rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard): Delivery? =
-        synchronized(aliasLock) {
-            val target = resolveIdLocked(rawTarget)
-            val replyTo = resolveIdLocked(rawReplyTo)
-            val key = "$target->$replyTo"
-            if (watches[key] != token) return@synchronized null
-            Delivery(target, replyTo, key, callbackGuards[key] ?: guard)
-        }
 
     /** The callback prompt: what the watched chat did and what it waits on, with the identity of that state. */
     private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
@@ -1979,29 +1997,35 @@ object ChatMcp {
     private suspend fun deliverCallbackLocked(
         target: String, replyTo: String, token: Long, prompt: CallbackPrompt
     ): Boolean {
-        // resolve under the alias lock, so a remap between the check and the send never leaves a stale key
-        val (liveTarget, liveReplyTo, key) = synchronized(aliasLock) {
-            val t = resolveIdLocked(target)
-            val r = resolveIdLocked(replyTo)
-            val k = "$t->$r"
-            // a newer watch for the same pair replaced this one: it reports, not both
-            if (watches[k] != token) return false
-            Triple(t, r, k)
-        }
-        // the exact same settle/waiting state was already reported for this pair: a replacement does not report it again
-        if (callbackDelivered[key]?.first == prompt.identity) return false
         val now = System.currentTimeMillis()
-        // old entries are only a loop guard: let them go
-        callbackWoken.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v) }
-        callbackDelivered.forEach { (k, v) -> if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v) }
-        val woken = callbackWoken[liveTarget]
-        if (woken != null && woken.first == liveReplyTo && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return false
-        if (JarvisDriver.send(liveReplyTo, prompt.text).isSuccess) {
-            callbackWoken[liveReplyTo] = liveTarget to now
-            callbackDelivered[key] = prompt.identity to now
-            return true
+        // lookup, pruning and the loop check are one critical section with the migration; the send is outside it
+        val sendTo = synchronized(aliasLock) {
+            val liveTarget = resolveIdLocked(target)
+            val liveReplyTo = resolveIdLocked(replyTo)
+            val key = "$liveTarget->$liveReplyTo"
+            // a newer watch for the same pair replaced this one: it reports, not both
+            if (watches[key] != token) return false
+            // the exact same settle/waiting state was already reported for this pair: a replacement does not report it again
+            if (callbackDelivered[key]?.first == prompt.identity) return false
+            // old entries are only a loop guard: let them go
+            callbackWoken.entries.toList().forEach { (k, v) ->
+                if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackWoken.remove(k, v)
+            }
+            callbackDelivered.entries.toList().forEach { (k, v) ->
+                if (now - v.second > CALLBACK_LOOP_WINDOW_MS) callbackDelivered.remove(k, v)
+            }
+            val woken = callbackWoken[liveTarget]
+            if (woken != null && woken.first == liveReplyTo && now - woken.second < CALLBACK_LOOP_WINDOW_MS) return false
+            liveReplyTo
         }
-        return false
+        if (!JarvisDriver.send(sendTo, prompt.text).isSuccess) return false
+        synchronized(aliasLock) {
+            val liveTarget = resolveIdLocked(target)
+            val liveReplyTo = resolveIdLocked(replyTo)
+            callbackWoken[liveReplyTo] = liveTarget to now
+            callbackDelivered["$liveTarget->$liveReplyTo"] = prompt.identity to now
+        }
+        return true
     }
 
     /**
