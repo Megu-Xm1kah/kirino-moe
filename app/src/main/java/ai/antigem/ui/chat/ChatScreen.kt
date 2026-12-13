@@ -146,6 +146,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -1520,7 +1521,14 @@ fun ChatScreen(
 
     val density = LocalDensity.current
     val imeInsets = WindowInsets.imeAnimationTarget
+    // read here (a composable) so layout callbacks can measure the content's bottom edge without one
+    val navBarsInsets = WindowInsets.navigationBars
     var isKeyboardAnimating by remember { mutableStateOf(false) }
+    // Height of everything under the message list (banners, chip strips, composer, viewer bar), measured as the gap
+    // between the list's bottom edge and the content's bottom edge (keyboard and nav bar excluded). When it grows the
+    // list gets shorter, so the end is pinned again instead of clipping the newest message.
+    var contentBottomInRoot by remember { mutableFloatStateOf(0f) }
+    var messageAreaBottomInRoot by remember { mutableFloatStateOf(0f) }
 
     val focusCoordinator = ai.antigem.ui.components.LocalAppFocusCoordinator.current
 
@@ -1623,6 +1631,20 @@ fun ChatScreen(
                 shouldAutoScroll = true
             }
         }
+    }
+
+    // The composer grows (a second line, attachments, a chip strip): the list above it gets shorter. While the user
+    // is following the end, pin the end again so the newest message stays clear of the new bottom edge.
+    LaunchedEffect(listState) {
+        snapshotFlow { (contentBottomInRoot - messageAreaBottomInRoot).coerceAtLeast(0f) }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                // only when the end was on screen: a chat opened scrolled up keeps its place
+                if (isAtBottomState.value && shouldAutoScroll && !isKeyboardAnimating) {
+                    listState.scrollToItem(listState.layoutInfo.totalItemsCount)
+                }
+            }
     }
 
 
@@ -2661,6 +2683,17 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // before the paddings: the full window bounds, so the inset subtraction below gives the content's
+                    // own bottom edge exactly
+                    .onGloballyPositioned { coords ->
+                        // The content's own bottom edge, above the keyboard and the nav bar: everything between the
+                        // message list's bottom and here is the bottom bar (chips, banners, composer, viewer bar).
+                        val bottomInset = maxOf(
+                            imeInsets.getBottom(density),
+                            navBarsInsets.getBottom(density)
+                        ).toFloat()
+                        contentBottomInRoot = coords.positionInRoot().y + coords.size.height - bottomInset
+                    }
                     .padding(paddingValues)
                     .navigationBarsPadding()
                     .windowInsetsPadding(WindowInsets.imeAnimationTarget)
@@ -2676,6 +2709,7 @@ fun ChatScreen(
                             // Y only: the chat is hidden by moving it sideways, which doesn't change it.
                             val bottomY = coords.localToRoot(Offset(0f, coords.size.height.toFloat())).y
                             onBottomAreaTopChanged(if (inputExpanded) null else bottomY - with(density) { (12 + 38).dp.toPx() })
+                            messageAreaBottomInRoot = bottomY
                         }
                 ) {
                     val sysStatus = systemConnectionState.status
@@ -3261,14 +3295,15 @@ fun ChatScreen(
                         }
                     }
 
-                    // Floating jump-to-newest button (instant), centered above the input while the list is not at its
-                    // end. It reads that flag itself, so only the button redraws when it flips, not this whole area
+                    // Floating jump-to-newest button (instant), at the end just above the input while the list is not
+                    // at its end: it never sits centered on the last line of text. It reads that flag itself, so only
+                    // the button redraws when it flips, not this whole area
                     ChatJumpButton(
                         isAtBottom = { isAtBottom },
                         rowCount = feedItems.size,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp),
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 12.dp),
                         onJump = {
                             scope.launch { listState.scrollToItem(feedItems.size) }
                         }

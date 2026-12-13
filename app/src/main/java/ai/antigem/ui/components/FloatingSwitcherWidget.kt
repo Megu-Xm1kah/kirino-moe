@@ -263,8 +263,9 @@ fun FloatingSwitcherWidget(
         val currentContainerH by rememberUpdatedState(containerH)
         val currentRatioH by rememberUpdatedState(ratioH)
         val currentBottomInset by rememberUpdatedState(effectiveBottomInset)
-        // Highest top allowed: just below the status bar (this container's coordinates)
-        val currentMinY by rememberUpdatedState((statusBarsTopPx - containerTopInRoot).coerceAtLeast(0f))
+        // The pill stays clear of the status bar AND the top app bar's title (52dp bar + a small gap), so a floating
+        // orb can never sit on "Cross-Harness Meta-Orchestrator" or any other screen title.
+        val topBarClearancePx = with(baseDensity) { 64.dp.toPx() }
         val currentOnPositionSaved by rememberUpdatedState(onPositionSaved)
         // Lowest bottom edge allowed by the screen's bottom input area (this container's coordinates); null = none.
         val currentBottomAreaLimit by rememberUpdatedState(
@@ -278,11 +279,17 @@ fun FloatingSwitcherWidget(
             return minOf(aboveKeyboard, aboveBottomArea).coerceAtLeast(0f)
         }
 
+        // Highest top allowed: below the status bar and the top app bar, but never past the screen's bottom edge
+        // (a short or landscape screen has no room for the full safe zone: the clamp keeps the widget reachable).
+        fun minYFor(h: Int): Float =
+            (statusBarsTopPx - containerTopInRoot + topBarClearancePx).coerceIn(0f, maxYFor(h))
+
         // Top-left of a widget of size w x h, positioned from the anchored corner of the pill, clamped on screen.
         fun widgetTopLeft(w: Int, h: Int): Pair<Float, Float> {
             val rawX = if (anchorRight) pillX + collapsedSize.width - w else pillX
             val rawY = if (anchorBottom) pillY + collapsedSize.height - h else pillY
-            return rawX.coerceIn(0f, maxXFor(w)) to rawY.coerceIn(currentMinY, maxOf(currentMinY, maxYFor(h)))
+            val minY = minYFor(h)
+            return rawX.coerceIn(0f, maxXFor(w)) to rawY.coerceIn(minY, maxYFor(h))
         }
 
         fun recomputeAnchors() {
@@ -322,7 +329,8 @@ fun FloatingSwitcherWidget(
             val h = widgetSize.height
             val (curX, curY) = widgetTopLeft(w, h)
             val newX = (curX + delta.x).coerceIn(0f, maxXFor(w))
-            val newY = (curY + delta.y).coerceIn(currentMinY, maxOf(currentMinY, maxYFor(h)))
+            val minY = minYFor(h)
+            val newY = (curY + delta.y).coerceIn(minY, maxYFor(h))
             pillX = if (anchorRight) newX + w - collapsedSize.width else newX
             pillY = if (anchorBottom) newY + h - collapsedSize.height else newY
         }
@@ -340,7 +348,9 @@ fun FloatingSwitcherWidget(
                 val rangeX = (containerW - collapsedSize.width).coerceAtLeast(0f)
                 val rangeY = (ratioH - collapsedSize.height).coerceAtLeast(0f)
                 pillX = savedPosXRatio.coerceIn(0f, 1f) * rangeX
-                pillY = savedPosYRatio.coerceIn(0f, 1f) * rangeY
+                // a ratio saved before the top safe zone existed (or on a taller screen) restores below the top bar
+                pillY = (savedPosYRatio.coerceIn(0f, 1f) * rangeY)
+                    .coerceAtLeast(minYFor(collapsedSize.height))
                 if (!isExpanded) recomputeAnchors()
                 isPositionInitialized = true
             }
