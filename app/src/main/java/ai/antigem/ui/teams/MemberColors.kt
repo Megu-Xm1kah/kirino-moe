@@ -61,7 +61,11 @@ private fun contrastRatio(a: Color, b: Color): Float {
  */
 fun Color.readableAccentOn(surface: Color, minContrast: Float = 4.5f): Color {
     if (contrastRatio(this, surface) >= minContrast) return this
-    val target = if (surface.luminance() > 0.5f) Color.Black else Color.White
+    val target = if (contrastRatio(Color.Black, surface) >= contrastRatio(Color.White, surface)) {
+        Color.Black
+    } else {
+        Color.White
+    }
     var result = this
     repeat(16) {
         val next = Color(

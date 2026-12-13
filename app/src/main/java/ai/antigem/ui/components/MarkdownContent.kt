@@ -2597,7 +2597,14 @@ internal fun backtickCodeRanges(text: String): List<IntRange> {
         while (i + run < text.length && text[i + run] == '`') run++
         val fence = "`".repeat(run)
         val close = text.indexOf(fence, i + run)
-        if (close < 0) break
+        if (close < 0) {
+            if (run >= 3) {
+                ranges += i until text.length
+                break
+            }
+            i += run
+            continue
+        }
         ranges += i until (close + run)
         i = close + run
     }
