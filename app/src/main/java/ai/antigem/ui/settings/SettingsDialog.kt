@@ -579,7 +579,8 @@ fun SettingsDialog(
     // the results ends there
     LaunchedEffect(currentSection) {
         val page = searchReturn?.page ?: return@LaunchedEffect
-        if (!currentSection.leadsBackTo(page)) searchReturn = null
+        // the real Back stack, not the static parent tree: a result can open a page whose parent is elsewhere
+        if (currentSection != page && page !in sectionBack) searchReturn = null
     }
     // search opened anew on a result's page (its search button, not Back): a new search, from that page
     LaunchedEffect(searchOpen) {

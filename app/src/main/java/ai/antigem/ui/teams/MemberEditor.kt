@@ -90,7 +90,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var role by remember { mutableStateOf(old?.role.orEmpty()) }
     var about by remember { mutableStateOf(old?.about.orEmpty()) }
-    var agent by remember { mutableStateOf(old?.agentKind ?: agents.firstOrNull() ?: AgentKind.CLAUDE) }
+    var agent by remember { mutableStateOf(old?.agentKindOrNull ?: agents.firstOrNull() ?: AgentKind.CLAUDE) }
     var model by remember { mutableStateOf(old?.talk?.model.orEmpty()) }
     var effort by remember { mutableStateOf(old?.talk?.effort.orEmpty()) }
     var separateWork by remember { mutableStateOf(old?.work != null) }
@@ -227,7 +227,7 @@ fun MemberEditor(vm: ChatViewModel, memberId: String?, onDone: (createdId: Strin
                     }, label = { Text(MemberHealth.agentName(a)) })
                 }
             }
-            if (old != null && old.agentKind != agent) {
+            if (old != null && old.agentKindOrNull != agent) {
                 Text(L.teams.memberEditor.changingTheAgentStartsNewChats(old.name),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }

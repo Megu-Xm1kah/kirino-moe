@@ -27,7 +27,8 @@ object MemberHealth {
     )
 
     fun check(vm: ChatViewModel, m: Member, work: Boolean = false): Status {
-        val agent = m.agentKind
+        val agent = m.agentKindOrNull
+            ?: return Status(false, "The agent saved for this member is no longer supported: reassign it", Fix.NONE)
         val name = agentName(agent)
         if (agent == AgentKind.LOCAL) return Status(false, "On-device chats can't be team members", Fix.NONE)
         if (agent !in vm.enabledAgents.value) return Status(false, "$name is turned off", Fix.TURN_ON_AGENT)

@@ -84,7 +84,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     fun sessions(memberId: String? = null, includeArchived: Boolean = false): List<TeamSession> {
         val where = listOfNotNull(memberId?.let { "memberId = ?" }, if (includeArchived) null else "archived = 0").joinToString(" AND ")
         return readableDatabase.query("sessions", null, where.ifEmpty { null }, memberId?.let { arrayOf(it) }, null, null, "createdAt DESC")
-            .use { c -> generateSequence { if (c.moveToNext()) sessionOf(c) else null }.toList() }
+            .use { c -> buildList { while (c.moveToNext()) sessionOf(c)?.let { add(it) } } }
     }
 
     fun session(id: String): TeamSession? =
@@ -120,14 +120,18 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
         writableDatabase.delete("sessions", "memberId = ?", arrayOf(memberId))
     }
 
-    private fun sessionOf(c: Cursor) = TeamSession(
-        id = c.str("id"), memberId = c.str("memberId"),
-        agent = runCatching { AgentKind.valueOf(c.str("agent")) }.getOrDefault(AgentKind.CLAUDE),
-        nativeChatId = c.str("nativeChatId"), place = c.str("place"), chatId = c.strOrNull("chatId"), taskId = c.strOrNull("taskId"),
-        title = c.str("title"), listed = c.int("listed") == 1, setupHash = c.str("setupHash"), contextTokens = c.long("contextTokens"),
-        lastLifeSeq = c.long("lastLifeSeq"), freshFrom = c.strOrNull("freshFrom"), freshCount = c.int("freshCount"), lastLineSeq = c.long("lastLineSeq"),
-        archived = c.int("archived") == 1, createdAt = c.long("createdAt"), lastTurnAt = c.long("lastTurnAt")
-    )
+    /** Null for an agent this build no longer supports (e.g. a legacy "DSH" row): it never runs as another agent. */
+    private fun sessionOf(c: Cursor): TeamSession? {
+        val agent = runCatching { AgentKind.valueOf(c.str("agent")) }.getOrNull() ?: return null
+        return TeamSession(
+            id = c.str("id"), memberId = c.str("memberId"),
+            agent = agent,
+            nativeChatId = c.str("nativeChatId"), place = c.str("place"), chatId = c.strOrNull("chatId"), taskId = c.strOrNull("taskId"),
+            title = c.str("title"), listed = c.int("listed") == 1, setupHash = c.str("setupHash"), contextTokens = c.long("contextTokens"),
+            lastLifeSeq = c.long("lastLifeSeq"), freshFrom = c.strOrNull("freshFrom"), freshCount = c.int("freshCount"), lastLineSeq = c.long("lastLineSeq"),
+            archived = c.int("archived") == 1, createdAt = c.long("createdAt"), lastTurnAt = c.long("lastTurnAt")
+        )
+    }
 
     // ------------------------------------------------------------------ chats and lines (docs/teams/03-conversations.md)
 

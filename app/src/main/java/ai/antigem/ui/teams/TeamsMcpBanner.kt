@@ -41,7 +41,7 @@ fun TeamsMcpBanner(chatId: String) {
     // company is read for the grant itself: saving it does not bump version
     val company by TeamCore.company.collectAsState()
     val chat = remember(chatId, version) { TeamCore.chat(chatId) } ?: return
-    val used = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it)?.agentKind }.distinct() }
+    val used = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it)?.agentKindOrNull }.distinct() }
     val missing = remember(used, company) { TeamCore.memberHarnesses.filter { it in used && !TeamCore.teamMcpEnabled(it) } }
     var hidden by rememberSaveable(chatId) { mutableStateOf(false) }
     if (missing.isEmpty() || hidden) return

@@ -362,6 +362,7 @@ object TeamCore {
     /** "Make this chat Raj's": an existing chat of the member's agent becomes one of its DM topics from the next message on. */
     fun adoptChat(nativeId: String, memberId: String): Result<Unit> = runCatching {
         val m = member(memberId) ?: error("No member")
+        require(m.hasSupportedAgent) { "${m.name} is on an agent this version no longer supports: reassign it first" }
         require(db.sessionByNative(nativeId) == null) { "This chat already belongs to a member" }
         val conv = vm.allConversations.value.firstOrNull { it.id == nativeId } ?: error("Chat not found")
         require(conv.agent == m.agentKind) { "${m.name} works on another agent" }
@@ -377,6 +378,7 @@ object TeamCore {
      */
     fun continueWith(memberId: String, conv: ai.antigem.domain.model.Conversation, messages: List<ai.antigem.domain.model.ChatMessage>) {
         val m = member(memberId) ?: return
+        if (!m.hasSupportedAgent) return
         val tail = ai.antigem.data.teams.run.FreshChats.transcriptOf(messages, maxChars = 12_000)
         val carry = "The user handed you their chat \"${conv.title.take(80)}\" to continue. Its end (\"Member\" = the agent that " +
             "worked there, not you):\n\n$tail\n\nSay in two or three lines what you understood and what you would do next."

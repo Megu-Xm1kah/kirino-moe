@@ -8,7 +8,7 @@ import org.junit.Test
 
 class SettingsSearchIndexTest {
     private fun e(id: String, title: String, kind: Kind = Kind.SETTING, keywords: String = "", hint: String? = null, path: String = "Appearance") =
-        SettingsIndexEntry(id, SettingsSection.APPEARANCE, null, title, hint, keywords, null, kind, path)
+        SettingsIndexEntry(id, SettingsSection.APPEARANCE, null, title, hint, keywords, kind, path)
 
     private val index = SettingsSearchIndex(listOf(
         e("lock", "Lock the pills in place", keywords = "drag move fixed", hint = "Dragging the floating pills moves nothing."),

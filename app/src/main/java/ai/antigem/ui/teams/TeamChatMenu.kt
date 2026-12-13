@@ -59,7 +59,7 @@ fun TeamChatMenuItems(conv: Conversation, onClose: () -> Unit) {
         leadingIcon = { Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(18.dp)) },
         onClick = { onClose(); TeamChatMenu.action.value = TeamChatMenu.Action(adopt = false, conv = conv, task = true) }
     )
-    if (members.any { it.agentKind == conv.agent }) DropdownMenuItem(
+    if (members.any { it.agentKindOrNull == conv.agent }) DropdownMenuItem(
         text = { Text(L.teams.teamChatMenu.makeThisChatAMembers, fontSize = 13.5.sp) },
         leadingIcon = { Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
         onClick = { onClose(); TeamChatMenu.action.value = TeamChatMenu.Action(adopt = true, conv = conv) }
@@ -79,7 +79,7 @@ fun TeamChatMenuDialogs(vm: ChatViewModel) {
         return
     }
     val members by TeamCore.members.collectAsState()
-    val choices = if (a.adopt) members.filter { it.agentKind == a.conv.agent } else members
+    val choices = if (a.adopt) members.filter { it.agentKindOrNull == a.conv.agent } else members
     MemberPickDialog(choices, onDismiss = { TeamChatMenu.action.value = null }) { m ->
         TeamChatMenu.action.value = null
         if (a.adopt) {

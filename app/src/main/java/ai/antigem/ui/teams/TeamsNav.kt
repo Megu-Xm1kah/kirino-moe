@@ -71,6 +71,7 @@ object TeamsNav {
      * the member's new DM topic (the Team core runs it and opens the real chat). The caller shows the chat page.
      */
     suspend fun startChatWith(vm: ChatViewModel, m: Member): Boolean {
+        if (!m.hasSupportedAgent) return false
         val before = vm.currentConversation.value?.id
         vm.startNewChat(m.agentKind)
         val conv = withTimeoutOrNull(4_000L) {
