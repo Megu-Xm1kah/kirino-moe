@@ -85,7 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -114,9 +113,11 @@ import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.ChatInputBar
 import ai.antigem.ui.components.MessageBubble
 import ai.antigem.ui.components.accent
+import ai.antigem.ui.components.backtickCodeRanges
 import ai.antigem.ui.components.formatDuration
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
+import ai.antigem.ui.components.withMentionHighlights
 import ai.antigem.ui.drawer.AppDrawerContent
 import ai.antigem.ui.drawer.DrawerFilters
 import kotlinx.coroutines.launch
@@ -140,12 +141,22 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
     // the app's sidebar, here in the room: the same content the chat screen pulls
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    // @Name in the room's text gets the member's fixed color
-    val mentionColors = remember(chat, version) {
-        chat.memberIds.mapNotNull { TeamCore.member(it) }.associate { it.name to it.accentColor() }
+    // @Name in the room's text gets the member's fixed color, kept readable on the chat surface
+    val chatSurface = MaterialTheme.colorScheme.surface
+    val mentionColors = remember(chat, version, chatSurface) {
+        chat.memberIds.mapNotNull { TeamCore.member(it) }.associate { it.name to it.accentColor().readableAccentOn(chatSurface) }
     }
     // where the room's work lands: the members' own folders (the active project or home when unset)
     val members = remember(chat, version) { chat.memberIds.mapNotNull { TeamCore.member(it) } }
+    // tapping @Name opens that member's page; @all and unknown names do nothing
+    val onMentionClick: (String) -> Unit = remember(members) {
+        { mention ->
+            val name = mention.removePrefix("@")
+            if (!name.equals("all", ignoreCase = true)) {
+                members.firstOrNull { it.name.equals(name, ignoreCase = true) }?.let { TeamsNav.open(it.id) }
+            }
+        }
+    }
     val activeProject = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path
     val folders = remember(members, activeProject) { members.map { (it.folder ?: activeProject ?: "~").trimEnd('/') }.distinct() }
     val workspaceLabel = if (folders.size > 1) L.teams.teamChat.foldersCount(folders.size)
@@ -245,7 +256,10 @@ fun TeamChatPage(vm: ChatViewModel, chatId: String, isVisible: Boolean, onBack: 
                 }
             }
             TeamsMcpBanner(chatId)
-            CompositionLocalProvider(ai.antigem.ui.components.LocalMentionColors provides mentionColors) {
+            CompositionLocalProvider(
+                ai.antigem.ui.components.LocalMentionColors provides mentionColors,
+                ai.antigem.ui.components.LocalOnMentionClick provides onMentionClick
+            ) {
                 TeamChatContent(chatId = chatId, isVisible = isVisible, showAll = showAll, modifier = Modifier.weight(1f))
             }
         }
@@ -558,7 +572,7 @@ fun TeamChatContent(chatId: String, isVisible: Boolean, showAll: Boolean = true,
             LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(names.filter { it.startsWith(word.drop(1), true) }) { n ->
                     AssistChip(onClick = { inputState.setTextAndPlaceCursorAtEnd(typed.dropLast(word.length) + "@$n ") },
-                        label = { Text("@$n", color = TeamCore.member(n)?.accentColor() ?: MaterialTheme.colorScheme.primary) })
+                        label = { Text("@$n", color = TeamCore.member(n)?.accentColor()?.readableAccentOn(MaterialTheme.colorScheme.surface) ?: MaterialTheme.colorScheme.primary) })
                 }
             }
         }
@@ -648,22 +662,24 @@ private fun SkippedTurnsRow(lines: List<ChatLine>) {
     }
 }
 
-/** The user's own text, with @mentions in the same member colors the incoming lines use. */
+/** The user's own text, with @mentions styled by the same parser the incoming markdown uses. */
 @Composable
 private fun OutgoingMessageText(text: String) {
     val mentionColors = ai.antigem.ui.components.LocalMentionColors.current
+    val onMentionClick = ai.antigem.ui.components.LocalOnMentionClick.current
     val base = MaterialTheme.colorScheme.onPrimaryContainer
-    val allColor = MaterialTheme.colorScheme.primary
-    val annotated = remember(text, mentionColors, base, allColor) {
-        buildAnnotatedString {
-            append(text)
-            Regex("@([\\p{L}\\p{N}_-]+)").findAll(text).forEach { match ->
-                val token = match.groupValues[1]
-                val color = mentionColors.entries.firstOrNull { it.key.equals(token, ignoreCase = true) }?.value
-                    ?: if (token.equals("all", ignoreCase = true)) allColor else null
-                if (color != null) addStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
-            }
-        }
+    val bubble = MaterialTheme.colorScheme.primaryContainer
+    val allColor = MaterialTheme.colorScheme.primary.readableAccentOn(bubble)
+    val readableColors = remember(mentionColors, bubble) {
+        mentionColors.mapValues { (_, color) -> color.readableAccentOn(bubble) }
+    }
+    val annotated = remember(text, readableColors, onMentionClick, allColor) {
+        buildAnnotatedString { append(text) }.withMentionHighlights(
+            colors = readableColors,
+            allColor = allColor,
+            onMentionClick = onMentionClick,
+            codeRanges = backtickCodeRanges(text)
+        )
     }
     Text(annotated, color = base, style = MaterialTheme.typography.bodyMedium)
 }
@@ -721,7 +737,7 @@ private fun LineRow(l: ChatLine, all: List<ChatLine>, items: List<ChatItem>, sho
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(m?.name ?: L.teams.teamChat.aFormerMember, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                            color = m?.accentColor() ?: MaterialTheme.colorScheme.primary)
+                            color = m?.accentColor()?.readableAccentOn(MaterialTheme.colorScheme.surface) ?: MaterialTheme.colorScheme.primary)
                         if (showModel && m != null && m.talk.model.isNotBlank()) {
                             Spacer(Modifier.width(5.dp))
                             // the member's own model, in its harness color and the full provider/model id

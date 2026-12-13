@@ -90,6 +90,8 @@ fun MemberPage(
     val h = remember(m, version) { MemberHealth.check(vm, m) }
     val working = remember(m.id, version) { TeamCore.isWorking(m.id) }
     val accent = m.accentColor()
+    // the same hue, dark enough to read as text on the page's surface (tabs, title)
+    val accentText = accent.readableAccentOn(MaterialTheme.colorScheme.surface)
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(0) }
     val pager = rememberPagerState(initialPage = tab) { 3 }
@@ -98,7 +100,7 @@ fun MemberPage(
     var confirmReset by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            TeamsTopBar(title = m.name, onBack = onBack, titleColor = accent) {
+            TeamsTopBar(title = m.name, onBack = onBack, titleColor = accentText) {
                 // one Box so the menu anchors to the 3-dot button
                 Box {
                     var menu by remember { mutableStateOf(false) }
@@ -150,12 +152,12 @@ fun MemberPage(
             TabRow(
                 selectedTabIndex = pager.currentPage,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = accent,
+                contentColor = accentText,
                 indicator = { positions ->
                     if (pager.currentPage < positions.size) {
                         TabRowDefaults.SecondaryIndicator(
                             Modifier.tabIndicatorOffset(positions[pager.currentPage]),
-                            color = accent
+                            color = accentText
                         )
                     }
                 }
@@ -165,7 +167,7 @@ fun MemberPage(
                         selected = pager.currentPage == i,
                         onClick = { scope.launch { pager.animateScrollToPage(i) } },
                         text = { Text(label) },
-                        selectedContentColor = accent,
+                        selectedContentColor = accentText,
                         unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -182,8 +184,8 @@ fun MemberPage(
             onClick = { onNewChat(m) },
             icon = { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) },
             text = { Text(L.teams.member.message) },
-            containerColor = accent,
-            contentColor = ThemeTokens.on(accent),
+            containerColor = accentText,
+            contentColor = ThemeTokens.on(accentText),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
         )
     }
@@ -308,7 +310,7 @@ private fun MemberStatusChip(text: String, color: Color) {
             text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = color,
+            color = color.readableAccentOn(MaterialTheme.colorScheme.surface),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

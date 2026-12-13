@@ -1,6 +1,7 @@
 package ai.antigem.ui.teams
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import ai.antigem.data.teams.Member
 
 /**
@@ -45,3 +46,35 @@ fun Member.accentColor(): Color {
     }
     return memberPalette[stableSlot(id, memberPalette.size)]
 }
+
+/** WCAG contrast ratio between two opaque colors (1 = identical, 21 = black on white). */
+private fun contrastRatio(a: Color, b: Color): Float {
+    val la = a.luminance()
+    val lb = b.luminance()
+    return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+}
+
+/**
+ * The same hue, darkened (on light surfaces) or lightened (on dark ones) only as far as needed to
+ * reach [minContrast] against [surface]. Member identity stays recognizable, but amber and green
+ * remain readable as text instead of washing out on white.
+ */
+fun Color.readableAccentOn(surface: Color, minContrast: Float = 4.5f): Color {
+    if (contrastRatio(this, surface) >= minContrast) return this
+    val target = if (surface.luminance() > 0.5f) Color.Black else Color.White
+    var result = this
+    repeat(16) {
+        val next = Color(
+            red = result.red + (target.red - result.red) * 0.12f,
+            green = result.green + (target.green - result.green) * 0.12f,
+            blue = result.blue + (target.blue - result.blue) * 0.12f,
+            alpha = result.alpha
+        )
+        if (contrastRatio(next, surface) >= minContrast) return next
+        result = next
+    }
+    return result
+}
+
+/** [accentColor] made safe as text on [surface]. */
+fun Member.readableAccentColor(surface: Color): Color = accentColor().readableAccentOn(surface)

@@ -2587,21 +2587,39 @@ private fun isMentionBoundary(text: String, start: Int, end: Int): Boolean {
     return !before.isLetterOrDigit() && before != '_' && !after.isLetterOrDigit() && after != '_'
 }
 
+/** Ranges of `inline code` and ``` fenced blocks ``` in plain text, so a mention written as code stays code. */
+internal fun backtickCodeRanges(text: String): List<IntRange> {
+    val ranges = mutableListOf<IntRange>()
+    var i = 0
+    while (i < text.length) {
+        if (text[i] != '`') { i++; continue }
+        var run = 0
+        while (i + run < text.length && text[i + run] == '`') run++
+        val fence = "`".repeat(run)
+        val close = text.indexOf(fence, i + run)
+        if (close < 0) break
+        ranges += i until (close + run)
+        i = close + run
+    }
+    return ranges
+}
+
 /**
  * Styles the member names @mentioned in the text as soft badges: a 14% tint of the member's color behind semibold
- * text, on the same baseline as the rest of the line. A mention inside code (inline code and <code> spans are
- * monospace) stays plain code, and @all gets its own tint.
+ * text, on the same baseline as the rest of the line. A mention inside code ([codeRanges]) stays plain code, and
+ * @all gets its own tint. Shared by markdown and by plain outgoing bubbles.
  */
-private fun AnnotatedString.withMentions(
+internal fun AnnotatedString.withMentionHighlights(
     colors: Map<String, Color>,
     allColor: Color,
-    onMentionClick: ((String) -> Unit)? = null
+    onMentionClick: ((String) -> Unit)? = null,
+    codeRanges: List<IntRange>? = null
 ): AnnotatedString {
     if (colors.isEmpty() || !text.contains('@')) return this
-    val codeRanges = spanStyles.mapNotNull { range ->
+    val code = codeRanges ?: spanStyles.mapNotNull { range ->
         if (range.item.fontFamily == FontFamily.Monospace) range.start until range.end else null
     }
-    fun inCode(start: Int, end: Int): Boolean = codeRanges.any { start < it.last + 1 && end > it.first }
+    fun inCode(start: Int, end: Int): Boolean = code.any { start < it.last + 1 && end > it.first }
 
     val builder = AnnotatedString.Builder(this)
     val styled = mutableListOf<IntRange>()
@@ -2681,7 +2699,7 @@ fun FormattedInlineText(
     val onMentionClick = LocalOnMentionClick.current
     val allMentionColor = MaterialTheme.colorScheme.primary
     val shown = remember(result.annotatedString, mentionColors, onMentionClick, allMentionColor) {
-        result.annotatedString.withMentions(mentionColors, allMentionColor, onMentionClick)
+        result.annotatedString.withMentionHighlights(mentionColors, allMentionColor, onMentionClick)
     }
 
     Text(
