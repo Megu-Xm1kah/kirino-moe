@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit
 object HarnessUpdateManager {
 
     /** The harnesses this menu updates, in display order. */
-    val HARNESSES: List<AgentKind> = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
+    val HARNESSES: List<AgentKind> = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)
 
     enum class Status {
         IDLE,
@@ -221,7 +221,6 @@ object HarnessUpdateManager {
         coroutineScope {
             launch { runCatching { viewModel.openCodeBackend.refreshStatus() } }
             launch { runCatching { viewModel.codexBackend.refreshStatus() } }
-            launch { runCatching { viewModel.dshBackend.refreshStatus() } }
         }
         withTimeoutOrNull(4_000) {
             while (BridgeInfo.agyCli.value == null || viewModel.claudeAccount.status.value == null) delay(200)
@@ -278,7 +277,6 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeAccount.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.CODEX -> vm.codexBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
-        AgentKind.DSH -> vm.dshBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.LOCAL -> null
     }
 
@@ -288,7 +286,6 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeAccount.status.value?.installed
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.installed
         AgentKind.CODEX -> vm.codexBackend.status.value?.installed
-        AgentKind.DSH -> vm.dshBackend.status.value?.installed
         AgentKind.LOCAL -> null
     }
 
@@ -303,8 +300,6 @@ object HarnessUpdateManager {
             ?.removePrefix("rust-v")
             ?.removePrefix("v")
             ?.takeIf { it.isNotBlank() }
-        // the bridge pins the dsh version it supports, and its status carries that pin.
-        AgentKind.DSH -> vm.dshBackend.status.value?.pinned_version?.takeIf { it.isNotBlank() }
         AgentKind.LOCAL -> null
     }
 
@@ -332,7 +327,6 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.running == true
         AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.running == true
         AgentKind.CODEX -> vm.codexBackend.cliJob.value?.running == true
-        AgentKind.DSH -> vm.dshBackend.cliJob.value?.running == true
         AgentKind.LOCAL -> false
     }
 
@@ -444,10 +438,6 @@ object HarnessUpdateManager {
                 vm.codexBackend.refreshCliJob()
                 withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
             }
-            AgentKind.DSH -> {
-                vm.dshBackend.refreshCliJob()
-                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
-            }
             AgentKind.LOCAL -> Unit
         }
     }
@@ -457,7 +447,6 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update", onFinished)
         AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update", onFinished)
         AgentKind.CODEX -> vm.codexBackend.startCliJob("update", onFinished)
-        AgentKind.DSH -> vm.dshBackend.startCliJob("update", onFinished = onFinished)
         AgentKind.LOCAL -> {
             onFinished(false)
             null
@@ -478,7 +467,6 @@ object HarnessUpdateManager {
             }
             AgentKind.OPENCODE -> runCatching { vm.openCodeBackend.refreshStatus() }
             AgentKind.CODEX -> runCatching { vm.codexBackend.refreshStatus() }
-            AgentKind.DSH -> runCatching { vm.dshBackend.refreshStatus() }
             AgentKind.LOCAL -> Unit
         }
     }

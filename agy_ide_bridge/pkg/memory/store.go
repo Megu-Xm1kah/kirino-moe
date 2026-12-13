@@ -52,7 +52,7 @@ type Memory struct {
 	Description string `json:"description"` // one line
 	Text        string `json:"text"`
 	Updated     int64  `json:"updated"` // unix ms
-	Agent       string `json:"agent"`   // who saved it: claude, codex, opencode, agy, dsh or user
+	Agent       string `json:"agent"`   // who saved it: claude, codex, opencode, agy or user
 	Source      string `json:"source"`  // the history file (under the memory folder) of the chat that saved it
 	Path        string `json:"path"`    // absolute path on this machine
 }

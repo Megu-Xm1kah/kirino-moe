@@ -202,7 +202,7 @@ func (p *WebProxy) stopLocked() {
 	p.logins = map[string]webLogin{}
 }
 
-// pickAgyWebPort finds a free loopback port (outside dsh's 38100-38999 range).
+// pickAgyWebPort finds a free loopback port.
 func pickAgyWebPort() int {
 	for i := 0; i < 50; i++ {
 		n, err := rand.Int(rand.Reader, big.NewInt(900))

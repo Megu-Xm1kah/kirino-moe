@@ -322,7 +322,7 @@ func debugUptime() float64 {
 	return 0
 }
 
-var debugProcWords = []string{"agy", "antigravity", "claude", "opencode", "codex", "dsh", "node", "bun", "language_server", "bridge"}
+var debugProcWords = []string{"agy", "antigravity", "claude", "opencode", "codex", "node", "bun", "language_server", "bridge"}
 
 // debugSameUser: the process runs as [uid] (its /proc/<pid>/status "Uid:" line, real uid first).
 func debugSameUser(pid string, uid int) bool {

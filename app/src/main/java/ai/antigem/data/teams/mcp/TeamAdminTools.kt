@@ -93,7 +93,7 @@ object TeamAdminTools {
             }.toString(2))
             "team_admin_create_member" -> {
                 val agent = runCatching { AgentKind.valueOf(a.optString("agent").uppercase()) }.getOrNull()
-                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY, DSH")
+                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY")
                 TeamCore.createMember(TeamCore.NewMember(
                     name = a.optString("name"), agent = agent, role = a.optString("role"), about = a.optString("about"),
                     model = a.optString("model"), effort = a.optString("effort"), soul = a.optString("soul"),

@@ -13,6 +13,7 @@ class AgentPromptViewTest {
         assertNull(parseAgentPrompt("[from Alice chat example] Hello"))
         assertNull(parseAgentPrompt("[from agy chat short] Hello"))
         assertNull(parseAgentPrompt("[from local chat $id] Hello"))
+        assertNull(parseAgentPrompt("[from dsh chat dsh_12345678] Hello"))
         assertNull(parseAgentPrompt("hello [from codex chat $id]"))
         assertNull(parseAgentPrompt("[from codex chat has space] Hello"))
     }
@@ -22,7 +23,7 @@ class AgentPromptViewTest {
         assertEquals(AgentKind.CODEX, uuid?.agent)
         assertEquals("Please check the build.", uuid?.body)
         assertEquals(AgentKind.AGY, parseAgentPrompt("[from AGY chat ses_abc123]\nHi")?.agent)
-        assertEquals(AgentKind.DSH, parseAgentPrompt("[from dsh chat dsh_12345678] Hi")?.agent)
+        assertEquals(AgentKind.CLAUDE, parseAgentPrompt("[from claude chat $id] Hi")?.agent)
     }
 
     @Test fun callbackFields() {

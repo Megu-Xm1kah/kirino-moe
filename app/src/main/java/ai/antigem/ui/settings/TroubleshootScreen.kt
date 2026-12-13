@@ -217,7 +217,6 @@ private fun kindIcon(kind: Troubleshoot.Kind): ImageVector = when (kind) {
     Troubleshoot.Kind.CLAUDE -> Icons.Outlined.AutoAwesome
     Troubleshoot.Kind.OPENCODE -> Icons.Outlined.Code
     Troubleshoot.Kind.CODEX -> Icons.Outlined.Terminal
-    Troubleshoot.Kind.DSH -> Icons.Outlined.Terminal
     Troubleshoot.Kind.INTERNET -> Icons.Outlined.Public
     Troubleshoot.Kind.PROCESSES -> Icons.Outlined.Memory
 }

@@ -8,9 +8,6 @@ import ai.antigem.data.agent.claude.ClaudeChatBackend
 import ai.antigem.data.agent.claude.CrewSpawnFrame
 import ai.antigem.data.agent.codex.CodexBridgeClient
 import ai.antigem.data.agent.codex.CodexChatBackend
-import ai.antigem.data.agent.dsh.DshBridgeClient
-import ai.antigem.data.agent.dsh.DshChatBackend
-import ai.antigem.data.agent.dsh.DshMcpServer
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.data.remote.AgyHubClient
@@ -98,15 +95,6 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
             s.model.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
             OpenCodeSession(b, id)
         }
-        AgentKind.DSH -> {
-            syncGlobalTools(AgentKind.DSH, install = allowGlobal)
-            val b = newDsh()
-            if (b.state.value.isBlocking) b.refreshStatus()
-            if (b.state.value.isBlocking) { b.stop(); error("DeepSeek Harness is not available: ${b.state.value.label}") }
-            val id = runCatching { b.createChatNow(s.folder, s.model.ifBlank { null }) }.getOrElse { b.stop(); throw it }
-            s.effort.takeIf { it.isNotBlank() }?.let { b.selectEffort(it) }
-            DshSession(b, id)
-        }
         AgentKind.AGY -> {
             syncGlobalTools(AgentKind.AGY, install = allowGlobal)
             val id = java.util.UUID.randomUUID().toString()
@@ -125,16 +113,15 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.CLAUDE -> newClaude().also { it.teamSetup = claudeSetup(s); it.selectConversation(nativeId) }.let { ClaudeSession(it, nativeId) }
         AgentKind.CODEX -> newCodex().also { it.teamSetup = codexSetup(s); it.selectConversation(nativeId) }.let { CodexSession(it, nativeId) }
         AgentKind.OPENCODE -> newOpenCode().also { it.teamAgent = openCodeAgentId(s.sessionId); it.selectConversation(nativeId) }.let { OpenCodeSession(it, nativeId) }
-        AgentKind.DSH -> newDsh().also { it.selectConversation(nativeId) }.let { DshSession(it, nativeId) }
         AgentKind.AGY -> AgySession(vm, hub, nativeId, AgyHubClient.resolveModelEnum(s.model.ifBlank { vm.agyBackend.selectedModelId.value }))
         AgentKind.LOCAL -> error("On-device chats can't be team members")
     }
 
     /** Agents that only get the persona as a hidden block in the message (no system prompt of their own). */
-    fun personaInMessage(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.DSH
+    fun personaInMessage(agent: AgentKind) = agent == AgentKind.AGY
 
     /** Agents whose `team_mcp` is one shared entry: calls carry `me`. */
-    fun sharedTools(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.DSH
+    fun sharedTools(agent: AgentKind) = agent == AgentKind.AGY
 
     // ------------------------------------------------------------------ per agent setup
 
@@ -147,9 +134,6 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         rememberChoices = false,
         extraRules = listOf(buildJsonObject { put("action", "question"); put("resource", "*"); put("effect", "deny") })
     ).also { it.start() }
-
-    private fun newDsh() = DshChatBackend(app, scope, ChatSessionStore(), vm.dshPrefs, DshBridgeClient(),
-        rememberChoices = false, skipQuestions = true).also { it.start() }
 
     private fun headersJson() = JsonObject(deviceHeaders.mapValues { JsonPrimitive(it.value) })
 
@@ -243,13 +227,12 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
     private fun rule(action: String, effect: String) = buildJsonObject { put("action", action); put("resource", "*"); put("effect", effect) }
 
     /**
-     * Keeps the one global entry Antigravity and DeepSeek Harness need in step with the Teams MCP grant: added when it
+     * Keeps the one global entry Antigravity needs in step with the Teams MCP grant: added when it
      * is on (and [install] allows it now), removed when the user turns it off, so it never lingers unmanaged.
      */
     internal suspend fun syncGlobalTools(agent: AgentKind, install: Boolean = true) {
         when (agent) {
             AgentKind.AGY -> if (!TeamCore.teamMcpEnabled(agent)) removeAgyTools() else if (install) ensureAgyTools()
-            AgentKind.DSH -> if (!TeamCore.teamMcpEnabled(agent)) removeDshTools() else if (install) ensureDshTools()
             else -> {}
         }
     }
@@ -268,32 +251,13 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         runCatching { vm.deleteMcpServer(ours.name) }.onFailure { Log.w(TAG, "AGY team tools removal: ${it.message}") }
     }
 
-    /** DeepSeek Harness' global `antigem_team` MCP entry (only while the Teams MCP grant is on). */
-    private suspend fun ensureDshTools() {
-        val settings = vm.dshBackend.settings
-        val cfg = settings.load() ?: return
-        val wanted = DshMcpServer(name = GLOBAL_NAME, transport = "streamable-http", url = "$baseUrl/team", headers = deviceHeaders)
-        if (cfg.mcp.any { it.name == GLOBAL_NAME && it.url == wanted.url && it.headers == wanted.headers && !it.disabled }) return
-        settings.saveMcp(cfg.mcp.filter { it.name != GLOBAL_NAME } + wanted)
-        delay(500)
-    }
-
-    private suspend fun removeDshTools() {
-        val settings = vm.dshBackend.settings
-        val cfg = settings.load() ?: return
-        val ours = cfg.mcp.filter { it.name == GLOBAL_NAME && it.url == "$baseUrl/team" }
-        if (ours.isEmpty()) return
-        settings.saveMcp(cfg.mcp - ours.toSet())
-        delay(500)
-    }
-
     companion object {
         private const val TAG = "TeamsEngine"
         /** Server name in a member's own MCP config (Claude, Codex): tools show as mcp__team__team_info etc. */
         const val MCP_NAME = "team"
         /** OpenCode's shared server: tool ids antigem_team_team_info etc. */
         const val OPENCODE_SERVER = "antigem_team"
-        /** Antigravity's and DeepSeek Harness' global entry. */
+        /** Antigravity's global entry. */
         const val GLOBAL_NAME = "antigem_team"
 
         fun openCodeAgentId(sessionId: String) = "crew-" + sessionId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(60)

@@ -7,9 +7,6 @@ import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.codex.CodexBridgeClient
 import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.codex.CodexPreferences
-import ai.antigem.data.agent.dsh.DshBridgeClient
-import ai.antigem.data.agent.dsh.DshJson
-import ai.antigem.data.agent.dsh.DshMcpServer
 import ai.antigem.data.agent.opencode.OpenCodeBridgeClient
 import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.local.chroot.ChrootManager
@@ -31,7 +28,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * mcp_mcp: the MCP servers of Kirino's harnesses (agy, opencode, codex, dsh) as a management surface, plus the
+ * mcp_mcp: the MCP servers of Kirino's harnesses (agy, opencode, codex) as a management surface, plus the
  * Kirino Ultra Max per-harness tool grants. It reads and writes each harness's own config through the same APIs its
  * settings page uses, and never prints a secret header or environment value.
  *
@@ -41,14 +38,14 @@ import org.json.JSONObject
  */
 object McpManagerMcp {
 
-    const val INSTRUCTIONS = "Manages the MCP servers of Kirino's harnesses (agy, opencode, codex, dsh): list them " +
+    const val INSTRUCTIONS = "Manages the MCP servers of Kirino's harnesses (agy, opencode, codex): list them " +
         "(mcp_list), create or update one (mcp_upsert), turn one on or off (mcp_toggle), delete one (mcp_delete), and " +
         "reload one (mcp_refresh). It also manages which Kirino Ultra Max tool groups an agent may use " +
         "(mcp_kirino_groups, mcp_kirino_set). Secret headers and environment values are shown redacted. Turning off or " +
         "deleting the Kirino connection itself, or removing mcp_mcp from a profile, needs force_self=true."
 
     private enum class Agent(val id: String) {
-        AGY("agy"), OPENCODE("opencode"), CODEX("codex"), DSH("dsh");
+        AGY("agy"), OPENCODE("opencode"), CODEX("codex");
 
         companion object {
             fun parse(value: String): Agent =
@@ -105,11 +102,11 @@ object McpManagerMcp {
         put("annotations", JSONObject().put("readOnlyHint", readOnly))
     }
 
-    private val AGENT_ENUM = listOf("agy", "opencode", "codex", "dsh")
+    private val AGENT_ENUM = listOf("agy", "opencode", "codex")
 
     fun tools(): JSONArray = KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("mcp_list",
-            "List the MCP servers configured for one harness or all of them (agy, opencode, codex, dsh): name, " +
+            "List the MCP servers configured for one harness or all of them (agy, opencode, codex): name, " +
                 "transport (stdio/http/sse), whether it is enabled, its live status, command/args or URL, tool count " +
                 "where the harness reports it, and redacted headers/env.",
             true, emptyList(),
@@ -147,7 +144,7 @@ object McpManagerMcp {
             "force_self" to prop("boolean", "Allow deleting the Kirino connection itself (default false).")))
         put(tool("mcp_refresh",
             "Reload a harness's MCP servers and report the current list. AGY refreshes its daemon (optionally " +
-                "reporting one server); Codex reloads its MCP servers; OpenCode and dsh re-read their config.",
+                "reporting one server); Codex reloads its MCP servers; OpenCode re-reads its config.",
             false, listOf("agent"),
             "agent" to prop("string", "Which harness.", AGENT_ENUM),
             "name" to prop("string", "AGY only: report this server after the refresh.")))
@@ -213,7 +210,6 @@ object McpManagerMcp {
         Agent.AGY -> agyList()
         Agent.OPENCODE -> openCodeList()
         Agent.CODEX -> codexList(context)
-        Agent.DSH -> dshList()
     }
 
     private fun server(
@@ -433,23 +429,6 @@ object McpManagerMcp {
         }
     }
 
-    // ---- DeepSeek Harness
-
-    private suspend fun dshList(): JSONArray {
-        val servers = DshBridgeClient().config().getOrThrow().mcp
-        return JSONArray().apply {
-            for (s in servers) {
-                put(server(
-                    name = s.name,
-                    transport = if (s.transport == "stdio") "stdio" else "http",
-                    enabled = !s.disabled,
-                    status = if (s.disabled) "disabled" else "configured",
-                    command = s.command, args = s.args, env = s.env, url = s.url, headers = s.headers
-                ))
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ upsert
 
     private data class Spec(
@@ -508,7 +487,6 @@ object McpManagerMcp {
             Agent.AGY -> agyUpsert(spec)
             Agent.OPENCODE -> openCodeUpsert(spec)
             Agent.CODEX -> codexUpsert(context, spec)
-            Agent.DSH -> dshUpsert(spec)
         }
     }
 
@@ -567,26 +545,8 @@ object McpManagerMcp {
         return mutation("codex", spec, if (existed) "updated" else "created")
     }
 
-    private suspend fun dshUpsert(spec: Spec): JSONObject {
-        val client = DshBridgeClient()
-        val current = client.config().getOrThrow().mcp
-        val existed = current.any { it.name == spec.name }
-        val list = current.filterNot { it.name == spec.name } + DshMcpServer(
-            name = spec.name,
-            transport = if (spec.remote) "streamable-http" else "stdio",
-            command = spec.argv.firstOrNull().orEmpty(),
-            args = spec.argv.drop(1),
-            env = spec.env,
-            url = spec.url,
-            headers = spec.headers,
-            disabled = !spec.enabled
-        )
-        val saved = client.saveConfig(dshMcpPatch(list)).getOrThrow()
-        return mutation("dsh", spec, if (existed) "updated" else "created", restartPending = saved.restartPending)
-    }
-
     private fun mutation(
-        agent: String, spec: Spec, action: String, warning: String? = null, restartPending: Boolean? = null
+        agent: String, spec: Spec, action: String, warning: String? = null
     ) = json(JSONObject().apply {
         put("ok", true)
         put("agent", agent)
@@ -598,10 +558,6 @@ object McpManagerMcp {
             ?: "This is the Kirino connection's own entry: if the agent stops reaching Kirino, restore it from its MCP settings."
                 .takeIf { spec.name.lowercase() in SELF_SERVERS }
         note?.let { put("warning", it) }
-        restartPending?.let {
-            put("restart_pending", it)
-            if (it) put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
-        }
     })
 
     // ------------------------------------------------------------------ toggle / delete
@@ -628,7 +584,6 @@ object McpManagerMcp {
                 codexBackend(context).setMcpEnabled(name, enabled).getOrThrow()
                 json(simple("codex", name, "enabled" to enabled))
             }
-            Agent.DSH -> dshToggle(name, enabled)
         }
     }
 
@@ -641,17 +596,6 @@ object McpManagerMcp {
         val live = runCatching { AgyHubClient().toggleMcpServer(name, enabled) }
         val result = simple("agy", name, "enabled" to enabled)
         live.exceptionOrNull()?.message?.let { result.put("warning", "The config was saved, but the AGY daemon did not apply it: $it") }
-        return json(result)
-    }
-
-    private suspend fun dshToggle(name: String, enabled: Boolean): JSONObject {
-        val client = DshBridgeClient()
-        val current = client.config().getOrThrow().mcp
-        if (current.none { it.name == name }) error("No dsh MCP server named '$name'")
-        val saved = client.saveConfig(dshMcpPatch(current.map { if (it.name == name) it.copy(disabled = !enabled) else it })).getOrThrow()
-        val result = simple("dsh", name, "enabled" to enabled)
-        result.put("restart_pending", saved.restartPending)
-        if (saved.restartPending) result.put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
         return json(result)
     }
 
@@ -669,7 +613,6 @@ object McpManagerMcp {
                 codexBackend(context).removeMcp(name).getOrThrow()
                 json(simple("codex", name, "deleted" to true))
             }
-            Agent.DSH -> dshDelete(name)
         }
     }
 
@@ -683,21 +626,6 @@ object McpManagerMcp {
         val result = simple("agy", name, "deleted" to true)
         refresh.exceptionOrNull()?.message?.let { result.put("warning", "Deleted from the config, but the AGY daemon did not refresh: $it") }
         return json(result)
-    }
-
-    private suspend fun dshDelete(name: String): JSONObject {
-        val client = DshBridgeClient()
-        val current = client.config().getOrThrow().mcp
-        if (current.none { it.name == name }) error("No dsh MCP server named '$name'")
-        val saved = client.saveConfig(dshMcpPatch(current.filterNot { it.name == name })).getOrThrow()
-        val result = simple("dsh", name, "deleted" to true)
-        result.put("restart_pending", saved.restartPending)
-        if (saved.restartPending) result.put("note", "dsh applies MCP changes when it restarts (it restarts by itself on its next idle use).")
-        return json(result)
-    }
-
-    private fun dshMcpPatch(list: List<DshMcpServer>): JsonObject = buildJsonObject {
-        put("mcp", buildJsonArray { list.forEach { add(DshJson.encodeToJsonElement(DshMcpServer.serializer(), it)) } })
     }
 
     private fun simple(agent: String, name: String, vararg fields: Pair<String, Any>) = JSONObject().apply {
@@ -730,9 +658,6 @@ object McpManagerMcp {
                 backend.client.rpc("config/mcpServer/reload").getOrThrow()
                 json(JSONObject().put("agent", "codex").put("refreshed", true).put("servers", codexList(context)))
             }
-            Agent.DSH -> json(JSONObject().put("agent", "dsh").put("refreshed", true)
-                .put("note", "dsh reads its MCP list when it starts; changes apply on its next restart.")
-                .put("servers", dshList()))
         }
     }
 
@@ -743,7 +668,7 @@ object McpManagerMcp {
 
     private fun claudeProfileFailure(agent: String) = failure(
         "Claude has no Kirino Ultra Max profile: it manages MCP servers in its own settings. " +
-            "Use agy, opencode, codex or dsh (got \"$agent\")."
+            "Use agy, opencode or codex (got \"$agent\")."
     )
 
     private fun presetSets(tools: List<KirinoMcpAccess.Tool>): Map<String, Set<String>> = linkedMapOf(

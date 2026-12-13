@@ -22,9 +22,9 @@ object Persona {
         val teamNotes: Map<String, String>,
         /** Every member of the company (for names and roles). */
         val roster: List<Member>,
-        /** The member's agent has `team_mcp` (false: AGY / dsh before the user allowed the global entry). */
+        /** The member's agent has `team_mcp` (false: AGY before the user allowed the global entry). */
         val hasTools: Boolean,
-        /** Tools come through a shared server that needs the `me` argument (Antigravity, DeepSeek Harness). */
+        /** Tools come through a shared server that needs the `me` argument (Antigravity). */
         val meToken: String? = null,
         /** Colleague id → facts made by code ("worked together 7× · last 3 Dec · …", docs/teams/05-growth.md). */
         val stats: Map<String, String> = emptyMap()

@@ -40,7 +40,6 @@ object MemberHealth {
             }
             AgentKind.CODEX -> vm.codexBackend.state.value.let { if (it.isBlocking) return Status(false, "Codex: ${it.label}", fixOf(it.label)) }
             AgentKind.OPENCODE -> vm.openCodeBackend.state.value.let { if (it.isBlocking) return Status(false, "OpenCode: ${it.label}", fixOf(it.label)) }
-            AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "DeepSeek Harness: ${it.label}", fixOf(it.label)) }
             AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Antigravity is not reachable", Fix.OPEN_TROUBLESHOOT)
             AgentKind.LOCAL -> {}
         }
@@ -63,7 +62,6 @@ object MemberHealth {
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
-        AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
         AgentKind.LOCAL -> emptyList()
     }
@@ -74,7 +72,7 @@ object MemberHealth {
         val models = modelsOf(vm, agent)
         if (models.isNotEmpty() && (wanted.isBlank() || models.any { it.id == wanted })) return false
         if (refreshing(vm, agent)) return true
-        val canRefresh = agent == AgentKind.OPENCODE || agent == AgentKind.CODEX || agent == AgentKind.DSH
+        val canRefresh = agent == AgentKind.OPENCODE || agent == AgentKind.CODEX
         if (!canRefresh) return false
         // one refresh per agent and model a minute: a health check runs on every recomposition
         val key = "$agent:$wanted"
@@ -85,7 +83,6 @@ object MemberHealth {
         when (agent) {
             AgentKind.OPENCODE -> vm.openCodeBackend.refreshModels()
             AgentKind.CODEX -> vm.codexBackend.refreshModels()
-            AgentKind.DSH -> vm.dshBackend.refreshModels()
             else -> {}
         }
         return true
@@ -96,7 +93,6 @@ object MemberHealth {
         AgentKind.CLAUDE -> vm.claudeBackend.isRefreshingModels.value
         AgentKind.OPENCODE -> vm.openCodeBackend.isRefreshingModels.value
         AgentKind.CODEX -> vm.codexBackend.isRefreshingModels.value
-        AgentKind.DSH -> vm.dshBackend.isRefreshingModels.value
         AgentKind.AGY -> vm.agyBackend.isRefreshingModels.value
         AgentKind.LOCAL -> false
     }
@@ -112,7 +108,6 @@ object MemberHealth {
         AgentKind.CLAUDE -> vm.claudeBackend.modelInfos.value.find { it.value == model }?.supportedEffortLevels.orEmpty()
             .ifEmpty { listOf("low", "medium", "high", "xhigh", "max") }
         AgentKind.CODEX -> vm.codexBackend.effortsOf(model).ifEmpty { listOf("minimal", "low", "medium", "high", "xhigh") }
-        AgentKind.DSH -> vm.dshBackend.effortsOf(model)
         else -> emptyList()
     }
 
@@ -122,7 +117,6 @@ object MemberHealth {
         val levels = when (agent) {
             AgentKind.CLAUDE -> vm.claudeBackend.modelInfos.value.find { it.value == model }?.supportedEffortLevels.orEmpty()
             AgentKind.CODEX -> vm.codexBackend.effortsOf(model)
-            AgentKind.DSH -> vm.dshBackend.effortsOf(model)
             else -> return ""
         }
         if (levels.isEmpty() || wanted in levels) return wanted
@@ -136,7 +130,6 @@ object MemberHealth {
         AgentKind.CODEX -> "Codex"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.AGY -> "Antigravity"
-        AgentKind.DSH -> "DeepSeek Harness"
         AgentKind.LOCAL -> "On-device"
     }
 

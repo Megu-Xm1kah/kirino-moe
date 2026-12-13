@@ -1,4 +1,4 @@
-// Package attention keeps, for every chat the bridge runs (Claude, OpenCode, Codex, DeepSeek Harness), what the app needs to tell the
+// Package attention keeps, for every chat the bridge runs (Claude, OpenCode, Codex), what the app needs to tell the
 // user without opening that chat: working, waiting for them (an approval or a question), finished or failed, the step
 // it is on, and what waits. The app shows it as notifications, an in-app banner and on the floating pet.
 //
@@ -26,7 +26,6 @@ const (
 	Claude   = "claude"
 	OpenCode = "opencode"
 	Codex    = "codex"
-	DSH      = "dsh"
 )
 
 // Chat states.

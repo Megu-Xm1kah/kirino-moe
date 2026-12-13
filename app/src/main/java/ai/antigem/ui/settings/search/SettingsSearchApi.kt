@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
  * The generateSettingsIndex build task reads these calls from the sources and writes the search index
  * (GeneratedSettingsIndex), so the arguments must be plain: `SettingsSection.X`, `L.a.b.c` texts (no function texts
  * with {placeholders}), string literals. Named arguments: hint, keywords, page (a sub-page: ClaudeSettingsPage /
- * OpenCodeSettingsPage / CodexSettingsPage / DshSettingsPage name), jarvis (the Jarvis setting key whose value search
+ * OpenCodeSettingsPage / CodexSettingsPage name), jarvis (the Jarvis setting key whose value search
  * shows, a switch for true/false ones). At run time the call only makes the row the target of a search result:
  * the page scrolls to it and it flashes.
  *

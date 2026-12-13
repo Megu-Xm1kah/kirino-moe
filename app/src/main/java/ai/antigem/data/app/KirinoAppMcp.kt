@@ -500,7 +500,6 @@ object KirinoAppMcp {
         "claude" -> AgentKind.CLAUDE
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
-        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
         "local" -> AgentKind.LOCAL
         else -> null
     }
@@ -521,7 +520,7 @@ object KirinoAppMcp {
         return when (name) {
             "new_chat" -> {
                 val agent = if (value.isBlank()) null else agentKind(value)
-                    ?: return error("Unknown agent \"$value\". Agents: agy, claude, opencode, codex, dsh, local.")
+                    ?: return error("Unknown agent \"$value\". Agents: agy, claude, opencode, codex, local.")
                 if (agent != null && agent !in vm.enabledAgents.value) {
                     return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
                 }
@@ -536,7 +535,7 @@ object KirinoAppMcp {
                 })
             }
             "new_chat_agent", "agent" -> {
-                val agent = agentKind(value) ?: return error("Pass value: agy, claude, opencode, codex, dsh or local.")
+                val agent = agentKind(value) ?: return error("Pass value: agy, claude, opencode, codex or local.")
                 if (agent !in vm.enabledAgents.value) {
                     return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
                 }

@@ -150,9 +150,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     /** One Codex page (which one: the dialog's codexPage). */
     CODEX_PAGE({ L.common.codex }, { L.settings.dialog.accountCliUsageLimitsPermissionsMcp }),
     LOCAL({ L.common.onDevice }, { L.settings.dialog.modelsOnThisPhonesGpuChat }),
-    DSH({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
-    /** One DeepSeek Harness page (which one: the dialog's dshPage). */
-    DSH_PAGE({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),
     AGENT_MEMORY({ L.settings.dialog.agentMemoryHistory }, { L.settings.dialog.memoriesEveryAgentKeepsAcrossChats }),
@@ -183,7 +180,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         CLAUDE_PAGE -> CLAUDE
         OPENCODE_PAGE -> OPENCODE
         CODEX_PAGE -> CODEX
-        DSH_PAGE -> DSH
         TERMUX_API -> TERMUX_SUPPORT
         // with the Ubuntu chroot the X11 row is on the main page (Termux Support is Termux-only there)
         X11_DESKTOP -> if (chrootRunsPhone()) MAIN else TERMUX_SUPPORT
@@ -220,7 +216,6 @@ private data class SearchReturn(
     val claudePage: ai.antigem.ui.claude.ClaudeSettingsPage,
     val openCodePage: ai.antigem.ui.opencode.OpenCodeSettingsPage,
     val codexPage: ai.antigem.ui.codex.CodexSettingsPage,
-    val dshPage: ai.antigem.ui.dsh.DshSettingsPage,
 ) : java.io.Serializable
 
 /** This page is [page], or Back leads from it to [page] (a page opened from it, or from one of those). */
@@ -373,9 +368,6 @@ fun SettingsDialog(
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
     /** Opens on this Codex page (e.g. Account & CLI from an Install button). */
     initialCodexPage: ai.antigem.ui.codex.CodexSettingsPage? = null,
-    dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
-    /** Opens on this DeepSeek Harness page (e.g. Install from the chat's setup card). */
-    initialDshPage: ai.antigem.ui.dsh.DshSettingsPage? = null,
     /** Antigravity's status and Google account, for its Account & CLI page (null: Antigravity is off). */
     agyStatus: ai.antigem.ui.agents.AgentStatusEntry? = null,
     agyAuth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo = ai.antigem.data.remote.AgyHubClient.AgyAuthInfo(),
@@ -400,7 +392,6 @@ fun SettingsDialog(
     var languageTextsId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.i18n.LanguageManager.currentId) }
     var openCodePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER) }
     var codexPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT) }
-    var dshPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
     // ...and Developer & Device keeps its expansion while a device tool page is open
@@ -421,7 +412,6 @@ fun SettingsDialog(
             SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> claude != null && ai.antigem.domain.model.AgentKind.CLAUDE in enabledAgents
             SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> openCode != null && ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents
             SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> codex != null && ai.antigem.domain.model.AgentKind.CODEX in enabledAgents
-            SettingsSection.DSH, SettingsSection.DSH_PAGE -> dsh != null && ai.antigem.domain.model.AgentKind.DSH in enabledAgents
             SettingsSection.LOCAL -> ai.antigem.domain.model.AgentKind.LOCAL in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> ai.antigem.domain.model.AgentKind.AGY in enabledAgents
@@ -430,7 +420,7 @@ fun SettingsDialog(
             else -> true
         }
     }
-    LaunchedEffect(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage) {
+    LaunchedEffect(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage) {
         val destination = when {
             initialOpenCodePage != null && openCode != null -> {
                 openCodePage = initialOpenCodePage
@@ -439,10 +429,6 @@ fun SettingsDialog(
             initialCodexPage != null && codex != null -> {
                 codexPage = initialCodexPage
                 SettingsSection.CODEX_PAGE
-            }
-            initialDshPage != null && dsh != null -> {
-                dshPage = initialDshPage
-                SettingsSection.DSH_PAGE
             }
             initialSection != null -> initialSection
             initialClaudePage != null && claude != null -> {
@@ -467,7 +453,7 @@ fun SettingsDialog(
     // built off the main thread when Settings opens (a few ms), again for another language or other agents
     var searchIndex by remember { mutableStateOf<ai.antigem.ui.settings.search.SettingsSearchIndex?>(null) }
     val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, enabledAgents, mcpNames, claude, openCode, codex, dsh, developerOn) {
+    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, enabledAgents, mcpNames, claude, openCode, codex, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 val search = ai.antigem.ui.settings.search.SettingsSearchData
@@ -521,7 +507,6 @@ fun SettingsDialog(
             claudePage = r.claudePage
             openCodePage = r.openCodePage
             codexPage = r.codexPage
-            dshPage = r.dshPage
             currentSection = r.from
         }
         searchReturn = null
@@ -582,12 +567,11 @@ fun SettingsDialog(
     fun openSearchResult(e: ai.antigem.ui.settings.search.SettingsIndexEntry) {
         leave {
             // the page search was opened from, as it is now (the first result's; later results keep it)
-            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage, dshPage)
+            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage)
             when (e.section) {
                 SettingsSection.CLAUDE_PAGE -> e.page?.let { p -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { claudePage = it } }
                 SettingsSection.OPENCODE_PAGE -> e.page?.let { p -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { openCodePage = it } }
                 SettingsSection.CODEX_PAGE -> e.page?.let { p -> ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == p }?.let { codexPage = it } }
-                SettingsSection.DSH_PAGE -> e.page?.let { p -> ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { dshPage = it } }
                 else -> Unit
             }
             val nav = ai.antigem.ui.settings.search.SettingsSearchNav
@@ -646,11 +630,10 @@ fun SettingsDialog(
                     val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
                     val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
-                    val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
                     Column {
                         Text(
                             text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(claudePage.title) else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) dshPage.title else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -664,7 +647,7 @@ fun SettingsDialog(
                         if (currentSection != SettingsSection.MAIN) {
                             Text(
                                 text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else currentSection.subtitle,
+                                    else if (isCodexPage) codexPage.subtitle else currentSection.subtitle,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 1,
@@ -763,7 +746,6 @@ fun SettingsDialog(
                         claude = claude,
                         openCode = openCode,
                         codex = codex,
-                        dsh = dsh,
                         onSearch = { searchOpen = true },
                         onNavigate = { currentSection = it }
                     )
@@ -1038,15 +1020,6 @@ fun SettingsDialog(
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
                         ai.antigem.ui.codex.CodexSettingsScreen(codex, codexPage)
                     }
-                    SettingsSection.DSH -> if (dsh != null) {
-                        ai.antigem.ui.dsh.DshSettingsGroup(dsh, cardBg) { page ->
-                            dshPage = page
-                            currentSection = SettingsSection.DSH_PAGE
-                        }
-                    }
-                    SettingsSection.DSH_PAGE -> if (dsh != null) {
-                        ai.antigem.ui.dsh.DshSettingsScreen(dsh, dshPage)
-                    }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         ai.antigem.ui.opencode.OpenCodeSettingsScreen(openCode, openCodePage)
                     }
@@ -1164,7 +1137,6 @@ private fun MainSettingsMenu(
     claude: ai.antigem.ui.claude.ClaudeSettingsDeps? = null,
     openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
-    dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = setOf(ai.antigem.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
@@ -1176,8 +1148,6 @@ private fun MainSettingsMenu(
     val codexOn = ai.antigem.domain.model.AgentKind.CODEX in enabledAgents
     val localOn = ai.antigem.domain.model.AgentKind.LOCAL in enabledAgents
     val codexState = codex?.state?.collectAsState()?.value
-    val dshOn = ai.antigem.domain.model.AgentKind.DSH in enabledAgents
-    val dshState = dsh?.state?.collectAsState()?.value
     val c = ai.antigem.theme.AppColors
     val appContext = LocalContext.current
     // read again whenever the main page comes back (it leaves the composition while a page is open)
@@ -1262,13 +1232,11 @@ private fun MainSettingsMenu(
                     ai.antigem.domain.model.AgentKind.OPENCODE -> "OpenCode"
                     ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
                     ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
-                    ai.antigem.domain.model.AgentKind.DSH -> L.common.deepseekHarness
                 }
             }
         claudeOn -> L.common.claudeCode
         openCodeOn -> "OpenCode"
         codexOn -> L.common.codex
-        dshOn -> L.common.deepseekHarness
         localOn -> L.common.onDevice
         else -> L.common.antigravity
     }
@@ -1329,8 +1297,6 @@ private fun MainSettingsMenu(
                         if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
                     if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
                         if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                    if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, ai.antigem.ui.components.DshAccent, dshState?.label,
-                        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
                     if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
                     row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
                     row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink)

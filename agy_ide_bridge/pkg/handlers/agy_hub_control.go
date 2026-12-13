@@ -26,7 +26,7 @@ func (h *Handler) AgyHubControlHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "stop":
-		// only the hub: the bridge, OpenCode, Codex, DeepSeek Harness and Claude stay up
+		// only the hub: the bridge, OpenCode, Codex and Claude stay up
 		h.HubManager.SetStoppedByUser(true)
 		h.HubManager.StopProcess()
 	case "restart":

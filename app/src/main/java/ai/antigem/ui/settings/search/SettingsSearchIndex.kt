@@ -13,7 +13,7 @@ internal class SettingsIndexEntry(
     /** The same in every language (recently opened results are kept by it). */
     val id: String,
     val section: SettingsSection,
-    /** A sub-page of [section]: a ClaudeSettingsPage / OpenCodeSettingsPage / CodexSettingsPage / DshSettingsPage name, or a pet id. */
+    /** A sub-page of [section]: a ClaudeSettingsPage / OpenCodeSettingsPage / CodexSettingsPage name. */
     val page: String?,
     val title: String,
     val hint: String?,
