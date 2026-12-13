@@ -393,7 +393,9 @@ object ChatMcp {
         val hidden = ai.antigem.data.agent.HiddenChats.hiddenFromList.value
         val enabled = vm.enabledAgents.value
         // the same visibility allConversations applies: a disabled agent's cached chat is not listed
-        val unstarted = created.values.filter { it.id !in listedIds && it.id !in hidden && it.agent in enabled }
+        val unstarted = created.values.filter {
+            it.id !in listedIds && it.id !in hidden && it.agent in enabled && ai.antigem.data.chat.PendingChatDrafts.has(it.id)
+        }
         val base = (vm.conversations.value + unstarted).distinctBy { it.id }
 
         // with recursive: every descendant of parent, breadth first, with its depth (cycle-safe, parent excluded)
@@ -450,7 +452,8 @@ object ChatMcp {
                 waitingCounts = countsOf(conv.id),
                 pinnedIds = pinnedIds,
                 // a prompted chat has a session already; it is only waiting for the sidebar to sync
-                unstarted = conv.id !in listedIds && conv.id !in prompted
+                unstarted = (conv.id !in prompted && ai.antigem.data.chat.PendingChatDrafts.has(conv.id)) ||
+                    (conv.id !in listedIds && conv.id !in prompted)
             ).apply { depthOf[conv.id]?.let { put("depth", it) } }
         }
         return json(paged("chats", rows, args))
@@ -661,9 +664,12 @@ object ChatMcp {
             createdWatchJob.getAndSet(null)?.cancel()
             createdWatchVm.set(vm)
             val job = vm.viewModelScope.launch {
-                vm.allConversations.collect { all ->
-                    val ids = all.mapTo(HashSet()) { it.id }
+                vm.listedConversations.collect { listed ->
+                    val ids = listed.mapTo(HashSet()) { it.id }
                     created.keys.forEach { id -> if (id in ids) created.remove(id) }
+                    // a draft whose real session is listed is done: the backend row takes over, now and after a restart
+                    ai.antigem.data.chat.PendingChatDrafts.init(vm.getApplication())
+                    ai.antigem.data.chat.PendingChatDrafts.prune(ids)
                 }
             }
             createdWatchJob.set(job)
@@ -802,6 +808,8 @@ object ChatMcp {
             if (vm.currentConversation.value?.id == conv.id) vm.startNewChat(conv.agent)
         }
         created.remove(conv.id)
+        // an empty chat's persisted row goes with it, so it never resurrects
+        ai.antigem.data.chat.PendingChatDrafts.remove(conv.id)
         return json(JSONObject().apply {
             put("deleted", gone)
             put("id", conv.id)
@@ -1086,6 +1094,8 @@ object ChatMcp {
     }
 
     private suspend fun prompt(vm: ChatViewModel, args: JSONObject): JSONObject {
+        // a draft is evicted as soon as the real session is listed, also after a restart
+        watchCreated(vm)
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         val text = args.optString("text").trim()
         val rawImages = args.opt("images")
@@ -1109,6 +1119,8 @@ object ChatMcp {
         if (JarvisDriver.isBusy(conv.id)) {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
+        // an empty chat keeps its AGY model/effort only in memory: re-apply what it was started with
+        vm.applyDraftConfig(conv.id, conv.agent)
         val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
@@ -1223,6 +1235,29 @@ object ChatMcp {
                     created[chatId] = it
                     if (vm.allConversations.value.any { live -> live.id == chatId }) created.remove(chatId)
                 }
+            ai.antigem.data.chat.PendingChatDrafts.init(vm.getApplication())
+            if (listed == null) {
+                // an empty chat its agent does not list yet: kept (with what it was started with) so the sidebar
+                // still has it after a restart, until the real session is listed or the chat is deleted
+                val parent = parentId.takeIf { it != chatId }
+                ai.antigem.data.chat.PendingChatDrafts.put(
+                    conv.copy(title = conv.title.ifBlank { title ?: "New Chat" }, parentConversationId = parent),
+                    ai.antigem.data.chat.PendingChatDrafts.Config(
+                        id = chatId,
+                        model = args.optString("model").trim(),
+                        effort = effort.orEmpty(),
+                        mode = mode.orEmpty(),
+                        parent = parent.orEmpty(),
+                        workspace = args.optString("project").trim(),
+                        createdAt = conv.createdAt
+                    )
+                )
+                // the list may have picked the session up between the read above and this save
+                ai.antigem.data.chat.PendingChatDrafts.prune(vm.listedConversations.value.mapTo(HashSet()) { it.id })
+            } else {
+                // it is a real listed session: a draft left from an earlier run is not needed
+                ai.antigem.data.chat.PendingChatDrafts.remove(chatId)
+            }
             return json(row(vm, conv).apply {
                 put("started", true)
                 put("parent", parentId)

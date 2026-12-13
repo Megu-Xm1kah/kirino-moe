@@ -103,6 +103,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ChatTails.init(application)
         // chats an orchestrator marked read-only: the viewer bar reads it, chat_mcp writes it
         ai.antigem.data.chat.ChatReadOnly.init(application)
+        // empty chats chat_new started: kept in the sidebar across restarts until their session is listed
+        ai.antigem.data.chat.PendingChatDrafts.init(application)
         // an opened card whose output came cut (a preview, an Antigravity step without its detail): the open chat's
         // agent reads it whole
         // the first view model keeps it: the floating window has a second one, and it must not take the main's
@@ -211,6 +213,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         allConversations.value.find { it.id == conversationId }?.agent
             ?: store.currentConversation.value?.takeIf { it.id == conversationId }?.agent
             ?: AgentKind.AGY
+
+    /**
+     * An empty chat chat_new started keeps its AGY model/effort only in memory: re-apply what was saved when it is
+     * opened or prompted, so after a restart it does not fall back to the picker's model.
+     */
+    fun applyDraftConfig(id: String, agent: AgentKind = agentOf(id)) {
+        val draft = ai.antigem.data.chat.PendingChatDrafts.configOf(id) ?: return
+        if (agent != AgentKind.AGY) return
+        val base = draft.model.ifBlank { agyBackend.selectedModelId.value }
+        val chosen = draft.effort.takeIf { it.isNotBlank() }
+            ?.let { agyBackend.modelAtLevel(base, it).getOrNull() }
+            ?: draft.model
+        if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
+    }
 
     private fun claudeNotSupported(action: String) {
         ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.actionIsNotAvailableInClaude(action), ai.antigem.ui.components.ChatToastType.INFO)
@@ -494,6 +510,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     /** [agent]: the chat's agent when the caller knows it (a home-screen link: the chat list may not be loaded yet). */
     fun selectConversation(id: String, agent: AgentKind = agentOf(id)) {
+        applyDraftConfig(id, agent)
         ChatPerf.tap(id, agent.name)
         flushMemoryWait()
         when (agent) {
@@ -671,6 +688,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ai.antigem.data.preferences.SummonedChatLinks.forget(id)
         // a read-only mark goes with the chat it was put on
         ai.antigem.data.chat.ChatReadOnly.forget(id)
+        // an empty chat chat_new started goes too, so it never comes back in the sidebar
+        ai.antigem.data.chat.PendingChatDrafts.remove(id)
     }
     fun forkConversation(id: String) {
         flushMemoryWait()
@@ -1198,8 +1217,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val _conversations = store.conversations
-    /** Every conversation of the enabled agents, Jarvis' own chats included. */
-    val allConversations: StateFlow<List<Conversation>> = combine(_conversations, claudeBackend.conversations, openCodeBackend.conversations, combine(codexBackend.conversations, localBackend.conversations, dshBackend.conversations) { x, l, d -> Triple(x, l, d) }, enabledAgents) { agy, claude, openCode, codexLocalDsh, enabled ->
+    /** Every conversation the agents themselves list for the enabled agents; no unstarted drafts. */
+    val listedConversations: StateFlow<List<Conversation>> = combine(_conversations, claudeBackend.conversations, openCodeBackend.conversations, combine(codexBackend.conversations, localBackend.conversations, dshBackend.conversations) { x, l, d -> Triple(x, l, d) }, enabledAgents) { agy, claude, openCode, codexLocalDsh, enabled ->
         val (codex, local, dsh) = codexLocalDsh
         // a disabled agent's chats stay on disk but are not listed
         ((if (AgentKind.AGY in enabled) agy else emptyList()) + (if (AgentKind.CLAUDE in enabled) claude else emptyList()) +
@@ -1208,6 +1227,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .sortedByDescending { it.updatedAt }
             // one row per id: the sidebar keys its rows by id and Compose crashes on a repeated key (the newest copy stays)
             .distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Every conversation of the enabled agents, Jarvis' own chats included, plus the empty chats chat_new started
+     * that their agent does not list yet (kept in [ai.antigem.data.chat.PendingChatDrafts] across restarts). A real
+     * backend row always wins over its draft, so the sidebar never shows a chat twice.
+     */
+    val allConversations: StateFlow<List<Conversation>> = combine(
+        listedConversations, ai.antigem.data.chat.PendingChatDrafts.conversations, enabledAgents
+    ) { listed, drafts, enabled ->
+        val ids = listed.mapTo(HashSet()) { it.id }
+        val pending = drafts.filter { it.id !in ids && it.agent in enabled }
+        (listed + pending).sortedByDescending { it.updatedAt }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
