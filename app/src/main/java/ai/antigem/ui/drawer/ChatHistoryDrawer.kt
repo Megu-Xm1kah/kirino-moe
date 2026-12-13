@@ -2052,17 +2052,22 @@ private fun buildVisibleChatTree(
 }
 
 /**
- * The worker rows shown while a parent is collapsed: active/running branches (and the open chat)
- * first, then the most recent idle ones, up to [MAX_VISIBLE_CHILDREN] in total.
+ * The worker rows shown while a parent is collapsed: keeps active/running branches (and the open
+ * chat) plus the most recent idle ones up to [MAX_VISIBLE_CHILDREN], preserving original order.
  */
 private fun collapsedChildren(
     children: List<Conversation>,
     subagentsByParent: Map<String, List<Conversation>>,
     currentConversationId: String?
 ): List<Conversation> {
+    if (children.size <= MAX_VISIBLE_CHILDREN) return children
     val (active, idle) = children.partition { subtreeHasActiveChat(it, subagentsByParent, currentConversationId) }
     val roomForIdle = (MAX_VISIBLE_CHILDREN - active.size).coerceAtLeast(0)
-    return active + idle.sortedByDescending { it.updatedAt }.take(roomForIdle)
+    val keepIds = buildSet {
+        active.forEach { add(it.id) }
+        idle.sortedByDescending { it.updatedAt }.take(roomForIdle).forEach { add(it.id) }
+    }
+    return children.filter { it.id in keepIds }
 }
 
 /** This chat or anything below it is running or is the open chat (cycle-safe). */
