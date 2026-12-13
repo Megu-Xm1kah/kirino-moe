@@ -495,6 +495,9 @@ class ClaudeChatBackend(
     private fun isOnDisk(id: String) =
         _conversations.value.any { it.id == id } && synchronized(localConversations) { id !in localConversations }
 
+    /** The chat is a real session the bridge lists, not a temporary local row of an empty chat. */
+    fun isConfirmedSession(id: String): Boolean = isOnDisk(id)
+
     /** Stops listening to the current chat (another agent's chat is being opened). */
     /** Chats opened on their newest part whose older turns are not loaded. */
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

@@ -218,7 +218,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Re-applies an empty chat's saved model, effort, mode and workspace when it is opened or prompted after a
      * restart. AGY keeps its model per chat in memory; the other harnesses can switch an existing session.
      */
-    suspend fun restoreDraftConfig(id: String, agent: AgentKind = agentOf(id)) {
+    suspend fun restoreDraftConfig(
+        id: String,
+        agent: AgentKind = agentOf(id),
+        claude: ai.antigem.data.agent.claude.ClaudeChatBackend? = null
+    ) {
         val draft = ai.antigem.data.chat.PendingChatDrafts.configOf(id) ?: return
         val model = draft.model
         val effort = draft.effort.takeIf { it.isNotBlank() }
@@ -230,12 +234,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
             }
             AgentKind.CLAUDE -> {
-                // Claude's setters act on the chat on screen: only apply them when that is this chat
-                if (store.currentConversation.value?.id == id) {
-                    if (model.isNotBlank()) claudeBackend.selectModel(model)
-                    effort?.let { claudeBackend.setEffort(it) }
+                // Claude's setters act on one backend's chat: the on-screen one, or the background one sending
+                val target = claude ?: claudeBackend
+                if (claude != null || store.currentConversation.value?.id == id) {
+                    if (model.isNotBlank()) target.selectModel(model)
+                    effort?.let { target.setEffort(it) }
                     mode?.let { ai.antigem.data.agent.ChatModes.resolve(AgentKind.CLAUDE, it) }
-                        ?.let { claudeBackend.setPermissionMode(it) }
+                        ?.let { target.setPermissionMode(it) }
                 }
             }
             AgentKind.OPENCODE -> {
@@ -256,14 +261,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             AgentKind.LOCAL -> Unit
         }
-        // the folder is applied only while the chat is the one on screen and nothing was sent in it
+        // the folder is applied only while the chat is the one on screen (or on the sending background backend)
         val workspace = draft.workspace
         val current = store.currentConversation.value
-        if (workspace.isNotBlank() && current != null && current.id == id) {
+        if (workspace.isNotBlank() && (current?.id == id || claude?.currentConversation?.value?.id == id)) {
             val uri = ai.antigem.data.remote.HostFileUri.of(workspace)
             when (agent) {
-                AgentKind.AGY -> store.currentConversation.value = current.copy(workspaceUri = uri)
-                AgentKind.CLAUDE -> claudeBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.AGY -> if (current != null && current.id == id) store.currentConversation.value = current.copy(workspaceUri = uri)
+                AgentKind.CLAUDE -> (claude ?: claudeBackend).setWorkspaceOfNewChat(uri)
                 AgentKind.OPENCODE -> openCodeBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.CODEX -> codexBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(uri)
@@ -609,8 +614,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // an empty chat chat_new started: its saved model/effort/mode/workspace is re-applied once it is selected
         if (ai.antigem.data.chat.PendingChatDrafts.has(id)) {
             viewModelScope.launch {
-                withTimeoutOrNull(3_000) { store.currentConversation.first { it?.id == id } }
-                restoreDraftConfig(id, agent)
+                val selected = withTimeoutOrNull(3_000) { store.currentConversation.first { it?.id == id } }
+                // a delayed selection must not overwrite another chat's settings
+                if (selected != null && store.currentConversation.value?.id == id) restoreDraftConfig(id, agent)
             }
         }
     }
@@ -1286,7 +1292,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             listedConversations.collect { listed ->
-                ai.antigem.data.chat.PendingChatDrafts.prune(listed.mapTo(HashSet()) { it.id })
+                // Claude lists a temporary local row for an empty chat: only a session on disk evicts its draft
+                val confirmed = listed.filter {
+                    it.agent != AgentKind.CLAUDE || claudeBackend.isConfirmedSession(it.id)
+                }
+                ai.antigem.data.chat.PendingChatDrafts.prune(confirmed.mapTo(HashSet()) { it.id })
             }
         }
     }

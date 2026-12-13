@@ -125,9 +125,15 @@ object JarvisDriver {
      *
      * [attachments], when given, are exactly what goes with the prompt (an empty list sends none): the input box's
      * attachments are never read, changed or cleared, even in the chat on screen. Null keeps the old behavior, where
-     * a chat on screen takes what the user has in the box.
+     * a chat on screen takes what the user has in the box. [beforeSend], when given, runs on the backend that is about
+     * to send, after it is attached and before the message goes.
      */
-    suspend fun send(id: String, text: String, attachments: List<ChatAttachment>? = null): Result<Unit> = runCatching {
+    suspend fun send(
+        id: String,
+        text: String,
+        attachments: List<ChatAttachment>? = null,
+        beforeSend: (suspend (AgentChatBackend) -> Unit)? = null
+    ): Result<Unit> = runCatching {
         val agent = agentOf(id)
         val prompt = identified(id, text)
         val explicit = attachments != null
@@ -144,25 +150,39 @@ object JarvisDriver {
             } else b.sendMessage(prompt)
         }
         when (agent) {
-            AgentKind.LOCAL -> if (screenFree) deliver(vm.localBackend)
-                else error("Open the on-device chat first: it only runs while it is on screen.")
-            AgentKind.DSH -> if (screenFree) deliver(vm.dshBackend) else {
+            AgentKind.LOCAL -> if (screenFree) {
+                beforeSend?.invoke(vm.localBackend)
+                deliver(vm.localBackend)
+            } else error("Open the on-device chat first: it only runs while it is on screen.")
+            AgentKind.DSH -> if (screenFree) {
+                beforeSend?.invoke(vm.dshBackend)
+                deliver(vm.dshBackend)
+            } else {
                 val fresh = !dsh.containsKey(id)
                 val b = dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.CLAUDE -> if (screenFree) deliver(vm.claudeBackend) else {
+            AgentKind.CLAUDE -> if (screenFree) {
+                beforeSend?.invoke(vm.claudeBackend)
+                deliver(vm.claudeBackend)
+            } else {
                 val fresh = !claude.containsKey(id)
                 val b = claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
                 // a backend that was just attached loads the chat first
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                beforeSend?.invoke(b)
                 deliver(b)
             }
-            AgentKind.OPENCODE -> if (screenFree) deliver(vm.openCodeBackend) else {
+            AgentKind.OPENCODE -> if (screenFree) {
+                beforeSend?.invoke(vm.openCodeBackend)
+                deliver(vm.openCodeBackend)
+            } else {
                 val fresh = !openCode.containsKey(id)
                 val b = openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                beforeSend?.invoke(b)
                 deliver(b)
             }
             AgentKind.AGY -> if (screenFree) deliver(vm.agyBackend) else {
@@ -170,10 +190,14 @@ object JarvisDriver {
                 if (explicit) hub.sendUserPrompt(id, prompt, enum, media = vm.agyBackend.mediaFor(atts)).getOrThrow()
                 else hub.sendUserPrompt(id, prompt, enum).getOrThrow()
             }
-            AgentKind.CODEX -> if (screenFree) deliver(vm.codexBackend) else {
+            AgentKind.CODEX -> if (screenFree) {
+                beforeSend?.invoke(vm.codexBackend)
+                deliver(vm.codexBackend)
+            } else {
                 val fresh = !codex.containsKey(id)
                 val b = codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                beforeSend?.invoke(b)
                 deliver(b)
             }
         }

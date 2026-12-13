@@ -1118,7 +1118,15 @@ object ChatMcp {
         }
         // an empty chat keeps its model/effort/mode/workspace: re-apply what it was started with
         vm.restoreDraftConfig(conv.id, conv.agent)
-        val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
+        val sent = JarvisDriver.send(
+            conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments,
+            beforeSend = { backend ->
+                // the background Claude backend exists only once the send attached it: configure it before the first turn
+                if (conv.agent == AgentKind.CLAUDE) {
+                    vm.restoreDraftConfig(conv.id, conv.agent, backend as? ai.antigem.data.agent.claude.ClaudeChatBackend)
+                }
+            }
+        )
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
         // only a send that went through gives the chat a session; a refused one stays unstarted
