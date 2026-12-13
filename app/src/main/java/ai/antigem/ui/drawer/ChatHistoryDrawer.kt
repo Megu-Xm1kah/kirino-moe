@@ -3398,9 +3398,11 @@ private fun TeamsDrawerTree(
             val unread = remember(ch, version) { ai.antigem.data.teams.TeamCore.unread(ch) }
             TeamsTreeRow(
                 faces = {
-                    ch.memberIds.take(5).forEach { id ->
-                        ai.antigem.data.teams.TeamCore.member(id)?.let { ai.antigem.ui.teams.MemberFace(it, 19.dp) }
-                    }
+                    // fixed-width face stack (up to 3 + a "+N" pill), so every group title starts at the same X
+                    ai.antigem.ui.teams.TeamsFaceStack(
+                        ch.memberIds.mapNotNull { ai.antigem.data.teams.TeamCore.member(it) },
+                        size = 19.dp
+                    )
                 },
                 title = ch.title.ifBlank { L.drawer.chatHistoryDrawer.untitledGroup },
                 open = false,

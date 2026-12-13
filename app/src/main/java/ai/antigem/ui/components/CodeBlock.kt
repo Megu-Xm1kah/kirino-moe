@@ -39,6 +39,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -464,8 +468,35 @@ fun CodeBlock(
             // Ultra-fast windowed syntax-highlighted code rendering (0.5ms layout, zero frame drops)
             val displayText = if (isExpanded || !isLongCode) cachedCode.fullText else cachedCode.previewText
             val horizontalScroll = rememberScrollState()
+            // a ```diff block paints each line's colour across the whole row, behind the one selectable Text
+            val isDiffBlock = remember(language) { language.lowercase().trim() in setOf("diff", "patch", "udiff") }
+            val diffBackgrounds = remember(displayText.text, isDiffBlock) {
+                if (isDiffBlock) diffLineBackgrounds(displayText.text) else emptyList()
+            }
+            var diffLayout by remember(displayText.text, isDiffBlock) { mutableStateOf<TextLayoutResult?>(null) }
 
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (isDiffBlock) Modifier.drawBehind {
+                            val layout = diffLayout ?: return@drawBehind
+                            // the Text's vertical padding, so the rows line up with its lines
+                            val top = 12.dp.toPx()
+                            diffBackgrounds.forEachIndexed { index, background ->
+                                if (background == null || index >= layout.lineCount) return@forEachIndexed
+                                val lineTop = layout.getLineTop(index)
+                                // the next line's top (not this line's bottom) keeps the rows contiguous
+                                val lineBottom = if (index + 1 < layout.lineCount) layout.getLineTop(index + 1) else layout.getLineBottom(index)
+                                drawRect(
+                                    color = background,
+                                    topLeft = Offset(0f, top + lineTop),
+                                    size = Size(size.width, lineBottom - lineTop)
+                                )
+                            }
+                        } else Modifier
+                    )
+            ) {
                 val inFeed = isInFeedSelection()
                 val codeFeed = rememberFeedText(0L)
                 val codeText: @Composable () -> Unit = {
@@ -475,7 +506,10 @@ fun CodeBlock(
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp,
                         softWrap = false,
-                        onTextLayout = { codeFeed?.onTextLayout?.invoke(it) },
+                        onTextLayout = {
+                            if (isDiffBlock) diffLayout = it
+                            codeFeed?.onTextLayout?.invoke(it)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(horizontalScroll)
@@ -820,6 +854,21 @@ private val GENERAL_KW_PATTERN = Pattern.compile("\\b(fun|val|var|class|interfac
 
 private val TYPES_PATTERN = Pattern.compile("\\b(String|Int|Long|Float|Double|Boolean|Char|Byte|Short|List|Map|Set|Array|Any|Unit|Nothing|Throwable|Exception|Result|StateFlow|Flow|MutableStateFlow|Promise|Observable|void|int|float|double|bool|char|number|string|boolean|any|unknown|never|dict|tuple|str)\\b")
 private val FUNCTION_PATTERN = Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\s*\\()")
+
+/**
+ * The full-width row colour behind each line of a ```diff block: added, removed and hunk lines get the editor's
+ * added / removed / info background (null = a plain line). The text itself keeps its colours from
+ * [highlightDiffBlock]; these are drawn across the whole row, not just behind the characters.
+ */
+private fun diffLineBackgrounds(code: String): List<Color?> = code.split('\n').map { line ->
+    when {
+        line.startsWith("+++") || line.startsWith("---") -> null
+        line.startsWith("+") -> AppColors.editorAddedBg
+        line.startsWith("-") -> AppColors.editorRemovedBg
+        line.startsWith("@@") -> AppColors.editorInfoBg
+        else -> null
+    }
+}
 
 /**
  * A ```diff / ```patch block: added lines (a leading +, but not the +++ file header) on the theme's added
