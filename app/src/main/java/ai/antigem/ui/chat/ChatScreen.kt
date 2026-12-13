@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -146,7 +147,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -1636,15 +1636,23 @@ fun ChatScreen(
     // The composer grows (a second line, attachments, a chip strip): the list above it gets shorter. While the user
     // is following the end, pin the end again so the newest message stays clear of the new bottom edge.
     LaunchedEffect(listState) {
-        snapshotFlow { (contentBottomInRoot - messageAreaBottomInRoot).coerceAtLeast(0f) }
-            .distinctUntilChanged()
-            .drop(1)
-            .collect {
-                // only when the end was on screen: a chat opened scrolled up keeps its place
-                if (isAtBottomState.value && shouldAutoScroll && !isKeyboardAnimating) {
-                    listState.scrollToItem(listState.layoutInfo.totalItemsCount)
-                }
+        // The at-bottom flag is read BEFORE the resize is acted on: once the composer grew, the newest rows may
+        // already be pushed out of view and isAtBottom would read false. Keeping the previous value (and the
+        // current one) preserves "the user was following the end" across that frame.
+        var previousBottomBarHeight: Float? = null
+        var wasAtBottom = false
+        snapshotFlow {
+            (contentBottomInRoot - messageAreaBottomInRoot).coerceAtLeast(0f) to isAtBottomState.value
+        }.collect { (barHeight, atBottom) ->
+            val previous = previousBottomBarHeight
+            // previous > 0: the first real measurement only records the state, it never jumps a freshly opened chat
+            if (previous != null && previous > 0f && barHeight > previous && (wasAtBottom || atBottom) &&
+                shouldAutoScroll && !isKeyboardAnimating) {
+                listState.scrollToItem(listState.layoutInfo.totalItemsCount)
             }
+            previousBottomBarHeight = barHeight
+            wasAtBottom = atBottom
+        }
     }
 
 

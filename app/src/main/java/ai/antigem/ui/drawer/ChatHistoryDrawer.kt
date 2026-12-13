@@ -411,22 +411,16 @@ fun ChatHistoryDrawer(
     var expandedParentIds by remember { mutableStateOf(setOf<String>()) }
 
     // Auto expand ancestor parents only when the current conversation is itself a nested subagent
-    LaunchedEffect(currentConversationId) {
+    LaunchedEffect(currentConversationId, effectiveParentById) {
         if (!currentConversationId.isNullOrBlank()) {
             val toExpand = mutableSetOf<String>()
-            val curr = conversations.find { it.id == currentConversationId }
-            if (curr != null) {
-                // Walk up the parent chain to expand all ancestors (nested parent of parent)
-                var pId = curr.parentConversationId
-                while (!pId.isNullOrBlank()) {
-                    val parentConv = conversations.find { it.id == pId }
-                    if (parentConv != null) {
-                        toExpand.add(parentConv.id)
-                        pId = parentConv.parentConversationId
-                    } else {
-                        break
-                    }
-                }
+            // effectiveParentById also holds cross-harness summon edges, not only native parents;
+            // visited keeps bad data with a parent cycle from looping forever.
+            val visited = mutableSetOf<String>()
+            var pId = effectiveParentById[currentConversationId]
+            while (!pId.isNullOrBlank() && visited.add(pId)) {
+                toExpand.add(pId)
+                pId = effectiveParentById[pId]
             }
             if (toExpand.isNotEmpty()) {
                 expandedParentIds = expandedParentIds + toExpand

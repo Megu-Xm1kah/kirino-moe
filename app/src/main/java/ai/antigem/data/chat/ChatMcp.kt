@@ -2,6 +2,7 @@ package ai.antigem.data.chat
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import ai.antigem.data.agent.ChatModes
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
@@ -19,7 +20,9 @@ import ai.antigem.domain.model.ToolCall
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -383,7 +386,8 @@ object ChatMcp {
         // the pin store is read once: filtering, sorting and the rows all see the same snapshot
         ai.antigem.data.preferences.PinnedChats.init(vm.getApplication())
         val pinnedIds = ai.antigem.data.preferences.PinnedChats.ids.value
-        // a chat the list knows now is not kept as a pending creation; a deleted one is dropped in delete()
+        // a chat the list knows now is not kept as a pending creation, also between calls (and after a UI delete)
+        watchCreated(vm)
         val listedIds = vm.allConversations.value.mapTo(HashSet()) { it.id }
         listedIds.forEach { created.remove(it) }
         val hidden = ai.antigem.data.agent.HiddenChats.hiddenFromList.value
@@ -640,6 +644,30 @@ object ChatMcp {
 
     /** Of those, the ones that already got a prompt, so they have a session and can be opened or copied. */
     private val prompted: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** The VM whose chat list is watched for created-chat eviction, and that watch (one per VM, never duplicated). */
+    private val createdWatchVm = java.util.concurrent.atomic.AtomicReference<ChatViewModel?>(null)
+    private val createdWatchJob = java.util.concurrent.atomic.AtomicReference<Job?>(null)
+    private val createdWatchLock = Any()
+
+    /**
+     * Evicts a cached chat from [created] as soon as the app lists it. Without this a chat that was listed and then
+     * deleted outside chat_delete would stay cached and come back in chat_list. Idempotent: the same VM keeps one
+     * collector, and a new VM replaces the old one instead of adding a second.
+     */
+    private fun watchCreated(vm: ChatViewModel) {
+        synchronized(createdWatchLock) {
+            if (createdWatchVm.get() === vm && createdWatchJob.get()?.isActive == true) return
+            createdWatchJob.getAndSet(null)?.cancel()
+            createdWatchVm.set(vm)
+            createdWatchJob.set(vm.viewModelScope.launch {
+                vm.allConversations.collect { all ->
+                    val ids = all.mapTo(HashSet()) { it.id }
+                    created.keys.forEach { id -> if (id in ids) created.remove(id) }
+                }
+            })
+        }
+    }
 
     /** The spawn caps are checked and reserved under this lock; the count is per tree root. */
     private val spawnLock = Any()
@@ -1072,10 +1100,11 @@ object ChatMcp {
         if (JarvisDriver.isBusy(conv.id)) {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
-        prompted.add(conv.id)
         val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
+        // only a send that went through gives the chat a session; a refused one stays unstarted
+        prompted.add(conv.id)
         // read-only never blocks the orchestrator: it is a viewer lock for the human, set or cleared only when asked
         if (args.has("read_only")) {
             ChatReadOnly.init(vm.getApplication())
@@ -1099,6 +1128,8 @@ object ChatMcp {
     }
 
     private suspend fun new(vm: ChatViewModel, args: JSONObject): JSONObject {
+        // a cached chat is evicted as soon as the app lists it, not only on the next chat_list
+        watchCreated(vm)
         val raw = args.optString("agent").trim().lowercase()
         val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
             ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
@@ -1827,8 +1858,8 @@ object ChatMcp {
         put("agent", c.agent.name.lowercase())
         put("running", c.isRunning)
         if (c.workspaceUri.isNotBlank()) {
-            val workspace = c.workspaceUri.removePrefix("file://").trimEnd('/')
-            put("project", workspace.substringAfterLast('/'))
+            val workspace = workspacePath(c.workspaceUri)
+            put("project", workspace.split('/').lastOrNull { it.isNotEmpty() }.orEmpty())
             put("workspace", workspace)
         }
         if (c.modelId.isNotBlank()) put("model", c.modelId)
@@ -1848,11 +1879,19 @@ object ChatMcp {
         if (unstarted) put("unstarted", true)
     }
 
-    /** Whether [c]'s workspace is the project [query] names: its folder, full path, or a path suffix (already lowercase). */
+    /** A workspace URI as a plain path: decoded (`%20`), Windows drives normalized and both separators as '/'. */
+    private fun workspacePath(uri: String): String =
+        ai.antigem.data.remote.HostFileUri.toPath(uri).replace('\\', '/').trimEnd('/')
+
+    /** Whether [c]'s workspace is the project [query] names: its folder, full path, or a path suffix (case-insensitive). */
     private fun inProject(c: Conversation, query: String): Boolean {
         if (c.workspaceUri.isBlank()) return false
-        val path = c.workspaceUri.removePrefix("file://").trimEnd('/').lowercase()
-        return path.substringAfterLast('/') == query || path == query || path.endsWith("/$query")
+        val path = workspacePath(c.workspaceUri).lowercase()
+        val wanted = query.replace('\\', '/').trimEnd('/').lowercase()
+        if (wanted.isEmpty()) return false
+        return path.split('/').lastOrNull { it.isNotEmpty() } == wanted ||
+            path == wanted ||
+            path.endsWith("/$wanted")
     }
 
     /** An argument with the wrong JSON type: [list] turns it into an error reply instead of coercing it. */
