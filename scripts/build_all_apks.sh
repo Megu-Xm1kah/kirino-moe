@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # -----------------------------------------------------------------------------
-# AntiGem APK Build & Output Packager
-# Builds the app (ai.antigem). --x86_64 builds the x86_64 APK instead of the arm64 one (gradle -Pabi=x86_64);
+# Kirino APK Build & Output Packager
+# Builds the app (kirino.moe). --x86_64 builds the x86_64 APK instead of the arm64 one (gradle -Pabi=x86_64);
 # --chroot builds the arm64 APK with the Ubuntu chroot's Linux bridge (gradle -Pchroot=true). The normal arm64 release
 # leaves that bridge out; the x86_64 APK always has it. Debug builds have it unless gradle -Pchroot=false.
 # -----------------------------------------------------------------------------
@@ -24,21 +24,21 @@ for arg in "$@"; do
 done
 # file names: the arm64 build has none of these suffixes (the in-app updater asks for the name of its own build)
 SUFFIX=""
-ARCHIVE="antiGem"
+ARCHIVE="kirino"
 BRIDGE_ARCH="arm64"
 GRADLE_ARGS=(-Pabi="${ABI}")
 if [[ "${ABI}" == "x86_64" ]]; then
     SUFFIX="-x86_64"
-    ARCHIVE="antiGem-x86_64"
+    ARCHIVE="kirino-x86_64"
     BRIDGE_ARCH="amd64"
 elif [[ "${CHROOT}" == "true" ]]; then
     SUFFIX="-chroot"
-    ARCHIVE="antiGem-chroot"
+    ARCHIVE="kirino-chroot"
     GRADLE_ARGS+=(-Pchroot=true)
 fi
 
 echo "================================================================="
-echo "🚀 Building AntiGem Packages in [${MODE^^}] mode for ${ABI}${SUFFIX:+ (${SUFFIX#-})}"
+echo "Building Kirino Packages in [${MODE^^}] mode for ${ABI}${SUFFIX:+ (${SUFFIX#-})}"
 echo "================================================================="
 
 # The version from version.json: the newer of its stable release and its beta, like the Gradle build. A missing or

@@ -192,8 +192,8 @@ android {
     }
 
     base {
-        // antiGem, antiGem-chroot or antiGem-x86_64
-        archivesName.set("antiGem$apkSuffix")
+        // kirino, kirino-chroot or kirino-x86_64
+        archivesName.set("kirino$apkSuffix")
     }
 
     compileOptions {

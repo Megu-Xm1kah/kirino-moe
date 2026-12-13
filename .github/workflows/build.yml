@@ -8,6 +8,9 @@ on:
   push:
     branches:
       - custom
+    paths-ignore:
+      - '*.md'
+      - '**/*.md'
 
 permissions:
   contents: read
