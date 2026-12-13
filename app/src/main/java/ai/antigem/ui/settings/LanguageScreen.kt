@@ -306,8 +306,7 @@ fun LanguageScreen(onOpenTexts: (String) -> Unit) {
     ) {
         item(key = "head", contentType = "head") {
             SearchableSetting(
-                SettingsSection.LANGUAGE, L.settings.language.appLanguage, hint = L.settings.language.appLanguageAbout, keywords = "translation locale english",
-                jarvis = "app_language"
+                SettingsSection.LANGUAGE, L.settings.language.appLanguage, hint = L.settings.language.appLanguageAbout, keywords = "translation locale english"
             ) {
                 SectionTitle(Icons.Outlined.Translate, L.settings.language.appLanguage, L.settings.language.appLanguageAbout)
             }

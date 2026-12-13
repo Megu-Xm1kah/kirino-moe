@@ -203,7 +203,7 @@ fun AgentsSettingsPage(
             Column {
                 SearchableSetting(
                     SettingsSection.AGENTS, L.agents.setupUi.vibrateWhenAChatFinishes, hint = L.agents.setupUi.oneLightBuzzWhenAChat,
-                    keywords = "buzz haptic done", jarvis = "vibrate_when_chat_done"
+                    keywords = "buzz haptic done"
                 ) {
                     VibrateRow(
                         L.agents.setupUi.vibrateWhenAChatFinishes, L.agents.setupUi.oneLightBuzzWhenAChat,

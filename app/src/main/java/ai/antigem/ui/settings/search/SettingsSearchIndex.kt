@@ -6,7 +6,7 @@ import java.text.Normalizer
 /**
  * Settings search: what can be found and how a query finds it. Everything is in memory: the rows come from the index
  * the build writes (GeneratedSettingsIndex), the pages from [SettingsSection] and the agents' page enums, a few lists
- * (themes, languages, pets, MCP servers) from the app. The search texts are folded once per language; a keystroke
+ * (themes, languages, MCP servers) from the app. The search texts are folded once per language; a keystroke
  * then scans about a thousand short strings, well under a millisecond.
  */
 internal class SettingsIndexEntry(
@@ -18,8 +18,6 @@ internal class SettingsIndexEntry(
     val title: String,
     val hint: String?,
     val keywords: String,
-    /** The Jarvis setting key whose value the result shows. */
-    val jarvis: String?,
     val kind: Kind,
     /** Where it is, e.g. "Agents › Chat alerts"; the page itself is not in it for [Kind.PAGE]. */
     val path: String,

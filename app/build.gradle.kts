@@ -787,7 +787,7 @@ abstract class GenerateSettingsIndexTask : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
-    private class Row(val id: String, val section: String, val title: String, val hint: String?, val keywords: String, val page: String?, val jarvis: String?)
+    private class Row(val id: String, val section: String, val title: String, val hint: String?, val keywords: String, val page: String?)
 
     private fun kotlinString(s: String) = "\"" + s
         .replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
@@ -833,7 +833,7 @@ abstract class GenerateSettingsIndexTask : DefaultTask() {
         val sectionRe = Regex("""^(?:[\w.]*\.)?SettingsSection\.([A-Z][A-Z0-9_]*)$""")
         val textRe = Regex("""^L(\.[A-Za-z_][A-Za-z0-9_]*)+$""")
         val literalRe = Regex("""^"((?:[^"\\$]|\\.)*)"$""")
-        val names = listOf("section", "title", "hint", "keywords", "page", "jarvis")
+        val names = listOf("section", "title", "hint", "keywords", "page")
         val rows = LinkedHashMap<String, Row>()
         sources.files.filter { it.isFile && it.name.endsWith(".kt") && it.name != "SettingsSearchApi.kt" }.sortedBy { it.path }.forEach { f ->
             val text = f.readText()
@@ -867,9 +867,8 @@ abstract class GenerateSettingsIndexTask : DefaultTask() {
                 }
                 val keywords = literal("keywords").orEmpty().replace('\t', ' ').replace('\n', ' ')
                 val page = literal("page")
-                val jarvis = literal("jarvis")
                 val id = section + (page?.let { ":$it" } ?: "") + "/" + title.removePrefix("L.")
-                rows.putIfAbsent(id, Row(id, section, title, hint, keywords, page, jarvis))
+                rows.putIfAbsent(id, Row(id, section, title, hint, keywords, page))
             }
         }
 
@@ -880,11 +879,11 @@ abstract class GenerateSettingsIndexTask : DefaultTask() {
         out.append("/** Written by the generateSettingsIndex build task from the searchableSetting(…) / SearchableSetting(…) calls. Don't edit. */\n")
         out.append("internal object GeneratedSettingsIndex {\n")
         out.append("    const val COUNT = ${list.size}\n\n")
-        // id, page, keywords, Jarvis key: tab-separated lines, in string constants of a safe size
-        val data = list.joinToString("\n") { r -> listOf(r.id, r.page.orEmpty(), r.keywords, r.jarvis.orEmpty()).joinToString("\t") }
+        // id, page, keywords: tab-separated lines, in string constants of a safe size
+        val data = list.joinToString("\n") { r -> listOf(r.id, r.page.orEmpty(), r.keywords).joinToString("\t") }
         val chunks = data.chunked(16000).ifEmpty { listOf("") }
         chunks.forEachIndexed { i, c -> out.append("    private const val D$i = ${kotlinString(c)}\n") }
-        out.append("\n    /** One line per row: id, page, keywords, Jarvis key (tab-separated, empty = none). */\n")
+        out.append("\n    /** One line per row: id, page, keywords (tab-separated, empty = none). */\n")
         out.append("    val DATA: String get() = ${chunks.indices.joinToString(" + ") { "D$it" }}\n")
         // big `when`s split into functions of 400 branches (a method's code has a size limit)
         fun whenFun(name: String, type: String, default: String, value: (Row) -> String) {

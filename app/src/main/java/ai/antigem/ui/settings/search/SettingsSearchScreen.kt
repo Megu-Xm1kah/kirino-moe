@@ -162,7 +162,21 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.CODEX -> Icons.Outlined.Terminal to ai.antigem.ui.components.CodexAccent
         SettingsSection.LOCAL -> Icons.Outlined.Memory to ai.antigem.ui.components.LocalAccent
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo
-        SettingsSection.JARVIS -> Icons.Outlined.RecordVoiceOver to c.accentTeal
+        SettingsSection.MEMBERS -> Icons.Outlined.People to c.accentPink
+        SettingsSection.MCP -> Icons.Outlined.Hub to c.accentTeal
+        SettingsSection.SKILLS_PLUGINS -> Icons.Outlined.Extension to c.accentAlt
+        SettingsSection.COMMANDS -> Icons.Outlined.Security to c.warning
+        SettingsSection.GLOBAL_CONTEXT -> Icons.Outlined.Public to c.accentTeal
+        SettingsSection.AGENT_MEMORY -> Icons.Outlined.Psychology to c.accentAlt
+        SettingsSection.AGENT_HISTORY -> Icons.Outlined.History to c.info
+        SettingsSection.AGY_CLI -> Icons.Outlined.Terminal to ai.antigem.theme.GeminiBlue
+        SettingsSection.AGY_CLOUD -> Icons.Outlined.Cloud to ai.antigem.theme.GeminiBlue
+        SettingsSection.AGY_VOICE -> Icons.Outlined.HeadsetMic to ai.antigem.theme.GeminiBlue
+        SettingsSection.UBUNTU_CHROOT -> Icons.Outlined.Computer to c.accentIndigo
+        SettingsSection.TERMUX_API -> Icons.Outlined.Api to c.accentTeal
+        SettingsSection.DEV_LOGS -> Icons.Outlined.Article to c.accentAlt
+        SettingsSection.DEV_RUNTIME -> Icons.Outlined.Speed to c.success
+        SettingsSection.CHANGELOG -> Icons.Outlined.NewReleases to c.accentPink
         SettingsSection.SLASH_COMMANDS -> Icons.Outlined.Bolt to c.warning
         SettingsSection.TERMINAL -> Icons.Outlined.Terminal to c.accentIndigo
         SettingsSection.BACKUPS -> Icons.Outlined.Backup to c.info
@@ -173,7 +187,6 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.DIAGNOSTICS -> Icons.Outlined.Speed to c.success
         SettingsSection.TERMUX_SUPPORT -> Icons.Outlined.Cable to c.accentIndigo
         SettingsSection.X11_DESKTOP -> Icons.Outlined.DesktopWindows to c.accentIndigo
-        SettingsSection.UTILITIES -> Icons.Outlined.Handyman to c.accentTeal
         SettingsSection.GITHUB -> Icons.Outlined.AccountTree to c.accentAlt
         SettingsSection.ANDROID_DEV -> Icons.Outlined.Android to c.success
         SettingsSection.ADB_CONNECT -> Icons.Outlined.PhoneAndroid to c.accentTeal
@@ -473,16 +486,6 @@ private fun highlighted(text: String, ranges: List<IntRange>, color: Color): Ann
     }
 }
 
-/** A Jarvis setting's value for the result's right side: "On", "Dark", "1.2". */
-private fun shownValue(v: Any?): String? = when (v) {
-    null -> null
-    is Boolean -> if (v) L.common.on else L.common.off
-    is Float, is Double -> (v as Number).toDouble().let { d -> if (d == Math.floor(d)) d.toLong().toString() else "%.2f".format(d).trimEnd('0') }
-    else -> v.toString().takeIf { it.isNotBlank() }?.let { s ->
-        // ENUM_NAMES read as words
-        if (s.matches(Regex("[A-Z_]+"))) s.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() } else s
-    }?.take(22)
-}
 
 @Composable
 private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndexEntry) -> Unit) {
@@ -509,10 +512,6 @@ private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndex
                 Text(it, fontSize = 12.sp, color = onSurface.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 1.dp))
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        shownValue(null)?.let {
-            Text(it, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.widthIn(max = 110.dp))
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
     }

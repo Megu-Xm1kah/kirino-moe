@@ -33,9 +33,8 @@ import kotlinx.coroutines.delay
  * The generateSettingsIndex build task reads these calls from the sources and writes the search index
  * (GeneratedSettingsIndex), so the arguments must be plain: `SettingsSection.X`, `L.a.b.c` texts (no function texts
  * with {placeholders}), string literals. Named arguments: hint, keywords, page (a sub-page: ClaudeSettingsPage /
- * OpenCodeSettingsPage / CodexSettingsPage name), jarvis (the Jarvis setting key whose value search
- * shows, a switch for true/false ones). At run time the call only makes the row the target of a search result:
- * the page scrolls to it and it flashes.
+ * OpenCodeSettingsPage / CodexSettingsPage name). At run time the call only makes the row the target of a search
+ * result: the page scrolls to it and it flashes.
  *
  * Things that aren't in the sources (a theme's name, a pet) use `Modifier.searchTarget(section, title)`: the same
  * scroll and flash, nothing for the index.
@@ -70,7 +69,6 @@ fun Modifier.searchableSetting(
     hint: String? = null,
     keywords: String? = null,
     page: String? = null,
-    jarvis: String? = null,
 ): Modifier = searchTarget(section, title)
 
 /** [content] (a row that takes no modifier) in the search index, like [searchableSetting]. */
@@ -82,7 +80,6 @@ fun SearchableSetting(
     hint: String? = null,
     keywords: String? = null,
     page: String? = null,
-    jarvis: String? = null,
     content: @Composable () -> Unit,
 ) {
     Box(Modifier.searchTarget(section, title)) { content() }

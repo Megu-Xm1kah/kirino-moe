@@ -57,12 +57,12 @@ internal object SettingsSearchData {
         // pages
         for (s in SettingsSection.entries) {
             if (s in NOT_PAGES || !available(s)) continue
-            out += SettingsIndexEntry("page:${s.name}", s, null, s.title, s.subtitle, "", null, Kind.PAGE, path(s, null, includeSelf = false))
+            out += SettingsIndexEntry("page:${s.name}", s, null, s.title, s.subtitle, "", Kind.PAGE, path(s, null, includeSelf = false))
         }
         for (s in listOf(SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE)) {
             if (!available(s)) continue
             for ((name, title, subtitle) in subPages(s)) {
-                out += SettingsIndexEntry("page:${s.name}:$name", s, name, title, subtitle, "", null, Kind.PAGE, path(s, null, includeSelf = false))
+                out += SettingsIndexEntry("page:${s.name}:$name", s, name, title, subtitle, "", Kind.PAGE, path(s, null, includeSelf = false))
             }
         }
         // rows (written by the build from every searchableSetting(…) / SearchableSetting(…))
@@ -75,7 +75,7 @@ internal object SettingsSearchData {
             out += SettingsIndexEntry(
                 id = f[0], section = section, page = page,
                 title = GeneratedSettingsIndex.title(i), hint = GeneratedSettingsIndex.hint(i),
-                keywords = f.getOrNull(2).orEmpty(), jarvis = f.getOrNull(3)?.takeIf { it.isNotEmpty() },
+                keywords = f.getOrNull(2).orEmpty(),
                 kind = Kind.SETTING, path = path(section, page)
             )
         }
@@ -83,24 +83,24 @@ internal object SettingsSearchData {
         return SettingsSearchIndex(out)
     }
 
-    /** Things the app has now: themes, languages, pets and the Antigravity MCP servers ([mcpNames]). */
+    /** Things the app has now: themes, languages and the Antigravity MCP servers ([mcpNames]). */
     fun dynamic(context: Context, mcpNames: List<String>): List<SettingsIndexEntry> {
         val out = ArrayList<SettingsIndexEntry>()
         runCatching {
             for (t in ai.antigem.theme.ThemeManager.all()) {
                 out += SettingsIndexEntry("theme:${t.id}", SettingsSection.THEMES, null, t.name, t.about.ifBlank { null }, "theme",
-                    null, Kind.ITEM, path(SettingsSection.THEMES, null))
+                    Kind.ITEM, path(SettingsSection.THEMES, null))
             }
         }
         runCatching {
             for (l in ai.antigem.i18n.LanguageManager.languages) {
                 out += SettingsIndexEntry("lang:${l.id}", SettingsSection.LANGUAGE, null, l.name,
-                    l.nativeName.takeIf { it.isNotBlank() && it != l.name }, "language ${l.code}", null, Kind.ITEM,
+                    l.nativeName.takeIf { it.isNotBlank() && it != l.name }, "language ${l.code}", Kind.ITEM,
                     path(SettingsSection.LANGUAGE, null))
             }
         }
         for (name in mcpNames.distinct()) {
-            out += SettingsIndexEntry("mcp:$name", SettingsSection.MCP, null, name, null, "mcp server", null, Kind.ITEM,
+            out += SettingsIndexEntry("mcp:$name", SettingsSection.MCP, null, name, null, "mcp server", Kind.ITEM,
                 path(SettingsSection.MCP, null))
         }
         return out

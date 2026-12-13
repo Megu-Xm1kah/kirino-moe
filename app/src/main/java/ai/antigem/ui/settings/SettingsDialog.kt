@@ -157,7 +157,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     TEAMS({ L.common.teams }, { L.settings.dialog.aiMembersAndTeamsNotificationsQuiet }),
     MEMBERS({ L.teams.team.members }, { L.settings.dialog.membersSubtitle }),
     DIAGNOSTICS({ L.settings.dialog.diagnosticsPerformance }, { L.settings.dialog.liveNetworkConnectionsActiveStreams }),
-    UTILITIES({ L.settings.dialog.utilities }, { L.settings.dialog.handyDeviceTools }),
     GITHUB({ "GitHub" }, { L.settings.dialog.signInWithTheGithubCli }),
     ADB_CONNECT({ L.settings.dialog.adbConnect }, { L.settings.dialog.shellAccessToThisPhoneThrough }),
     ANDROID_DEV({ L.settings.dialog.androidDevelopment }, { L.settings.dialog.buildKotlinComposeFlutterAndReact }),
@@ -385,6 +384,23 @@ fun SettingsDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var currentSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsSection.MAIN) }
+    // How this page was reached: Back walks it. A page deep-linked from the chat starts empty, so Back closes Settings.
+    var sectionBack by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<SettingsSection>()) }
+    fun openSection(section: SettingsSection) {
+        if (section == currentSection) return
+        sectionBack = sectionBack + currentSection
+        currentSection = section
+    }
+    fun resetSection(section: SettingsSection) {
+        sectionBack = emptyList()
+        currentSection = section
+    }
+    /** Goes back to [section], dropping the pages that were opened after it. */
+    fun returnToSection(section: SettingsSection) {
+        val i = sectionBack.indexOfLast { it == section }
+        sectionBack = if (i >= 0) sectionBack.take(i) else emptyList()
+        currentSection = section
+    }
     // the Ubuntu chroot shown on its page (null: the one in use)
     var chrootManagePath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var claudePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT) }
@@ -440,14 +456,14 @@ fun SettingsDialog(
         if (searchAvailable(destination)) {
             searchOpen = false
             searchReturn = null
-            currentSection = destination
+            resetSection(destination)
         }
     }
     LaunchedEffect(enabledAgents, developerOn, currentSection) {
         if (!searchAvailable(currentSection)) {
             searchOpen = false
             searchReturn = null
-            currentSection = SettingsSection.MAIN
+            resetSection(SettingsSection.MAIN)
         }
     }
     // built off the main thread when Settings opens (a few ms), again for another language or other agents
@@ -526,11 +542,21 @@ fun SettingsDialog(
             }
             // (a page opened from a result's page: Back walks to that page, then to the results; see the effect below)
             else -> leave {
-                if (currentSection != SettingsSection.MAIN) {
-                    currentSection = currentSection.parent
-                } else {
-                    searchReturn = null
-                    onDismiss()
+                val stack = sectionBack
+                when {
+                    stack.isNotEmpty() -> {
+                        sectionBack = stack.dropLast(1)
+                        currentSection = stack.last()
+                    }
+                    // deep-linked from the chat (or another page opened Settings here): Back leaves Settings
+                    currentSection != SettingsSection.MAIN -> {
+                        sectionBack = emptyList()
+                        onDismiss()
+                    }
+                    else -> {
+                        searchReturn = null
+                        onDismiss()
+                    }
                 }
             }
         }
@@ -715,7 +741,7 @@ fun SettingsDialog(
                 when (if (termuxOnly) SettingsSection.TERMUX_ONLY else section) {
                     SettingsSection.TERMUX_ONLY -> ai.antigem.ui.settings.chroot.TermuxOnlyNotice(section.title, cardBg, cardBorder,
                         note = if (section == SettingsSection.BACKUPS) L.settings.dialog.theUbuntuChrootHasItsOwn else null) {
-                        currentSection = SettingsSection.SERVERS
+                        openSection(SettingsSection.SERVERS)
                     }
                     SettingsSection.UBUNTU_CHROOT -> ai.antigem.ui.settings.chroot.ChrootManageScreen(
                         path = chrootManagePath,
@@ -727,7 +753,7 @@ fun SettingsDialog(
                         },
                         onDeleted = {
                             chrootManagePath = null
-                            currentSection = SettingsSection.SERVERS
+                            returnToSection(SettingsSection.SERVERS)
                         }
                     )
                     SettingsSection.MAIN -> MainSettingsMenu(
@@ -747,10 +773,10 @@ fun SettingsDialog(
                         openCode = openCode,
                         codex = codex,
                         onSearch = { searchOpen = true },
-                        onNavigate = { currentSection = it }
+                        onNavigate = { openSection(it) }
                     )
 
-                    SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { languageTextsId = it; currentSection = SettingsSection.LANGUAGE_TEXTS })
+                    SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { languageTextsId = it; openSection(SettingsSection.LANGUAGE_TEXTS) })
                     SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(languageTextsId, onOpen = { languageTextsId = it })
                     SettingsSection.THEMES -> ThemesSubScreen(
                         themeMode = themeMode,
@@ -786,7 +812,7 @@ fun SettingsDialog(
 
                     // a PC in use (Connect to PC): the form would show the PC's values, so it waits for the switch back
                     SettingsSection.SERVERS -> if (ai.antigem.data.pc.PcConnect.active() != null) {
-                        ai.antigem.ui.pc.PcServersNotice(cardBg, cardBorder, onOpenConnectPc = { currentSection = SettingsSection.CONNECT_PC })
+                        ai.antigem.ui.pc.PcServersNotice(cardBg, cardBorder, onOpenConnectPc = { openSection(SettingsSection.CONNECT_PC) })
                     } else ServersSubScreen(
                         currentHubUrl = agyHubUrl,
                         currentBridgeUrl = agyBridgeHttpUrl,
@@ -799,7 +825,7 @@ fun SettingsDialog(
                         onManageChroot = { path ->
                             leave {
                                 chrootManagePath = path
-                                currentSection = SettingsSection.UBUNTU_CHROOT
+                                openSection(SettingsSection.UBUNTU_CHROOT)
                             }
                         },
                         onUnsavedChanged = { serversUnsaved = it }
@@ -881,7 +907,7 @@ fun SettingsDialog(
                         onResetLocalTools = onResetLocalTools,
                         onSaveTerminalPreferences = onSaveTerminalPreferences,
                         onOpenLocalTerminal = onOpenLocalTerminal,
-                        onOpenRuntime = { currentSection = SettingsSection.SERVERS }
+                        onOpenRuntime = { openSection(SettingsSection.SERVERS) }
                     )
 
                     SettingsSection.BACKUPS -> BackupsSubScreen(
@@ -944,11 +970,11 @@ fun SettingsDialog(
                         enabled = enabledAgents,
                         isApplying = isApplyingAgents,
                         onApply = onApplyAgents,
-                        onOpenGlobalContext = { currentSection = SettingsSection.GLOBAL_CONTEXT },
-                        onOpenAgentMemory = { currentSection = SettingsSection.AGENT_MEMORY }
+                        onOpenGlobalContext = { openSection(SettingsSection.GLOBAL_CONTEXT) },
+                        onOpenAgentMemory = { openSection(SettingsSection.AGENT_MEMORY) }
                     )
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
-                    SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { currentSection = SettingsSection.AGENT_HISTORY })
+                    SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { openSection(SettingsSection.AGENT_HISTORY) })
                     SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
                     SettingsSection.STEM_RENDERING -> StemRenderingScreen()
                     // the same settings as Teams ⋮ → Settings (docs/teams/08-ui.md § Settings → Teams)
@@ -967,7 +993,7 @@ fun SettingsDialog(
                         installedPlugins = installedPlugins,
                         commandAutoExecutionPolicy = commandAutoExecutionPolicy,
                         cardBg = cardBg,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { openSection(it) }
                     )
                     SettingsSection.AGY_CLI -> Column(
                         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
@@ -1002,19 +1028,19 @@ fun SettingsDialog(
                     SettingsSection.CLAUDE -> if (claude != null) {
                         ai.antigem.ui.claude.ClaudeSettingsGroup(claude, cardBg) { page ->
                             claudePage = page
-                            currentSection = SettingsSection.CLAUDE_PAGE
+                            openSection(SettingsSection.CLAUDE_PAGE)
                         }
                     }
                     SettingsSection.OPENCODE -> if (openCode != null) {
                         ai.antigem.ui.opencode.OpenCodeSettingsGroup(openCode, cardBg) { page ->
                             openCodePage = page
-                            currentSection = SettingsSection.OPENCODE_PAGE
+                            openSection(SettingsSection.OPENCODE_PAGE)
                         }
                     }
                     SettingsSection.CODEX -> if (codex != null) {
                         ai.antigem.ui.codex.CodexSettingsGroup(codex, cardBg) { page ->
                             codexPage = page
-                            currentSection = SettingsSection.CODEX_PAGE
+                            openSection(SettingsSection.CODEX_PAGE)
                         }
                     }
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
@@ -1024,12 +1050,8 @@ fun SettingsDialog(
                         ai.antigem.ui.opencode.OpenCodeSettingsScreen(openCode, openCodePage)
                     }
                     SettingsSection.CLAUDE_PAGE -> if (claude != null) {
-                        ai.antigem.ui.claude.ClaudeSettingsScreen(claude, claudePage) { currentSection = SettingsSection.CLAUDE }
+                        ai.antigem.ui.claude.ClaudeSettingsScreen(claude, claudePage) { returnToSection(SettingsSection.CLAUDE) }
                     }
-                    SettingsSection.UTILITIES -> UtilitiesSubScreen(
-                        cardBg = cardBg,
-                        onNavigate = { currentSection = it }
-                    )
                     SettingsSection.GITHUB -> GitHubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -1044,7 +1066,7 @@ fun SettingsDialog(
                     )
                     SettingsSection.TERMUX_SUPPORT -> TermuxSupportMenu(
                         cardBg = cardBg,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { openSection(it) }
                     )
                     SettingsSection.TERMUX_API -> TermuxApiSubScreen(
                         cardBg = cardBg,
@@ -1053,17 +1075,17 @@ fun SettingsDialog(
                     SettingsSection.X11_DESKTOP -> X11DesktopScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
+                        onOpenAdbConnect = { openSection(SettingsSection.ADB_CONNECT) }
                     )
                     SettingsSection.ANDROID_DEV -> AndroidDevScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
+                        onOpenAdbConnect = { openSection(SettingsSection.ADB_CONNECT) }
                     )
                     SettingsSection.ABOUT -> AboutSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenChangelog = { currentSection = SettingsSection.CHANGELOG }
+                        onOpenChangelog = { openSection(SettingsSection.CHANGELOG) }
                     )
                     SettingsSection.CHANGELOG -> ChangelogScreen(
                         cardBg = cardBg,
@@ -1073,9 +1095,9 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         hudOn = isFloatingDiagnosticsEnabled,
-                        onNavigate = { currentSection = it },
+                        onNavigate = { openSection(it) },
                         // turned off: the page is gone, back to the main list
-                        onTurnedOff = { currentSection = SettingsSection.MAIN },
+                        onTurnedOff = { resetSection(SettingsSection.MAIN) },
                         onCloseSettings = onDismiss
                     )
                     SettingsSection.DEV_LOGS -> DeveloperLogScreen(cardBg = cardBg, cardBorder = cardBorder)
@@ -1083,7 +1105,7 @@ fun SettingsDialog(
                     SettingsSection.TROUBLESHOOT -> TroubleshootScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { openSection(it) }
                     )
                 }
             }
@@ -1240,16 +1262,13 @@ private fun MainSettingsMenu(
         localOn -> L.common.onDevice
         else -> L.common.antigravity
     }
-    val utilities = utilityRows(onNavigate)
     val devItems = listOfNotNull(
         deviceTools.adb,
         androidDevRow,
         // Termux:API and X11, used by the Termux packages in the terminal; with the Ubuntu chroot only X11
         // works (Termux Support is Termux-only there), so its row takes the place of the menu
         if (chrootRunsPhone()) rememberX11Row(onNavigate)
-        else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
-        // Utilities only shows once it has something in it (its old items are rows of their own now)
-        if (utilities.isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
+        else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo)
     )
 
     SettingsSectionList(
@@ -1487,28 +1506,6 @@ private fun rememberX11Row(onNavigate: (SettingsSection) -> Unit): SettingsRowIt
         if (x11.running) L.common.running else null, if (x11.running) QuotaGreen else null) {
         onNavigate(SettingsSection.X11_DESKTOP)
     }
-}
-
-/** What Settings → Utilities lists. Empty for now: when it is, the Utilities row is hidden. Add future handy tools here. */
-private fun utilityRows(onNavigate: (SettingsSection) -> Unit): List<SettingsRowItem> = emptyList()
-
-@Composable
-private fun UtilitiesSubScreen(
-    cardBg: Color,
-    onNavigate: (SettingsSection) -> Unit
-) {
-    SettingsSectionList(
-        cardBg = cardBg,
-        header = {
-            SettingsSubPageHero(
-                icon = Icons.Outlined.Handyman, tint = ai.antigem.theme.AppColors.accentTeal,
-                title = SettingsSection.UTILITIES.title,
-                subtitle = L.settings.dialog.handyDeviceTools,
-                cardBg = cardBg
-            )
-        },
-        sections = listOf(SettingsSectionSpec(items = utilityRows(onNavigate)))
-    )
 }
 
 /** The GitHub row of the main settings page, with the sign-in state. */
@@ -1838,7 +1835,7 @@ private fun ThemesSubScreen(
         // 3 Theme Options Cards
         Row(
             modifier = Modifier.searchableSetting(
-                SettingsSection.THEMES, L.settings.dialog.colorTheme, keywords = "dark light night mode system", jarvis = "theme_mode"
+                SettingsSection.THEMES, L.settings.dialog.colorTheme, keywords = "dark light night mode system"
             ).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -2013,7 +2010,7 @@ private fun AppearanceSubScreen(
         Row(
             modifier = Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.settings.dialog.chatTextSize, hint = L.settings.dialog.scalesMessagesMarkdownAndCodeBlocks,
-                keywords = "font zoom scale message bigger smaller", jarvis = "chat_font_scale"
+                keywords = "font zoom scale message bigger smaller"
             ).fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -2165,7 +2162,7 @@ private fun AppearanceSubScreen(
             border = cardBorder,
             modifier = Modifier.searchableSetting(
                 SettingsSection.APPEARANCE, L.settings.dialog.groupAgentSteps, hint = L.settings.dialog.runsOfThinkingAndToolCalls,
-                keywords = "fold collapse tool calls pill", jarvis = "group_agent_steps"
+                keywords = "fold collapse tool calls pill"
             ).fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -2210,7 +2207,7 @@ private fun AppearanceSubScreen(
                     Row(
                         modifier = Modifier.searchableSetting(
                             SettingsSection.APPEARANCE, L.settings.dialog.foldAfterStepsInARow,
-                            keywords = "group agent minimum pill", jarvis = "group_steps_min"
+                            keywords = "group agent minimum pill"
                         ).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -2256,7 +2253,7 @@ private fun AppearanceSubScreen(
                     modifier = Modifier
                         .searchableSetting(
                             SettingsSection.APPEARANCE, L.settings.dialog.showMessageStats, hint = L.settings.dialog.tokenCountsCachePercentageAndTime,
-                            keywords = "tokens usage time", jarvis = "show_message_stats"
+                            keywords = "tokens usage time"
                         )
                         .fillMaxWidth()
                         .padding(16.dp)
