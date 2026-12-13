@@ -82,6 +82,9 @@ class CodexTranscript(var threadId: String = "") {
     /** One question of an async question message (`request_user_input_async`), normalized from either wire shape. */
     private class AsyncQuestion(val title: String, val options: List<ChoiceOption>, val multiSelect: Boolean)
 
+    /** Async question cards dismissed in a thread and their answers: kept when the chat is left and reopened. */
+    data class QuestionState(val dismissed: Set<String> = emptySet(), val answers: Map<String, String> = emptyMap())
+
     private val turns = LinkedHashMap<String, Turn>()
     private val localPrompts = LinkedHashMap<String, LocalPrompt>()
     private val errorCards = mutableListOf<Pair<Long, Pair<String, String>>>()
@@ -239,24 +242,54 @@ class CodexTranscript(var threadId: String = "") {
         return item
     }
 
+    /**
+     * Codex's item in the shape the app renders: the internal `AgentMessage` becomes the app-server's `agentMessage`,
+     * and its `content` text parts become `text` (both wire formats then render the same, questions included).
+     */
+    private fun normalizeItem(o: JsonObject): JsonObject {
+        val type = o.str("type") ?: return o
+        if (type != "AgentMessage" && type != "agentMessage") return o
+        var out = if (type == "agentMessage") o else JsonObject(o + ("type" to JsonPrimitive("agentMessage")))
+        if (out.str("text").isNullOrEmpty()) {
+            contentText(out.a("content"))?.let { out = JsonObject(out + ("text" to JsonPrimitive(it))) }
+        }
+        return out
+    }
+
+    /** The text parts of a message's `content` array (agent message content). */
+    private fun contentText(content: JsonArray?): String? {
+        val parts = content.orEmpty().mapNotNull { el ->
+            when (el) {
+                is JsonPrimitive -> el.contentOrNull
+                is JsonObject -> when (el.str("type")) {
+                    "Text", "text", "input_text", "output_text", "inputText", "outputText" -> el.str("text")
+                    else -> null
+                }
+                else -> null
+            }
+        }
+        return parts.joinToString("").takeIf { it.isNotEmpty() }
+    }
+
     private fun fillFromJson(item: Item, o: JsonObject) {
-        item.type = o.str("type") ?: item.type
-        item.detailPending = o.containsKey("antigem_full_size")
-        item.json = if (item.type == "userMessage") withStoredImages(o) else o
-        o.long("startedAtMs")?.let { item.startedAt = it }
-        o.long("completedAtMs")?.let { item.completedAt = it }
+        val n = normalizeItem(o)
+        item.type = n.str("type") ?: item.type
+        item.detailPending = n.containsKey("antigem_full_size")
+        item.json = if (item.type == "userMessage") withStoredImages(n) else n
+        n.long("startedAtMs")?.let { item.startedAt = it }
+        n.long("completedAtMs")?.let { item.completedAt = it }
         when (item.type) {
-            "agentMessage", "plan" -> o.str("text")?.takeIf { it.isNotEmpty() || item.text.isEmpty() }?.let { item.text.setLength(0); item.text.append(it) }
+            "agentMessage", "plan" -> n.str("text")?.takeIf { it.isNotEmpty() || item.text.isEmpty() }?.let { item.text.setLength(0); item.text.append(it) }
             "reasoning" -> {
-                val parts = o.a("summary").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                val parts = n.a("summary").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 if (parts.isNotEmpty()) {
                     item.summary.clear()
                     parts.forEach { item.summary.add(StringBuilder(it)) }
                 }
-                val content = o.a("content").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString("\n")
+                val content = n.a("content").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString("\n")
                 if (content.isNotEmpty()) { item.reasoning.setLength(0); item.reasoning.append(content) }
             }
-            "commandExecution" -> o.str("aggregatedOutput")?.let { item.output.setLength(0); item.output.append(it) }
+            "commandExecution" -> n.str("aggregatedOutput")?.let { item.output.setLength(0); item.output.append(it) }
         }
     }
 
@@ -300,6 +333,14 @@ class CodexTranscript(var threadId: String = "") {
             dismissedQuestions.add(it.id)
             questionAnswers.putIfAbsent(it.id, "")
         }
+    }
+
+    /** What was dismissed in this chat, to keep it when the chat is left (a new transcript is made on return). */
+    fun questionState(): QuestionState = QuestionState(dismissedQuestions.toSet(), questionAnswers.toMap())
+
+    fun restoreQuestionState(state: QuestionState) {
+        dismissedQuestions.addAll(state.dismissed)
+        for ((id, answer) in state.answers) questionAnswers.putIfAbsent(id, answer)
     }
 
     private fun turn(id: String?): Turn? {
@@ -919,7 +960,8 @@ class CodexTranscript(var threadId: String = "") {
     private fun visibleQuestionText(text: String, questions: List<AsyncQuestion>): String {
         val t = text.trim()
         if (t.isEmpty()) return ""
-        for (candidate in questionFallbacks(questions)) {
+        // longest first: the full title + options block must be tried before the bare title
+        for (candidate in questionFallbacks(questions).sortedByDescending { it.trim().length }) {
             val c = candidate.trim()
             if (c.isEmpty()) continue
             if (t == c) return ""

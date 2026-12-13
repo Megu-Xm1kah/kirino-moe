@@ -658,52 +658,81 @@ object ChatMcp {
      */
     private val idAliases = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Serializes remaps, so two of them cannot compress a chain into a cycle or lose one's rewrite. */
+    private val aliasLock = Any()
+
     /**
-     * Records that [oldId] is now [newId]. A chained remap is collapsed onto the newest id, and a remap that would
-     * close a cycle is ignored. The cache is bounded: it only bridges callers still holding a temporary id.
+     * Records that [oldId] is now [newId]. The chain is compressed on every remap: each alias points straight at
+     * its newest id, so a long chain of remaps never runs out of hops. A remap that would close a cycle is ignored.
      */
     fun remapId(oldId: String, newId: String) {
         val old = oldId.trim()
         val new = newId.trim()
         if (old.isEmpty() || new.isEmpty() || old == new) return
-        val from = resolveId(old)
-        val to = resolveId(new)
-        if (from == to) return
-        // never point a chain back into itself
-        var cur = to
-        val seen = HashSet<String>()
-        var hops = 0
-        while (hops++ < MAX_ID_ALIAS_HOPS && seen.add(cur)) {
-            if (cur == from) return
-            cur = idAliases[cur] ?: break
+        synchronized(aliasLock) {
+            val canonical = resolveIdLocked(new)
+            // new already leads back to old: aliasing old to it would close a cycle
+            if (canonical == old) return
+            idAliases[old] = canonical
+            // path-compress every chain to one hop (a self-alias from a legacy cycle is dropped)
+            idAliases.keys.toList().forEach { key ->
+                val resolved = resolveIdLocked(key)
+                if (resolved == key) idAliases.remove(key) else if (idAliases[key] != resolved) idAliases[key] = resolved
+            }
+            // the map is a session cache, not a store: drop arbitrary aliases over the bound
+            while (idAliases.size > MAX_ID_ALIASES) {
+                val victim = idAliases.keys.firstOrNull { it != old } ?: break
+                idAliases.remove(victim)
+            }
         }
-        if (idAliases.size >= MAX_ID_ALIASES) idAliases.keys.firstOrNull()?.let { idAliases.remove(it) }
-        idAliases[from] = to
-        // the cached row and the prompt mark move with the chat
-        created.remove(from)?.let { c -> created.putIfAbsent(to, c.copy(id = to, sessionId = to)) }
-        if (prompted.remove(from)) prompted.add(to)
+        // the cached row and the prompt mark move with the chat (also from an intermediate id of the chain)
+        val target = resolveId(new)
+        created.keys.toList().forEach { id ->
+            if (id != target && resolveId(id) == target) {
+                created.remove(id)?.let { c -> created.putIfAbsent(target, c.copy(id = target, sessionId = target)) }
+            }
+        }
+        prompted.toList().forEach { id ->
+            if (id != target && resolveId(id) == target && prompted.remove(id)) prompted.add(target)
+        }
         // callback bookkeeping is keyed by chat id: follow the chat so a temporary id never lingers
         callbackWoken.entries.toList().forEach { (chat, value) ->
             val newChat = resolveId(chat)
             val newTarget = resolveId(value.first)
             if (newChat != chat || newTarget != value.first) {
                 callbackWoken.remove(chat, value)
-                callbackWoken[newChat] = newTarget to value.second
+                callbackWoken.merge(newChat, newTarget to value.second) { a, b -> if (a.second >= b.second) a else b }
             }
         }
         callbackDelivered.entries.toList().forEach { (key, value) ->
-            val parts = key.split("->", limit = 2)
-            if (parts.size != 2) return@forEach
-            val newKey = "${resolveId(parts[0])}->${resolveId(parts[1])}"
-            if (newKey != key) {
+            val moved = resolvePairKey(key) ?: return@forEach
+            if (moved != key) {
                 callbackDelivered.remove(key, value)
-                callbackDelivered[newKey] = value
+                callbackDelivered.merge(moved, value) { a, b -> if (a.second >= b.second) a else b }
+            }
+        }
+        // a running watch follows its chat: the pair key moves, and the loop resolves the ids on every poll
+        watches.entries.toList().forEach { (key, token) ->
+            val moved = resolvePairKey(key) ?: return@forEach
+            if (moved != key) {
+                watches.remove(key, token)
+                watches.merge(moved, token) { a, b -> if (a >= b) a else b }
+            }
+        }
+        // the guard moves only when its new key is free: two running loops keep their own lock otherwise
+        callbackGuards.entries.toList().forEach { (key, guard) ->
+            val moved = resolvePairKey(key) ?: return@forEach
+            if (moved != key && callbackGuards[moved] == null) {
+                callbackGuards.remove(key, guard)
+                callbackGuards[moved] = guard
             }
         }
     }
 
     /** [id] as it is known now: a temporary id follows its aliases to the real one (a cycle stops at its first id). */
-    fun resolveId(id: String): String {
+    fun resolveId(id: String): String = synchronized(aliasLock) { resolveIdLocked(id) }
+
+    private fun resolveIdLocked(id: String): String {
         var cur = id.trim()
         if (cur.isEmpty()) return id
         val seen = HashSet<String>()
@@ -714,6 +743,13 @@ object ChatMcp {
             cur = next
         }
         return cur
+    }
+
+    /** "target->reply_to" with both ids resolved, or null when the key is not a pair. */
+    private fun resolvePairKey(key: String): String? {
+        val parts = key.split("->", limit = 2)
+        if (parts.size != 2) return null
+        return "${resolveId(parts[0])}->${resolveId(parts[1])}"
     }
 
     /** The VM whose chat list is watched for created-chat eviction, and that watch (one per VM, never duplicated). */
@@ -1753,7 +1789,10 @@ object ChatMcp {
 
     /** Watches [target] and, when it settles, prompts [replyTo] with what happened. One callback per watch. */
     private fun watchCallback(vm: ChatViewModel, target: String, replyTo: String) {
-        val key = "$target->$replyTo"
+        // a temporary id may be replaced while the watch runs: start from the real one
+        val targetId = resolveId(target)
+        val replyToId = resolveId(replyTo)
+        val key = "$targetId->$replyToId"
         val token = watchSeq.incrementAndGet()
         // reserved now and atomically (merge keeps the max): concurrent watches never overwrite a newer token
         watches.merge(key, token) { a, b -> if (a >= b) a else b }
@@ -1765,27 +1804,33 @@ object ChatMcp {
             try {
                 // a coroutine that starts late, after a newer watch came and went, never runs
                 if (watches[key] != token) return@launch
-                watchLoop(vm, target, replyTo, token, guard)
+                watchLoop(vm, targetId, replyToId, token, guard)
             } finally {
-                watches.remove(key, token)
-                dropGuard(key, guard)
+                // the pair key may have moved with a remap: the token identifies this watch, not the key
+                watches.entries.toList().forEach { (k, v) -> if (v == token) watches.remove(k, token) }
+                callbackGuards.entries.firstOrNull { it.value === guard }?.let { dropGuard(it.key, guard) }
             }
         }
     }
 
     private suspend fun watchLoop(
-        vm: ChatViewModel, target: String, replyTo: String, token: Long, guard: CallbackGuard
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, token: Long, guard: CallbackGuard
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
-        while (watches["$target->$replyTo"] == token) {
+        while (true) {
+            // the chat may be remapped mid-watch: follow the alias, and the pair key with it
+            val target = resolveId(rawTarget)
+            val replyTo = resolveId(rawReplyTo)
+            val key = "$target->$replyTo"
+            if (watches[key] != token) return
             val state = stateOf(vm, target)
             val name = state.optString("state")
             if (name == "running" || name == "waiting") {
                 if (!sawTurn && name == "running") {
                     // a confirmed new busy turn: under the pair's lock, drop a delivery from before it (only while this watch is current)
                     guard.lock.withLock {
-                        if (watches["$target->$replyTo"] == token) callbackDelivered.remove("$target->$replyTo")
+                        if (watches[key] == token) callbackDelivered.remove(key)
                     }
                 }
                 sawTurn = true
@@ -1809,8 +1854,11 @@ object ChatMcp {
 
     /** Sends one compact callback prompt into [replyTo], unless that would answer a callback with a callback. */
     private suspend fun deliverCallback(
-        vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
+        vm: ChatViewModel, rawTarget: String, rawReplyTo: String, timedOut: Boolean, token: Long, guard: CallbackGuard
     ) {
+        // the ids may have been remapped after the loop read them: deliver to the chat they mean now
+        val target = resolveId(rawTarget)
+        val replyTo = resolveId(rawReplyTo)
         val key = "$target->$replyTo"
         val prompt = callbackPrompt(vm, target, replyTo, timedOut)
         // the send is under the pair's lock: a replacement watch registers only after it, never beside it
@@ -1825,7 +1873,8 @@ object ChatMcp {
     }
 
     /** The callback prompt: what the watched chat did and what it waits on, with the identity of that state. */
-    private suspend fun callbackPrompt(vm: ChatViewModel, target: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
+    private suspend fun callbackPrompt(vm: ChatViewModel, rawTarget: String, replyTo: String, timedOut: Boolean): CallbackPrompt {
+        val target = resolveId(rawTarget)
         val state = stateOf(vm, target)
         val conv = vm.allConversations.value.firstOrNull { it.id == target } ?: created[target]
         val agent = conv?.agent ?: JarvisDriver.agentOf(target)

@@ -233,6 +233,8 @@ class CodexChatBackend(
      * started after leaving): Codex saves the answer only when it is finished, so coming back merges this in.
      */
     private val shadows = HashMap<String, CodexTranscript>()
+    /** Async question cards dismissed per chat (and their answers): an idle chat reopened keeps them closed. */
+    private val questionStates = LinkedHashMap<String, CodexTranscript.QuestionState>()
     /** Chats this backend sent a message to (their replies get a live copy when they run while not on screen). */
     private val sentTo = HashSet<String>()
     /** The chat's history is loading: nothing half loaded goes on screen meanwhile. */
@@ -1160,10 +1162,23 @@ class CodexChatBackend(
      */
     private fun switchTo(id: String?) {
         val left = attachedId
-        if (left != null && left != id && transcript.isTurnActive && !left.startsWith("codex-new-")) shadows[left] = transcript
+        if (left != null && left != id) {
+            if (transcript.isTurnActive && !left.startsWith("codex-new-")) shadows[left] = transcript
+            // the chat left may come back idle (no live copy): its dismissed question cards are kept for it
+            saveQuestionState(left, transcript.questionState())
+        }
         transcript = id?.let { shadows.remove(it) } ?: CodexTranscript(id.orEmpty())
         transcript.threadId = id.orEmpty()
+        if (id != null) questionStates.remove(id)?.let { transcript.restoreQuestionState(it) }
         attachedId = id
+    }
+
+    /** Keeps [state] for chat [threadId], bounded (the oldest chat's state goes first). */
+    private fun saveQuestionState(threadId: String, state: CodexTranscript.QuestionState) {
+        questionStates.remove(threadId)
+        if (state.dismissed.isEmpty() && state.answers.isEmpty()) return
+        questionStates[threadId] = state
+        while (questionStates.size > MAX_QUESTION_STATES) questionStates.remove(questionStates.keys.first())
     }
 
     /** A new chat got its thread id: the app's temporary id is replaced everywhere (on [worker]). */
@@ -1178,6 +1193,7 @@ class CodexChatBackend(
         // plan mode picked before the first message had only the temporary id: save it under the thread's
         if (planMode) prefs.setPlanModeOf(threadId, true)
         turnStartedAt.remove(tempId)?.let { turnStartedAt[threadId] = it }
+        questionStates.remove(tempId)?.let { saveQuestionState(threadId, it) }
         val cur = store.currentConversation.value
         if (cur?.id == tempId) store.currentConversation.value = cur.copy(id = threadId, sessionId = threadId)
         localConversations[threadId] = (local ?: cur ?: Conversation(id = threadId, agent = AgentKind.CODEX)).copy(id = threadId, sessionId = threadId)
@@ -1195,6 +1211,7 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the temporary id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(tempId, threadId)
+        ai.antigem.data.chat.ChatMcp.remapId(tempId, threadId)
         publishConversations()
     }
 
@@ -1217,6 +1234,7 @@ class CodexChatBackend(
         shadows.remove(oldId)?.let { shadows[newId] = it }
         if (sentTo.remove(oldId)) sentTo.add(newId)
         turnStartedAt.remove(oldId)?.let { turnStartedAt[newId] = it }
+        questionStates.remove(oldId)?.let { saveQuestionState(newId, it) }
         if (running.remove(oldId)) running.add(newId)
         if (olderNotLoaded.remove(oldId)) olderNotLoaded.add(newId)
         val cur = store.currentConversation.value
@@ -1235,6 +1253,7 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the old id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(oldId, newId)
+        ai.antigem.data.chat.ChatMcp.remapId(oldId, newId)
         publishConversations()
     }
 
@@ -1796,13 +1815,15 @@ class CodexChatBackend(
             }
             // an async question (request_user_input_async) has no pending RPC: the answer goes back as a user message
             if (!CodexTranscript.isAsyncQuestionToolId(toolCall.id)) return@launch
+            // only a card of the chat on screen, and only a real answer: a stale tap closes nothing and sends nowhere
+            val threadId = attachedId ?: return@launch
             val itemId = transcript.asyncQuestionItemId(toolCall.id) ?: return@launch
+            val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX && it.id == threadId }
+                ?: _conversations.value.firstOrNull { it.id == threadId } ?: return@launch
             val (reply, card) = asyncAnswerOf(toolCall, responses)
-            transcript.dismissQuestion(itemId, card.ifBlank { L.components.choiceQuestionnaireCard.skipped })
-            emitNow()
             if (reply.isBlank()) return@launch
-            val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX && it.id == attachedId }
-                ?: _conversations.value.firstOrNull { it.id == attachedId } ?: return@launch
+            transcript.dismissQuestion(itemId, card)
+            emitNow()
             send(reply, emptyList(), conv)
         }
     }
@@ -2223,6 +2244,8 @@ class CodexChatBackend(
         private const val TAG = "CodexBackend"
         /** Live copies kept of chats replying while not on screen. */
         private const val MAX_SHADOWS = 12
+        /** Chats whose dismissed question cards are kept while the app runs. */
+        private const val MAX_QUESTION_STATES = 128
 
         /** The small model Codex's own app names chats with (when the plan offers it; else the chat's model). */
         private const val TITLE_MODEL = "gpt-5.6-luna"
