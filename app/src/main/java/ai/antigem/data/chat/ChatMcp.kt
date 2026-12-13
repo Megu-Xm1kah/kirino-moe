@@ -660,12 +660,21 @@ object ChatMcp {
             if (createdWatchVm.get() === vm && createdWatchJob.get()?.isActive == true) return
             createdWatchJob.getAndSet(null)?.cancel()
             createdWatchVm.set(vm)
-            createdWatchJob.set(vm.viewModelScope.launch {
+            val job = vm.viewModelScope.launch {
                 vm.allConversations.collect { all ->
                     val ids = all.mapTo(HashSet()) { it.id }
                     created.keys.forEach { id -> if (id in ids) created.remove(id) }
                 }
-            })
+            }
+            createdWatchJob.set(job)
+            job.invokeOnCompletion {
+                synchronized(createdWatchLock) {
+                    if (createdWatchJob.get() === job) {
+                        createdWatchJob.set(null)
+                        createdWatchVm.set(null)
+                    }
+                }
+            }
         }
     }
 
@@ -1210,7 +1219,10 @@ object ChatMcp {
                     agent = agent,
                     workspaceUri = args.optString("project").trim().takeIf { it.isNotBlank() }
                         ?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty()
-                ).also { created[chatId] = it }
+                ).also {
+                    created[chatId] = it
+                    if (vm.allConversations.value.any { live -> live.id == chatId }) created.remove(chatId)
+                }
             return json(row(vm, conv).apply {
                 put("started", true)
                 put("parent", parentId)
