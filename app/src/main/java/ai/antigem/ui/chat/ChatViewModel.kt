@@ -215,17 +215,61 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ?: AgentKind.AGY
 
     /**
-     * An empty chat chat_new started keeps its AGY model/effort only in memory: re-apply what was saved when it is
-     * opened or prompted, so after a restart it does not fall back to the picker's model.
+     * Re-applies an empty chat's saved model, effort, mode and workspace when it is opened or prompted after a
+     * restart. AGY keeps its model per chat in memory; the other harnesses can switch an existing session.
      */
-    fun applyDraftConfig(id: String, agent: AgentKind = agentOf(id)) {
+    suspend fun restoreDraftConfig(id: String, agent: AgentKind = agentOf(id)) {
         val draft = ai.antigem.data.chat.PendingChatDrafts.configOf(id) ?: return
-        if (agent != AgentKind.AGY) return
-        val base = draft.model.ifBlank { agyBackend.selectedModelId.value }
-        val chosen = draft.effort.takeIf { it.isNotBlank() }
-            ?.let { agyBackend.modelAtLevel(base, it).getOrNull() }
-            ?: draft.model
-        if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
+        val model = draft.model
+        val effort = draft.effort.takeIf { it.isNotBlank() }
+        val mode = draft.mode.takeIf { it.isNotBlank() }
+        when (agent) {
+            AgentKind.AGY -> {
+                val base = model.ifBlank { agyBackend.selectedModelId.value }
+                val chosen = effort?.let { agyBackend.modelAtLevel(base, it).getOrNull() } ?: model
+                if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
+            }
+            AgentKind.CLAUDE -> {
+                // Claude's setters act on the chat on screen: only apply them when that is this chat
+                if (store.currentConversation.value?.id == id) {
+                    if (model.isNotBlank()) claudeBackend.selectModel(model)
+                    effort?.let { claudeBackend.setEffort(it) }
+                    mode?.let { ai.antigem.data.agent.ChatModes.resolve(AgentKind.CLAUDE, it) }
+                        ?.let { claudeBackend.setPermissionMode(it) }
+                }
+            }
+            AgentKind.OPENCODE -> {
+                if (model.isNotBlank()) {
+                    openCodeBackend.switchModelOf(id, model)
+                    effort?.let { openCodeBackend.setVariantOf(id, model, it) }
+                }
+                mode?.let { openCodeBackend.setAgentOf(id, it) }
+            }
+            AgentKind.CODEX -> {
+                if (model.isNotBlank()) codexBackend.switchModelOf(id, model)
+                effort?.let { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, it) }
+                mode?.let { ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, it) }
+                    ?.let { codexPrefs.setPlanModeOf(id, it == "plan") }
+            }
+            AgentKind.DSH -> {
+                if (model.isNotBlank()) dshBackend.switchModelOf(id, model, effort)
+            }
+            AgentKind.LOCAL -> Unit
+        }
+        // the folder is applied only while the chat is the one on screen and nothing was sent in it
+        val workspace = draft.workspace
+        val current = store.currentConversation.value
+        if (workspace.isNotBlank() && current != null && current.id == id) {
+            val uri = ai.antigem.data.remote.HostFileUri.of(workspace)
+            when (agent) {
+                AgentKind.AGY -> store.currentConversation.value = current.copy(workspaceUri = uri)
+                AgentKind.CLAUDE -> claudeBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.OPENCODE -> openCodeBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.CODEX -> codexBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.LOCAL -> Unit
+            }
+        }
     }
 
     private fun claudeNotSupported(action: String) {
@@ -510,7 +554,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     /** [agent]: the chat's agent when the caller knows it (a home-screen link: the chat list may not be loaded yet). */
     fun selectConversation(id: String, agent: AgentKind = agentOf(id)) {
-        applyDraftConfig(id, agent)
         ChatPerf.tap(id, agent.name)
         flushMemoryWait()
         when (agent) {
@@ -561,6 +604,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 localBackend.detach()
                 dshBackend.detach()
                 agyBackend.selectConversation(id)
+            }
+        }
+        // an empty chat chat_new started: its saved model/effort/mode/workspace is re-applied once it is selected
+        if (ai.antigem.data.chat.PendingChatDrafts.has(id)) {
+            viewModelScope.launch {
+                withTimeoutOrNull(3_000) { store.currentConversation.first { it?.id == id } }
+                restoreDraftConfig(id, agent)
             }
         }
     }
@@ -1228,6 +1278,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // one row per id: the sidebar keys its rows by id and Compose crashes on a repeated key (the newest copy stays)
             .distinctBy { it.id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * An empty chat leaves the draft store the moment its real session is listed, so a chat started or deleted by
+     * hand after a restart never resurfaces from a stale draft.
+     */
+    init {
+        viewModelScope.launch {
+            listedConversations.collect { listed ->
+                ai.antigem.data.chat.PendingChatDrafts.prune(listed.mapTo(HashSet()) { it.id })
+            }
+        }
+    }
 
     /**
      * Every conversation of the enabled agents, Jarvis' own chats included, plus the empty chats chat_new started

@@ -388,7 +388,7 @@ object ChatMcp {
         val pinnedIds = ai.antigem.data.preferences.PinnedChats.ids.value
         // a chat the list knows now is not kept as a pending creation, also between calls (and after a UI delete)
         watchCreated(vm)
-        val listedIds = vm.allConversations.value.mapTo(HashSet()) { it.id }
+        val listedIds = vm.listedConversations.value.mapTo(HashSet()) { it.id }
         listedIds.forEach { created.remove(it) }
         val hidden = ai.antigem.data.agent.HiddenChats.hiddenFromList.value
         val enabled = vm.enabledAgents.value
@@ -462,7 +462,7 @@ object ChatMcp {
     private suspend fun status(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         // a chat chat_new started has no session yet: nothing to ask its agent, and the reply says so
-        val listed = vm.allConversations.value.any { it.id == conv.id }
+        val listed = vm.listedConversations.value.any { it.id == conv.id }
         val pending = JarvisController.allPending().filter { it.chatId == conv.id }
         // choice questions are not approvals: they wait in the messages, so they are read from there
         val questions = if (listed) waitingQuestions(JarvisController.readChat(conv.id)) else emptyList()
@@ -667,9 +667,6 @@ object ChatMcp {
                 vm.listedConversations.collect { listed ->
                     val ids = listed.mapTo(HashSet()) { it.id }
                     created.keys.forEach { id -> if (id in ids) created.remove(id) }
-                    // a draft whose real session is listed is done: the backend row takes over, now and after a restart
-                    ai.antigem.data.chat.PendingChatDrafts.init(vm.getApplication())
-                    ai.antigem.data.chat.PendingChatDrafts.prune(ids)
                 }
             }
             createdWatchJob.set(job)
@@ -778,7 +775,7 @@ object ChatMcp {
 
     private suspend fun fork(vm: ChatViewModel, args: JSONObject): JSONObject {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
-        if (vm.allConversations.value.none { it.id == conv.id } && conv.id !in prompted) {
+        if (vm.listedConversations.value.none { it.id == conv.id } && conv.id !in prompted) {
             return error("That chat has no session yet, so there is nothing to copy. Send it a prompt first.")
         }
         if (conv.agent == AgentKind.DSH) return error("DeepSeek Harness cannot copy a chat.")
@@ -1119,8 +1116,8 @@ object ChatMcp {
         if (JarvisDriver.isBusy(conv.id)) {
             return error("The chat is working on a turn. Wait for it, or call chat_stop first.")
         }
-        // an empty chat keeps its AGY model/effort only in memory: re-apply what it was started with
-        vm.applyDraftConfig(conv.id, conv.agent)
+        // an empty chat keeps its model/effort/mode/workspace: re-apply what it was started with
+        vm.restoreDraftConfig(conv.id, conv.agent)
         val sent = JarvisDriver.send(conv.id, "${senderTag(from.agent, fromId)}\n$text", attachments)
         val failure = sent.exceptionOrNull()
         if (failure != null) return error("Could not send: ${failure.message ?: failure.javaClass.simpleName}")
@@ -1220,7 +1217,7 @@ object ChatMcp {
             }
             if (sendsText) prompted.add(chatId)
             if (sendsText && replyTo != null) watchCallback(vm, chatId, replyTo)
-            val listed = vm.allConversations.value.firstOrNull { it.id == chatId }
+            val listed = vm.listedConversations.value.firstOrNull { it.id == chatId }
             // the cached row keeps what was asked for (workspace, model), so chat_list shows it before the list syncs
             val conv = listed
                 ?: Conversation(

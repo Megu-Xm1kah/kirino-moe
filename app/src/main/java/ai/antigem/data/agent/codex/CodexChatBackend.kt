@@ -1167,6 +1167,9 @@ class CodexChatBackend(
         // a read-only mark follows the chat to its permanent id
         ai.antigem.data.chat.ChatReadOnly.init(application)
         ai.antigem.data.chat.ChatReadOnly.remap(tempId, threadId)
+        // an empty chat's persisted draft follows too, so the temporary id leaves no ghost in the sidebar
+        ai.antigem.data.chat.PendingChatDrafts.init(application)
+        ai.antigem.data.chat.PendingChatDrafts.remap(tempId, threadId)
         publishConversations()
     }
 
@@ -1204,6 +1207,9 @@ class CodexChatBackend(
         // a read-only mark follows the chat to its new id
         ai.antigem.data.chat.ChatReadOnly.init(application)
         ai.antigem.data.chat.ChatReadOnly.remap(oldId, newId)
+        // an empty chat's persisted draft follows too, so the old id leaves no ghost in the sidebar
+        ai.antigem.data.chat.PendingChatDrafts.init(application)
+        ai.antigem.data.chat.PendingChatDrafts.remap(oldId, newId)
         publishConversations()
     }
 
