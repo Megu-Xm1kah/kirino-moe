@@ -309,9 +309,6 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        </service>
-
-
         <!-- Voice call Quick Settings tile: one tap calls Antigravity in the last chat that had a call -->
         <service
             android:name="ai.antigem.data.voice.VoiceCallTileService"

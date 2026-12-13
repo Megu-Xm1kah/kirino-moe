@@ -1787,8 +1787,6 @@ object JarvisController {
                 if (chosen !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
                 b.selectEffort(chosen)
             }
-                b.selectEffort(chosen)
-            }
             AgentKind.OPENCODE -> {
                 val listed = vm.allConversations.value.firstOrNull { it.id == id }
                 val b = JarvisDriver.openCodeOf(id)
