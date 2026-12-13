@@ -95,6 +95,19 @@ object HarnessUpdateManager {
 
     private fun isUpdating(kind: AgentKind): Boolean = synchronized(activeUpdates) { kind in activeUpdates }
 
+    /**
+     * Cancels the running check and invalidates its ownership, clearing the rows it left on "Checking".
+     * Called with [checkLock] held.
+     */
+    private fun cancelCheckLocked() {
+        checkJob?.cancel()
+        checkJob = null
+        checkSeq++
+        _items.update { map ->
+            map.mapValues { (_, item) -> if (item.status == Status.CHECKING) item.copy(status = Status.IDLE) else item }
+        }
+    }
+
     fun init(context: Context) {
         if (prefs != null) return
         synchronized(this) {
@@ -122,8 +135,8 @@ object HarnessUpdateManager {
         val app = context.applicationContext
         init(app)
         synchronized(checkLock) {
-            checkJob?.cancel()
-            val id = ++checkSeq
+            cancelCheckLocked()
+            val id = checkSeq
             checkJob = scope.launch { runCheck(id, viewModel) }
         }
     }
@@ -134,14 +147,22 @@ object HarnessUpdateManager {
         synchronized(checkLock) {
             if (checkSeq != id) return
             _items.update { map ->
-                map.mapValues { (kind, item) ->
-                    when {
-                        kind in kinds && item.status != Status.UPDATING && !isUpdating(kind) ->
-                            item.copy(status = Status.CHECKING, latestVersion = null, message = null)
-                        kind !in kinds && item.status == Status.CHECKING -> item.copy(status = Status.IDLE)
-                        else -> item
+                // rows an older check left behind
+                var next = map.mapValues { (kind, item) ->
+                    if (kind !in kinds && item.status == Status.CHECKING) item.copy(status = Status.IDLE) else item
+                }
+                // every selected harness appears at once, including the ones with no row yet
+                kinds.forEach { kind ->
+                    val item = next[kind]
+                    if (item?.status != Status.UPDATING && !isUpdating(kind)) {
+                        next = next + (kind to (item ?: HarnessUpdateItem()).copy(
+                            status = Status.CHECKING,
+                            latestVersion = null,
+                            message = null
+                        ))
                     }
                 }
+                next
             }
         }
         try {
@@ -170,7 +191,7 @@ object HarnessUpdateManager {
     fun updateHarness(context: Context, viewModel: ChatViewModel, kind: AgentKind) {
         val app = context.applicationContext
         init(app)
-        synchronized(checkLock) { checkJob?.cancel() }
+        synchronized(checkLock) { cancelCheckLocked() }
         scope.launch { runUpdate(app, viewModel, kind) }
     }
 
@@ -178,7 +199,7 @@ object HarnessUpdateManager {
     fun updateAllAvailable(context: Context, viewModel: ChatViewModel) {
         val app = context.applicationContext
         init(app)
-        synchronized(checkLock) { checkJob?.cancel() }
+        synchronized(checkLock) { cancelCheckLocked() }
         scope.launch {
             val selected = _selectedHarnesses.value
             _items.value
@@ -240,10 +261,12 @@ object HarnessUpdateManager {
                 canUpdate = canUpdate
             )
         }
-        // publish only if this check still owns the rows (a newer check may have replaced it)
+        // publish only if this check still owns the row and no update took it over meanwhile
         synchronized(checkLock) {
             if (checkSeq != id) return
-            _items.update { it + (kind to item) }
+            _items.update { map ->
+                if (map[kind]?.status == Status.UPDATING || isUpdating(kind)) map else map + (kind to item)
+            }
         }
     }
 
@@ -316,8 +339,13 @@ object HarnessUpdateManager {
                 return
             }
             val previousInstalled = installedVersion(kind, vm)
-            // captured before the trigger, so an older finished job can never count as this update
-            val previousJob = jobOf(kind, vm)?.token
+            // captured before the trigger, so an older job can never count as this update
+            val previousJob = jobOf(kind, vm)
+            if (previousJob?.running == true) {
+                // the jobs carry no stable id: a second update could only alias the running one
+                setItem(kind) { it.copy(status = Status.ERROR, message = L.common.failed) }
+                return
+            }
             setItem(kind) { it.copy(status = Status.UPDATING, message = null) }
             val started = runCatching { startUpdate(context, vm, kind) }
             if (started.isFailure) {
@@ -338,22 +366,33 @@ object HarnessUpdateManager {
             refreshOne(kind, vm)
             val installed = installedVersion(kind, vm)
             val latest = _items.value[kind]?.latestVersion
-            val advanced = previousInstalled != null && installed != null && (compareSemver(installed, previousInstalled) ?: 0) > 0
-            val atLatest = latest != null && installed != null && (compareSemver(installed, latest) ?: 0) >= 0
-            val behindLatest = latest != null && installed != null && (compareSemver(installed, latest) ?: 0) < 0
+            // null means "not comparable" (an unparseable version), never "equal"
+            val toLatest = if (latest != null && installed != null) compareSemver(installed, latest) else null
+            val advanced = if (previousInstalled != null && installed != null) compareSemver(installed, previousInstalled) else null
             setItem(kind) {
                 when {
                     installed == null -> it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.couldNotReadTheInstalledVersion)
-                    atLatest || (latest == null && advanced) -> it.copy(
+                    // a known latest must be compared, and the answer trusted, only when both parse
+                    latest != null && toLatest == null -> it.copy(status = Status.ERROR, message = L.common.failed)
+                    toLatest != null && toLatest >= 0 -> it.copy(
+                        installedVersion = installed,
+                        latestVersion = installed,
+                        // the version did not move: it was already the latest before the update
+                        status = if (advanced != null && advanced <= 0) Status.UP_TO_DATE else Status.UPDATED,
+                        message = null
+                    )
+                    toLatest != null -> it.copy(
+                        installedVersion = installed,
+                        status = Status.ERROR,
+                        message = failureMessage(finished)
+                    )
+                    // no latest to compare with (agy): Updated only when the version really advanced
+                    advanced == null -> it.copy(status = Status.ERROR, message = L.common.failed)
+                    advanced > 0 -> it.copy(
                         installedVersion = installed,
                         latestVersion = installed,
                         status = Status.UPDATED,
                         message = null
-                    )
-                    behindLatest -> it.copy(
-                        installedVersion = installed,
-                        status = Status.ERROR,
-                        message = failureMessage(finished)
                     )
                     else -> it.copy(installedVersion = installed, status = Status.UP_TO_DATE, message = null)
                 }
@@ -378,18 +417,21 @@ object HarnessUpdateManager {
      * Waits for the update job started after [before] to appear (30 s) and finish (ten minutes); null on timeout.
      * A job that was already there before the trigger is never taken for this update.
      */
-    private suspend fun awaitJob(kind: AgentKind, vm: ChatViewModel, before: Any?): JobView? {
+    private suspend fun awaitJob(kind: AgentKind, vm: ChatViewModel, before: JobView?): JobView? {
         val appearDeadline = System.currentTimeMillis() + 30_000
         var running: JobView? = null
         while (System.currentTimeMillis() < appearDeadline) {
             delay(1_000)
             val job = jobOf(kind, vm) ?: continue
-            if (job.token === before || job.kind != "update") continue
+            if (job.kind != "update") continue
+            if (before != null && job.token === before.token) continue
             if (job.running) {
                 running = job
                 break
             }
-            // a job that started and finished between two polls
+            // a job that started and finished between two polls. A refreshed snapshot of the old job has the same
+            // log and exit code (the jobs carry no id), so it is not taken for this update.
+            if (before != null && job.log == before.log && job.exitCode == before.exitCode) continue
             return job
         }
         if (running == null) return null
@@ -397,7 +439,8 @@ object HarnessUpdateManager {
         while (System.currentTimeMillis() < finishDeadline) {
             delay(1_000)
             val job = jobOf(kind, vm) ?: continue
-            if (job.token === before || job.kind != "update") continue
+            if (job.kind != "update") continue
+            if (before != null && job.token === before.token) continue
             if (!job.running) return job
         }
         return null
@@ -445,30 +488,50 @@ object HarnessUpdateManager {
 
     // --------------------------------------------------------------------------------------------- versions
 
-    private data class Semver(val core: List<Int>, val pre: List<String>)
+    /** Core and pre-release identifiers are kept as text: a number may be bigger than an Int. */
+    private data class Semver(val core: List<String>, val pre: List<String>)
 
-    /** SemVer 2.0: `MAJOR.MINOR.PATCH[-prerelease][+build]`; null when the text is not a version. */
+    private fun isNumericIdentifier(id: String) = id.all(Char::isDigit)
+
+    private fun validIdentifier(id: String) = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' }
+
+    /** SemVer 2.0: exactly `MAJOR.MINOR.PATCH[-prerelease][+build]`; null when the text is not a version. */
     private fun parseSemver(raw: String): Semver? {
-        val clean = raw.trim().removePrefix("v").removePrefix("V")
-        if (clean.isEmpty()) return null
-        val withoutBuild = clean.substringBefore('+')
-        val coreText = withoutBuild.substringBefore('-')
-        val preText = withoutBuild.substringAfter('-', "")
-        if (withoutBuild.contains('-') && preText.isEmpty()) return null
-        val core = coreText.split('.').map { part ->
-            if (part.isEmpty() || !part.all(Char::isDigit)) return null
-            if (part.length > 1 && part[0] == '0') return null // no leading zeros in SemVer
-            part.toIntOrNull() ?: return null
+        var text = raw.trim()
+        if (text.startsWith("v") || text.startsWith("V")) text = text.substring(1)
+        if (text.isEmpty()) return null
+        val plus = text.indexOf('+')
+        val main = if (plus >= 0) text.substring(0, plus) else text
+        if (plus >= 0) {
+            val build = text.substring(plus + 1)
+            if (build.isEmpty()) return null
+            if (!build.split('.').all { validIdentifier(it) }) return null
         }
-        if (core.isEmpty()) return null
-        val pre = if (preText.isEmpty()) emptyList() else preText.split('.').map { id ->
-            if (id.isEmpty() || !id.all { it.isLetterOrDigit() || it == '-' }) return null
-            // numeric identifiers have no leading zeros in SemVer
-            if (id.length > 1 && id[0] == '0' && id.all(Char::isDigit)) return null
-            id
+        val dash = main.indexOf('-')
+        val coreText = if (dash >= 0) main.substring(0, dash) else main
+        val preText = if (dash >= 0) main.substring(dash + 1) else null
+        val coreParts = coreText.split('.')
+        if (coreParts.size != 3) return null
+        val core = coreParts.map { part ->
+            if (part.isEmpty() || !isNumericIdentifier(part)) return null
+            if (part.length > 1 && part[0] == '0') return null // no leading zeros in SemVer
+            part
+        }
+        val pre = if (preText == null) emptyList() else {
+            if (preText.isEmpty()) return null
+            preText.split('.').map { id ->
+                if (!validIdentifier(id)) return null
+                // numeric identifiers have no leading zeros in SemVer
+                if (isNumericIdentifier(id) && id.length > 1 && id[0] == '0') return null
+                id
+            }
         }
         return Semver(core, pre)
     }
+
+    /** Compares two non-negative decimal strings without converting them to an Int (no overflow). */
+    private fun compareNumeric(x: String, y: String): Int =
+        if (x.length != y.length) x.length.compareTo(y.length) else x.compareTo(y)
 
     /**
      * Compares two versions with SemVer 2.0 rules: [compareSemver]("1.10.0", "1.9.0") > 0, `rc.1` is below `rc.2`,
@@ -477,10 +540,9 @@ object HarnessUpdateManager {
     fun compareSemver(a: String, b: String): Int? {
         val x = parseSemver(a) ?: return null
         val y = parseSemver(b) ?: return null
-        for (i in 0 until maxOf(x.core.size, y.core.size)) {
-            val p = x.core.getOrElse(i) { 0 }
-            val q = y.core.getOrElse(i) { 0 }
-            if (p != q) return if (p < q) -1 else 1
+        for (i in 0 until 3) {
+            val cmp = compareNumeric(x.core[i], y.core[i])
+            if (cmp != 0) return cmp
         }
         // release > pre-release
         if (x.pre.isEmpty() && y.pre.isEmpty()) return 0
@@ -492,13 +554,13 @@ object HarnessUpdateManager {
             if (i >= y.pre.size) return 1
             val p = x.pre[i]
             val q = y.pre[i]
-            val pn = p.toIntOrNull()
-            val qn = q.toIntOrNull()
+            val pn = isNumericIdentifier(p)
+            val qn = isNumericIdentifier(q)
             val cmp = when {
-                pn != null && qn != null -> if (pn == qn) 0 else if (pn < qn) -1 else 1
-                pn != null -> -1 // numeric identifiers are below alphanumeric ones
-                qn != null -> 1
-                else -> if (p == q) 0 else if (p < q) -1 else 1
+                pn && qn -> compareNumeric(p, q)
+                pn -> -1 // numeric identifiers are below alphanumeric ones
+                qn -> 1
+                else -> p.compareTo(q)
             }
             if (cmp != 0) return cmp
         }
