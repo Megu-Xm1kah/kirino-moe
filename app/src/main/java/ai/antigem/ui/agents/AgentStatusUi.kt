@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -740,7 +741,7 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+            Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
                 .clickable(role = Role.Button) { HarnessUpdateManager.checkForUpdates(context, viewModel) }
                 .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -754,7 +755,7 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-        IconButton(onClick = { showSelector = !showSelector }, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = { showSelector = !showSelector }, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.Outlined.Settings,
                 contentDescription = L.agents.agentStatusUi.chooseHarnesses,
@@ -768,8 +769,12 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
             kinds.forEach { kind ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Checkbox) { HarnessUpdateManager.toggleHarness(context, kind) }
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                        .toggleable(
+                            value = kind in selected,
+                            role = Role.Checkbox,
+                            onValueChange = { HarnessUpdateManager.toggleHarness(context, kind) }
+                        )
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

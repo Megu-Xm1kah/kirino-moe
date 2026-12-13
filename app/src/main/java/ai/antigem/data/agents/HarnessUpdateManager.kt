@@ -86,8 +86,14 @@ object HarnessUpdateManager {
     private val _items = MutableStateFlow<Map<AgentKind, HarnessUpdateItem>>(emptyMap())
     val items: StateFlow<Map<AgentKind, HarnessUpdateItem>> = _items.asStateFlow()
 
+    private val checkLock = Any()
     private var checkJob: Job? = null
+
+    /** Which check last claimed a harness row: an older, cancelled check may not publish over it. */
+    private var checkSeq = 0L
     private val activeUpdates = mutableSetOf<AgentKind>()
+
+    private fun isUpdating(kind: AgentKind): Boolean = synchronized(activeUpdates) { kind in activeUpdates }
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -115,18 +121,47 @@ object HarnessUpdateManager {
     fun checkForUpdates(context: Context, viewModel: ChatViewModel) {
         val app = context.applicationContext
         init(app)
-        checkJob?.cancel()
-        checkJob = scope.launch {
-            val kinds = _selectedHarnesses.value
-            kinds.forEach { kind ->
-                _items.update { map ->
-                    val old = map[kind] ?: HarnessUpdateItem()
-                    map + (kind to old.copy(status = Status.CHECKING, latestVersion = null, message = null))
+        synchronized(checkLock) {
+            checkJob?.cancel()
+            val id = ++checkSeq
+            checkJob = scope.launch { runCheck(id, viewModel) }
+        }
+    }
+
+    private suspend fun runCheck(id: Long, viewModel: ChatViewModel) {
+        val kinds = _selectedHarnesses.value
+        // Claim the selected rows (never one that is updating) and clear rows an older check left behind.
+        synchronized(checkLock) {
+            if (checkSeq != id) return
+            _items.update { map ->
+                map.mapValues { (kind, item) ->
+                    when {
+                        kind in kinds && item.status != Status.UPDATING && !isUpdating(kind) ->
+                            item.copy(status = Status.CHECKING, latestVersion = null, message = null)
+                        kind !in kinds && item.status == Status.CHECKING -> item.copy(status = Status.IDLE)
+                        else -> item
+                    }
                 }
             }
+        }
+        try {
             refreshInstalled(viewModel)
             coroutineScope {
-                kinds.map { kind -> async(Dispatchers.IO) { checkOne(viewModel, kind) } }.forEach { it.await() }
+                kinds
+                    .filter { !isUpdating(it) }
+                    .map { kind -> async(Dispatchers.IO) { checkOne(id, viewModel, kind) } }
+                    .forEach { it.await() }
+            }
+        } finally {
+            // Cancelled without a newer check: nothing may stay on "Checking".
+            synchronized(checkLock) {
+                if (checkSeq == id) {
+                    _items.update { map ->
+                        map.mapValues { (kind, item) ->
+                            if (kind in kinds && item.status == Status.CHECKING) item.copy(status = Status.IDLE) else item
+                        }
+                    }
+                }
             }
         }
     }
@@ -135,7 +170,7 @@ object HarnessUpdateManager {
     fun updateHarness(context: Context, viewModel: ChatViewModel, kind: AgentKind) {
         val app = context.applicationContext
         init(app)
-        checkJob?.cancel()
+        synchronized(checkLock) { checkJob?.cancel() }
         scope.launch { runUpdate(app, viewModel, kind) }
     }
 
@@ -143,10 +178,11 @@ object HarnessUpdateManager {
     fun updateAllAvailable(context: Context, viewModel: ChatViewModel) {
         val app = context.applicationContext
         init(app)
-        checkJob?.cancel()
+        synchronized(checkLock) { checkJob?.cancel() }
         scope.launch {
+            val selected = _selectedHarnesses.value
             _items.value
-                .filter { (_, item) -> item.status == Status.UPDATE_AVAILABLE && item.canUpdate }
+                .filter { (kind, item) -> kind in selected && item.status == Status.UPDATE_AVAILABLE && item.canUpdate }
                 .keys
                 .toList()
                 .forEach { kind -> runUpdate(app, viewModel, kind) }
@@ -168,27 +204,35 @@ object HarnessUpdateManager {
         }
     }
 
-    private suspend fun checkOne(viewModel: ChatViewModel, kind: AgentKind) {
+    private suspend fun checkOne(id: Long, viewModel: ChatViewModel, kind: AgentKind) {
         // an update that started meanwhile owns this harness's state
-        if (synchronized(activeUpdates) { kind in activeUpdates }) return
+        if (isUpdating(kind)) return
         val installed = installedVersion(kind, viewModel)
         val present = isInstalled(kind, viewModel)
         val latestResult = runCatching { latestVersion(kind, viewModel) }
         val latest = latestResult.getOrNull()
         val canUpdate = !(kind == AgentKind.AGY && AuthPreferences.pcOverride != null)
+        val comparison = if (latest != null && installed != null) compareSemver(latest, installed) else null
         val item = when {
             present == false -> HarnessUpdateItem(status = Status.NOT_INSTALLED)
             installed == null -> HarnessUpdateItem(
                 status = Status.ERROR,
                 message = L.agents.agentStatusUi.couldNotReadTheInstalledVersion
             )
-            latest != null && compareSemver(latest, installed) > 0 -> HarnessUpdateItem(
+            comparison != null && comparison > 0 -> HarnessUpdateItem(
                 installedVersion = installed,
                 latestVersion = latest,
                 status = Status.UPDATE_AVAILABLE,
                 canUpdate = canUpdate
             )
-            latest != null -> HarnessUpdateItem(installedVersion = installed, latestVersion = latest, status = Status.UP_TO_DATE)
+            comparison != null -> HarnessUpdateItem(installedVersion = installed, latestVersion = latest, status = Status.UP_TO_DATE)
+            latest != null -> HarnessUpdateItem(
+                installedVersion = installed,
+                latestVersion = latest,
+                status = Status.CHECK_ONLY,
+                message = L.common.failed,
+                canUpdate = canUpdate
+            )
             else -> HarnessUpdateItem(
                 installedVersion = installed,
                 status = Status.CHECK_ONLY,
@@ -196,7 +240,11 @@ object HarnessUpdateManager {
                 canUpdate = canUpdate
             )
         }
-        _items.update { it + (kind to item) }
+        // publish only if this check still owns the rows (a newer check may have replaced it)
+        synchronized(checkLock) {
+            if (checkSeq != id) return
+            _items.update { it + (kind to item) }
+        }
     }
 
     private fun installedVersion(kind: AgentKind, vm: ChatViewModel): String? = when (kind) {
@@ -252,7 +300,7 @@ object HarnessUpdateManager {
 
     // --------------------------------------------------------------------------------------------- updating
 
-    private data class JobView(val running: Boolean, val exitCode: Int?, val log: String, val token: Any)
+    private data class JobView(val kind: String, val running: Boolean, val exitCode: Int?, val log: String, val token: Any)
 
     private suspend fun runUpdate(context: Context, vm: ChatViewModel, kind: AgentKind) {
         synchronized(activeUpdates) {
@@ -267,6 +315,9 @@ object HarnessUpdateManager {
                 setItem(kind) { it.copy(status = Status.NOT_INSTALLED, message = null) }
                 return
             }
+            val previousInstalled = installedVersion(kind, vm)
+            // captured before the trigger, so an older finished job can never count as this update
+            val previousJob = jobOf(kind, vm)?.token
             setItem(kind) { it.copy(status = Status.UPDATING, message = null) }
             val started = runCatching { startUpdate(context, vm, kind) }
             if (started.isFailure) {
@@ -275,24 +326,37 @@ object HarnessUpdateManager {
                 }
                 return
             }
-            val finished = awaitJob(kind, vm)
+            val finished = awaitJob(kind, vm, previousJob)
             if (finished == null) {
                 setItem(kind) { it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.updateTimedOut) }
                 return
             }
             if (finished.exitCode != 0) {
-                setItem(kind) { it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.updateFailedWithExit(finished.exitCode ?: -1)) }
+                setItem(kind) { it.copy(status = Status.ERROR, message = failureMessage(finished)) }
                 return
             }
             refreshOne(kind, vm)
             val installed = installedVersion(kind, vm)
+            val latest = _items.value[kind]?.latestVersion
+            val advanced = previousInstalled != null && installed != null && (compareSemver(installed, previousInstalled) ?: 0) > 0
+            val atLatest = latest != null && installed != null && (compareSemver(installed, latest) ?: 0) >= 0
+            val behindLatest = latest != null && installed != null && (compareSemver(installed, latest) ?: 0) < 0
             setItem(kind) {
-                it.copy(
-                    installedVersion = installed ?: it.installedVersion,
-                    latestVersion = installed ?: it.latestVersion,
-                    status = Status.UPDATED,
-                    message = null
-                )
+                when {
+                    installed == null -> it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.couldNotReadTheInstalledVersion)
+                    atLatest || (latest == null && advanced) -> it.copy(
+                        installedVersion = installed,
+                        latestVersion = installed,
+                        status = Status.UPDATED,
+                        message = null
+                    )
+                    behindLatest -> it.copy(
+                        installedVersion = installed,
+                        status = Status.ERROR,
+                        message = failureMessage(finished)
+                    )
+                    else -> it.copy(installedVersion = installed, status = Status.UP_TO_DATE, message = null)
+                }
             }
         } finally {
             synchronized(activeUpdates) { activeUpdates.remove(kind) }
@@ -310,37 +374,46 @@ object HarnessUpdateManager {
         }
     }
 
-    /** Waits for the harness's update job to appear (a minute) and finish (ten); null on timeout. */
-    private suspend fun awaitJob(kind: AgentKind, vm: ChatViewModel): JobView? {
-        val before = jobOf(kind, vm)?.token
-        val appearDeadline = System.currentTimeMillis() + 60_000
+    /**
+     * Waits for the update job started after [before] to appear (30 s) and finish (ten minutes); null on timeout.
+     * A job that was already there before the trigger is never taken for this update.
+     */
+    private suspend fun awaitJob(kind: AgentKind, vm: ChatViewModel, before: Any?): JobView? {
+        val appearDeadline = System.currentTimeMillis() + 30_000
         var running: JobView? = null
         while (System.currentTimeMillis() < appearDeadline) {
             delay(1_000)
             val job = jobOf(kind, vm) ?: continue
+            if (job.token === before || job.kind != "update") continue
             if (job.running) {
                 running = job
                 break
             }
             // a job that started and finished between two polls
-            if (job.token !== before) return job
+            return job
         }
         if (running == null) return null
         val finishDeadline = System.currentTimeMillis() + 10 * 60_000
         while (System.currentTimeMillis() < finishDeadline) {
             delay(1_000)
             val job = jobOf(kind, vm) ?: continue
+            if (job.token === before || job.kind != "update") continue
             if (!job.running) return job
         }
         return null
     }
 
+    /** The update log's last line (the harness's own reason), or the exit code. */
+    private fun failureMessage(job: JobView): String =
+        job.log.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(120)
+            ?: L.agents.agentStatusUi.updateFailedWithExit(job.exitCode ?: -1)
+
     private fun jobOf(kind: AgentKind, vm: ChatViewModel): JobView? = when (kind) {
-        AgentKind.AGY -> BridgeInfo.job.value?.let { JobView(it.running, it.exitCode, it.log, it) }
-        AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.let { JobView(it.running, it.exit_code, it.log, it) }
-        AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.let { JobView(it.running, it.exit_code, it.log, it) }
-        AgentKind.CODEX -> vm.codexBackend.cliJob.value?.let { JobView(it.running, it.exit_code, it.log, it) }
-        AgentKind.DSH -> vm.dshBackend.cliJob.value?.let { JobView(it.running, it.exit_code, it.log, it) }
+        AgentKind.AGY -> BridgeInfo.job.value?.let { JobView(it.kind, it.running, it.exitCode, it.log, it) }
+        AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
+        AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
+        AgentKind.CODEX -> vm.codexBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
+        AgentKind.DSH -> vm.dshBackend.cliJob.value?.let { JobView(it.kind, it.running, it.exit_code, it.log, it) }
         AgentKind.LOCAL -> null
     }
 
@@ -372,36 +445,63 @@ object HarnessUpdateManager {
 
     // --------------------------------------------------------------------------------------------- versions
 
+    private data class Semver(val core: List<Int>, val pre: List<String>)
+
+    /** SemVer 2.0: `MAJOR.MINOR.PATCH[-prerelease][+build]`; null when the text is not a version. */
+    private fun parseSemver(raw: String): Semver? {
+        val clean = raw.trim().removePrefix("v").removePrefix("V")
+        if (clean.isEmpty()) return null
+        val withoutBuild = clean.substringBefore('+')
+        val coreText = withoutBuild.substringBefore('-')
+        val preText = withoutBuild.substringAfter('-', "")
+        if (withoutBuild.contains('-') && preText.isEmpty()) return null
+        val core = coreText.split('.').map { part ->
+            if (part.isEmpty() || !part.all(Char::isDigit)) return null
+            if (part.length > 1 && part[0] == '0') return null // no leading zeros in SemVer
+            part.toIntOrNull() ?: return null
+        }
+        if (core.isEmpty()) return null
+        val pre = if (preText.isEmpty()) emptyList() else preText.split('.').map { id ->
+            if (id.isEmpty() || !id.all { it.isLetterOrDigit() || it == '-' }) return null
+            // numeric identifiers have no leading zeros in SemVer
+            if (id.length > 1 && id[0] == '0' && id.all(Char::isDigit)) return null
+            id
+        }
+        return Semver(core, pre)
+    }
+
     /**
-     * Compares two versions number by number ([compareSemver]("1.10.0", "1.9.0") > 0). A leading `v`, build metadata
-     * after `+` and a pre-release suffix (`-rc.1`) are handled: a pre-release comes before its release.
+     * Compares two versions with SemVer 2.0 rules: [compareSemver]("1.10.0", "1.9.0") > 0, `rc.1` is below `rc.2`,
+     * `alpha.1` below `rc.1`, and a pre-release below its release. Null when either text is not a version.
      */
-    fun compareSemver(a: String, b: String): Int {
-        fun parse(raw: String): Pair<List<Int>, String> {
-            val clean = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
-            val main = clean.substringBefore('-')
-            val pre = clean.substringAfter('-', "")
-            return main.split('.').map { part -> part.takeWhile(Char::isDigit).toIntOrNull() ?: 0 } to pre
+    fun compareSemver(a: String, b: String): Int? {
+        val x = parseSemver(a) ?: return null
+        val y = parseSemver(b) ?: return null
+        for (i in 0 until maxOf(x.core.size, y.core.size)) {
+            val p = x.core.getOrElse(i) { 0 }
+            val q = y.core.getOrElse(i) { 0 }
+            if (p != q) return if (p < q) -1 else 1
         }
-        fun compareNumbers(x: List<Int>, y: List<Int>): Int {
-            for (i in 0 until maxOf(x.size, y.size)) {
-                val p = x.getOrElse(i) { 0 }
-                val q = y.getOrElse(i) { 0 }
-                if (p != q) return if (p < q) -1 else 1
+        // release > pre-release
+        if (x.pre.isEmpty() && y.pre.isEmpty()) return 0
+        if (x.pre.isEmpty()) return 1
+        if (y.pre.isEmpty()) return -1
+        for (i in 0 until maxOf(x.pre.size, y.pre.size)) {
+            // a shorter set of identifiers is lower when all shared ones are equal
+            if (i >= x.pre.size) return -1
+            if (i >= y.pre.size) return 1
+            val p = x.pre[i]
+            val q = y.pre[i]
+            val pn = p.toIntOrNull()
+            val qn = q.toIntOrNull()
+            val cmp = when {
+                pn != null && qn != null -> if (pn == qn) 0 else if (pn < qn) -1 else 1
+                pn != null -> -1 // numeric identifiers are below alphanumeric ones
+                qn != null -> 1
+                else -> if (p == q) 0 else if (p < q) -1 else 1
             }
-            return 0
+            if (cmp != 0) return cmp
         }
-        val (aMain, aPre) = parse(a)
-        val (bMain, bPre) = parse(b)
-        compareNumbers(aMain, bMain).let { if (it != 0) return it }
-        return when {
-            aPre == bPre -> 0
-            aPre.isEmpty() -> 1
-            bPre.isEmpty() -> -1
-            else -> compareNumbers(
-                aPre.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 },
-                bPre.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-            )
-        }
+        return 0
     }
 }
