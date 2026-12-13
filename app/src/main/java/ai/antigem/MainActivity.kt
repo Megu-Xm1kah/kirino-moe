@@ -141,7 +141,6 @@ class MainActivity : ComponentActivity() {
         ai.antigem.data.files.ExplorerPrefs.init(this)
         // temporary video / attachment / share copies left from earlier runs
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { ai.antigem.data.files.CacheJanitor.trimAll(applicationContext, force = true) }
-        resetTerminalLauncherOnce()
         ai.antigem.data.preferences.TerminalLauncherManager.restoreTerminalActivity(this)
         ai.antigem.data.remote.AndroidLocalBridgeServer.instance.start(this)
         ai.antigem.data.jarvis.JarvisController.attach(application, chatViewModel)
@@ -1270,22 +1269,6 @@ class MainActivity : ComponentActivity() {
         handleIncomingFileIntent(intent)
         handleVoiceCallIntent(intent)
         ai.antigem.data.homescreen.HomeRouter.handle(this, chatViewModel, intent)
-    }
-
-    /**
-     * One time after the update that made the separate terminal icon opt-in: if the icon is on (most users only got it by
-     * confirming the old first-launch dialog, which had it preselected), switch it off and show that dialog again with
-     * "hidden" preselected, so people who really use it can turn it back on with one tap.
-     */
-    private fun resetTerminalLauncherOnce() {
-        val prefs = chatViewModel.authPreferences
-        if (!prefs.takeTerminalLauncherResetSync()) return
-        val launcher = ai.antigem.data.preferences.TerminalLauncherManager
-        if (!launcher.isLauncherEnabled(this)) return
-        launcher.applyLauncherSetting(this, enabled = false, style = launcher.getLauncherStyle(this))
-        lifecycleScope.launch {
-            prefs.setTerminalLauncherEnabled(false)
-        }
     }
 
     /** The Voice call tile or shortcut opened the app: the chat screen starts the call once the server is up (signed only). */
