@@ -70,6 +70,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
+import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.material.icons.rounded.HeadsetMic
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
@@ -1142,10 +1143,15 @@ fun TokenUsageTelemetryPill(
         ((usage.cachedTokens.toDouble() / (usage.promptTokens + usage.cachedTokens)) * 100).toInt().coerceIn(0, 100)
     } else 0
 
-    val inputColor = ai.antigem.theme.AppColors.info.copy(alpha = 0.9f)
-    val outputColor = ai.antigem.theme.AppColors.success.copy(alpha = 0.9f)
-    val cacheColor = ai.antigem.theme.AppColors.warning.copy(alpha = 0.9f)
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val inputColor = ai.antigem.theme.AppColors.info
+    val outputColor = ai.antigem.theme.AppColors.success
+    val cacheColor = ai.antigem.theme.AppColors.warning
+    // the telemetry row sits on the chat surface: keep each hue but blend it only as far as 4.5:1 needs
+    val telemetrySurface = MaterialTheme.colorScheme.background
+    val inputOnSurface = inputColor.readableAccentOn(telemetrySurface)
+    val outputOnSurface = outputColor.readableAccentOn(telemetrySurface)
+    val cacheOnSurface = cacheColor.readableAccentOn(telemetrySurface)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(telemetrySurface)
     // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
     val showCost by ai.antigem.data.preferences.ReplyCostSetting.show.collectAsState()
@@ -1172,10 +1178,10 @@ fun TokenUsageTelemetryPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputColor)
-            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputColor)
+            TelemetryMetric(Icons.Outlined.ArrowDownward, formatCompactTokens(usage.promptTokens), inputOnSurface)
+            TelemetryMetric(Icons.Outlined.ArrowUpward, formatCompactTokens(usage.outputTokens), outputOnSurface)
             if (usage.cachedTokens > 0) {
-                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheColor)
+                TelemetryMetric(Icons.Outlined.Bolt, "${formatCompactTokens(usage.cachedTokens)} ($cachePct%)", cacheOnSurface)
             }
             if (usage.durationMs > 0) {
                 TelemetryMetric(Icons.Outlined.Schedule, formatDuration(usage.durationMs), muted)
@@ -1183,7 +1189,7 @@ fun TokenUsageTelemetryPill(
             // what the reply cost, when the agent reports it (OpenCode, Claude) and Settings → Appearance turns it on
             // (off by default: the details sheet shows it either way)
             if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
-                TelemetryMetric(Icons.Outlined.AttachMoney, formatCost(cost), ai.antigem.theme.AppColors.accentTeal)
+                TelemetryMetric(Icons.Outlined.AttachMoney, formatCost(cost), ai.antigem.theme.AppColors.accentTeal.readableAccentOn(telemetrySurface))
             }
             usage.model?.takeIf { it.isNotBlank() }?.let { model ->
                 Text(
@@ -1191,7 +1197,7 @@ fun TokenUsageTelemetryPill(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
-                        color = muted.copy(alpha = 0.8f)
+                        color = muted
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1204,7 +1210,7 @@ fun TokenUsageTelemetryPill(
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 9.5.sp,
-                        color = muted.copy(alpha = 0.7f)
+                        color = muted
                     ),
                     maxLines = 1,
                     softWrap = false
@@ -1231,7 +1237,7 @@ private fun TelemetryMetric(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint.copy(alpha = 0.8f),
+            tint = tint,
             modifier = Modifier.size(13.dp)
         )
         Text(

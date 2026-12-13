@@ -1550,7 +1550,11 @@ fun ChatInputBar(
                                 color = actionColor,
                                 modifier = Modifier
                                     .size(36.dp)
-                                    .then(if (sendStateDesc != null) Modifier.semantics { stateDescription = sendStateDesc } else Modifier)
+                                    .semantics {
+                                        // one label on the persistent button: the icons inside AnimatedContent come and go
+                                        contentDescription = if (showStop) L.common.stop else L.common.send
+                                        if (sendStateDesc != null) stateDescription = sendStateDesc
+                                    }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     AnimatedContent(
@@ -1564,7 +1568,7 @@ fun ChatInputBar(
                                     ) { stop ->
                                         Icon(
                                             imageVector = if (stop) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                                            contentDescription = if (stop) L.common.stop else L.common.send,
+                                            contentDescription = null,
                                             tint = when {
                                                 stop -> Color.White
                                                 sendBlocked -> ai.antigem.theme.AppColors.textSecondary
