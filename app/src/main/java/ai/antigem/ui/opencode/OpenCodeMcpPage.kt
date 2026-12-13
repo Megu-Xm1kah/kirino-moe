@@ -24,7 +24,6 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Terminal
@@ -128,7 +127,7 @@ private fun splitCommand(text: String): List<String> {
  * but changed there.
  */
 @Composable
-fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, onOpenReaGroups: () -> Unit = {}) {
+fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var servers by remember { mutableStateOf<List<OpenCodeBridgeClient.McpServer>>(emptyList()) }
@@ -138,7 +137,6 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
     var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
     var choosePlugin by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
-    var showReaDialog by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         loading = true
@@ -165,7 +163,6 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
         OpenCodeMcpPreset(L.common.jarvis, L.opencode.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
         OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
-        OpenCodeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         OpenCodeMcpPreset(L.common.stitch, L.opencode.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
@@ -217,30 +214,6 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
             }
         )
     }
-    // REA servers: local servers running the rea-mcp launcher (name → env)
-    val reaServers = servers.mapNotNull { srv ->
-        val c = srv.config ?: return@mapNotNull null
-        val command = c.a("command")?.firstOrNull()?.let { (it as? JsonPrimitive)?.content }
-        if (c.str("type") != "local" || !ai.antigem.data.rea.ReaManager.isReaCommand(command)) return@mapNotNull null
-        srv.name to c.o("environment")?.mapValues { (it.value as? JsonPrimitive)?.content.orEmpty() }.orEmpty()
-    }.toMap()
-    if (showReaDialog) ai.antigem.ui.settings.ReaServerDialog(
-        agent = "OpenCode",
-        existing = reaServers,
-        takenNames = servers.map { it.name }.toSet(),
-        canReplace = true,
-        onDismiss = { showReaDialog = false },
-        onSave = { name, env ->
-            showReaDialog = false
-            scope.launch {
-                backend.client.addLocalMcp(name, listOf(ai.antigem.data.rea.ReaManager.LAUNCHER), env)
-                    .onSuccess { AppToastHelper.showToast("$name saved", ChatToastType.SUCCESS); reload() }
-                    .onFailure { AppToastHelper.showToast(L.opencode.mcp.couldNotSaveMessage(it.message), ChatToastType.ERROR) }
-            }
-        },
-        onOpenRea = { showReaDialog = false; onOpenRea() },
-        onOpenGroups = { showReaDialog = false; onOpenReaGroups() }
-    )
     if (choosePlugin) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { choosePlugin = false }) { extension ->
         val m = ai.antigem.ui.browser.BrowserExtensionManager.instance
         draft = McpDraft(name = m.mcpServerName(extension.id), url = m.mcpUrl(extension.id), headers = lines(deviceHeaders))
@@ -286,18 +259,14 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                         row.forEach { p ->
                             val d = p.draft
                             val name = d?.name.orEmpty()
-                            val isRea = p.name == "REA" && d == null
-                            val added = if (isRea) reaServers.isNotEmpty()
-                                else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                            val added = name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
                             ai.antigem.ui.settings.McpPresetTile(
                                 name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
                                 added = added, addedLabel = L.common.added,
-                                // REA can be added more than once (different tool groups)
-                                enabled = isRea || !added,
+                                enabled = !added,
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             ) {
                                 when {
-                                    isRea -> showReaDialog = true
                                     d == null -> choosePlugin = true
                                     else -> draft = d
                                 }

@@ -873,12 +873,12 @@ class BrowserSessionManager private constructor() {
     /** Whether a DevTools session (the extension host's or the browser MCP's) may be attached to [tab]. */
     private fun hasDevTools(tab: BrowserTabSession) =
         BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id) ||
-            ai.antigem.data.rea.ReaWebBridge.hasDevTools(tab.id)
+            ai.antigem.ui.browser.mcp.CdpBridge.hasDevTools(tab.id)
 
     /** Detaches every DevTools session from [tab] (Google sign-in must load without one), then runs [then] on the main thread. */
     private fun releaseDevTools(tab: BrowserTabSession, then: () -> Unit) {
         // REA's and the Automation endpoint's connections to this tab (closing a socket does not block)
-        ai.antigem.data.rea.ReaWebBridge.releaseTab(tab.id)
+        ai.antigem.ui.browser.mcp.CdpBridge.releaseTab(tab.id)
         BrowserCdp.releaseThen(tab.id) {
             if (BrowserExtensionManager.instance.isHostRunning()) BrowserExtensionManager.instance.releaseTab(tab, then) else then()
         }

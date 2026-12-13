@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Terminal
@@ -62,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.dsh.DshMcpServer
-import ai.antigem.data.rea.ReaManager
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.McpHeaderContent
 import ai.antigem.ui.settings.SettingsSection
@@ -109,7 +107,6 @@ private class DshMcpPreset(
     val icon: ImageVector,
     val accent: Color,
     val draft: DshMcpDraft?,
-    val rea: Boolean = false,
     /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
     val individual: Boolean = false
 )
@@ -193,7 +190,7 @@ private fun validateDshMcp(list: List<DshMcpServer>): String? {
  * restarts (by itself, on its next idle use). There is no live per-server state to show.
  */
 @Composable
-fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () -> Unit = {}, onOpenReaGroups: () -> Unit = {}) {
+fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
     val settings = backend.settings
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -207,7 +204,6 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
     var busy by remember { mutableStateOf<String?>(null) } // the server a save runs for
     var draft by remember { mutableStateOf<DshMcpDraft?>(null) }
     var choosePlugin by remember { mutableStateOf(false) }
-    var showReaDialog by remember { mutableStateOf(false) }
     var toRemove by remember { mutableStateOf<DshMcpServer?>(null) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
 
@@ -281,11 +277,9 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
         DshMcpPreset(L.common.jarvis, L.codex.mcp.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
         DshMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         DshMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
-        DshMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
-        DshMcpPreset("REA", L.codex.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, AppColors.accentPink, null, rea = true)
     )
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
@@ -319,30 +313,6 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
             }
         )
     }
-    // REA servers: local servers running the rea-mcp launcher (name → env)
-    val reaServers = remember(servers) {
-        servers.filter { it.transport == DSH_MCP_STDIO && ReaManager.isReaCommand(it.command) }.associate { it.name to it.env }
-    }
-    if (showReaDialog) ai.antigem.ui.settings.ReaServerDialog(
-        agent = "DeepSeek Harness",
-        existing = reaServers,
-        takenNames = servers.map { it.name }.toSet(),
-        canReplace = true,
-        onDismiss = { showReaDialog = false },
-        onSave = { name, env ->
-            showReaDialog = false
-            val old = settings.config.value?.mcp?.find { it.name == name }
-            val server = (old ?: DshMcpServer(name = name)).copy(
-                transport = DSH_MCP_STDIO, command = ReaManager.LAUNCHER, args = emptyList(), env = env, url = "", headers = emptyMap()
-            )
-            putServer(server, old?.name) { err ->
-                if (err == null) AppToastHelper.showToast("$name saved", ChatToastType.SUCCESS)
-                else AppToastHelper.showToast(L.codex.mcp.couldNotSaveMessage(err), ChatToastType.ERROR)
-            }
-        },
-        onOpenRea = { showReaDialog = false; onOpenRea() },
-        onOpenGroups = { showReaDialog = false; onOpenReaGroups() }
-    )
     if (choosePlugin) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { choosePlugin = false }) { extension ->
         val m = ai.antigem.ui.browser.BrowserExtensionManager.instance
         draft = DshMcpDraft(name = m.mcpServerName(extension.id), url = m.mcpUrl(extension.id), headers = dshHeaderLines(deviceHeaders))
@@ -393,17 +363,14 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend, onOpenRea: () 
                             row.forEach { p ->
                                 val d = p.draft
                                 val name = d?.name.orEmpty()
-                                val added = if (p.rea) reaServers.isNotEmpty()
-                                    else name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
+                                val added = name.isNotBlank() && servers.any { it.name == name || (bridge.isDeveloperMcpName(name) && bridge.isDeveloperMcpName(it.name)) }
                                 ai.antigem.ui.settings.McpPresetTile(
                                     name = p.name, subtitle = p.subtitle, icon = p.icon, accent = p.accent,
                                     added = added, addedLabel = L.common.added,
-                                    // REA can be added more than once (different tool groups)
-                                    enabled = loaded && busy == null && (p.rea || !added),
+                                    enabled = loaded && busy == null && !added,
                                     modifier = Modifier.weight(1f).fillMaxHeight()
                                 ) {
                                     when {
-                                        p.rea -> showReaDialog = true
                                         d == null -> choosePlugin = true
                                         else -> draft = d
                                     }

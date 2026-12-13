@@ -1,7 +1,6 @@
 package ai.antigem.ui.browser.mcp
 
 import ai.antigem.data.clipboard.SafeClipboard
-import ai.antigem.data.rea.ReaWebBridge
 import ai.antigem.i18n.L
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,7 +55,7 @@ fun CdpEndpointSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { CdpEndpoint.load(context) } }
     val endpoint by CdpEndpoint.state.collectAsState()
-    val bridge by ReaWebBridge.state.collectAsState()
+    val bridge by CdpBridge.state.collectAsState()
     val warning = ai.antigem.theme.AppColors.warning
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
 

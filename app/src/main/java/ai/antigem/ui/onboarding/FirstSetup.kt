@@ -77,12 +77,6 @@ object FirstSetup {
         prefs?.edit()?.putStringSet(KEY_AGENTS, value.map { it.name }.toSet())?.apply()
     }
 
-    val gemmy: Boolean get() = prefs?.getBoolean(KEY_GEMMY, true) ?: true
-
-    fun setGemmy(on: Boolean) {
-        prefs?.edit()?.putBoolean(KEY_GEMMY, on)?.apply()
-    }
-
     val terminalIcon: Boolean get() = prefs?.getBoolean(KEY_TERMINAL_ICON, false) ?: false
 
     val terminalStyle: String
@@ -108,13 +102,12 @@ object FirstSetup {
 
     /**
      * Developer options → Replay first-run setup: the setup opens again on its first page. Its answers start as the app
-     * is now ([agents], [gemmy], the Terminal icon), so going through it without changing anything keeps everything.
+     * is now ([agents], the Terminal icon), so going through it without changing anything keeps everything.
      */
-    fun replay(agents: Set<AgentKind>, gemmy: Boolean, terminalIcon: Boolean, terminalStyle: String) {
+    fun replay(agents: Set<AgentKind>, terminalIcon: Boolean, terminalStyle: String) {
         val p = prefs ?: return
         p.edit()
             .putStringSet(KEY_AGENTS, agents.map { it.name }.toSet())
-            .putBoolean(KEY_GEMMY, gemmy)
             .putBoolean(KEY_TERMINAL_ICON, terminalIcon)
             .putString(KEY_TERMINAL_STYLE, terminalStyle)
             .remove(KEY_STEP)

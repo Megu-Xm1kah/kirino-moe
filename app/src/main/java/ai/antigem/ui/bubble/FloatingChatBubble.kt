@@ -10,7 +10,6 @@ import android.view.VelocityTracker
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
-import ai.antigem.ui.components.pet.Spring1
 import ai.antigem.ui.overlay.OverlayWindow
 import ai.antigem.ui.overlay.canOverlay
 import ai.antigem.ui.overlay.overlayArea
@@ -189,4 +188,19 @@ object FloatingChatBubble {
             .putInt("bubble_y", w.params.y)
             .apply()
     }
+}
+
+/** A damped spring on one value (semi-implicit Euler). */
+private class Spring1 {
+    var v = 0f
+    var vel = 0f
+    private var target = 0f
+
+    fun step(target: Float, k: Float, c: Float, dt: Float) {
+        this.target = target
+        vel += (k * (target - v) - c * vel) * dt
+        v += vel * dt
+    }
+
+    fun settled(eps: Float) = abs(vel) < eps * 4f && abs(v - target) < eps
 }

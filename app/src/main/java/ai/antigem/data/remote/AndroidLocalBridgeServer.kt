@@ -41,7 +41,6 @@ class AndroidLocalBridgeServer private constructor() {
         THEME("theme_mcp"),
         LANGUAGE("language_mcp"),
         MINI_APP_DEVELOPER("mini_app_developer_mcp"),
-        PET("pet_mcp"),
         /** The XFCE/LXQt desktop on Termux:X11: control, desktop apps, display preferences and the AI lock overlay. */
         X11("x11_mcp"),
         /** The MCP servers of every harness and the Kirino Ultra Max grants: strictly opt-in, never for mini apps. */
@@ -59,7 +58,6 @@ class AndroidLocalBridgeServer private constructor() {
         const val JARVIS_MCP_NAME = "jarvis_mcp"
         const val THEME_MCP_NAME = "theme_mcp"
         const val LANGUAGE_MCP_NAME = "language_mcp"
-        const val PET_MCP_NAME = "pet_mcp"
         const val MINI_APP_DEVELOPER_MCP_NAME = "mini_app_developer_mcp"
         /** network_mcp lives in the Network Interceptor engine (Go); /network forwards to it (NetcapManager). */
         const val NETWORK_MCP_NAME = "network_mcp"
@@ -297,7 +295,6 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/files" -> handleMcpHttp(McpEndpoint.FILES, method, body, out)
                     path == "/theme" -> handleMcpHttp(McpEndpoint.THEME, method, body, out)
                     path == "/language" -> handleMcpHttp(McpEndpoint.LANGUAGE, method, body, out)
-                    path == "/pet" -> handleMcpHttp(McpEndpoint.PET, method, body, out)
                     path == "/x11" -> handleMcpHttp(McpEndpoint.X11, method, body, out)
                     path == "/mcp" -> handleMcpHttp(McpEndpoint.MCP_MANAGER, method, body, out)
                     path == "/mini_app_developer" -> handleMcpHttp(McpEndpoint.MINI_APP_DEVELOPER, method, body, out)
@@ -638,12 +635,11 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.FILES) put("instructions", ai.antigem.data.files.FilesMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.THEME) put("instructions", ai.antigem.theme.ThemeMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LANGUAGE) put("instructions", ai.antigem.i18n.LanguageMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.PET) put("instructions", ai.antigem.ui.components.pet.pack.PetMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.X11) put("instructions", ai.antigem.data.x11.X11Mcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.MCP_MANAGER) put("instructions", McpManagerMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) put("instructions", ai.antigem.ui.miniapps.MiniAppDevMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.TEAM) put("instructions", ai.antigem.data.teams.mcp.TeamMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS + (appContext?.let { ai.antigem.data.rea.ReaManager.browserMcpNote(it) } ?: ""))
+                    if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
                     put("capabilities", JSONObject().apply {
                         put("tools", JSONObject())
@@ -702,7 +698,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.FILES) return ai.antigem.data.files.FilesMcp.tools()
         if (endpoint == McpEndpoint.THEME) return ai.antigem.theme.ThemeMcp.tools()
         if (endpoint == McpEndpoint.LANGUAGE) return ai.antigem.i18n.LanguageMcp.tools()
-        if (endpoint == McpEndpoint.PET) return ai.antigem.ui.components.pet.pack.PetMcp.tools()
         if (endpoint == McpEndpoint.X11) return ai.antigem.data.x11.X11Mcp.tools()
         if (endpoint == McpEndpoint.MCP_MANAGER) return McpManagerMcp.tools()
         if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) return ai.antigem.ui.miniapps.MiniAppDevMcp.tools()
@@ -828,7 +823,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("checkpoint_") || toolName.startsWith("file_diff_")) return ai.antigem.data.files.FilesMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("theme_")) return ai.antigem.theme.ThemeMcp.call(toolName, args)
         if (toolName.startsWith("language_")) return ai.antigem.i18n.LanguageMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("pet_")) return ai.antigem.ui.components.pet.pack.PetMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("x11_")) return ai.antigem.data.x11.X11Mcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("mcp_")) return McpManagerMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("miniapp_")) return ai.antigem.ui.miniapps.MiniAppDevMcp.call(appContext!!, toolName, args)

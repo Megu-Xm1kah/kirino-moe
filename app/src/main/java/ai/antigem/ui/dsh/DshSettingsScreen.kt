@@ -146,13 +146,11 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
 @Composable
 fun DshSettingsScreen(
     backend: DshChatBackend,
-    page: DshSettingsPage = DshSettingsPage.SERVER,
-    onOpenRea: () -> Unit = {},
-    onOpenReaGroups: () -> Unit = {}
+    page: DshSettingsPage = DshSettingsPage.SERVER
 ) {
     when (page) {
         DshSettingsPage.PROVIDERS -> DshProvidersPage(backend)
-        DshSettingsPage.MCP -> DshMcpPage(backend, onOpenRea, onOpenReaGroups)
+        DshSettingsPage.MCP -> DshMcpPage(backend)
         DshSettingsPage.PLUGINS -> DshPluginsPage(backend)
         DshSettingsPage.SKILLS -> Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),

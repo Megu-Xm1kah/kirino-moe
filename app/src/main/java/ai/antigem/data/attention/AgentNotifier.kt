@@ -149,31 +149,16 @@ object AgentNotifier {
     /** "Working: <chat>" / "2 chats working" for the app's ongoing notification; null when no chat works. */
     val workingLine: StateFlow<String?> = _workingLine.asStateFlow()
 
-    // ------------------------------------------------------------------ for the pets
-
-    enum class PetCue { NEEDS_YOU, DONE, FAILED }
-
-    /** Something a pet reacts to: a chat (not the one on screen) needs the user, finished or failed. */
-    data class PetEvent(val cue: PetCue, val chatTitle: String)
-
-    private val _petEvents = MutableSharedFlow<PetEvent>(extraBufferCapacity = 4)
-    val petEvents: SharedFlow<PetEvent> = _petEvents.asSharedFlow()
-
     private val _waitingChats = MutableStateFlow(0)
-    /** How many chats wait for the user (an approval or an answer): the pets' badge. Teams' Needs-you items count too. */
+    /** How many chats wait for the user (an approval or an answer). Teams' Needs-you items count too. */
     val waitingChats: StateFlow<Int> = _waitingChats.asStateFlow()
     @Volatile private var genericWaiting = 0
     @Volatile private var teamWaiting = 0
 
-    /** Teams (docs/teams/07-pets.md § 2): its Needs-you count joins the pet's badge. */
+    /** Teams: its Needs-you count joins the waiting count. */
     fun setTeamWaiting(n: Int) {
         teamWaiting = n
         _waitingChats.value = genericWaiting + teamWaiting
-    }
-
-    /** Teams' news for the pet (a reply or result for the user while the app is open, something that needs the user). */
-    fun teamPet(cue: PetCue, line: String) {
-        _petEvents.tryEmit(PetEvent(cue, line))
     }
 
     /**
@@ -215,12 +200,6 @@ object AgentNotifier {
             }))
             .take(max)
             .mapNotNull { c -> titleOf(c)?.let { GlanceChat(c, it) } }
-    }
-
-    private fun petCue(c: ChatState, cue: PetCue, visible: Boolean, open: String?) {
-        if (visible && c.id == open) return
-        val title = titleOf(c) ?: return
-        _petEvents.tryEmit(PetEvent(cue, title))
     }
 
     // only touched on AttentionHub's thread
@@ -290,7 +269,6 @@ object AgentNotifier {
         }
         if (!eligible(c)) return
         if (fresh.isNotEmpty() && fresh.first().since >= startedAt) {
-            petCue(c, PetCue.NEEDS_YOU, visible, open)
             // on any screen, even this chat's: the user may be reading something else while it waits
             if (_vibrateNeeds.value) buzzNeeds()
         }
@@ -321,7 +299,6 @@ object AgentNotifier {
         cancel(TAG_NEEDS + c.id)
         if (!eligible(c)) return
         val failed = c.state == AttentionHub.FAILED
-        petCue(c, if (failed) PetCue.FAILED else PetCue.DONE, visible, open)
         when {
             visible && c.id == open -> Unit
             visible -> if (bannerOn) showBanner(c, if (failed) BannerKind.FAILED else BannerKind.DONE, null)

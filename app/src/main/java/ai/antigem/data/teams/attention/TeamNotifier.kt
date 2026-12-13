@@ -81,11 +81,8 @@ object TeamNotifier {
         val mode = TeamCore.company.value.notifyMode
         if (mode != "smart") return
         if (TeamCore.member(m.id)?.notify == "off") return
-        // the app is open: the chat's dot and the pet show it, never a system notification (06 § Being-there rule)
-        if (AttentionHub.appVisible.value) {
-            ai.antigem.data.attention.AgentNotifier.teamPet(ai.antigem.data.attention.AgentNotifier.PetCue.DONE, "${m.name}: ${text.take(60)}")
-            return
-        }
+        // the app is open: the chat's dot shows it, never a system notification (06 § Being-there rule)
+        if (AttentionHub.appVisible.value) return
         if (isQuiet()) { heldUpdates++; return }
         val app = runCatching { TeamCore.app }.getOrNull() ?: return
         val nm = NotificationManagerCompat.from(app)
@@ -169,7 +166,6 @@ object TeamNotifier {
 
     fun onNeeds(item: ai.antigem.data.teams.safety.TeamNeeds.Item) {
         val name = item.memberId?.let { TeamCore.member(it)?.name } ?: L.teams.teamNotifier.teams
-        ai.antigem.data.attention.AgentNotifier.teamPet(ai.antigem.data.attention.AgentNotifier.PetCue.NEEDS_YOU, L.teams.teamNotifier.nameNeedsYou(name))
         if (TeamCore.company.value.notifyMode == "off") return
         if (AttentionHub.appVisible.value) return
         if (isQuiet() && !TeamCore.company.value.quiet.stillBlocked) { heldNeeds++; return }

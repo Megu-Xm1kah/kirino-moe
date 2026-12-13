@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -220,8 +219,6 @@ fun ClaudeSettingsGroup(deps: ClaudeSettingsDeps, cardBg: Color, onOpen: (Claude
 fun ClaudeSettingsScreen(
     deps: ClaudeSettingsDeps,
     page: ClaudeSettingsPage,
-    onOpenRea: () -> Unit = {},
-    onOpenReaGroups: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -246,7 +243,7 @@ fun ClaudeSettingsScreen(
             ClaudeSettingsPage.DEFAULTS -> DefaultsPage(deps)
             ClaudeSettingsPage.PROVIDERS -> ProvidersPage(deps)
             ClaudeSettingsPage.PERMISSIONS -> PermissionsPage(deps)
-            ClaudeSettingsPage.MCP -> McpPage(deps, onOpenRea, onOpenReaGroups)
+            ClaudeSettingsPage.MCP -> McpPage(deps)
             ClaudeSettingsPage.PLUGINS -> Unit
             ClaudeSettingsPage.SKILLS -> ai.antigem.ui.settings.AgentSkillsPanel(ai.antigem.domain.model.AgentKind.CLAUDE, ClaudeAccent)
             ClaudeSettingsPage.MEMORY -> MemoryPage(deps)
@@ -609,7 +606,7 @@ private fun PermissionsPage(deps: ClaudeSettingsDeps) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGroups: () -> Unit) {
+private fun McpPage(deps: ClaudeSettingsDeps) {
     val servers by deps.config.mcpServers.collectAsState()
     val loading by deps.config.mcpLoading.collectAsState()
     val ops by deps.config.mcpOps.collectAsState()
@@ -650,32 +647,10 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
         ClaudeMcpPreset(L.common.jarvis, L.claude.settings.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
         ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
         ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
-        ClaudeMcpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, local(bridge.PET_MCP_NAME, "/pet"), individual = true),
         ClaudeMcpPreset(L.common.stitch, L.claude.settings.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             ClaudeMcpAddRequest(name = "stitch", transport = "http", url = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
     )
     var chooseWebViewExtension by remember { mutableStateOf(false) }
-    var showReaDialog by remember { mutableStateOf(false) }
-    // REA servers: stdio servers running the rea-mcp launcher (name → env)
-    val reaServers = servers.mapNotNull { srv ->
-        val config = srv.config ?: return@mapNotNull null
-        val command = (config["command"] as? JsonPrimitive)?.content
-        if (!ai.antigem.data.rea.ReaManager.isReaCommand(command)) return@mapNotNull null
-        srv.name to (config["env"] as? JsonObject)?.mapValues { (it.value as? JsonPrimitive)?.content.orEmpty() }.orEmpty()
-    }.toMap()
-    if (showReaDialog) ai.antigem.ui.settings.ReaServerDialog(
-        agent = "Claude Code",
-        existing = reaServers,
-        takenNames = servers.map { it.name }.toSet(),
-        canReplace = false,
-        onDismiss = { showReaDialog = false },
-        onSave = { name, env ->
-            deps.config.addMcp(ClaudeMcpAddRequest(name = name, transport = "stdio", command = ai.antigem.data.rea.ReaManager.LAUNCHER, env = env), cwd)
-            showReaDialog = false
-        },
-        onOpenRea = { showReaDialog = false; onOpenRea() },
-        onOpenGroups = { showReaDialog = false; onOpenReaGroups() }
-    )
     val extensionManager = remember { ai.antigem.ui.browser.BrowserExtensionManager.instance }
     if (chooseWebViewExtension) ai.antigem.ui.settings.WebViewExtensionMcpPicker(onDismiss = { chooseWebViewExtension = false }) { extension ->
         addDraft = ClaudeMcpAddRequest(
@@ -693,8 +668,6 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
     val tiles = listOf(
         ClaudeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
     ) + presets +
-        // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
-        ClaudeMcpPreset("REA", L.claude.settings.reverseEngineeringApkNative, Icons.Outlined.BugReport, ai.antigem.theme.AppColors.accentPink, null) +
         ClaudeMcpPreset(L.claude.settings.customServer, L.claude.settings.anyStdioHttpOrSseServer, Icons.Outlined.Add, ClaudeAccent, null)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val grid: @Composable (List<ClaudeMcpPreset>) -> Unit = { list ->
@@ -702,10 +675,8 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { p ->
                         val req = p.request
-                        val isRea = p.name == "REA" && req == null
                         // The plugin developer may already be added under its old name
-                        val added = if (isRea) reaServers.isNotEmpty()
-                            else req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
+                        val added = req != null && servers.any { it.name == req.name || (bridge.isDeveloperMcpName(req.name) && bridge.isDeveloperMcpName(it.name)) }
                         val busy = req != null && req.name in ops
                         ai.antigem.ui.settings.McpPresetTile(
                             name = p.name,
@@ -714,13 +685,11 @@ private fun McpPage(deps: ClaudeSettingsDeps, onOpenRea: () -> Unit, onOpenReaGr
                             accent = p.accent,
                             added = added,
                             addedLabel = L.common.added,
-                            // REA can be added more than once (different tool groups)
-                            enabled = isRea || (!added && !busy),
+                            enabled = !added && !busy,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         ) {
                             when {
                                 req != null -> addDraft = req
-                                isRea -> showReaDialog = true
                                 p.name == L.claude.settings.customServer -> addDraft = ClaudeMcpAddRequest(name = "")
                                 else -> chooseWebViewExtension = true
                             }

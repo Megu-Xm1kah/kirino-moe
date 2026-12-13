@@ -153,7 +153,6 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.THEMES -> Icons.Outlined.Palette to c.accentPink
         SettingsSection.LANGUAGE -> Icons.Outlined.Translate to c.accentTeal
         SettingsSection.APPEARANCE -> Icons.Outlined.Tune to c.accentAlt
-        SettingsSection.PETS -> Icons.Outlined.Pets to c.accentPink
         SettingsSection.HOME_SCREEN -> Icons.Outlined.Widgets to c.accentTeal
         SettingsSection.FILE_PICKER -> Icons.Outlined.FolderShared to c.warning
         SettingsSection.SERVERS -> Icons.Outlined.Dns to c.info
@@ -180,7 +179,6 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.X11_DESKTOP -> Icons.Outlined.DesktopWindows to c.accentIndigo
         SettingsSection.UTILITIES -> Icons.Outlined.Handyman to c.accentTeal
         SettingsSection.GITHUB -> Icons.Outlined.AccountTree to c.accentAlt
-        SettingsSection.REA -> Icons.Outlined.BugReport to c.accentPink
         SettingsSection.ANDROID_DEV -> Icons.Outlined.Android to c.success
         SettingsSection.ADB_CONNECT, SettingsSection.ANDROID_AUTOMATION -> Icons.Outlined.PhoneAndroid to c.accentTeal
         SettingsSection.TROUBLESHOOT -> Icons.Outlined.HealthAndSafety to c.warning

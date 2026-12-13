@@ -12,7 +12,6 @@ import ai.antigem.data.local.TermuxRelocation
 import ai.antigem.data.local.chroot.ChrootInstall
 import ai.antigem.data.local.chroot.ChrootManager
 import ai.antigem.data.local.chroot.ChrootSetup
-import ai.antigem.data.rea.ReaManager
 import ai.antigem.ui.browser.BrowserExtensionManager
 import ai.antigem.ui.browser.PluginRepositories
 import kotlinx.coroutines.CoroutineScope
@@ -53,10 +52,10 @@ object AndroidDevManager {
     private const val PREFS = "android_dev_settings"
 
     /** Where the setup files and the skill plugin come from (owner/repo@branch). */
-    const val DEFAULT_SOURCE = ReaManager.DEFAULT_SOURCE
+    const val DEFAULT_SOURCE = "antigem/antigem_plugins@main"
     private const val SCRIPTS_PATH = "android-dev/skills/android-dev/scripts"
     const val PLUGIN_ID = "android-dev"
-    const val CONTAINER = ReaManager.CONTAINER
+    const val CONTAINER = "ubuntu"
     /** Where the test builds (and, by default, agents' new projects) go, under the Termux home. */
     const val PROJECTS_DIR = "AndroidProjects"
     /** Where the setup files go in the Ubuntu chroot. */
@@ -560,11 +559,6 @@ object AndroidDevManager {
     private fun runTask(task: String, block: suspend () -> Unit) {
         if (job?.isActive == true) {
             report(L.androiddev.manager.somethingIsAlreadyRunningWaitFor, isError = true)
-            return
-        }
-        // REA installs into the same container: two apt runs at once would wait on each other's lock
-        if (ReaManager.state.value.busy) {
-            report(L.androiddev.manager.reasSetupIsRunningInThe, isError = true)
             return
         }
         job = scope.launch {

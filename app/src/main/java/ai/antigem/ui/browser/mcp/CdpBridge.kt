@@ -1,4 +1,4 @@
-package ai.antigem.data.rea
+package ai.antigem.ui.browser.mcp
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -43,65 +43,42 @@ import kotlin.concurrent.thread
 import ai.antigem.i18n.L
 
 /**
- * The loopback DevTools server of AntiGem's browser (127.0.0.1:[DEFAULT_PORT]), with two users that switch it on, and a
- * token for each (any app on the phone can reach a loopback port, so nothing is served without one):
- * - REA ([REA], Settings → REA → Websites): REA's website tools (list_browser_targets, inspect_web_page,
- *   capture_web_screenshot…) analyze the browser's tabs. REA's client only takes a literal loopback URL without a
- *   path, query or user info, except the browser-socket form `ws://127.0.0.1:PORT/devtools/browser/<id>` (and it hides
- *   the id in its output): the id is REA's token, new each time REA's switch goes on and gone when it goes off (or
- *   after [IDLE_STOP_MS] unused). Agents get that endpoint from the browser tool browser_rea_connect.
- * - the Automation endpoint for Playwright, Puppeteer and other CDP clients ([CdpEndpoint], browser ⋮ menu): the
- *   endpoint's token as a path prefix /<token>/, ?token= or Authorization: Bearer; it also gets page sockets and
- *   /json/version, /json/list, /json/new, /json/close, /json/activate.
- * Both get the browser socket of [CdpBrowserMux], which shows only the browser's tabs (never the chat, mini apps or
- * Google sign-in pages) and draws screenshots of tabs that are not on screen itself. Requests from web pages (Origin
- * header, non-loopback Host) are refused. The server runs while either user wants it and stops when neither does.
+ * The loopback DevTools server of Kirino's browser (127.0.0.1:[DEFAULT_PORT]) for the Automation endpoint
+ * ([CdpEndpoint], browser ⋮ menu). Any app on the phone can reach a loopback port, so nothing is served without the
+ * endpoint's token: a path prefix /<token>/, ?token= or Authorization: Bearer. It serves page sockets and
+ * /json/version, /json/list, /json/new, /json/close, /json/activate on top of the browser socket of [CdpBrowserMux],
+ * which shows only the browser's tabs (never the chat, mini apps or Google sign-in pages) and draws screenshots of
+ * tabs that are not on screen itself. Requests from web pages (Origin header, non-loopback Host) are refused.
  */
-object ReaWebBridge {
-    private const val TAG = "ReaWebBridge"
+object CdpBridge {
+    private const val TAG = "CdpBridge"
     const val DEFAULT_PORT = 9222
     /** How long DevTools may take to draw an on-screen tab before the WebView's own drawing answers instead. */
     private const val SCREENSHOT_WAIT_MS = 5000L
     /** Client messages up to this size are read whole (to spot screenshot requests); bigger ones are streamed. */
     private const val INSPECT_LIMIT = 1 shl 20
 
-    /** The holder REA's switch uses ([start]/[stop]). */
-    const val REA = "rea"
-
     data class State(
         val running: Boolean = false,
         val port: Int = DEFAULT_PORT,
         val error: String? = null,
-        /** REA connections to a tab open right now. */
-        val connections: Int = 0,
         /** Requests served since the bridge started. */
         val requests: Int = 0,
         val lastActivity: String? = null,
-        /** REA's switch holds the server on. */
-        val reaOn: Boolean = false,
         /** The Automation endpoint holds the server on. */
         val cdpOn: Boolean = false,
         /** Automation endpoint clients connected right now. */
-        val cdpClients: Int = 0,
-        /** REA's endpoint, the cdp_endpoint agents pass to REA's website tools (secret; null while REA's switch is off). */
-        val reaEndpoint: String? = null
+        val cdpClients: Int = 0
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /** The bridge stops itself after this long without a request (and no open connection). */
-    private const val IDLE_STOP_MS = 10 * 60_000L
-    @Volatile private var lastUse = 0L
-    private var idleWatch: kotlinx.coroutines.Job? = null
     private var server: ServerSocket? = null
     private val open = Collections.newSetFromMap(ConcurrentHashMap<java.io.Closeable, Boolean>())
     /** Connections of Automation endpoint clients (a subset of [open]): closed when the endpoint goes off or its token changes. */
     private val tokenOpen = Collections.newSetFromMap(ConcurrentHashMap<java.io.Closeable, Boolean>())
-    /** Connections that came with REA's token: closed when REA's switch goes off. */
-    private val reaOpen = Collections.newSetFromMap(ConcurrentHashMap<java.io.Closeable, Boolean>())
     /** Upstream page sockets by browser tab id: closed before a Google sign-in page loads in that tab. */
     private val tabSockets = ConcurrentHashMap<String, MutableSet<java.io.Closeable>>()
     private val holders = ConcurrentHashMap.newKeySet<String>()
@@ -109,19 +86,9 @@ object ReaWebBridge {
     private val tokenUsers = AtomicInteger()
     private lateinit var appContext: Context
 
-    /** REA's switch: the server on for REA (no token, browser tabs' page sockets), stopping itself after a while unused. */
-    @Synchronized
-    fun start(context: Context, port: Int = DEFAULT_PORT) {
-        open(context, REA, port)
-    }
-
-    /** REA's switch off: the server keeps running while the Automation endpoint is on. */
-    @Synchronized
-    fun stop() = close(REA)
-
     fun isHeldBy(holder: String) = holder in holders
 
-    /** Starts the server (if needed) for [holder]: [REA] or [CdpEndpoint.HOLDER]. False when the port could not be opened. */
+    /** Starts the server (if needed) for [holder], normally [CdpEndpoint.HOLDER]. False when the port could not be opened. */
     @Synchronized
     fun open(context: Context, holder: String, port: Int = DEFAULT_PORT): Boolean {
         appContext = context.applicationContext
@@ -136,33 +103,15 @@ object ReaWebBridge {
             ai.antigem.data.security.LocalPorts.add(socket.localPort)
             _state.update { State(running = true, port = port) }
             Log.i(TAG, "listening on 127.0.0.1:$port")
-            thread(name = "rea-web-bridge", isDaemon = true) {
+            thread(name = "cdp-bridge", isDaemon = true) {
                 while (!socket.isClosed) {
                     val client = try { socket.accept() } catch (_: IOException) { break }
-                    thread(name = "rea-web-client", isDaemon = true) { handle(client) }
+                    thread(name = "cdp-bridge-client", isDaemon = true) { handle(client) }
                 }
             }
         }
-        if (holders.add(holder) && holder == REA) {
-            reaToken = newReaToken()
-            // DevTools must be on for the WebView to serve its socket (the browser turns it on too)
-            ai.antigem.ui.browser.WebDebug.hold("rea")
-            // no secret for REA (its client may drop a path): it stops itself when nobody used it for a while
-            lastUse = android.os.SystemClock.elapsedRealtime()
-            idleWatch?.cancel()
-            idleWatch = scope.launch {
-                while (REA in holders) {
-                    kotlinx.coroutines.delay(60_000)
-                    val idle = android.os.SystemClock.elapsedRealtime() - lastUse
-                    if (REA in holders && _state.value.connections == 0 && idle >= IDLE_STOP_MS) {
-                        stop()
-                        _state.update { it.copy(error = L.rea.webBridge.stoppedAfterMinutesMinutesWithoutUse(IDLE_STOP_MS / 60_000)) }
-                        break
-                    }
-                }
-            }
-        }
-        _state.update { it.copy(running = true, error = null, reaOn = REA in holders, cdpOn = CdpEndpoint.HOLDER in holders, reaEndpoint = reaUrl(port)) }
+        holders.add(holder)
+        _state.update { it.copy(running = true, error = null, cdpOn = CdpEndpoint.HOLDER in holders) }
         return true
     }
 
@@ -170,16 +119,7 @@ object ReaWebBridge {
     @Synchronized
     fun close(holder: String) {
         if (!holders.remove(holder)) return
-        if (holder == REA) {
-            ai.antigem.ui.browser.WebDebug.drop("rea")
-            idleWatch?.cancel()
-            idleWatch = null
-            reaToken = null
-            reaOpen.toList().forEach { runCatching { it.close() } }
-            reaOpen.clear()
-        } else {
-            closeTokenClients()
-        }
+        closeTokenClients()
         val socket = server
         if (holders.isEmpty() && socket != null) {
             server = null
@@ -187,15 +127,12 @@ object ReaWebBridge {
             open.toList().forEach { runCatching { it.close() } }
             open.clear()
             tokenOpen.clear()
-            reaOpen.clear()
-            _state.update { it.copy(running = false, connections = 0, cdpClients = 0, error = null, reaOn = false, cdpOn = false, reaEndpoint = null) }
+            _state.update { it.copy(running = false, cdpClients = 0, error = null, cdpOn = false) }
             Log.i(TAG, "stopped")
         } else {
-            _state.update { it.copy(reaOn = REA in holders, cdpOn = CdpEndpoint.HOLDER in holders, reaEndpoint = reaUrl(it.port)) }
+            _state.update { it.copy(cdpOn = CdpEndpoint.HOLDER in holders) }
         }
     }
-
-    private fun reaUrl(port: Int): String? = reaToken?.takeIf { REA in holders }?.let { "ws://127.0.0.1:$port/devtools/browser/$it" }
 
     /** Ends every Automation endpoint connection (the endpoint went off, or its token changed). */
     fun closeTokenClients() {
@@ -231,47 +168,27 @@ object ReaWebBridge {
             val host = request.headers["host"].orEmpty()
             // Web pages can reach loopback ports too: refuse anything a browser page would send
             if (request.headers.containsKey("origin") || !isLoopbackHost(host)) {
-                respond(out, 403, JSONObject().put("error", "Only local DevTools clients (REA, Playwright, Puppeteer) may use this endpoint."))
+                respond(out, 403, JSONObject().put("error", "Only local DevTools clients (Playwright, Puppeteer) may use this endpoint."))
                 return
             }
-            // Every request carries a token: the Automation endpoint's (/<token>/…, ?token=… or Authorization: Bearer …)
-            // or REA's (ws://127.0.0.1:PORT/devtools/browser/<token>, the only form REA's client can send)
+            // Every request carries the Automation endpoint's token: /<token>/…, ?token=… or Authorization: Bearer …
             var path = request.path.substringBefore('?')
             val query = request.path.substringAfter('?', "")
             var token: String? = null
             TOKEN_PATH.matchEntire(path)?.let { token = it.groupValues[1]; path = it.groupValues[2].ifEmpty { "/" } }
-            if (token == null) REA_PATH.matchEntire(path)?.let { token = it.groupValues[1]; path = "/devtools/browser" }
             if (token == null) token = query.split('&').firstOrNull { it.startsWith("token=") }?.substringAfter('=')
             if (token == null) token = request.headers["authorization"]?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
             val given = token
-            val kind = when {
-                given == null -> {
-                    respond(out, 401, JSONObject().put("error", "This endpoint needs a token. Playwright, Puppeteer: copy the endpoint URL from " +
-                        "Kirino's browser ⋮ menu → Automation endpoint. REA: agents get its endpoint from the browser tool browser_rea_connect."))
-                    return
-                }
-                CdpEndpoint.tokenMatches(given) -> CdpEndpoint.HOLDER
-                reaTokenMatches(given) -> REA
-                else -> {
-                    respond(out, 401, JSONObject().put("error", "Wrong or old token. Playwright, Puppeteer: copy the endpoint again (browser ⋮ menu → " +
-                        "Automation endpoint). REA: call browser_rea_connect again, its endpoint changes each time it is switched on."))
-                    return
-                }
+            if (given == null || !CdpEndpoint.tokenMatches(given)) {
+                respond(out, 401, JSONObject().put("error", "This endpoint needs its token. Copy the endpoint URL from " +
+                    "Kirino's browser ⋮ menu → Automation endpoint."))
+                return
             }
-            val owned = if (kind == REA) reaOpen else tokenOpen
-            owned.add(client)
-            if (kind == REA) {
-                lastUse = android.os.SystemClock.elapsedRealtime()
-                _state.update { it.copy(connections = it.connections + 1) }
-            }
+            tokenOpen.add(client)
             try {
-                handleToken(client, request, path, query, host, out, given, owned)
+                handleToken(client, request, path, query, host, out, given, tokenOpen)
             } finally {
-                owned.remove(client)
-                if (kind == REA) {
-                    lastUse = android.os.SystemClock.elapsedRealtime()
-                    _state.update { it.copy(connections = (it.connections - 1).coerceAtLeast(0)) }
-                }
+                tokenOpen.remove(client)
             }
         } catch (e: Exception) {
             Log.w(TAG, "request failed: ${e.message}")
@@ -282,20 +199,6 @@ object ReaWebBridge {
     }
 
     private val TOKEN_PATH = Regex("^/([0-9a-f]{32})(/.*)?$")
-    private val REA_PATH = Regex("^/devtools/browser/([0-9a-f]{32})$")
-
-    /** REA's token: new each time REA's switch goes on, gone when it goes off. */
-    @Volatile private var reaToken: String? = null
-
-    private fun reaTokenMatches(candidate: String): Boolean {
-        val current = reaToken ?: return false
-        return REA in holders && java.security.MessageDigest.isEqual(candidate.toByteArray(Charsets.UTF_8), current.toByteArray(Charsets.UTF_8))
-    }
-
-    private fun newReaToken(): String {
-        val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
 
     /** Holds the WebView's DevTools on while an Automation endpoint request runs. */
     private inline fun <T> tokenUse(block: () -> T): T {
@@ -355,7 +258,7 @@ object ReaWebBridge {
                 out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                     "Sec-WebSocket-Accept: ${Ws.acceptKey(key)}\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
                 out.flush()
-                activity(L.rea.webBridge.cdpClientConnected)
+                activity(L.browser.cdp.clientConnected)
                 CdpBrowserMux(appContext, client, client.getInputStream(), out,
                     { JSONObject(String(upstreamGet("/json/version", host), Charsets.UTF_8)) }, ::activity).run()
             }
@@ -370,7 +273,7 @@ object ReaWebBridge {
             path == "/json/protocol" || path == "/json/protocol/" -> respondRaw(out, upstreamGet("/json/protocol", host))
             path == "/json/new" || path == "/json/new/" -> {
                 val url = java.net.URLDecoder.decode(query, "UTF-8").ifBlank { "about:blank" }
-                activity(L.rea.webBridge.cdpNewTabValue(url))
+                activity(L.browser.cdp.newTabValue(url))
                 val target = runBlocking {
                     val tab = CdpTabs.create(appContext, activate = true)
                     val id = withTimeoutOrNull(10_000) { CdpTabs.targetId(tab, emptySet()) }
@@ -472,7 +375,7 @@ object ReaWebBridge {
         connect(LocalSocketAddress(CdpSession.socketName(), LocalSocketAddress.Namespace.ABSTRACT))
     }
 
-    /** A GET to the WebView's DevTools HTTP server, with REA's Host so the socket URLs it reports point at this bridge. */
+    /** A GET to the WebView's DevTools HTTP server, with this bridge's Host so the socket URLs it reports point here. */
     private fun upstreamGet(path: String, host: String): ByteArray {
         val socket = connectDevTools()
         try {
@@ -565,7 +468,7 @@ object ReaWebBridge {
         }
     }
 
-    /** One unmasked text frame from the server side (what the bridge sends REA itself). */
+    /** One unmasked text frame from the server side. */
     private fun textFrame(text: String): ByteArray {
         val payload = text.toByteArray(Charsets.UTF_8)
         val out = ByteArrayOutputStream(payload.size + 10)
@@ -583,7 +486,7 @@ object ReaWebBridge {
     private class Pending(val state: AtomicInteger = AtomicInteger(0))
 
     /**
-     * A client's WebSocket to one browser tab (REA's, or a token client's when [token]), forwarded frame by frame to the
+     * A client's WebSocket to one browser tab (a token client's when [token]), forwarded frame by frame to the
      * WebView's page socket.
      */
     private fun pipePage(client: Socket, request: Request, targetId: String, owned: MutableSet<java.io.Closeable>) {
@@ -601,10 +504,10 @@ object ReaWebBridge {
         }).joinToString("\r\n")
         val upstream = connectDevTools()
         open.add(upstream)
-        // the page socket belongs to the client's switch (REA's or the Automation endpoint's): it ends with it
+        // the page socket belongs to the client's switch (the Automation endpoint's): it ends with it
         owned.add(upstream)
         tabSockets.getOrPut(tab.id) { Collections.newSetFromMap(ConcurrentHashMap()) }.add(upstream)
-        activity(L.rea.webBridge.cdpAttachedToValue(tab.url.ifBlank { tab.title }))
+        activity(L.browser.cdp.attachedToValue(tab.url.ifBlank { tab.title }))
         try {
             client.soTimeout = 0
             val upIn = upstream.inputStream
@@ -625,8 +528,8 @@ object ReaWebBridge {
                 runCatching { send(textFrame(response.toString())) }
             }
 
-            // DevTools → REA: whole frames, so the bridge's own answers never land inside one
-            val down = thread(name = "rea-web-down", isDaemon = true) {
+            // DevTools → client: whole frames, so the bridge's own answers never land inside one
+            val down = thread(name = "cdp-bridge-down", isDaemon = true) {
                 try {
                     while (true) {
                         val f = readFrame(upIn) ?: break
@@ -654,7 +557,7 @@ object ReaWebBridge {
                 }
             }
 
-            // REA → DevTools
+            // client → DevTools
             try {
                 while (true) {
                     val f = readFrame(clientIn) ?: break
@@ -665,7 +568,7 @@ object ReaWebBridge {
                         val message = runCatching { JSONObject(String(text, Charsets.UTF_8)) }.getOrNull()
                         if (message?.optString("method") == "Page.captureScreenshot" && message.has("id")) {
                             val id = message.getInt("id")
-                            activity(L.rea.webBridge.screenshotOfValue(tab.url.ifBlank { tab.title }))
+                            activity(L.browser.cdp.screenshotOfValue(tab.url.ifBlank { tab.title }))
                             if (!tab.isOnScreen) {
                                 // DevTools only draws what is on screen: the WebView draws background tabs itself
                                 answerWithDrawing(id)

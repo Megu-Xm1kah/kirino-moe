@@ -8,7 +8,7 @@ import android.content.Context
 internal object SettingsSearchData {
     /** Not pages to open from search: the main page, notices, and pages that need a choice first (their sub-pages are in). */
     private val NOT_PAGES = setOf(
-        SettingsSection.MAIN, SettingsSection.TERMUX_ONLY, SettingsSection.LANGUAGE_TEXTS, SettingsSection.PET_EDIT,
+        SettingsSection.MAIN, SettingsSection.TERMUX_ONLY, SettingsSection.LANGUAGE_TEXTS,
         SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE, SettingsSection.DSH_PAGE,
     )
 
@@ -21,10 +21,9 @@ internal object SettingsSearchData {
         else -> emptyList()
     }
 
-    /** A sub-page's title (a pet's name for a pet's page), null when [page] is none or unknown. */
+    /** A sub-page's title, null when [page] is none or unknown. */
     fun pageTitle(section: SettingsSection, page: String?): String? {
         if (page == null) return null
-        if (section == SettingsSection.PET_EDIT) return runCatching { ai.antigem.ui.components.pet.PetKind.of(page).displayName }.getOrNull()
         return subPages(section).firstOrNull { it.first == page }?.second
     }
 
@@ -99,13 +98,6 @@ internal object SettingsSearchData {
                 out += SettingsIndexEntry("lang:${l.id}", SettingsSection.LANGUAGE, null, l.name,
                     l.nativeName.takeIf { it.isNotBlank() && it != l.name }, "language ${l.code}", null, Kind.ITEM,
                     path(SettingsSection.LANGUAGE, null))
-            }
-        }
-        runCatching {
-            for (p in ai.antigem.ui.components.pet.PetKind.entries) {
-                if (p == ai.antigem.ui.components.pet.PetKind.PACK) continue
-                out += SettingsIndexEntry("pet:${p.id}", SettingsSection.PET_EDIT, p.id, p.displayName, null, "pet",
-                    null, Kind.ITEM, path(SettingsSection.PETS, null))
             }
         }
         for (name in mcpNames.distinct()) {

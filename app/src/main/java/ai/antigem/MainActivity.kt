@@ -120,7 +120,6 @@ class MainActivity : ComponentActivity() {
         ai.antigem.ui.onboarding.FirstSetup.init(this)
         ai.antigem.data.context.GlobalContext.init(this)
         ai.antigem.data.memory.AgentMemory.init(this)
-        ai.antigem.data.egm.EgmManager.init(this)
         ai.antigem.data.remote.inspector.NetworkInspectorManager.isEnabled =
             chatViewModel.authPreferences.getNetworkInspectorEnabledSync()
         ai.antigem.data.remote.inspector.NetworkInspectorManager.isFloatingBubbleEnabled =
@@ -153,8 +152,6 @@ class MainActivity : ComponentActivity() {
         ai.antigem.data.teams.TeamCore.attach(application, chatViewModel)
         // Jarvis over other apps (Settings → Jarvis → Screen & look → Float over other apps)
         ai.antigem.ui.jarvis.JarvisFloating.attach(this)
-        // the pet over other apps (Settings → Pets → Outside AntiGem)
-        ai.antigem.ui.components.pet.PetFloating.attach(this, chatViewModel)
         ai.antigem.data.agent.ChatCompletionMonitor.start(application, chatViewModel)
         // notifications and the in-app banner when a chat needs you or finishes (Settings → Agents)
         ai.antigem.data.attention.AgentNotifier.start(application, chatViewModel)
@@ -1283,17 +1280,6 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
-                                // The floating pet (Gemmy and friends: drag/fling, tap, double-tap, long-press menu; reacts to the
-                                // agent working). Shown after its one-time intro was answered and while on in Settings → Pets.
-                                ai.antigem.ui.components.PetOverlay(
-                                    prefs = chatViewModel.authPreferences,
-                                    agentWorking = chatViewModel.isCurrentChatActivelyRunning,
-                                    onOpenSettings = {
-                                        chatViewModel.requestViewMode("CHAT")
-                                        chatViewModel.requestSettingsSection("PETS")
-                                    }
-                                )
-
                                 // another chat needs you or has finished: a small banner at the top
                                 ai.antigem.ui.attention.AttentionBanner()
 
@@ -1313,16 +1299,6 @@ class MainActivity : ComponentActivity() {
                                 val prefsForNotices = chatViewModel.authPreferences
                                 val securityReviewDone by prefsForNotices.hasCompletedSecurityReview.collectAsState(initial = true)
                                 val launcherQuestionDone by prefsForNotices.hasSeenTerminalLauncherOnboarding.collectAsState(initial = true)
-                                val gemmyIntroDone by prefsForNotices.hasSeenGemmyIntro.collectAsState(initial = true)
-                                // "Meet Gemmy" isn't asked after the setup any more (new users pick it on the setup's "Make it
-                                // yours" page). Someone from before who never answered it never saw Gemmy: it is marked as
-                                // answered with Gemmy off, so Settings → Pets' switch works for them (the pet needs both).
-                                LaunchedEffect(setupDone, gemmyIntroDone) {
-                                    if (setupDone && !gemmyIntroDone) {
-                                        prefsForNotices.setGemmyEnabled(false)
-                                        prefsForNotices.setHasSeenGemmyIntro(true)
-                                    }
-                                }
                                 // answered now (their saved flag follows a moment later)
                                 var answeredNotices by remember { mutableStateOf(emptySet<String>()) }
                                 val otherDialogOpen = showNetworkInspectorDialog || showSwitcherToolsInstall || incomingFiles != null

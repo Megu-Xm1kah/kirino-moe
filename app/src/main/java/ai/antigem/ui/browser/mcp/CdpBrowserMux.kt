@@ -559,7 +559,7 @@ internal class CdpBrowserMux(
         val requestId = (id as? Number)?.toInt()
         if (method == "Page.captureScreenshot" && requestId != null) {
             val params = msg.optJSONObject("params") ?: JSONObject()
-            onActivity(L.rea.webBridge.screenshotOfValue(s.target.url.ifBlank { s.target.title }))
+            onActivity(L.browser.cdp.screenshotOfValue(s.target.url.ifBlank { s.target.title }))
             if (!s.target.tab.isOnScreen) {
                 scope.launch { answerWithDrawing(s, requestId, params) }
                 return
@@ -693,7 +693,7 @@ internal class CdpBrowserMux(
             "Target.createTarget" -> createTarget(p, id)
             "Target.closeTarget" -> {
                 val t = find(p.optString("targetId")) ?: return replyError(id, -32602, "No target with given id found")
-                onActivity(L.rea.webBridge.cdpClosedValue(t.url.ifBlank { t.title }))
+                onActivity(L.browser.cdp.closedValue(t.url.ifBlank { t.title }))
                 CdpTabs.close(t.tab)
                 gone(t)
                 reply(id, JSONObject().put("success", true))
@@ -740,7 +740,7 @@ internal class CdpBrowserMux(
         val contextId = p.optString("browserContextId")
         if (contextId.isNotEmpty() && contextId != DEFAULT_CONTEXT) return replyError(id, -32000, NO_CONTEXTS)
         val url = p.optString("url").ifBlank { "about:blank" }
-        onActivity(L.rea.webBridge.cdpNewTabValue(url))
+        onActivity(L.browser.cdp.newTabValue(url))
         val tab = CdpTabs.create(context, activate = !p.optBoolean("background", false))
         val pageId = withTimeoutOrNull(10_000) { CdpTabs.targetId(tab, targets.keys.toSet()) }
             ?: return replyError(id, -32000, "The new tab opened, but its page did not show up in DevTools.")
@@ -890,7 +890,7 @@ internal class CdpBrowserMux(
         val s = PageSession(Ws.newId(), t, parent?.id, socket)
         sessions[s.id] = s
         parent?.child = s.id
-        onActivity(L.rea.webBridge.cdpAttachedToValue(t.url.ifBlank { t.title }))
+        onActivity(L.browser.cdp.attachedToValue(t.url.ifBlank { t.title }))
         changed(t)
         event("Target.attachedToTarget", JSONObject().put("sessionId", s.id).put("targetInfo", pageInfo(t)).put("waitingForDebugger", false), parent?.id)
         socket.start("cdp-endpoint-page", { data -> fromPage(s, data) }, { post { end(s) } })

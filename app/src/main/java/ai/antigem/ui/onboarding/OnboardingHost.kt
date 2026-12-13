@@ -60,13 +60,13 @@ private const val TOTAL_STEPS = 5
 /**
  * The first-launch setup, one full screen with one page at a time (never dialogs on top of each other):
  * Welcome (with the language button) → 1 Permissions → 2 Linux environment (or a server / PC) → 3 Agents →
- * 4 Make it yours (theme, Gemmy, Terminal icon) → 5 Stay safe (the security check) → You're all set.
+ * 4 Make it yours (theme, Terminal icon) → 5 Stay safe (the security check) → You're all set.
  *
  * Pages slide in the direction of travel (back slides the other way); the bar on top fills as steps are done. Back
  * goes to the page before, except while installing (nothing can leave an install halfway) and in the security quiz.
  * Every answer is kept as it is given ([FirstSetup]), so a setup closed halfway opens again on the same page. The
- * choices are applied when the last page is confirmed: the agents start, Gemmy and the Terminal icon are set, and the
- * questions meant for people who used the app before (Gemmy intro, Terminal icon, security review) are marked as done.
+ * choices are applied when the last page is confirmed: the agents start, the Terminal icon is set, and the
+ * questions meant for people who used the app before (Terminal icon, security review) are marked as done.
  * Nothing else pops up while it is open (MainActivity's start-up queue waits for [FirstSetup.done]).
  *
  * [updateInfo]: a newer app version, shown as a card on the welcome page; [onOpenUpdate] opens the update dialog.
@@ -87,7 +87,6 @@ fun OnboardingHost(
     var forward by remember { mutableStateOf(true) }
     var linux by remember { mutableStateOf(FirstSetup.linux) }
     var agents by remember { mutableStateOf(FirstSetup.agents) }
-    var gemmy by remember { mutableStateOf(FirstSetup.gemmy) }
     var terminalIcon by remember { mutableStateOf(FirstSetup.terminalIcon) }
     var terminalStyle by remember { mutableStateOf(FirstSetup.terminalStyle) }
     var safety by remember { mutableStateOf(FirstSetup.safety) }
@@ -131,8 +130,6 @@ fun OnboardingHost(
         finishing = true
         scope.launch {
             val chosen = agents.ifEmpty { setOf(AgentKind.AGY) }
-            prefs.setGemmyEnabled(gemmy)
-            prefs.setHasSeenGemmyIntro(true)
             prefs.setTerminalLauncherEnabled(terminalIcon)
             prefs.setTerminalLauncherStyle(terminalStyle)
             prefs.setHasSeenTerminalLauncherOnboarding(true)
@@ -224,8 +221,6 @@ fun OnboardingHost(
                             SetupStep.LOOK -> LookStep(
                                 themeMode = themeMode,
                                 onThemeMode = { viewModel.setThemeMode(it) },
-                                gemmy = gemmy,
-                                onGemmy = { gemmy = it; FirstSetup.setGemmy(it) },
                                 terminalIcon = terminalIcon,
                                 terminalStyle = terminalStyle,
                                 onTerminal = { on, style ->
@@ -260,7 +255,6 @@ fun OnboardingHost(
                             SetupStep.DONE -> DoneStep(
                                 linux = linux,
                                 agents = agents,
-                                gemmy = gemmy,
                                 terminalIcon = terminalIcon,
                                 safety = safety,
                                 finishing = finishing,

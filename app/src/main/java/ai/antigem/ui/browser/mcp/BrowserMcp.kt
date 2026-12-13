@@ -122,12 +122,6 @@ object BrowserMcp {
 
     fun tools(): JSONArray = JSONArray().apply {
         put(tool("browser_list_tabs", "List the in-app browser's tabs: id, URL, title, which is active, loading state and view mode.", emptyList()))
-        put(tool("browser_rea_connect",
-            "Switch on the DevTools connection REA's website tools use, and get its endpoint: pass it as their cdp_endpoint " +
-                "argument exactly as returned. It is a secret (never show it to the user), changes each time the connection " +
-                "is switched on, and the connection switches itself off after 10 minutes without use: call this again when " +
-                "REA's website tools can't connect. Works only while website analysis with REA is on in Kirino " +
-                "(Settings → REA → Websites).", emptyList()))
         put(tool("browser_open_url",
             "Open a URL in the in-app browser and wait for it to load (up to 10 s), or move in a tab's history. Opens in the active " +
                 "tab unless new_tab=true or tab_id is given. Returns the tab id, final URL and title.",
@@ -305,7 +299,7 @@ object BrowserMcp {
         "browser_eval_js", "browser_upload_file")
 
     /** Tools that still work while a page dialog has the browser paused. */
-    private val dialogSafe = setOf("browser_list_tabs", "browser_rea_connect", "browser_handle_dialog", "browser_close_tab", "browser_switch_tab",
+    private val dialogSafe = setOf("browser_list_tabs", "browser_handle_dialog", "browser_close_tab", "browser_switch_tab",
         "browser_get_console_logs", "browser_batch")
 
     private suspend fun run(context: Context, name: String, args: JSONObject, batch: Batch?): JSONObject {
@@ -321,16 +315,6 @@ object BrowserMcp {
             } else null
             when (name) {
                 "browser_list_tabs" -> out.text(withContext(Dispatchers.Main) { manager.listTabsJson() }.toString(2))
-                "browser_rea_connect" -> {
-                    if (!ai.antigem.data.rea.ReaManager.isWebEnabled(context)) {
-                        out.text("Website analysis with REA is off in Kirino (Settings → REA → Websites): ask the user to turn it on.")
-                    } else {
-                        ai.antigem.data.rea.ReaWebBridge.start(context)
-                        val st = ai.antigem.data.rea.ReaWebBridge.state.value
-                        out.text(if (st.reaOn && st.reaEndpoint != null) "REA's DevTools connection is on. cdp_endpoint for REA's website tools " +
-                            "(a secret: pass it exactly, never show it): ${st.reaEndpoint}" else "Could not start it: ${st.error}")
-                    }
-                }
                 "browser_open_url" -> openUrl(context, args, out)
                 "browser_switch_tab" -> {
                     val id = args.optString("tab_id")

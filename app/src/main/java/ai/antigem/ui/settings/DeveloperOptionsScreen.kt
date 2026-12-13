@@ -223,9 +223,8 @@ internal fun DeveloperOptionsScreen(
 private suspend fun replaySetup(context: Context) {
     val app = context.applicationContext
     val agents = ai.antigem.data.agent.AgentPreferences.enabledSync(app)
-    val gemmy = ai.antigem.data.preferences.AuthPreferences(app).isGemmyEnabled.first()
     val launcher = ai.antigem.data.preferences.TerminalLauncherManager
-    ai.antigem.ui.onboarding.FirstSetup.replay(agents, gemmy, launcher.isLauncherEnabled(app), launcher.getLauncherStyle(app))
+    ai.antigem.ui.onboarding.FirstSetup.replay(agents, launcher.isLauncherEnabled(app), launcher.getLauncherStyle(app))
 }
 
 /** Closes the app and opens it again (as the network inspector's restart does). */

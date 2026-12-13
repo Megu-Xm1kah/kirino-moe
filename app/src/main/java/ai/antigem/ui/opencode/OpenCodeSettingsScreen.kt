@@ -456,9 +456,7 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
 @Composable
 fun OpenCodeSettingsScreen(
     backend: OpenCodeChatBackend,
-    page: OpenCodeSettingsPage = OpenCodeSettingsPage.SERVER,
-    onOpenRea: () -> Unit = {},
-    onOpenReaGroups: () -> Unit = {}
+    page: OpenCodeSettingsPage = OpenCodeSettingsPage.SERVER
 ) {
     if (page == OpenCodeSettingsPage.USAGE || page == OpenCodeSettingsPage.TRANSFER || page == OpenCodeSettingsPage.DIAGNOSTICS) {
         Column(
@@ -754,7 +752,7 @@ fun OpenCodeSettingsScreen(
                 Icon(Icons.Outlined.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(L.opencode.settings.addManually)
             }
         }
-        if (page == OpenCodeSettingsPage.MCP) OpenCodeMcpPage(backend, onOpenRea, onOpenReaGroups)
+        if (page == OpenCodeSettingsPage.MCP) OpenCodeMcpPage(backend)
         Spacer(Modifier.height(24.dp))
     }
 

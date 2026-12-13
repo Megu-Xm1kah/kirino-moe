@@ -1,6 +1,5 @@
 package ai.antigem.ui.browser.mcp
 
-import ai.antigem.data.rea.ReaWebBridge
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,7 +11,7 @@ import kotlin.concurrent.thread
 
 /**
  * AntiGem's DevTools endpoint for Playwright, Puppeteer and other CDP clients (browser ⋮ menu → Automation endpoint):
- * http://127.0.0.1:9222/<token>/. It shares the loopback server of REA's website bridge ([ReaWebBridge]); this object
+ * http://127.0.0.1:9222/<token>/. It is served by the loopback DevTools bridge ([CdpBridge]); this object
  * keeps the user's choice (on or off, remembered across restarts) and the token every client must send (any app on
  * the phone can reach a loopback port).
  *
@@ -55,7 +54,7 @@ object CdpEndpoint {
         val app = context.applicationContext
         thread(name = "cdp-endpoint-restore", isDaemon = true) {
             load(app)
-            if (_state.value.enabled && !ReaWebBridge.isHeldBy(HOLDER)) ReaWebBridge.open(app, HOLDER)
+            if (_state.value.enabled && !CdpBridge.isHeldBy(HOLDER)) CdpBridge.open(app, HOLDER)
         }
     }
 
@@ -66,7 +65,7 @@ object CdpEndpoint {
         prefs(app).edit().putBoolean(KEY_ON, on).apply()
         _state.update { it.copy(enabled = on) }
         thread(name = "cdp-endpoint-switch", isDaemon = true) {
-            if (on) ReaWebBridge.open(app, HOLDER) else ReaWebBridge.close(HOLDER)
+            if (on) CdpBridge.open(app, HOLDER) else CdpBridge.close(HOLDER)
         }
     }
 
@@ -77,7 +76,7 @@ object CdpEndpoint {
         val token = newTokenValue()
         prefs(app).edit().putString(KEY_TOKEN, token).apply()
         _state.update { it.copy(token = token) }
-        thread(name = "cdp-endpoint-token", isDaemon = true) { ReaWebBridge.closeTokenClients() }
+        thread(name = "cdp-endpoint-token", isDaemon = true) { CdpBridge.closeTokenClients() }
     }
 
     /** Whether a client's token is the current one (constant-time compare); never true while the endpoint is off. */

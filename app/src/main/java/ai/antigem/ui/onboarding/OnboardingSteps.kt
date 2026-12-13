@@ -16,7 +16,6 @@ import ai.antigem.theme.themeHasWallpaper
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.agents.AgentSelector
 import ai.antigem.ui.components.AppPermissionsCard
-import ai.antigem.ui.components.GemmyPreview
 import ai.antigem.ui.components.label
 import ai.antigem.ui.components.rememberAppPermissionsState
 import androidx.compose.animation.AnimatedVisibility
@@ -357,14 +356,12 @@ internal fun AgentsStep(selected: Set<AgentKind>, onSelect: (Set<AgentKind>) -> 
 
 /**
  * Step 4: light / dark / auto, the theme (with the wallpaper ones; tapping one recolors the whole app at once),
- * Gemmy, and the separate Terminal icon.
+ * and the separate Terminal icon.
  */
 @Composable
 internal fun LookStep(
     themeMode: String,
     onThemeMode: (String) -> Unit,
-    gemmy: Boolean,
-    onGemmy: (Boolean) -> Unit,
     terminalIcon: Boolean,
     terminalStyle: String,
     onTerminal: (Boolean, String) -> Unit,
@@ -427,24 +424,6 @@ internal fun LookStep(
         ThemeRowScrollbar(listState, Modifier.fillMaxWidth().padding(horizontal = 4.dp).staggerIn(4))
         Spacer(Modifier.height(6.dp))
         Text(L.onboarding.steps.lookWallpaperNote, fontSize = 11.5.sp, lineHeight = 16.sp, color = AppColors.textSecondary, modifier = Modifier.fillMaxWidth().staggerIn(4))
-
-        // Gemmy
-        SetupSectionTitle(L.onboarding.steps.lookBuddy, Modifier.padding(top = 10.dp).staggerIn(5))
-        SetupCard(Modifier.staggerIn(5)) {
-            SetupSwitchRow(
-                title = L.onboarding.gemmyIntro.showGemmy,
-                subtitle = if (gemmy) L.onboarding.gemmyIntro.itWillFloatOnYourScreens else L.onboarding.gemmyIntro.itStaysHidden,
-                checked = gemmy,
-                onChange = onGemmy,
-                leading = {
-                    Box(Modifier.size(56.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
-                        GemmyPreview(zoom = 0.85f, modifier = Modifier.alpha(if (gemmy) 1f else 0.4f))
-                    }
-                }
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(L.onboarding.gemmyIntro.changeInPets, fontSize = 11.5.sp, lineHeight = 16.sp, color = AppColors.textSecondary)
-        }
 
         // the separate Terminal icon
         SetupSectionTitle(L.onboarding.steps.lookExtras, Modifier.padding(top = 10.dp).staggerIn(6))
@@ -661,7 +640,6 @@ internal fun SafetyDoneStep(result: FirstSetup.Safety, onNext: () -> Unit, onRet
 internal fun DoneStep(
     linux: FirstSetup.Linux?,
     agents: Set<AgentKind>,
-    gemmy: Boolean,
     terminalIcon: Boolean,
     safety: FirstSetup.Safety?,
     finishing: Boolean,
@@ -711,7 +689,6 @@ internal fun DoneStep(
                     )
                     add(Triple(L.settings.dialog.agents, agents.joinToString(", ") { it.label() }, true))
                     add(Triple(L.common.theme, ThemeManager.current.name, true))
-                    add(Triple(L.onboarding.steps.sumGemmy, if (gemmy) L.common.on else L.common.off, true))
                     add(Triple(L.onboarding.steps.sumTerminalIcon, if (terminalIcon) L.common.on else L.common.off, true))
                     add(
                         Triple(

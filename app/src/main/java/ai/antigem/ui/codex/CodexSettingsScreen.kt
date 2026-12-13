@@ -147,16 +147,14 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
 @Composable
 fun CodexSettingsScreen(
     backend: CodexChatBackend,
-    page: CodexSettingsPage = CodexSettingsPage.ACCOUNT,
-    onOpenRea: () -> Unit = {},
-    onOpenReaGroups: () -> Unit = {}
+    page: CodexSettingsPage = CodexSettingsPage.ACCOUNT
 ) {
     if (page == CodexSettingsPage.DIAGNOSTICS) {
         CodexDiagnosticsPanel(backend)
         return
     }
     if (page == CodexSettingsPage.MCP) {
-        CodexMcpPage(backend, onOpenRea, onOpenReaGroups)
+        CodexMcpPage(backend)
         return
     }
     if (page == CodexSettingsPage.PLUGINS) {

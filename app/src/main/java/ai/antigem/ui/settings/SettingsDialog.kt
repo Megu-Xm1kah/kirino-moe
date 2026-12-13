@@ -120,11 +120,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     /** The texts of one language (which one: the dialog's languageTextsId). */
     LANGUAGE_TEXTS({ L.settings.dialog.languageTexts }, { L.settings.dialog.everyTextOfTheAppWith }),
     APPEARANCE({ L.settings.dialog.appearance }, { L.settings.dialog.appearanceSubtitle }),
-    PETS({ L.pets.settings.title }, { L.pets.settings.subtitle }),
-    /** One pet's page (which one: the dialog's petEditId). */
-    PET_EDIT({ L.pets.settings.editTitle }, { L.pets.settings.editSubtitle }),
-    /** Settings → Pets → Pet Store: pets published on GitHub. */
-    PET_STORE({ L.pets.store.title }, { L.pets.store.subtitle }),
     HOME_SCREEN({ L.settings.dialog.homeScreen }, { L.settings.dialog.widgetsShortcutsToChatsAndPages }),
     FILE_PICKER({ L.settings.dialog.filesInOtherApps }, { L.settings.dialog.antigemsAndUbuntusHomeFoldersIn }),
     STEM_RENDERING({ L.settings.dialog.stemDiagrams }, { L.settings.dialog.chemistryGraphsGeometrySimulations }),
@@ -163,7 +158,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),
     AGENT_MEMORY({ L.settings.dialog.agentMemoryHistory }, { L.settings.dialog.memoriesEveryAgentKeepsAcrossChats }),
     AGENT_HISTORY({ L.settings.dialog.savedChats }, { L.settings.dialog.theChatHistoryTheAgentsCan }),
-    EGM({ L.settings.dialog.egmElephantGoldfish }, { L.settings.dialog.planADesignAndHaveFresh }),
     TEAMS({ L.common.teams }, { L.settings.dialog.aiMembersAndTeamsNotificationsQuiet }),
     MEMBERS({ L.teams.team.members }, { L.settings.dialog.membersSubtitle }),
     JARVIS({ L.common.jarvis }, { L.settings.dialog.handsFreeVoiceControlOfThe }),
@@ -183,8 +177,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     ADB_CONNECT({ L.settings.dialog.adbConnect }, { L.settings.dialog.shellAccessToThisPhoneThrough }),
     ANDROID_AUTOMATION({ L.settings.dialog.androidAutomation }, { L.settings.dialog.letAiAgentsSeeAndControl }),
     NETWORK_INTERCEPTOR({ L.settings.dialog.networkInterceptor }, { L.settings.dialog.networkInterceptorSubtitle }),
-    REA({ L.settings.dialog.reaReverseEngineering }, { L.settings.dialog.letAgentsAnalyzeApksFlutterReact }),
-    REA_GROUPS({ L.settings.dialog.reaToolGroups }, { L.settings.dialog.whichReaToolsEachReaMcp }),
     ANDROID_DEV({ L.settings.dialog.androidDevelopment }, { L.settings.dialog.buildKotlinComposeFlutterAndReact }),
     TERMUX_SUPPORT({ L.settings.dialog.termuxSupport }, { L.settings.dialog.termuxApiAndTheX11Desktop }),
     TERMUX_API({ "Termux:API" }, { L.settings.dialog.howTermuxApiCommandsAreHandled }),
@@ -224,20 +216,18 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         TERMUX_API -> TERMUX_SUPPORT
         // with the Ubuntu chroot the X11 row is on the main page (Termux Support is Termux-only there)
         X11_DESKTOP -> if (chrootRunsPhone()) MAIN else TERMUX_SUPPORT
-        REA_GROUPS -> REA
         UBUNTU_CHROOT -> SERVERS
-        GLOBAL_CONTEXT, AGENT_MEMORY, EGM -> AGENTS
+        GLOBAL_CONTEXT, AGENT_MEMORY -> AGENTS
         AGENT_HISTORY -> AGENT_MEMORY
         CHANGELOG -> ABOUT
         LANGUAGE_TEXTS -> LANGUAGE
-        PET_EDIT, PET_STORE -> PETS
         DIAGNOSTICS, DEV_LOGS, DEV_RUNTIME -> DEVELOPER
         else -> if (jarvisPage != null) JARVIS else MAIN
     }
 }
 
 /**
- * Pages that run the Termux environment's own tools (Termux:API, backups, the GitHub CLI). REA, Android development
+ * Pages that run the Termux environment's own tools (Termux:API, backups, the GitHub CLI). Android development
  * and the X11 desktop work in the Ubuntu chroot too (they install into it), so they are not here.
  */
 private val TERMUX_ONLY_SECTIONS = setOf(
@@ -260,7 +250,6 @@ private data class SearchReturn(
     val openCodePage: ai.antigem.ui.opencode.OpenCodeSettingsPage,
     val codexPage: ai.antigem.ui.codex.CodexSettingsPage,
     val dshPage: ai.antigem.ui.dsh.DshSettingsPage,
-    val petEditId: String,
 ) : java.io.Serializable
 
 /** This page is [page], or Back leads from it to [page] (a page opened from it, or from one of those). */
@@ -438,9 +427,6 @@ fun SettingsDialog(
     var claudePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT) }
     // Settings → Language → the texts of this language
     var languageTextsId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.i18n.LanguageManager.currentId) }
-    var petEditId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.components.pet.PetKind.GEMMY.id) }
-    // Settings → Pets keeps its place while a pet's page or the store is open (back returns to where it was)
-    val petsList = androidx.compose.foundation.lazy.rememberLazyListState()
     var openCodePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER) }
     var codexPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT) }
     var dshPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
@@ -565,7 +551,6 @@ fun SettingsDialog(
             openCodePage = r.openCodePage
             codexPage = r.codexPage
             dshPage = r.dshPage
-            petEditId = r.petEditId
             currentSection = r.from
         }
         searchReturn = null
@@ -626,13 +611,12 @@ fun SettingsDialog(
     fun openSearchResult(e: ai.antigem.ui.settings.search.SettingsIndexEntry) {
         leave {
             // the page search was opened from, as it is now (the first result's; later results keep it)
-            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage, dshPage, petEditId)
+            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage, dshPage)
             when (e.section) {
                 SettingsSection.CLAUDE_PAGE -> e.page?.let { p -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { claudePage = it } }
                 SettingsSection.OPENCODE_PAGE -> e.page?.let { p -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { openCodePage = it } }
                 SettingsSection.CODEX_PAGE -> e.page?.let { p -> ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == p }?.let { codexPage = it } }
                 SettingsSection.DSH_PAGE -> e.page?.let { p -> ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { dshPage = it } }
-                SettingsSection.PET_EDIT -> e.page?.let { petEditId = it }
                 else -> Unit
             }
             val nav = ai.antigem.ui.settings.search.SettingsSearchNav
@@ -815,20 +799,6 @@ fun SettingsDialog(
 
                     SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { languageTextsId = it; currentSection = SettingsSection.LANGUAGE_TEXTS })
                     SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(languageTextsId, onOpen = { languageTextsId = it })
-                    SettingsSection.PETS -> PetsSettingsScreen(
-                        onEditPet = { petEditId = it.id; currentSection = SettingsSection.PET_EDIT },
-                        onEditPack = { petEditId = "pack:$it"; currentSection = SettingsSection.PET_EDIT },
-                        onCloseSettings = onDismiss,
-                        onOpenStore = { currentSection = SettingsSection.PET_STORE },
-                        listState = petsList
-                    )
-                    SettingsSection.PET_STORE -> PetStoreScreen()
-                    SettingsSection.PET_EDIT -> if (petEditId.startsWith("pack:")) {
-                        PackEditScreen(petEditId.removePrefix("pack:"), onGone = { currentSection = SettingsSection.PETS })
-                    } else {
-                        PetEditScreen(ai.antigem.ui.components.pet.PetKind.of(petEditId))
-                    }
-
                     SettingsSection.THEMES -> ThemesSubScreen(
                         themeMode = themeMode,
                         cardBg = cardBg,
@@ -911,9 +881,7 @@ fun SettingsDialog(
                         isCascadePluginsLoading = isCascadePluginsLoading,
                         installingCascadePluginId = installingCascadePluginId,
                         onSearchCascadePlugins = onSearchCascadePlugins,
-                        onInstallCascadePlugin = onInstallCascadePlugin,
-                        onOpenRea = { currentSection = SettingsSection.REA },
-                        onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
+                        onInstallCascadePlugin = onInstallCascadePlugin
                     )
 
                     SettingsSection.SKILLS_PLUGINS -> SkillsAndPluginsSubScreen(
@@ -1025,11 +993,9 @@ fun SettingsDialog(
                         isApplying = isApplyingAgents,
                         onApply = onApplyAgents,
                         onOpenGlobalContext = { currentSection = SettingsSection.GLOBAL_CONTEXT },
-                        onOpenAgentMemory = { currentSection = SettingsSection.AGENT_MEMORY },
-                        onOpenEgm = { currentSection = SettingsSection.EGM }
+                        onOpenAgentMemory = { currentSection = SettingsSection.AGENT_MEMORY }
                     )
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
-                    SettingsSection.EGM -> EgmScreen(cardBg = cardBg, cardBorder = cardBorder)
                     SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { currentSection = SettingsSection.AGENT_HISTORY })
                     SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
                     SettingsSection.STEM_RENDERING -> StemRenderingScreen()
@@ -1113,11 +1079,7 @@ fun SettingsDialog(
                         }
                     }
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
-                        ai.antigem.ui.codex.CodexSettingsScreen(
-                            codex, codexPage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
-                        )
+                        ai.antigem.ui.codex.CodexSettingsScreen(codex, codexPage)
                     }
                     SettingsSection.DSH -> if (dsh != null) {
                         ai.antigem.ui.dsh.DshSettingsGroup(dsh, cardBg) { page ->
@@ -1126,25 +1088,13 @@ fun SettingsDialog(
                         }
                     }
                     SettingsSection.DSH_PAGE -> if (dsh != null) {
-                        ai.antigem.ui.dsh.DshSettingsScreen(
-                            dsh, dshPage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
-                        )
+                        ai.antigem.ui.dsh.DshSettingsScreen(dsh, dshPage)
                     }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
-                        ai.antigem.ui.opencode.OpenCodeSettingsScreen(
-                            openCode, openCodePage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
-                        )
+                        ai.antigem.ui.opencode.OpenCodeSettingsScreen(openCode, openCodePage)
                     }
                     SettingsSection.CLAUDE_PAGE -> if (claude != null) {
-                        ai.antigem.ui.claude.ClaudeSettingsScreen(
-                            claude, claudePage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
-                        ) { currentSection = SettingsSection.CLAUDE }
+                        ai.antigem.ui.claude.ClaudeSettingsScreen(claude, claudePage) { currentSection = SettingsSection.CLAUDE }
                     }
                     SettingsSection.UTILITIES -> UtilitiesSubScreen(
                         cardBg = cardBg,
@@ -1184,23 +1134,11 @@ fun SettingsDialog(
                         cardBorder = cardBorder,
                         onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
                     )
-                    SettingsSection.REA -> ReaScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onOpenGroups = { currentSection = SettingsSection.REA_GROUPS },
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT },
-                        onOpenPlugins = { currentSection = SettingsSection.WEBVIEW_EXTENSIONS }
-                    )
                     SettingsSection.ANDROID_DEV -> AndroidDevScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT },
                         onOpenPlugins = { currentSection = SettingsSection.WEBVIEW_EXTENSIONS }
-                    )
-                    SettingsSection.REA_GROUPS -> ReaGroupsScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onOpenRea = { currentSection = SettingsSection.REA }
                     )
                     SettingsSection.ABOUT -> AboutSubScreen(
                         cardBg = cardBg,
@@ -1320,7 +1258,6 @@ private fun MainSettingsMenu(
     val activeMcp = mcpServers.count { it.isEnabled }
     val deviceTools = rememberDeviceToolRows(onNavigate)
     val githubRow = rememberGitHubRow(onNavigate)
-    val reaRow = rememberReaRow(onNavigate)
     val androidDevRow = rememberAndroidDevRow(onNavigate)
     // Connect to PC: off / on / the PC in use
     val pcContext = LocalContext.current
@@ -1355,13 +1292,6 @@ private fun MainSettingsMenu(
         }
         claudeColor = state.dotColor
     }
-
-    // Pets row: the chosen pet's name, or Off
-    val petContext = LocalContext.current
-    val petPrefs = remember(petContext) { ai.antigem.data.preferences.AuthPreferences(petContext) }
-    val petOn by petPrefs.isGemmyEnabled.collectAsState(initial = true)
-    val petJson by petPrefs.petSettingsJson.collectAsState(initial = "")
-    val petValue = if (!petOn) L.common.off else ai.antigem.ui.components.pet.PetSettings.fromJson(petJson).displayName()
 
     // quick-status strip, and the collapsed Developer & Device section
     val runtimeName = when {
@@ -1405,7 +1335,6 @@ private fun MainSettingsMenu(
         if (chrootRunsPhone()) rememberX11Row(onNavigate)
         else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo),
         row(SettingsSection.NETWORK_INTERCEPTOR, Icons.Outlined.NetworkCheck, c.accentTeal),
-        reaRow,
         // Utilities only shows once it has something in it (its old items are rows of their own now)
         if (utilities.isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
     )
@@ -1471,8 +1400,7 @@ private fun MainSettingsMenu(
                     row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
                     row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
                     row(SettingsSection.LANGUAGE, Icons.Outlined.Translate, c.accentTeal,
-                        ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id }),
-                    row(SettingsSection.PETS, Icons.Outlined.Pets, c.accentPink, petValue)
+                        ai.antigem.i18n.LanguageManager.currentId.let { id -> ai.antigem.i18n.LanguageManager.languages.firstOrNull { it.id == id }?.name ?: if (id == ai.antigem.i18n.LanguageManager.ENGLISH) L.settings.dialog.english else id })
                 )
             ),
             SettingsSectionSpec(
@@ -1694,27 +1622,6 @@ private fun rememberGitHubRow(onNavigate: (SettingsSection) -> Unit): SettingsRo
     }
     return SettingsRowItem(Icons.Outlined.AccountTree, c.accentAlt, SettingsSection.GITHUB.title, value, color) {
         onNavigate(SettingsSection.GITHUB)
-    }
-}
-
-/** The REA row of the main settings page, with the setup state. */
-@Composable
-private fun rememberReaRow(onNavigate: (SettingsSection) -> Unit): SettingsRowItem? {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        ai.antigem.data.rea.ReaManager.init(context)
-        ai.antigem.data.rea.ReaManager.refresh()
-    }
-    val rea by ai.antigem.data.rea.ReaManager.state.collectAsState()
-    val c = ai.antigem.theme.AppColors
-    val (value, color) = when {
-        rea.busy -> L.common.installing to c.info
-        rea.usable && rea.requiredDone -> (rea.reaVersion?.let { "v$it" } ?: L.common.ready) to QuotaGreen
-        rea.installed.isNotEmpty() -> L.common.partlySetUp to c.warning
-        else -> null to null
-    }
-    return SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, SettingsSection.REA.title, value, color) {
-        onNavigate(SettingsSection.REA)
     }
 }
 
@@ -3175,8 +3082,6 @@ private data class McpPreset(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
     val accent: Color,
     val spec: ai.antigem.domain.model.McpServerSpec?,
-    /** Opens its own flow instead of the server editor (REA's tool group picker). */
-    val onClick: (() -> Unit)? = null,
     val added: Boolean = false,
     /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
     val individual: Boolean = false
@@ -3395,13 +3300,10 @@ private fun McpSubScreen(
     isCascadePluginsLoading: Boolean = false,
     installingCascadePluginId: String? = null,
     onSearchCascadePlugins: (String) -> Unit = {},
-    onInstallCascadePlugin: (ai.antigem.data.remote.dto.AvailableCascadePluginDto) -> Unit = {},
-    onOpenRea: () -> Unit = {},
-    onOpenReaGroups: () -> Unit = {}
+    onInstallCascadePlugin: (ai.antigem.data.remote.dto.AvailableCascadePluginDto) -> Unit = {}
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var chooseWebViewExtension by remember { mutableStateOf(false) }
-    var showReaDialog by remember { mutableStateOf(false) }
     var showCascadeCatalogDialog by remember { mutableStateOf(false) }
     var chooseKirinoTools by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<ai.antigem.domain.model.McpServerSpec?>(null) }
@@ -3660,13 +3562,8 @@ private fun McpSubScreen(
                 McpPreset(L.common.jarvis, L.settings.dialog.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
                 McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme"), individual = true),
                 McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
-                McpPreset(L.pets.packs.mcpTitle, L.pets.packs.mcpSub, Icons.Outlined.Pets, ai.antigem.theme.AppColors.accentPink, localSpec(bridge.PET_MCP_NAME, "/pet"), individual = true),
                 McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
-                    ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to ""))),
-                // REA runs in the terminal's proot-distro Ubuntu; the tile picks its tool groups
-                McpPreset("REA", L.settings.dialog.reverseEngineeringApkNative, Icons.Outlined.BugReport, ai.antigem.theme.AppColors.accentPink, null,
-                    onClick = { showReaDialog = true },
-                    added = mcpServers.any { it.spec?.serverUrl.isNullOrBlank() && ai.antigem.data.rea.ReaManager.isReaCommand(it.spec?.command) })
+                    ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
             ).filterNotNull()
             val sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
                 ("google_flow_mcp" to "Google Flow") + ("app_mcp" to L.settings.kirinoMcp.appGroup)
@@ -3707,9 +3604,7 @@ private fun McpSubScreen(
                             row.forEach { p ->
                                 val found = p.spec?.let { existing(it) }
                                 McpPresetTile(p.name, p.subtitle, p.icon, p.accent, added = found != null || p.added, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    if (p.onClick != null) {
-                                        p.onClick.invoke()
-                                    } else if (p.spec == null) {
+                                    if (p.spec == null) {
                                         chooseWebViewExtension = true
                                     } else {
                                         serverToEdit = found?.spec ?: p.spec
@@ -3727,7 +3622,7 @@ private fun McpSubScreen(
                     modifier = Modifier.searchableSetting(
                         SettingsSection.MCP, L.settings.kirinoMcp.individualServers,
                         hint = L.settings.kirinoMcp.individualServersHint,
-                        keywords = "individual kirino servers browser terminal android notes jarvis theme language pets mini app plugin developer"
+                        keywords = "individual kirino servers browser terminal android notes jarvis theme language mini app plugin developer"
                     )
                 ) { grid(individual) }
                 grid(presets.filterNot { it.individual })
@@ -4186,27 +4081,6 @@ private fun McpSubScreen(
                     Text(L.common.cancel)
                 }
             }
-        )
-    }
-
-    // REA preset (the same in every agent's MCP settings): a stdio server running the rea-mcp launcher
-    if (showReaDialog) {
-        val reaServers = mcpServers.mapNotNull { srv ->
-            srv.spec?.takeIf { it.serverUrl.isBlank() && ai.antigem.data.rea.ReaManager.isReaCommand(it.command) }?.let { srv.name to it }
-        }.toMap()
-        ReaServerDialog(
-            agent = "Antigravity",
-            existing = reaServers.mapValues { it.value.env },
-            takenNames = mcpServers.map { it.name }.toSet(),
-            canReplace = true,
-            onDismiss = { showReaDialog = false },
-            onSave = { name, env ->
-                val base = reaServers[name] ?: ai.antigem.domain.model.McpServerSpec(serverName = name)
-                onSaveServer(base.copy(serverName = name, command = ai.antigem.data.rea.ReaManager.LAUNCHER, args = emptyList(), env = env), null)
-                showReaDialog = false
-            },
-            onOpenRea = { showReaDialog = false; onOpenRea() },
-            onOpenGroups = { showReaDialog = false; onOpenReaGroups() }
         )
     }
 
@@ -9607,14 +9481,6 @@ private fun AboutSubScreen(
             versionTaps >= 3 -> toast(L.settings.developer.tapsLeft(left))
         }
     }
-    // the easter egg: the icon tapped 5 times (it spins, gems rain, a message)
-    var iconTaps by remember { mutableStateOf(0) }
-    var lastIconTap by remember { mutableStateOf(0L) }
-    var eggOn by remember { mutableStateOf(false) }
-    // after the egg: the Gem Vault game, full screen
-    var vaultOpen by remember { mutableStateOf(false) }
-    val iconSpin = remember { androidx.compose.animation.core.Animatable(0f) }
-
     Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -9640,25 +9506,7 @@ private fun AboutSubScreen(
                     contentDescription = "Kirino",
                     modifier = Modifier
                         .size(64.dp)
-                        .graphicsLayer { rotationZ = iconSpin.value }
                         .clip(RoundedCornerShape(16.dp))
-                        // plain taps, not a button: the easter egg stays hidden (also from TalkBack)
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                val now = android.os.SystemClock.uptimeMillis()
-                                iconTaps = if (now - lastIconTap > 1500) 1 else iconTaps + 1
-                                lastIconTap = now
-                                if (iconTaps >= 5 && !eggOn && !vaultOpen) {
-                                    iconTaps = 0
-                                    eggOn = true
-                                    coroutineScope.launch {
-                                        iconSpin.snapTo(0f)
-                                        iconSpin.animateTo(720f, androidx.compose.animation.core.tween(1100))
-                                        iconSpin.snapTo(0f)
-                                    }
-                                }
-                            }
-                        }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -10270,8 +10118,5 @@ private fun AboutSubScreen(
             }
         }
     }
-    // over the page while it plays; touches pass through to the page (only the message takes a tap)
-    if (eggOn) GemRainEasterEgg(onDone = { eggOn = false; vaultOpen = true })
-    if (vaultOpen) GemVaultGame(onClose = { vaultOpen = false })
     }
 }
