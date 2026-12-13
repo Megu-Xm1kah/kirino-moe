@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -57,10 +58,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ai.antigem.data.teams.Member
 import ai.antigem.data.teams.Place
 import ai.antigem.data.teams.TeamCore
@@ -204,11 +208,48 @@ fun TeamsTopBar(title: String, onBack: () -> Unit, faces: List<Member> = emptyLi
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (leading != null) leading()
         else IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = L.teams.screen.back) }
-        if (faces.isNotEmpty()) Row(Modifier.padding(end = 8.dp)) { faces.take(5).forEach { MemberFace(it, 26.dp) } }
+        if (faces.isNotEmpty()) TeamsFaceStack(faces, Modifier.padding(end = 8.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = titleColor ?: Color.Unspecified)
         actions()
+    }
+}
+
+/**
+ * A fixed-width row of member faces: up to [max] overlapping faces, then a compact "+N" pill when there are more.
+ * The slot keeps the same width whatever the member count, so whatever follows it starts at the same X.
+ */
+@Composable
+fun TeamsFaceStack(faces: List<Member>, modifier: Modifier = Modifier, size: Dp = 26.dp, max: Int = 3) {
+    if (faces.isEmpty()) return
+    val shown = max.coerceAtLeast(1)
+    val step = size * 0.62f
+    val pillGap = 4.dp
+    val facesWidth = size + step * (shown - 1).toFloat()
+    Box(modifier.width(facesWidth + pillGap + size).height(size), contentAlignment = Alignment.CenterStart) {
+        faces.take(shown).forEachIndexed { i, member ->
+            Box(Modifier.offset(x = step * i.toFloat())) { MemberFace(member, size) }
+        }
+        val more = faces.size - shown
+        if (more > 0) {
+            Box(
+                Modifier
+                    .offset(x = facesWidth + pillGap)
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "+$more",
+                    fontSize = (size.value * 0.32f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 

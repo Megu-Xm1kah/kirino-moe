@@ -1,5 +1,6 @@
 package ai.antigem.ui.teams
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -36,6 +40,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,8 +55,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ai.antigem.theme.ThemeTokens
 import ai.antigem.data.teams.Member
 import ai.antigem.data.teams.TeamCore
 import ai.antigem.data.teams.TeamSession
@@ -79,6 +89,7 @@ fun MemberPage(
     }
     val h = remember(m, version) { MemberHealth.check(vm, m) }
     val working = remember(m.id, version) { TeamCore.isWorking(m.id) }
+    val accent = m.accentColor()
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(0) }
     val pager = rememberPagerState(initialPage = tab) { 3 }
@@ -87,7 +98,7 @@ fun MemberPage(
     var confirmReset by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.fillMaxSize()) {
-            TeamsTopBar(title = m.name, onBack = onBack, titleColor = m.accentColor()) {
+            TeamsTopBar(title = m.name, onBack = onBack, titleColor = accent) {
                 // one Box so the menu anchors to the 3-dot button
                 Box {
                     var menu by remember { mutableStateOf(false) }
@@ -116,25 +127,47 @@ fun MemberPage(
                         style = MaterialTheme.typography.bodyMedium)
                     val model = listOf(h.model.ifBlank { L.teams.member.defaultModel }, h.effort).filter { it.isNotBlank() }.joinToString(" · ")
                     Text(model + if (h.onBackup) L.teams.member.backupModel else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        when {
-                            m.paused -> L.common.paused
-                            working -> TeamCore.stateLine(m.id).replaceFirstChar { it.uppercase() }
-                            !h.ok -> L.teams.member.cantWorkReason(h.reason)
-                            else -> L.teams.member.ready
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (!h.ok && !m.paused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    val stateText = when {
+                        m.paused -> L.common.paused
+                        working -> TeamCore.stateLine(m.id).replaceFirstChar { it.uppercase() }
+                        !h.ok -> L.teams.member.cantWorkReason(h.reason)
+                        else -> L.teams.member.ready
+                    }
+                    // same readiness chip as the Accounts screen: a dot and its state, not just a line of text
+                    val stateColor = when {
+                        m.paused -> MaterialTheme.colorScheme.onSurfaceVariant
+                        working -> MaterialTheme.colorScheme.primary
+                        !h.ok -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    MemberStatusChip(stateText, stateColor)
                 }
             }
             if (!h.ok && !m.paused && h.fix == MemberHealth.Fix.PICK_MODEL) {
                 OutlinedButton(onClick = onEdit, modifier = Modifier.padding(horizontal = 16.dp)) { Text(L.teams.member.pickAnotherModel) }
             }
             if (m.about.isNotBlank()) Text(m.about, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            TabRow(selectedTabIndex = pager.currentPage) {
+            TabRow(
+                selectedTabIndex = pager.currentPage,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = accent,
+                indicator = { positions ->
+                    if (pager.currentPage < positions.size) {
+                        TabRowDefaults.SecondaryIndicator(
+                            Modifier.tabIndicatorOffset(positions[pager.currentPage]),
+                            color = accent
+                        )
+                    }
+                }
+            ) {
                 listOf(L.teams.member.chats, L.teams.member.activity, L.teams.member.growth).forEachIndexed { i, label ->
-                    Tab(selected = pager.currentPage == i, onClick = { scope.launch { pager.animateScrollToPage(i) } }, text = { Text(label) })
+                    Tab(
+                        selected = pager.currentPage == i,
+                        onClick = { scope.launch { pager.animateScrollToPage(i) } },
+                        text = { Text(label) },
+                        selectedContentColor = accent,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
@@ -149,6 +182,8 @@ fun MemberPage(
             onClick = { onNewChat(m) },
             icon = { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) },
             text = { Text(L.teams.member.message) },
+            containerColor = accent,
+            contentColor = ThemeTokens.on(accent),
             modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
         )
     }
@@ -254,6 +289,29 @@ private fun MemberGrowth(m: Member, version: Long, visible: Boolean) {
                 }) { Text(L.teams.member.undo) }
             }
         }
+    }
+}
+
+/** Readiness in the Accounts screen's language: a colored dot and its state in a soft pill. */
+@Composable
+private fun MemberStatusChip(text: String, color: Color) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

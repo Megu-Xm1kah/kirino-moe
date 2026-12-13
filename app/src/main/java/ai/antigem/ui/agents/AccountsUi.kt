@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwitchAccount
@@ -100,7 +101,9 @@ private fun AccountAvatar(
     entry: AgentStatusEntry,
     initial: Char?,
     pictureUrl: String? = null,
-    size: Dp = 26.dp
+    size: Dp = 26.dp,
+    // false when the card already shows a Ready / Stopped badge next to the name
+    showStatusDot: Boolean = true
 ) {
     val accent = agent.accent()
     Box(Modifier.size(size)) {
@@ -123,17 +126,19 @@ private fun AccountAvatar(
             )
             else -> Box(ring) { AgentMark(agent, size = size) }
         }
-        Box(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 2.dp, y = 2.dp)
-                .size(size * 0.38f)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(1.5.dp)
-                .clip(CircleShape)
-                .background(entry.color)
-        )
+        if (showStatusDot) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 2.dp, y = 2.dp)
+                    .size(size * 0.38f)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(entry.color)
+            )
+        }
     }
 }
 
@@ -261,7 +266,7 @@ fun AccountsDialog(
                 agy?.let { entry ->
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.AGY, entry, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }, size = 44.dp) },
+                        avatar = { AccountAvatar(AgentKind.AGY, entry, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }, size = 44.dp, showStatusDot = false) },
                         title = if (entry.isReady) agyAuth.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
                         subtitle = agyAuth.email.ifBlank { null }?.takeIf { entry.isReady },
                         facts = if (entry.isReady) listOfNotNull(
@@ -271,7 +276,8 @@ fun AccountsDialog(
                     ) {
                         when {
                             entry.isReady -> {
-                                SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout, danger = true) {
+                                // quiet text action: signing out is rare and already asks to confirm
+                                SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout) {
                                     confirmSignOut = AgentKind.AGY
                                 }
                             }
@@ -302,7 +308,7 @@ fun AccountsDialog(
                     val auth = claudeStatus?.auth
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 44.dp) },
+                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 44.dp, showStatusDot = false) },
                         title = AgentKind.CLAUDE.label(),
                         subtitle = if (entry.isReady) auth?.email else null,
                         facts = if (entry.isReady) listOfNotNull(
@@ -311,7 +317,7 @@ fun AccountsDialog(
                         ) else listOfNotNull(claudeStatus?.version?.substringBefore(" ")?.let { "CLI $it" })
                     ) {
                         if (entry.isReady) {
-                            SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout, danger = true) { confirmSignOut = AgentKind.CLAUDE }
+                            SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout) { confirmSignOut = AgentKind.CLAUDE }
                         } else {
                             entry.action?.let {
                                 SectionButton(it.label, primary = AgentKind.CLAUDE.accent()) {
@@ -393,13 +399,13 @@ private fun CodexAccountSection(
 ) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 44.dp) },
+        avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 44.dp, showStatusDot = false) },
         title = AgentKind.CODEX.label(),
         subtitle = if (entry.isReady) email else null,
         facts = facts
     ) {
         if (entry.isReady) {
-            SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout, danger = true) { onSignOut() }
+            SectionButton(L.common.signOut, Icons.AutoMirrored.Outlined.Logout) { onSignOut() }
         } else {
             entry.action?.let {
                 SectionButton(it.label, primary = AgentKind.CODEX.accent()) {
@@ -419,7 +425,7 @@ private fun CodexAccountSection(
 private fun DshAccountSection(entry: AgentStatusEntry, facts: List<String>, onSettings: () -> Unit, onDismiss: () -> Unit) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 44.dp) },
+        avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 44.dp, showStatusDot = false) },
         title = AgentKind.DSH.label(),
         subtitle = null,
         facts = facts
@@ -441,7 +447,7 @@ private fun DshAccountSection(entry: AgentStatusEntry, facts: List<String>, onSe
 private fun OpenCodeAccountSection(entry: AgentStatusEntry, facts: List<String>, onSettings: () -> Unit, onDismiss: () -> Unit) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 44.dp) },
+        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 44.dp, showStatusDot = false) },
         title = AgentKind.OPENCODE.label(),
         subtitle = null,
         facts = facts
@@ -476,7 +482,7 @@ private fun AccountSection(
         border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 avatar()
                 Spacer(Modifier.width(12.dp))
@@ -490,7 +496,7 @@ private fun AccountSection(
                 StatusChip(entry)
             }
             if (facts.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     facts.forEach { fact ->
                         Text(
@@ -506,8 +512,16 @@ private fun AccountSection(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // a harness the user stopped gets a direct Start, like the Runtime row
+                if (entry.stoppedByUser) {
+                    entry.onStart?.let { start ->
+                        SectionButton(L.common.start, Icons.Filled.PlayArrow, primary = accent) { start() }
+                    }
+                }
+                actions()
+            }
         }
     }
 }

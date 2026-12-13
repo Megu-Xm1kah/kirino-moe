@@ -1,5 +1,6 @@
 package ai.antigem.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -9,6 +10,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -161,6 +164,12 @@ fun FloatingSwitcherWidget(
     val hitState = remember { SwitcherHitState() }
     // The collapsed pill's press ripple: its touch goes through the gesture handler, not a clickable, so it sends these
     val pillInteractionSource = remember { MutableInteractionSource() }
+    val pillPressed by pillInteractionSource.collectIsPressedAsState()
+    // The resting handle is quiet (it must not sit on top of message text); pressing, dragging or opening is full strength.
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (isExpanded || isDragging || pillPressed) 1f else 0.6f,
+        label = "floatingSwitcherAlpha"
+    )
 
     // Position model:
     // - pillX/pillY = top-left of the COLLAPSED pill inside the container (this is what is persisted).
@@ -297,6 +306,15 @@ fun FloatingSwitcherWidget(
             anchorBottom = pillY + collapsedSize.height / 2f > currentRatioH / 2f
         }
 
+        // The collapsed pill parks on the nearest screen edge: a slim handle instead of an orb over the messages.
+        // Only X snaps; the vertical spot the user dragged it to is kept.
+        fun dockToNearestEdge() {
+            if (currentContainerW <= 0f) return
+            val center = pillX + collapsedSize.width / 2f
+            pillX = if (center < currentContainerW / 2f) 0f
+            else (currentContainerW - collapsedSize.width).coerceAtLeast(0f)
+        }
+
         fun savePosition() {
             val rangeX = (currentContainerW - collapsedSize.width).coerceAtLeast(1f)
             val rangeY = (currentRatioH - collapsedSize.height).coerceAtLeast(1f)
@@ -318,8 +336,10 @@ fun FloatingSwitcherWidget(
         fun collapse() {
             isExpanded = false
             hitState.tapExpandPending = false
-            // Pill returns to its anchored corner (where the collapse arrow sits); re-pick sides for next expand.
+            // Pill returns to the nearest edge (where the collapse arrow sits); re-pick sides for next expand.
+            dockToNearestEdge()
             recomputeAnchors()
+            if (isPositionInitialized) savePosition()
         }
 
         // Moves the widget by a finger delta, mapping its new top-left back to the pill's anchored corner.
@@ -337,7 +357,10 @@ fun FloatingSwitcherWidget(
 
         fun finishMove() {
             isDragging = false
-            if (!isExpanded) recomputeAnchors()
+            if (!isExpanded) {
+                dockToNearestEdge()
+                recomputeAnchors()
+            }
             savePosition()
         }
 
@@ -351,7 +374,10 @@ fun FloatingSwitcherWidget(
                 // a ratio saved before the top safe zone existed (or on a taller screen) restores below the top bar
                 pillY = (savedPosYRatio.coerceIn(0f, 1f) * rangeY)
                     .coerceAtLeast(minYFor(collapsedSize.height))
-                if (!isExpanded) recomputeAnchors()
+                if (!isExpanded) {
+                    dockToNearestEdge()
+                    recomputeAnchors()
+                }
                 isPositionInitialized = true
             }
         }
@@ -578,13 +604,22 @@ fun FloatingSwitcherWidget(
         ) {
             // The pill's and panel's dp follow the chosen size (see density above)
             CompositionLocalProvider(LocalDensity provides density) {
+                // Collapsed: a slim edge handle, flat against the screen edge it is docked to and rounded inward.
+                val handleShape = if (isExpanded) {
+                    RoundedCornerShape(24.dp)
+                } else if (anchorRight) {
+                    RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+                } else {
+                    RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp)
+                }
                 // Solid fill with a single shadow: a see-through fill let the shadow underneath show through as a
                 // second, smaller circle behind the arrow
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = handleShape,
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)),
-                    shadowElevation = 8.dp
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.alpha(pillAlpha)
                 ) {
                     if (!isExpanded) {
                         // Collapsed Compact Pill with the chosen icon (by default not an arrow, so it can't be mistaken for
@@ -594,7 +629,7 @@ fun FloatingSwitcherWidget(
                         Row(
                             modifier = Modifier
                                 .a11yMinTouchTarget(talkBackOn, a11yTarget)
-                                .clip(RoundedCornerShape(24.dp))
+                                .clip(handleShape)
                                 .indication(pillInteractionSource, ripple())
                                 // TalkBack: one button with the icon's name (unmerged, the name sat on the icon, read
                                 // as an image, and the action on a nameless node around it)
@@ -609,7 +644,7 @@ fun FloatingSwitcherWidget(
                                         CustomAccessibilityAction(L.common.back) { onNavigateBack(); true }
                                     )
                                 }
-                                .padding(12.dp),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
@@ -621,7 +656,7 @@ fun FloatingSwitcherWidget(
                                     else -> L.components.floatingSwitcherWidget.expandSwitcher
                                 },
                                 tint = ClaudeTerracotta,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     } else CompositionLocalProvider(LocalViewConfiguration provides orientationHoldViewConfiguration) {
