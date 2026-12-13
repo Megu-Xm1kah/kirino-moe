@@ -114,12 +114,12 @@ fun AgentSelector(selected: Set<AgentKind>, onSelect: (Set<AgentKind>) -> Unit, 
                     toggleableState = ToggleableState(isOn)
                 }
             ) {
-                Row(Modifier.padding(14.dp).alpha(if (blocked != null) 0.5f else 1f), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     AgentMark(option.agent, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(option.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(blocked?.label ?: option.description, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
+                        Text(option.description, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f))
                     }
                     Spacer(Modifier.width(10.dp))
                     Box(

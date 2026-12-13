@@ -798,6 +798,36 @@ object RemoteServerManager {
         }
     }
 
+    /**
+     * Writes a secret file on the server that only the SSH user can read: folder 0700, file 0600. The content goes
+     * through stdin, never on a command line (other users on the server see command lines with `ps`).
+     */
+    private fun writePrivateFile(s: Session, dir: String, name: String, bytes: ByteArray) {
+        val path = "$dir/$name"
+        val tmp = "$path.tmp"
+        val ch = s.openChannel("exec") as ChannelExec
+        ch.setCommand("sh -c ${q("umask 077 && mkdir -p ${q(dir)} && chmod 700 ${q(dir)} && cat > ${q(tmp)} && chmod 600 ${q(tmp)} && mv -f ${q(tmp)} ${q(path)}")} 2>&1")
+        val output = ch.inputStream
+        val stdin = ch.outputStream
+        ch.connect(15_000)
+        try {
+            stdin.write(bytes); stdin.flush(); stdin.close()
+            var waited = 0
+            while (!ch.isClosed && waited < 20_000) { Thread.sleep(50); waited += 50 }
+            if (!ch.isClosed) throw IllegalStateException("Could not write $path on the server (timed out).")
+            if (ch.exitStatus != 0) {
+                val msg = runCatching { output.readBytes().toString(Charsets.UTF_8).trim() }.getOrDefault("")
+                throw IllegalStateException("Could not write $path on the server. $msg".trim())
+            }
+        } finally {
+            ch.disconnect()
+        }
+    }
+
+    /** The bridge reads its token from here when started without --token (`security.ResolveToken`). */
+    private fun tokenDir(home: String) = "$home/.antigem_bridge"
+    private const val TOKEN_FILE = "csrf_token.txt"
+
     /** One-shot checks for the Settings "Test" buttons (works before the server is started). */
     suspend fun testSsh(host: String, port: Int, user: String, pass: String): Result<String> = withContext(Dispatchers.IO) {
         try {
