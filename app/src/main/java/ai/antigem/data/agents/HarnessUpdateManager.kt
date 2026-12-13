@@ -338,6 +338,9 @@ object HarnessUpdateManager {
         synchronized(activeUpdates) {
             if (!activeUpdates.add(kind)) return
         }
+        // completed by the backend for this exact run, not guessed from a polled job
+        val finished = CompletableDeferred<Boolean>()
+        var backendJob: Job? = null
         try {
             if (kind == AgentKind.AGY && AuthPreferences.pcOverride != null) {
                 setItem(kind) { it.copy(status = Status.CHECK_ONLY, message = L.agents.agentStatusUi.agyUpdatesAreDisabledOnThisPc) }
@@ -353,10 +356,9 @@ object HarnessUpdateManager {
                 return
             }
             val previousInstalled = installedVersion(kind, vm)
-            // completed by the backend for this exact run, not guessed from a polled job
-            val finished = CompletableDeferred<Boolean>()
             setItem(kind) { it.copy(status = Status.UPDATING, message = null) }
             val started = runCatching { startUpdate(context, vm, kind) { ok -> finished.complete(ok) } }
+            backendJob = started.getOrNull()
             if (started.isFailure) {
                 setItem(kind) {
                     it.copy(status = Status.ERROR, message = L.agents.agentStatusUi.couldNotStartTheUpdate(shortError(started.exceptionOrNull()!!)))
@@ -407,18 +409,21 @@ object HarnessUpdateManager {
                 }
             }
         } finally {
+            // timed out or cancelled: stop the backend's polling too (its finally re-reads the real job state)
+            if (!finished.isCompleted) backendJob?.cancel()
             synchronized(activeUpdates) { activeUpdates.remove(kind) }
         }
     }
 
-    private fun startUpdate(context: Context, vm: ChatViewModel, kind: AgentKind, onFinished: (Boolean) -> Unit) {
-        when (kind) {
-            AgentKind.AGY -> BridgeInfo.updateAgy(context, onFinished)
-            AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update", onFinished)
-            AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update", onFinished)
-            AgentKind.CODEX -> vm.codexBackend.startCliJob("update", onFinished)
-            AgentKind.DSH -> vm.dshBackend.startCliJob("update", onFinished = onFinished)
-            AgentKind.LOCAL -> onFinished(false)
+    private fun startUpdate(context: Context, vm: ChatViewModel, kind: AgentKind, onFinished: (Boolean) -> Unit): Job? = when (kind) {
+        AgentKind.AGY -> BridgeInfo.updateAgy(context, onFinished)
+        AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update", onFinished)
+        AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update", onFinished)
+        AgentKind.CODEX -> vm.codexBackend.startCliJob("update", onFinished)
+        AgentKind.DSH -> vm.dshBackend.startCliJob("update", onFinished = onFinished)
+        AgentKind.LOCAL -> {
+            onFinished(false)
+            null
         }
     }
 

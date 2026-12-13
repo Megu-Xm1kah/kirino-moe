@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -504,8 +506,10 @@ class CodexChatBackend(
     }
 
     /** Installs ([action] "install") or updates ("update") Codex on the server and follows the job's log. */
-    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null) {
-        backendScope.launch {
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job = backendScope.launch {
+        var completed = false
+        var ok = false
+        try {
             client.startCliJob(action)
                 .onSuccess { job ->
                     _cliJob.value = job
@@ -514,22 +518,27 @@ class CodexChatBackend(
                         val j = client.cliJob().getOrNull() ?: continue
                         _cliJob.value = j
                         if (!j.running) {
-                            val ok = j.exit_code == 0
+                            ok = j.exit_code == 0
                             _toasts.tryEmit(if (ok) "Codex ${if (action == "install") "installed" else "is up to date"}" else "Codex $action failed")
                             refreshStatus()
                             if (ok) {
                                 refreshModels()
                                 refreshThreads()
                             }
-                            onFinished?.invoke(ok)
+                            completed = true
                             break
                         }
                     }
                 }
-                .onFailure {
-                    _toasts.tryEmit("Could not start the $action: ${it.message}")
-                    onFinished?.invoke(false)
-                }
+                .onFailure { _toasts.tryEmit("Could not start the $action: ${it.message}") }
+        } finally {
+            if (completed) {
+                onFinished?.invoke(ok)
+            } else {
+                // cancelled or the bridge went away: report it, and keep only a genuinely running job
+                onFinished?.invoke(false)
+                withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.takeIf { it.running } }
+            }
         }
     }
 

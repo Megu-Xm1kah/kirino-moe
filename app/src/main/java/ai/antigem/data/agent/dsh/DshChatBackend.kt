@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -361,8 +362,10 @@ class DshChatBackend(
     }
 
     /** Installs ([action] "install"), updates ("update") or removes ("remove") dsh on the server and follows the log. */
-    fun startCliJob(action: String, deleteSettings: Boolean = false, onFinished: ((Boolean) -> Unit)? = null) {
-        backendScope.launch {
+    fun startCliJob(action: String, deleteSettings: Boolean = false, onFinished: ((Boolean) -> Unit)? = null): Job = backendScope.launch {
+        var completed = false
+        var ok = false
+        try {
             client.startCliJob(action, deleteSettings)
                 .onSuccess { job ->
                     _cliJob.value = job
@@ -371,7 +374,7 @@ class DshChatBackend(
                         val j = client.cliJob().getOrNull() ?: continue
                         _cliJob.value = j
                         if (!j.running) {
-                            val ok = j.exit_code == 0
+                            ok = j.exit_code == 0
                             _toasts.tryEmit(
                                 if (!ok) L.agent.dshChatBackend.jobFailed
                                 else when (action) { "install" -> L.agent.dshChatBackend.deepseekHarnessInstalled; "remove" -> L.agent.dshChatBackend.deepseekHarnessRemoved; else -> L.agent.dshChatBackend.deepseekHarnessIsUpToDate }
@@ -381,15 +384,20 @@ class DshChatBackend(
                                 settings.load()
                                 refreshSessions()
                             }
-                            onFinished?.invoke(ok)
+                            completed = true
                             break
                         }
                     }
                 }
-                .onFailure {
-                    _toasts.tryEmit(L.agent.dshChatBackend.couldNotStartIt(it.message))
-                    onFinished?.invoke(false)
-                }
+                .onFailure { _toasts.tryEmit(L.agent.dshChatBackend.couldNotStartIt(it.message)) }
+        } finally {
+            if (completed) {
+                onFinished?.invoke(ok)
+            } else {
+                // cancelled or the bridge went away: report it, and keep only a genuinely running job
+                onFinished?.invoke(false)
+                withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.takeIf { it.running } }
+            }
         }
     }
 

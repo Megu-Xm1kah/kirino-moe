@@ -5,6 +5,7 @@ import ai.antigem.BuildConfig
 import ai.antigem.data.preferences.AuthPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -131,9 +132,9 @@ object BridgeInfo {
      * agy was installed the server restarts right away (chats running a reply are stopped); already up to date:
      * nothing restarts.
      */
-    fun updateAgy(context: Context, onFinished: ((Boolean) -> Unit)? = null) {
+    fun updateAgy(context: Context, onFinished: ((Boolean) -> Unit)? = null): kotlinx.coroutines.Job {
         val app = context.applicationContext
-        runAgyJob("update") { ok ->
+        return runAgyJob("update") { ok ->
             // the bridge writes "Updated agy <old> -> <new>." only when the version changed
             val to = _job.value?.log?.let { log ->
                 Regex("""^Updated agy (\S+) -> (\S+)\.$""", RegexOption.MULTILINE).findAll(log).lastOrNull()?.groupValues?.get(2)
@@ -150,41 +151,59 @@ object BridgeInfo {
         }
     }
 
-    private fun runAgyJob(action: String, onFinished: (Boolean) -> Unit) {
+    private fun fetchAgyCliSnapshot(): JSONObject? = runCatching {
+        val req = Request.Builder().url("${base()}/api/agy/cli").get().build()
+        AgyBridgeService.instance.client.newCall(req).execute().use { r -> JSONObject(r.body?.string().orEmpty()) }
+    }.getOrNull()
+
+    private fun applyAgyCliSnapshot(snap: JSONObject) {
+        _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
+        parseJob(snap.optJSONObject("job"))?.let { _job.value = it }
+    }
+
+    private fun runAgyJob(action: String, onFinished: (Boolean) -> Unit): kotlinx.coroutines.Job {
         val label = action.replaceFirstChar { it.uppercase() }
         if (action == "update") _agyUpdatedTo.value = null
-        scope.launch {
-            val started = runCatching {
-                val req = Request.Builder().url("${base()}/api/agy/cli/$action").post("{}".toRequestBody(null)).build()
-                AgyBridgeService.instance.client.newCall(req).execute().use { r ->
-                    if (r.code == 404) error("The bridge is older than the app (no agy $action). Update the bridge.")
-                    JSONObject(r.body?.string().orEmpty())
+        return scope.launch {
+            var done = false
+            try {
+                val started = runCatching {
+                    val req = Request.Builder().url("${base()}/api/agy/cli/$action").post("{}".toRequestBody(null)).build()
+                    AgyBridgeService.instance.client.newCall(req).execute().use { r ->
+                        if (r.code == 404) error("The bridge is older than the app (no agy $action). Update the bridge.")
+                        JSONObject(r.body?.string().orEmpty())
+                    }
                 }
-            }
-            val o = started.getOrElse {
-                _agyError.value = L.remote.bridgeInfo.labelFailedToStartMessage(label, it.message)
-                onFinished(false)
-                return@launch
-            }
-            if (!o.optBoolean("success")) {
-                _agyError.value = o.optString("error").ifBlank { L.remote.bridgeInfo.labelFailedToStart(label) }
-                onFinished(false)
-                return@launch
-            }
-            _agyError.value = null
-            _job.value = parseJob(o.optJSONObject("job"))
-            while (true) {
-                delay(1500)
-                val snap = runCatching {
-                    val req = Request.Builder().url("${base()}/api/agy/cli").get().build()
-                    AgyBridgeService.instance.client.newCall(req).execute().use { r -> JSONObject(r.body?.string().orEmpty()) }
-                }.getOrNull() ?: continue
-                val j = parseJob(snap.optJSONObject("job")) ?: continue
-                _job.value = j
-                if (!j.running) {
-                    _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
-                    onFinished(j.exitCode == 0)
-                    break
+                val o = started.getOrElse {
+                    _agyError.value = L.remote.bridgeInfo.labelFailedToStartMessage(label, it.message)
+                    return@launch
+                }
+                if (!o.optBoolean("success")) {
+                    _agyError.value = o.optString("error").ifBlank { L.remote.bridgeInfo.labelFailedToStart(label) }
+                    return@launch
+                }
+                _agyError.value = null
+                _job.value = parseJob(o.optJSONObject("job"))
+                while (true) {
+                    delay(1500)
+                    val snap = fetchAgyCliSnapshot() ?: continue
+                    val j = parseJob(snap.optJSONObject("job")) ?: continue
+                    _job.value = j
+                    if (!j.running) {
+                        _agyCli.value = AgyCli(snap.optBoolean("installed"), snap.optString("path"), agyVersionOf(snap.optString("version")))
+                        done = true
+                        onFinished(j.exitCode == 0)
+                        break
+                    }
+                }
+            } finally {
+                // cancelled or failed: report it, and re-read the real state so a stale running job cannot block a retry
+                if (!done) {
+                    onFinished(false)
+                    withContext(NonCancellable) {
+                        val snap = fetchAgyCliSnapshot()
+                        if (snap != null) applyAgyCliSnapshot(snap) else _job.value = null
+                    }
                 }
             }
         }

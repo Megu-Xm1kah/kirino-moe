@@ -1,6 +1,8 @@
 package ai.antigem.data.agent.claude
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -355,34 +358,46 @@ class ClaudeConfigManager(
     /** Called when an install/update finishes. */
     var onCliChanged: () -> Unit = {}
 
-    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null) {
-        scope.launch {
+    fun startCliJob(action: String, onFinished: ((Boolean) -> Unit)? = null): Job = scope.launch {
+        var ok = false
+        var completed = false
+        try {
             client.startCliJob(action)
                 .onSuccess { resp ->
                     if (!resp.success) {
                         _messages.tryEmit(resp.error ?: "$action failed to start")
-                        onFinished?.invoke(false)
                         return@onSuccess
                     }
                     _cliJob.value = resp.job
-                    var ok = false
+                    var failures = 0
                     while (true) {
                         delay(1500)
-                        val job = client.cliJob().getOrNull()?.job ?: break
+                        val job = client.cliJob().getOrNull()?.job
+                        if (job == null) {
+                            // a transient bridge/network blip must not end the update: retry a few times
+                            if (++failures >= 5) break
+                            continue
+                        }
+                        failures = 0
                         _cliJob.value = job
                         if (!job.running) {
                             ok = job.exit_code == 0
+                            completed = true
                             _messages.tryEmit(if (ok) "Claude Code $action finished" else "Claude Code $action failed (exit ${job.exit_code})")
                             onCliChanged()
                             break
                         }
                     }
-                    onFinished?.invoke(ok)
                 }
-                .onFailure {
-                    _messages.tryEmit("$action failed: ${it.message}")
-                    onFinished?.invoke(false)
-                }
+                .onFailure { _messages.tryEmit("$action failed: ${it.message}") }
+        } finally {
+            if (completed) {
+                onFinished?.invoke(ok)
+            } else {
+                // cancelled or gave up: report it, and keep only a genuinely running job so retries are not blocked
+                onFinished?.invoke(false)
+                withContext(NonCancellable) { _cliJob.value = client.cliJob().getOrNull()?.job?.takeIf { it.running } }
+            }
         }
     }
 }
