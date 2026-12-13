@@ -548,10 +548,16 @@ fun SettingsDialog(
                         sectionBack = stack.dropLast(1)
                         currentSection = stack.last()
                     }
-                    // deep-linked from the chat (or another page opened Settings here): Back leaves Settings
+                    // a deep-linked (or restored) page: Back walks up its parent chain instead of trapping the user
                     currentSection != SettingsSection.MAIN -> {
+                        var up = currentSection.parent
+                        var hops = 0
+                        // a disabled/hidden parent is skipped; the chain always ends at MAIN (the enum's else branch)
+                        while (up != SettingsSection.MAIN && !searchAvailable(up) && hops++ < SettingsSection.entries.size) {
+                            up = up.parent
+                        }
                         sectionBack = emptyList()
-                        onDismiss()
+                        currentSection = if (up == SettingsSection.MAIN || searchAvailable(up)) up else SettingsSection.MAIN
                     }
                     else -> {
                         searchReturn = null
