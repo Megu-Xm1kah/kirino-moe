@@ -123,7 +123,7 @@ import ai.antigem.i18n.L
 
 enum class TableAlignment { LEFT, CENTER, RIGHT }
 
-enum class AlertType { NOTE, TIP, IMPORTANT, WARNING, CAUTION }
+enum class AlertType { NOTE, TIP, IMPORTANT, WARNING, CAUTION, SUCCESS }
 
 @androidx.compose.runtime.Immutable
 sealed class MarkdownBlock {
@@ -238,6 +238,7 @@ fun MarkdownBlock.feedPlainText(format: (String) -> String): String? = when (thi
             AlertType.IMPORTANT -> L.components.markdown.important
             AlertType.WARNING -> L.components.markdown.warning
             AlertType.CAUTION -> L.components.markdown.caution
+            AlertType.SUCCESS -> "Success"
         }
         if (text.isBlank()) shownTitle else shownTitle + "\n" + format(text)
     }
@@ -461,14 +462,14 @@ fun MarkdownBlockView(
                     .fillMaxWidth()
                     .padding(vertical = 5.dp),
                 shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
             ) {
                 Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(4.dp)
-                            .background(ClaudeTerracotta)
+                            .width(3.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     FormattedInlineText(
@@ -586,15 +587,15 @@ fun MarkdownAlertView(
             icon = Icons.Outlined.Info
         )
         AlertType.TIP -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.success,
-            lightBg = ai.antigem.theme.AppColors.successContainer,
-            darkBg = ai.antigem.theme.AppColors.success.copy(alpha = 0.13f),
+            accentColor = ai.antigem.theme.AppColors.accentTeal,
+            lightBg = ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.10f),
+            darkBg = ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.tip,
             icon = Icons.Outlined.Lightbulb
         )
         AlertType.IMPORTANT -> AlertStyle(
             accentColor = ai.antigem.theme.AppColors.accentAlt,
-            lightBg = ai.antigem.theme.AppColors.fill,
+            lightBg = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.09f),
             darkBg = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.important,
             icon = Icons.Outlined.PriorityHigh
@@ -613,6 +614,13 @@ fun MarkdownAlertView(
             defaultTitle = L.components.markdown.caution,
             icon = Icons.Outlined.Report
         )
+        AlertType.SUCCESS -> AlertStyle(
+            accentColor = ai.antigem.theme.AppColors.success,
+            lightBg = ai.antigem.theme.AppColors.successContainer,
+            darkBg = ai.antigem.theme.AppColors.success.copy(alpha = 0.13f),
+            defaultTitle = "Success",
+            icon = Icons.Default.Check
+        )
     }
 
     val displayTitle = alert.title ?: style.defaultTitle
@@ -623,13 +631,13 @@ fun MarkdownAlertView(
             .padding(vertical = 5.dp),
         shape = RoundedCornerShape(8.dp),
         color = if (isDark) style.darkBg else style.lightBg,
-        border = BorderStroke(1.dp, style.accentColor.copy(alpha = if (isDark) 0.35f else 0.25f))
+        border = BorderStroke(1.dp, style.accentColor.copy(alpha = if (isDark) 0.22f else 0.16f))
     ) {
         Row(modifier = Modifier.height(IntrinsicSize.Min)) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(4.dp)
+                    .width(3.dp)
                     .background(style.accentColor)
             )
             Column(
@@ -2285,7 +2293,7 @@ fun MarkdownTableView(
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(10.dp))
             .border(
-                BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                BorderStroke(1.dp, ai.antigem.theme.AppColors.border.copy(alpha = 0.55f)),
                 RoundedCornerShape(10.dp)
             )
     ) {
@@ -2294,14 +2302,12 @@ fun MarkdownTableView(
                 maxWidth != androidx.compose.ui.unit.Dp.Unspecified &&
                 availableWidthDp > 0f
         val totalNaturalWidth = colNaturalWidths.sum()
-        val dividerTotalWidth = ((numCols - 1).coerceAtLeast(0) * 1f)
-        val netAvailableWidth = (availableWidthDp - dividerTotalWidth).coerceAtLeast(0f)
 
         // Scale widths to fill available space if it fits comfortably without wrapping too small,
         // otherwise retain natural widths and allow smooth horizontal scrolling.
-        val finalWidths = remember(colNaturalWidths, netAvailableWidth, totalNaturalWidth, hasBoundedWidth) {
-            if (hasBoundedWidth && netAvailableWidth > totalNaturalWidth && totalNaturalWidth > 0f) {
-                val scale = netAvailableWidth / totalNaturalWidth
+        val finalWidths = remember(colNaturalWidths, availableWidthDp, totalNaturalWidth, hasBoundedWidth) {
+            if (hasBoundedWidth && availableWidthDp > totalNaturalWidth && totalNaturalWidth > 0f) {
+                val scale = availableWidthDp / totalNaturalWidth
                 if (scale <= 2.2f) {
                     colNaturalWidths.map { (it * scale).dp }
                 } else {
@@ -2312,16 +2318,14 @@ fun MarkdownTableView(
             }
         }
 
-        val tableTotalWidth = remember(finalWidths, numCols) {
-            finalWidths.fold(0.dp) { acc, dp -> acc + dp } + (numCols - 1).coerceAtLeast(0).dp
+        val tableTotalWidth = remember(finalWidths) {
+            finalWidths.fold(0.dp) { acc, dp -> acc + dp }
         }
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+            color = MaterialTheme.colorScheme.surface
         ) {
-            val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-
             Column(
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
@@ -2337,18 +2341,9 @@ fun MarkdownTableView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                 ) {
                     cachedHeaders.forEachIndexed { colIdx, headerResult ->
-                        if (colIdx > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .width(1.dp)
-                                    .background(dividerColor)
-                            )
-                        }
-
                         val colWidth = finalWidths.getOrElse(colIdx) { 100.dp }
                         val alignment = table.alignments.getOrElse(colIdx) { TableAlignment.LEFT }
                         val textAlign = when (alignment) {
@@ -2386,7 +2381,7 @@ fun MarkdownTableView(
                     }
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
                 // Table Data Rows
                 cachedRows.forEachIndexed { rowIdx, rowCells ->
@@ -2396,19 +2391,10 @@ fun MarkdownTableView(
                             .height(IntrinsicSize.Min)
                             .background(
                                 if (rowIdx % 2 == 0) Color.Transparent
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
+                                else ai.antigem.theme.AppColors.fill.copy(alpha = 0.35f)
                             )
                     ) {
                         rowCells.forEachIndexed { colIdx, cellResult ->
-                            if (colIdx > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .width(1.dp)
-                                        .background(dividerColor)
-                                )
-                            }
-
                             val colWidth = finalWidths.getOrElse(colIdx) { 100.dp }
                             val alignment = table.alignments.getOrElse(colIdx) { TableAlignment.LEFT }
                             val textAlign = when (alignment) {
@@ -2447,7 +2433,7 @@ fun MarkdownTableView(
                     }
 
                     if (rowIdx < cachedRows.size - 1) {
-                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
@@ -2591,10 +2577,55 @@ object MarkdownTextCache {
 /** Colors of the member names @mentioned in the text below; empty everywhere outside Teams. */
 val LocalMentionColors = androidx.compose.runtime.staticCompositionLocalOf<Map<String, Color>> { emptyMap() }
 
-/** Adds each member's color and a soft background to their @Name in [colors]. */
-private fun AnnotatedString.withMentions(colors: Map<String, Color>): AnnotatedString {
+/** Optional tap handler for @mentions: Teams provides it, every other screen leaves it null. */
+val LocalOnMentionClick = compositionLocalOf<((String) -> Unit)?> { null }
+
+/** A mention is a whole word: @all in "@alliance", or a name inside "a@b", is not one. */
+private fun isMentionBoundary(text: String, start: Int, end: Int): Boolean {
+    val before = if (start > 0) text[start - 1] else ' '
+    val after = if (end < text.length) text[end] else ' '
+    return !before.isLetterOrDigit() && before != '_' && !after.isLetterOrDigit() && after != '_'
+}
+
+/**
+ * Styles the member names @mentioned in the text as soft badges: a 14% tint of the member's color behind semibold
+ * text, on the same baseline as the rest of the line. A mention inside code (inline code and <code> spans are
+ * monospace) stays plain code, and @all gets its own tint.
+ */
+private fun AnnotatedString.withMentions(
+    colors: Map<String, Color>,
+    allColor: Color,
+    onMentionClick: ((String) -> Unit)? = null
+): AnnotatedString {
     if (colors.isEmpty() || !text.contains('@')) return this
+    val codeRanges = spanStyles.mapNotNull { range ->
+        if (range.item.fontFamily == FontFamily.Monospace) range.start until range.end else null
+    }
+    fun inCode(start: Int, end: Int): Boolean = codeRanges.any { start < it.last + 1 && end > it.first }
+
     val builder = AnnotatedString.Builder(this)
+    val styled = mutableListOf<IntRange>()
+    fun styleMention(start: Int, end: Int, color: Color) {
+        if (inCode(start, end) || styled.any { start < it.last + 1 && end > it.first }) return
+        styled.add(start until end)
+        builder.addStyle(
+            SpanStyle(color = color, background = color.copy(alpha = 0.14f), fontWeight = FontWeight.SemiBold),
+            start,
+            end
+        )
+        if (onMentionClick != null) {
+            val mention = text.substring(start, end)
+            builder.addLink(
+                LinkAnnotation.Clickable(
+                    tag = mention,
+                    linkInteractionListener = { onMentionClick(mention) }
+                ),
+                start,
+                end
+            )
+        }
+    }
+
     colors.entries.sortedByDescending { it.key.length }.forEach { (name, color) ->
         val token = "@$name"
         var from = 0
@@ -2602,11 +2633,18 @@ private fun AnnotatedString.withMentions(colors: Map<String, Color>): AnnotatedS
             val at = text.indexOf(token, from, ignoreCase = true)
             if (at < 0) break
             val after = at + token.length
-            if (after >= text.length || !text[after].isLetterOrDigit()) {
-                builder.addStyle(SpanStyle(color = color, background = color.copy(alpha = 0.18f)), at, after)
-            }
+            if (isMentionBoundary(text, at, after)) styleMention(at, after, color)
             from = after
         }
+    }
+    // @all (the whole team) has its own tint; only Team chats provide mention colors at all
+    var from = 0
+    while (true) {
+        val at = text.indexOf("@all", from, ignoreCase = true)
+        if (at < 0) break
+        val after = at + 4
+        if (isMentionBoundary(text, at, after)) styleMention(at, after, allColor)
+        from = after
     }
     return builder.toAnnotatedString()
 }
@@ -2640,7 +2678,11 @@ fun FormattedInlineText(
         MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler)
     }
     val mentionColors = LocalMentionColors.current
-    val shown = remember(result.annotatedString, mentionColors) { result.annotatedString.withMentions(mentionColors) }
+    val onMentionClick = LocalOnMentionClick.current
+    val allMentionColor = MaterialTheme.colorScheme.primary
+    val shown = remember(result.annotatedString, mentionColors, onMentionClick, allMentionColor) {
+        result.annotatedString.withMentions(mentionColors, allMentionColor, onMentionClick)
+    }
 
     Text(
         text = shown,
@@ -2773,9 +2815,9 @@ private fun buildRichAnnotatedString(
                 builder.pushStyle(
                     SpanStyle(
                         color = ClaudeTerracotta,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.12f)
+                        background = ClaudeTerracotta.copy(alpha = 0.09f)
                     )
                 )
                 builder.append(" $displayLabel ")
@@ -2844,9 +2886,9 @@ private fun buildRichAnnotatedString(
                 builder.pushStyle(
                     SpanStyle(
                         color = ClaudeTerracotta,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.12f)
+                        background = ClaudeTerracotta.copy(alpha = 0.09f)
                     )
                 )
                 builder.append(" $displayLabel ")
@@ -2904,9 +2946,9 @@ private fun buildRichAnnotatedString(
             builder.pushStyle(
                 SpanStyle(
                     color = ClaudeTerracotta,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     fontFamily = FontFamily.Monospace,
-                    background = ClaudeTerracotta.copy(alpha = 0.12f)
+                    background = ClaudeTerracotta.copy(alpha = 0.09f)
                 )
             )
             builder.append(" $fileName ")
@@ -2947,10 +2989,11 @@ private fun buildRichAnnotatedString(
                 builder.pop()
             } else {
                 builder.pushStyle(
-                    // a quiet tint instead of a heavy pill: inline code is frequent in dense technical text
+                    // a quiet tint instead of a heavy pill: inline code is frequent in dense technical text.
+                    // 13sp next to the 14sp body is ~93%: identifiers stay distinct without shouting.
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.08f),
+                        background = ai.antigem.theme.AppColors.fill.copy(alpha = 0.8f),
                         fontWeight = FontWeight.Normal,
                         color = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.92f),
                         fontSize = 13.sp
@@ -3351,8 +3394,8 @@ private val IMAGE_PATH_LINE_REGEX = Regex("^\\s*!\\[(.*?)\\]\\(([^\\s)]+\\.(?:pn
 private val HEADER_LINE_REGEX = Regex("^(#{1,6})\\s+(.*)")
 private val TASK_LINE_REGEX = Regex("^[-*]\\s+\\[([ xX])\\]\\s+.*")
 private val TASK_PARTS_REGEX = Regex("^[-*]\\s+\\[([ xX])\\]\\s+(.*)")
-private val ALERT_TAG_REGEX = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO)\\](.*)", RegexOption.IGNORE_CASE)
-private val ALERT_LINE_REGEX = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO)\\](\\s+.*)?", RegexOption.IGNORE_CASE)
+private val ALERT_TAG_REGEX = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|SUCCESS|INFO)\\](.*)", RegexOption.IGNORE_CASE)
+private val ALERT_LINE_REGEX = Regex("^\\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|SUCCESS|INFO)\\](\\s+.*)?", RegexOption.IGNORE_CASE)
 private val LIST_ITEM_LINE_REGEX = Regex("^[-*]\\s+.*")
 private val NUMBERED_LINE_REGEX = Regex("^\\d+\\.\\s+.*")
 private val NUMBERED_PARTS_REGEX = Regex("^(\\d+\\.)\\s+(.*)")
@@ -3802,6 +3845,7 @@ fun parseMarkdownBlocks(
                     "IMPORTANT" -> AlertType.IMPORTANT
                     "WARNING" -> AlertType.WARNING
                     "CAUTION" -> AlertType.CAUTION
+                    "SUCCESS" -> AlertType.SUCCESS
                     else -> AlertType.NOTE
                 }
                 val bodyLines = mutableListOf<String>()
@@ -3829,6 +3873,7 @@ fun parseMarkdownBlocks(
                     "IMPORTANT" -> AlertType.IMPORTANT
                     "WARNING" -> AlertType.WARNING
                     "CAUTION" -> AlertType.CAUTION
+                    "SUCCESS" -> AlertType.SUCCESS
                     else -> AlertType.NOTE
                 }
                 val bodyLines = mutableListOf<String>()

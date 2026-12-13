@@ -725,7 +725,7 @@ fun CodeBlock(
     }
 }
 
-const val CODE_PREVIEW_LINES = 10
+const val CODE_PREVIEW_LINES = 12
 
 /** A tagged html block shorter than this (and without a page's own parts) is a snippet: no Preview tab. */
 const val PREVIEW_MIN_LINES = 8
@@ -822,18 +822,38 @@ private val TYPES_PATTERN = Pattern.compile("\\b(String|Int|Long|Float|Double|Bo
 private val FUNCTION_PATTERN = Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\s*\\()")
 
 /**
+ * A ```diff / ```patch block: added lines (a leading +, but not the +++ file header) on the theme's added
+ * background, removed lines (a leading -, but not ---) on the removed one, and @@ hunk headers on the info one.
+ * The + / - / @@ markers stay in the text.
+ */
+private fun highlightDiffBlock(code: String): AnnotatedString = buildAnnotatedString {
+    code.split('\n').forEachIndexed { index, line ->
+        if (index > 0) append('\n')
+        val start = length
+        append(line)
+        if (start == length) return@forEachIndexed
+        val style = when {
+            line.startsWith("+++") || line.startsWith("---") ->
+                SpanStyle(color = AppColors.codeText, fontWeight = FontWeight.Bold)
+            line.startsWith("+") ->
+                SpanStyle(color = AppColors.editorAddedText, background = AppColors.editorAddedBg)
+            line.startsWith("-") ->
+                SpanStyle(color = AppColors.editorRemovedText, background = AppColors.editorRemovedBg)
+            line.startsWith("@@") ->
+                SpanStyle(color = AppColors.editorInfoText, background = AppColors.editorInfoBg)
+            else -> SpanStyle(color = AppColors.codeText)
+        }
+        addStyle(style, start, length)
+    }
+}
+
+/**
  * Fast regex-based lexical tokenizer for syntax highlighting with precompiled patterns and zero allocations.
  */
 private fun highlightSyntax(code: String, lang: String): AnnotatedString {
-    // a ```diff block: coloured like a file edit's card (added green, removed red)
-    if (lang == "diff" || lang == "patch" || lang == "udiff") {
-        return highlightDiff(code, DiffColors(
-            addedText = ai.antigem.theme.AppColors.editorAddedText,
-            addedBg = ai.antigem.theme.AppColors.editorAddedBg,
-            removedText = ai.antigem.theme.AppColors.editorRemovedText,
-            removedBg = ai.antigem.theme.AppColors.editorRemovedBg,
-            hunk = ai.antigem.theme.ClaudeTerracotta
-        ), fileHeaders = true)
+    // a ```diff block: coloured like a file edit's card (added green, removed red, hunk headers blue)
+    if (lang.lowercase().trim() in setOf("diff", "patch", "udiff")) {
+        return highlightDiffBlock(code)
     }
     val builder = AnnotatedString.Builder(code)
 
