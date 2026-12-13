@@ -1,4 +1,4 @@
-package ai.antigem.ui.jarvis
+package ai.antigem.ui.components
 
 import ai.antigem.data.jarvis.JarvisAvatar
 import ai.antigem.i18n.L
@@ -56,20 +56,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-
-/** The user's Jarvis pictures while the custom avatar is on (null = draw the robot). */
-@Composable
-internal fun jarvisAvatar(): JarvisAvatar.Images? = JarvisAvatar.shown.collectAsState().value
-
-/** Draws a saved (already round) avatar picture as a disc of [radius] around [center]. */
-internal fun DrawScope.drawAvatar(img: ImageBitmap, center: Offset, radius: Float, alpha: Float = 1f) {
-    val d = (radius * 2f).roundToInt().coerceAtLeast(1)
-    drawImage(
-        img, IntOffset.Zero, IntSize(img.width, img.height),
-        IntOffset((center.x - radius).roundToInt(), (center.y - radius).roundToInt()), IntSize(d, d),
-        alpha = alpha.coerceIn(0f, 1f)
-    )
-}
 
 private const val MAX_ZOOM = 6f
 

@@ -55,9 +55,8 @@ import ai.antigem.i18n.L
  * It listens (orb, notification, Quick Settings tile, headset button or wake phrase), decides when a sentence is finished
  * (smart pause, fixed pause, a send word or manual), filters out what was said to other people, handles the simple
  * phrases itself (stop, repeat, slower, thanks) and sends the rest to a hidden chat of the chosen agent. The first
- * message of that chat carries the whole guide and tool list ([JarvisSkill.bootPack]); every later one a short note with
- * live context. The model answers through jarvis_mcp ([JarvisMcp]); this class speaks, asks, answers approvals and
- * questions by voice according to the user's policy, and turns task news from [JarvisTasks] into events for the model.
+ * message of that chat carries the guide; every later one a short note with
+ * live context. It turns task news from [JarvisTasks] into events for the model.
  *
  * The Jarvis chat is a normal Claude Code or Antigravity chat: Claude's runs on a second [ClaudeChatBackend] with its
  * own state (so it never takes over the chat on screen), Antigravity's is driven through the hub client by id.
@@ -260,7 +259,6 @@ object JarvisController {
         JarvisPreferences.init(app)
         JarvisManagers.init(app)
         loadLog()
-        JarvisVoice.init(app)
         // the microphone is never open after a restart until the user starts it again
         JarvisPreferences.handsFree.set(false)
         JarvisTasks.start(application, scope)
@@ -299,7 +297,6 @@ object JarvisController {
         }
         setHandsFree(false)
         cancelCapture()
-        JarvisVoice.stop()
         quietUntil = 0L
         panelOpen.value = false
         quickSettingsOpen.value = false
@@ -311,10 +308,9 @@ object JarvisController {
         JarvisPreferences.handsFree.set(target)
         if (target) {
             if (!hasMic()) { showNotice(L.jarvis.controller.allowTheMicrophoneFirst, "mic"); JarvisPreferences.handsFree.set(false); return }
-            JarvisService.start(app)
+            startWake()
         } else {
             stopWake()
-            JarvisService.stop(app)
         }
     }
 
@@ -348,12 +344,11 @@ object JarvisController {
     /** 0..1 live level of whatever is making sound right now (microphone while listening, voice while speaking). */
     fun level(): Float = when {
         listening.value -> activeStt?.latestAmplitude?.value ?: 0.1f
-        JarvisVoice.speaking.value -> JarvisVoice.level.value
         isSpeaking() -> 0.35f
         else -> 0f
     }
 
-    private fun isSpeaking(): Boolean = JarvisVoice.speaking.value || System.currentTimeMillis() < quietUntil
+    private fun isSpeaking(): Boolean = System.currentTimeMillis() < quietUntil
 
     /** A jarvis_mcp tool was called (the tools are connected). */
     fun onToolCall(name: String) {
@@ -538,9 +533,8 @@ object JarvisController {
     }
 
     /**
-     * The Jarvis chat finished a turn. A reply of [JarvisSkill.MCP_MISSING] means the agent has no jarvis_mcp tools: the
-     * user is told how to fix that. If the model never called jarvis_speak (it answered in plain text), the start of that
-     * answer is read out so the user is never left in silence.
+     * The Jarvis chat finished a turn. If the model never called jarvis_speak (it answered in plain text), the start of
+     * that answer is read out so the user is never left in silence.
      */
     private fun onJarvisTurnEnded() {
         if (!turnOpen) return
@@ -555,7 +549,6 @@ object JarvisController {
             val seenKey = text + "|" + reply.error.orEmpty()
             val fresh = (text.isNotBlank() || reply.error != null) && seenKey != lastReplySeen
             if (fresh) lastReplySeen = seenKey
-            if (fresh && text.contains(JarvisSkill.MCP_MISSING)) { onMcpMissing(); return@launch }
             if (first && calls == 0 && !turnSpoke && reply.error == null) {
                 showNotice(L.jarvis.controller.jarvisAnsweredWithoutItsAppTools(agentLabel()), "setup")
             }
@@ -587,13 +580,6 @@ object JarvisController {
         AgentKind.LOCAL -> "On-device"
         AgentKind.DSH -> "DeepSeek Harness"
         null -> L.jarvis.controller.theAgent
-    }
-
-    private suspend fun onMcpMissing() {
-        _mcpProblem.value = true
-        showNotice(L.jarvis.controller.jarvisAppToolsJarvisMcpAre(agentLabel()), "setup")
-        addLog("Jarvis", L.jarvis.controller.myAppToolsArentConnected)
-        speakOut(L.jarvis.controller.myAppToolsArentConnectedYet)
     }
 
     // ------------------------------------------------------------------ questions the agents ask (AskUserQuestion)
@@ -898,7 +884,6 @@ object JarvisController {
         }
         if (listening.value) return true
         if (!hasMic()) { showNotice(L.jarvis.controller.allowTheMicrophoneFirst, "mic"); return false }
-        JarvisVoice.stop()
         quietUntil = 0L
         stopWake()
         synchronized(lock) {
@@ -914,7 +899,7 @@ object JarvisController {
         startedAt = now
         synchronized(textHistory) {
             textHistory.clear()
-            textHistory += JarvisPhrases.normalize(initial) to now
+            textHistory += initial.trim() to now
         }
         listenOrigin = origin
         if (origin == Origin.BUTTON || origin == Origin.WAKE || origin == Origin.HEADSET) expectingReply = false
@@ -955,7 +940,7 @@ object JarvisController {
      */
     private fun onHeardChanged(text: String) {
         _heard.value = text
-        val norm = JarvisPhrases.normalize(text)
+        val norm = text.trim()
         val now = System.currentTimeMillis()
         synchronized(textHistory) {
             if (textHistory.lastOrNull()?.first == norm) return
@@ -1009,8 +994,6 @@ object JarvisController {
      */
     private suspend fun endpointLoop(origin: Origin) {
         val detector = VoiceDetector()
-        var checkedText = ""
-        var phraseMatch: JarvisPhrases.Match? = null
         while (scope.isActive && listening.value) {
             delay(100)
             val n = System.currentTimeMillis()
@@ -1037,16 +1020,6 @@ object JarvisController {
                 continue
             }
             if (n - startedAt > JarvisPreferences.maxListenSeconds.value.coerceIn(15, 300) * 1000L) { finishListening(); return }
-            // a send or cancel phrase at the end, once the words stopped changing (so "send" is not the start of "sending")
-            if (text != checkedText) {
-                checkedText = text
-                phraseMatch = JarvisPhrases.match(text, historySnapshot(), expectingReply || origin == Origin.ASK)
-            }
-            val pm = phraseMatch
-            if (pm != null && n - lastChangeAt >= 450) {
-                if (pm.kind == JarvisPhrases.Kind.CANCEL) cancelByPhrase() else finishListening()
-                return
-            }
             if (!auto) { _sendProgress.value = 0f; continue }
             val pause = effectivePause(text, origin, JarvisPreferences.sendMode.value)
             val quietFor = n - lastChangeAt
@@ -1161,7 +1134,6 @@ object JarvisController {
         inConversation = false
         listenAfterRequested = false
         quietUntil = 0L
-        JarvisVoice.stop()
     }
 
     /** Ends the sentence now and sends what was heard. */
@@ -1194,20 +1166,6 @@ object JarvisController {
         var said = text.trim()
         // a send phrase at the end is the command, not the message; a cancel phrase throws everything away
         var sendPhrase: String? = null
-        val pm = JarvisPhrases.match(said, historySnapshot(), expectingReply || origin == Origin.ASK)
-        when {
-            pm?.kind == JarvisPhrases.Kind.CANCEL -> {
-                _heard.value = ""
-                cue(2)
-                inConversation = false
-                expectingReply = false
-                postStatus(L.jarvis.controller.cancelled, explicit = false)
-                pendingAsk?.let { it.complete(""); return }
-                speakOut(L.jarvis.controller.cancelled2)
-                return
-            }
-            pm != null && !pm.whole -> { said = pm.content; sendPhrase = pm.phrase }
-        }
         _heard.value = said
         cue(2)
         if (said.isBlank()) { inConversation = false; return }
@@ -1245,7 +1203,7 @@ object JarvisController {
      */
     private suspend fun handleLocalCommand(text: String, @Suppress("UNUSED_PARAMETER") origin: Origin): Boolean {
         val P = JarvisPreferences
-        fun said(pref: JarvisPreferences.Pref<String>) = JarvisPhrases.isShortcut(text, pref.value)
+        fun said(pref: JarvisPreferences.Pref<String>) = false
         when {
             said(P.cmdStop) -> {
                 stopEverything()
@@ -1324,14 +1282,9 @@ object JarvisController {
 
     /** The user's message to a Jarvis text chat with its hidden note in front. */
     fun wrapManagerMessage(chatId: String, text: String): String {
-        val m = JarvisManagers.of(chatId)
-        val boot = m.bootFor != JarvisSkill.managerVersion
-        val ctx = if (JarvisPreferences.contextInPrompt.value || boot) JarvisSkill.liveContext("typed in the chat", chatId) else ""
-        val note = if (boot) JarvisSkill.managerBootPack(chatId, ctx) else JarvisSkill.managerPreamble(chatId, ctx)
         val guard = JarvisEvents.takeGuardNote(chatId)
-        JarvisManagers.update(chatId) { it.copy(bootFor = JarvisSkill.managerVersion, lastSentAt = System.currentTimeMillis()) }
         JarvisManagers.resetNudges(chatId)
-        return PromptExpansion.hidden(note + (guard?.let { "\n<app_note>\n$it\n</app_note>" } ?: "")) + text
+        return PromptExpansion.hidden(guard?.let { "<app_note>\n$it\n</app_note>" } ?: "") + text
     }
 
     /** Starts a new Jarvis text chat on screen with [agent] (default: Jarvis' own agent). Returns a problem to show, or null. */
@@ -1376,7 +1329,6 @@ object JarvisController {
 
     /** Stops speaking, listening and the Jarvis chat's current turn (tasks keep running). */
     fun stopEverything() {
-        JarvisVoice.stop()
         quietUntil = 0L
         cancelListening()
         inConversation = false
@@ -1453,7 +1405,7 @@ object JarvisController {
                 if (computeBusy()) {
                     val mode = JarvisPreferences.busyBehavior.value
                     // "smart": only the user's own interrupt phrases ("wait…", "actually…") cut in
-                    val interrupt = mode == "interrupt" || (mode == "smart" && JarvisPhrases.startsWithAny(m.text.trim(), JarvisPreferences.interruptPhrases.value))
+                    val interrupt = mode == "interrupt"
                     if (interrupt) {
                         postStatus(L.jarvis.controller.switchingToYourNewRequest, explicit = false)
                         stopChat(JarvisPreferences.currentChatId.value)
@@ -1567,17 +1519,9 @@ object JarvisController {
         val chatId = JarvisPreferences.currentChatId.value
         val freshChat = chatId.isBlank() || JarvisPreferences.currentChatAgent.value != agent.name
         // the full guide goes into the first message of a chat (again when the guide changed with an app update)
-        val needsBoot = freshChat || JarvisPreferences.bootSentFor.value != "$chatId|${JarvisSkill.version}"
         val heardVia = if (m.event) "phone event" else m.origin?.label
-        val context = if (JarvisPreferences.contextInPrompt.value || needsBoot) JarvisSkill.liveContext(heardVia)
-        else heardVia?.let { "heard_via: $it" }.orEmpty()
         val note = buildString {
-            append(if (needsBoot) JarvisSkill.bootPack(context) else JarvisSkill.preamble(context))
-            // the user changed the persona or their notes in Settings since this chat was told: tell it once
-            if (!needsBoot && JarvisPreferences.profileSentFor.value != "$chatId|${JarvisSkill.profileHash()}") {
-                append("\n\n[Updated by the user in Settings → Jarvis, follow from now on]\n")
-                append(JarvisSkill.profileSection() ?: "The persona and the notes about the user were cleared: drop what they said.")
-            }
+            heardVia?.let { append("heard_via: ").append(it) }
             if (interrupted) append("\n(The user interrupted your previous turn with this message: switch to it.)")
             m.sendPhrase?.let { append("\n(The user ended with “$it”, which the app took as the send command and cut off. If it was meant as part of the request, take it into account.)") }
             if (carry.isNotBlank()) append("\n\n").append(carry)
@@ -1610,8 +1554,6 @@ object JarvisController {
             turnOpen = false
             throw e
         }
-        if (needsBoot) JarvisPreferences.bootSentFor.set("${JarvisPreferences.currentChatId.value}|${JarvisSkill.version}")
-        JarvisPreferences.profileSentFor.set("${JarvisPreferences.currentChatId.value}|${JarvisSkill.profileHash()}")
         JarvisPreferences.currentChatMessages.set(JarvisPreferences.currentChatMessages.value + 1)
         touch()
         // Claude reports a missing chat as an error of the chat, a moment after sending
@@ -2090,7 +2032,6 @@ object JarvisController {
             if (wait) delay(minOf(dur, 1200L))
             return
         }
-        JarvisVoice.speak(t, wait = wait)
     }
 
     /** Jarvis says [text] (called by the jarvis_speak tool). With [listenAfter] the microphone opens afterwards. */
@@ -2298,11 +2239,8 @@ object JarvisController {
 
     private val JARVIS_PREFIXES = listOf("mcp__jarvis_mcp__", "mcp_jarvis_mcp_", "jarvis_mcp__", "jarvis_mcp_", "jarvis_mcp/", "jarvis_mcp.")
 
-    /** jarvis_mcp's tool names, from its own tool list. */
-    private val jarvisToolNames: Set<String> by lazy {
-        val tools = JarvisMcp.tools()
-        (0 until tools.length()).mapNotNull { tools.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }.toSet()
-    }
+    /** jarvis_mcp's tool names: its MCP surface is gone, so no tool is auto-approved as one of its own. */
+    private val jarvisToolNames: Set<String> by lazy { emptySet() }
 
     private fun jstr(o: kotlinx.serialization.json.JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
 
@@ -2569,30 +2507,9 @@ object JarvisController {
                     if (p.risk == Risk.RISKY) showNotice(L.jarvis.controller.titleIsWaitingForYourApproval(task.title.take(40), p.summary.take(90)), "chat:${task.id}")
                     continue
                 }
-                // voice approvals only from someone at the phone: screen on and unlocked
-                if (!userPresent()) { waitForUnlock(p); continue }
-                val who = if (p.source == "task") JarvisTasks.find(p.chatId)?.title?.let { L.jarvis.controller.theTaskValue(it) } ?: L.jarvis.controller.it else L.jarvis.controller.it
-                val risky = p.risk == Risk.RISKY
-                val prefix = if (risky) L.jarvis.controller.carefulThisLooksRisky else ""
-                val question = L.jarvis.controller.prefixWhoWantsToSummaryApprove(prefix, who, p.summary) +
-                    (if (risky) L.jarvis.controller.toApproveItSayYesRunIt else "")
-                // music and videos pause while the user answers, so they can't answer for them
-                JarvisVoice.holdMedia(true)
-                val answer = try { ask(question) } finally { JarvisVoice.holdMedia(false) }
-                // the screen went off or locked meanwhile: the answer may not be the user's
-                if (answer != null && !userPresent()) { waitForUnlock(p); continue }
-                when (JarvisYesNo.parse(answer, risky)) {
-                    JarvisYesNo.Decision.YES_ALL -> {
-                        p.approve()
-                        allPending().filter { it.key != p.key && it.risk != Risk.RISKY }.forEach { it.approve() }
-                    }
-                    JarvisYesNo.Decision.YES -> p.approve()
-                    JarvisYesNo.Decision.NO -> { p.reject("The user said no by voice."); speakOut(L.jarvis.controller.rejected) }
-                    JarvisYesNo.Decision.UNCLEAR -> {
-                        if (answer != null) { p.reject("The user's answer was unclear, so nothing was approved."); speakOut(L.jarvis.controller.iDidntGetThatSoI) }
-                        else { handledPermissions.remove(p.key) /* ask again on the next look */; delay(20_000) }
-                    }
-                }
+                // approvals are answered by the user in the chat: nothing is approved by voice here
+                handledPermissions.remove(p.key)
+                delay(20_000)
             } catch (e: Exception) {
                 Log.w(TAG, "permission: ${e.message}")
             }

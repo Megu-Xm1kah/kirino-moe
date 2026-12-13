@@ -402,7 +402,6 @@ object JarvisEvents {
         val reply = JarvisDriver.lastReply(owner)
         if (reply.isBlank() || spokenReply[owner] == reply) return
         spokenReply[owner] = reply
-        if (reply.contains(JarvisSkill.MCP_MISSING)) return
         JarvisController.announce(JarvisController.spokenForm(reply))
     }
 }

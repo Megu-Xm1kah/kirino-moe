@@ -389,7 +389,6 @@ fun ChatScreen(
 
     val conversations by viewModel.conversations.collectAsState()
     val jarvisConversations by viewModel.jarvisConversations.collectAsState()
-    val jarvisEnabled by ai.antigem.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
     val currentConv by viewModel.currentConversation.collectAsState()
     // a Claude Code subagent's transcript: it can only be read
     val isSubagentReadOnly = currentConv?.readOnly == true
@@ -467,19 +466,12 @@ fun ChatScreen(
     val dshState by viewModel.dshBackend.state.collectAsState()
     val dshStatus by viewModel.dshBackend.status.collectAsState()
     val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
-    // a fresh Jarvis text chat has the agent picker too; switching starts it again with that agent, still a Jarvis chat
-    val jarvisManagers by ai.antigem.data.jarvis.JarvisManagers.managers.collectAsState()
-    val isJarvisTextChat = currentConv?.id?.let { it in jarvisManagers.keys } == true
     val isFreshNewChat = currentConv == null || currentConv?.title == "New Chat"
     // switching the agent of a new chat starts it again under a new id: the text typed so far goes along to it (read
     // when the chat changes, see the draft effect below)
     val carryDraftToNewChat = remember { booleanArrayOf(false) }
     val pickAgent: (ai.antigem.domain.model.AgentKind) -> Unit = { agent ->
-        val id = currentConv?.id
-        if (isJarvisTextChat && id != null) {
-            if (currentConv?.agent != agent) carryDraftToNewChat[0] = true
-            ai.antigem.data.jarvis.JarvisController.switchTextChatAgent(id, agent)
-        } else if (viewModel.setNewChatAgent(agent)) {
+        if (viewModel.setNewChatAgent(agent)) {
             carryDraftToNewChat[0] = true
         }
     }
@@ -646,7 +638,7 @@ fun ChatScreen(
         }
     }
 
-    // Jarvis (voice or its panel) asked to show a settings page
+    // a settings page another screen asked for
     var requestedSettingsSection by remember { mutableStateOf<ai.antigem.ui.settings.SettingsSection?>(null) }
     if (showSettingsDialog) {
         DisposableEffect(Unit) {
@@ -660,13 +652,6 @@ fun ChatScreen(
                 ai.antigem.ui.dsh.DshScreen.settingsPage = null
             }
         }
-    }
-    val jarvisSettingsRequest by ai.antigem.data.jarvis.JarvisController.settingsRequest.collectAsState()
-    LaunchedEffect(jarvisSettingsRequest) {
-        val name = jarvisSettingsRequest ?: return@LaunchedEffect
-        requestedSettingsSection = runCatching { ai.antigem.ui.settings.SettingsSection.valueOf(name) }.getOrNull()
-        showSettingsDialog = true
-        ai.antigem.data.jarvis.JarvisController.consumeSettingsRequest()
     }
     // another screen asked to show a settings page (the terminal drawer's gear: Settings → Terminal) in this window
     val settingsRequest = if (surface == ChatViewModel.Surface.FLOATING) viewModel.requestedSettingsSectionFloating else viewModel.requestedSettingsSection
@@ -1839,24 +1824,11 @@ fun ChatScreen(
         mutableStateListOf<String>()
     }
 
-    /** Opens a chat Jarvis points at (a task of its team) and keeps the way back to the Jarvis chat. */
-    // made once (it goes to the Jarvis cards in the list): reads the chat, rows and scroll position when tapped
-    val openJarvisLinkedChat: (String) -> Unit = remember(viewModel, conversationBackStack) {
-        { targetId ->
-            val currentId = currentConv?.id
-            if (!currentId.isNullOrBlank() && !currentId.equals(targetId, ignoreCase = true)) {
-                ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
-                conversationBackStack.add(currentId)
-            }
-            viewModel.selectConversation(targetId)
-        }
-    }
     val navigateBackConversation: () -> Unit = {
         while (conversationBackStack.isNotEmpty()) {
             val prevId = conversationBackStack.removeAt(conversationBackStack.lastIndex)
-            // Jarvis chats are not in `conversations` (listed apart, under Jarvis) but are valid places to go back to
             if (conversations.isEmpty() || conversations.any { it.id.equals(prevId, ignoreCase = true) } ||
-                jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) } || prevId in jarvisManagers.keys) {
+                jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) }) {
                 viewModel.selectConversation(prevId)
                 break
             }
@@ -2064,12 +2036,6 @@ fun ChatScreen(
                 onOpenSettings = {
                     showSettingsDialog = true
                     scope.launch { drawerState.close() }
-                },
-                onNewJarvisChat = { agent ->
-                    conversationBackStack.clear()
-                    val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
-                    if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
-                    else scope.launch { drawerState.close() }
                 },
                 onOpenTeams = { ai.antigem.ui.teams.TeamsNav.open() },
                 // the sidebar stays open: the picker floats over it so the new look shows on the sidebar and the chat
@@ -2987,11 +2953,7 @@ fun ChatScreen(
                                             )
                                         }
                                     }
-                                    else -> if (isJarvisTextChat) {
-                                        ai.antigem.ui.jarvis.JarvisChatWelcome { example ->
-                                            inputState.setTextAndPlaceCursorAtEnd(example)
-                                        }
-                                    } else {
+                                    else -> {
                                         Text(
                                             text = L.chat.screen.howCanIHelpYouToday,
                                             fontSize = 22.sp,
@@ -3128,10 +3090,7 @@ fun ChatScreen(
                                             if (feedItem.live) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
                                             else openVoiceTranscript = feedItem.record
                                         }
-                                        is ChatFeedItem.JarvisEvent -> ai.antigem.ui.jarvis.JarvisEventCard(
-                                            raw = feedItem.message.content,
-                                            onOpenChat = openJarvisLinkedChat
-                                        )
+                                        is ChatFeedItem.JarvisEvent -> Unit
                                         is ChatFeedItem.User -> {
                                             CompositionLocalProvider(LocalFeedItem provides feedItem.key) {
                                                 UserMessageBubble(
@@ -3833,15 +3792,6 @@ fun ChatScreen(
                     if (!isInFloatingWindow) {
                         ai.antigem.ui.teams.TeamMemberStrip(vm = viewModel, chatId = currentConv?.id)
                         ai.antigem.ui.teams.TeamChatMenuDialogs(viewModel)
-                    }
-
-                    // Jarvis chat: its command strip (mission, teams' tasks, voice replies, autopilot)
-                    if (jarvisEnabled && currentConv != null && (isJarvisTextChat || jarvisConversations.any { it.id == currentConv?.id })) {
-                        val jarvisToolsMissing = remember(messages) {
-                            messages.lastOrNull { it.role == ai.antigem.domain.model.MessageRole.ASSISTANT }?.content
-                                ?.contains(ai.antigem.data.jarvis.JarvisSkill.MCP_MISSING) == true
-                        }
-                        ai.antigem.ui.jarvis.JarvisCommandStrip(chatId = currentConv!!.id, onOpenChat = openJarvisLinkedChat, toolsMissing = jarvisToolsMissing)
                     }
 
                     // a minimized Antigravity voice call

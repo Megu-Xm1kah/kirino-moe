@@ -1,6 +1,5 @@
 package ai.antigem.ui.settings.search
 
-import ai.antigem.data.jarvis.JarvisMcp
 import ai.antigem.i18n.L
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.settings.SettingsSection
@@ -492,15 +491,8 @@ private fun shownValue(v: Any?): String? = when (v) {
 private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndexEntry) -> Unit) {
     val e = hit.entry
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val scope = rememberCoroutineScope()
     // the place under the card's page: "Chat alerts" (the whole path in Recently opened)
     val place = if (showTop) e.path else e.path.substringAfter(" › ", "")
-    val jarvis = e.jarvis
-    val isSwitch = remember(jarvis) { jarvis != null && runCatching { JarvisMcp.searchIsSwitch(jarvis) }.getOrDefault(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    val value by produceState<Any?>(null, jarvis, refresh) {
-        value = jarvis?.let { runCatching { JarvisMcp.searchValue(it) }.getOrNull() }
-    }
     Row(
         // TalkBack: "double tap to open"; named so Back from its page can put TalkBack on it again
         Modifier.fillMaxWidth().clickable(onClickLabel = L.common.open) { onOpen(e) }
@@ -522,20 +514,9 @@ private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndex
             }
         }
         Spacer(Modifier.width(8.dp))
-        val v = value
-        when {
-            isSwitch && v is Boolean -> Switch(
-                checked = v,
-                onCheckedChange = { on -> scope.launch { JarvisMcp.searchSet(jarvis!!, on.toString()); refresh++ } },
-                // TalkBack: "Vibrate when a chat finishes, Switch, On" instead of a bare "Switch"
-                modifier = Modifier.semantics { contentDescription = e.title }
-            )
-            else -> {
-                shownValue(v)?.let {
-                    Text(it, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.widthIn(max = 110.dp))
-                }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
-            }
+        shownValue(null)?.let {
+            Text(it, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.widthIn(max = 110.dp))
         }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
     }
 }

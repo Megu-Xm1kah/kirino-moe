@@ -377,12 +377,6 @@
                 android:resource="@xml/automation_accessibility_service" />
         </service>
 
-        <!-- Jarvis hands-free mode: keeps the microphone available while it listens for the wake phrase -->
-        <service
-            android:name="ai.antigem.data.jarvis.JarvisService"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
-
         <!-- Antigravity voice call: keeps the microphone available while a call runs in the background -->
         <service
             android:name="ai.antigem.data.voice.AgyVoiceCallService"
@@ -410,28 +404,6 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- Jarvis Quick Settings tile: tap to talk from anywhere -->
-        <service
-            android:name="ai.antigem.data.jarvis.JarvisTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_jarvis_mic"
-            android:label="Jarvis"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <!-- Jarvis tile / shortcut: invisible screen that starts Jarvis listening while it is in front, then closes -->
-        <activity
-            android:name="ai.antigem.data.jarvis.JarvisTalkActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden" />
 
         <!-- Voice call Quick Settings tile: one tap calls Antigravity in the last chat that had a call -->
         <service

@@ -23,7 +23,7 @@ object MiniAppMcpAccess {
      * grants (`mcp_mcp`).
      */
     val BLOCKED = setOf(
-        "custom_plugin_developer_mcp", "webview_extension_developer_mcp", "jarvis_mcp", "app_mcp", "mini_app_developer_mcp",
+        "custom_plugin_developer_mcp", "webview_extension_developer_mcp", "app_mcp", "mini_app_developer_mcp",
         "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp", "chat_mcp", "x11_mcp", "mcp_mcp"
     )
 

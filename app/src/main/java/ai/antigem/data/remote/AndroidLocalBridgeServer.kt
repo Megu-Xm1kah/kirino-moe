@@ -32,7 +32,6 @@ class AndroidLocalBridgeServer private constructor() {
         EXTENSION_DEVELOPER("custom_plugin_developer_mcp"),
         ANDROID("android_automation_mcp"),
         NOTES("notes_mcp"),
-        JARVIS("jarvis_mcp"),
         APP("app_mcp"),
         CHAT("chat_mcp"),
         AGENTS("agents_mcp"),
@@ -55,7 +54,6 @@ class AndroidLocalBridgeServer private constructor() {
         const val LEGACY_DEVELOPER_MCP_NAME = "webview_extension_developer_mcp"
         const val ANDROID_AUTOMATION_MCP_NAME = "android_automation_mcp"
         const val NOTES_MCP_NAME = "notes_mcp"
-        const val JARVIS_MCP_NAME = "jarvis_mcp"
         const val THEME_MCP_NAME = "theme_mcp"
         const val LANGUAGE_MCP_NAME = "language_mcp"
         const val MINI_APP_DEVELOPER_MCP_NAME = "mini_app_developer_mcp"
@@ -287,7 +285,6 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/google_flow" -> handleMcpHttp(McpEndpoint.GOOGLE_FLOW, method, body, out)
                     path == "/android" -> handleMcpHttp(McpEndpoint.ANDROID, method, body, out)
                     path == "/notes" -> handleMcpHttp(McpEndpoint.NOTES, method, body, out)
-                    path == "/jarvis" -> handleMcpHttp(McpEndpoint.JARVIS, method, body, out, headers["mcp-session-id"])
                     path == "/app" -> handleMcpHttp(McpEndpoint.APP, method, body, out)
                     path == "/chat" -> handleMcpHttp(McpEndpoint.CHAT, method, body, out)
                     path == "/agents" -> handleMcpHttp(McpEndpoint.AGENTS, method, body, out)
@@ -361,19 +358,6 @@ class AndroidLocalBridgeServer private constructor() {
      * MCP over HTTP: a POSTed JSON-RPC request gets its response, notifications (no id) get 202 with no body, a
      * batch gets an array, and GET (the optional server-sent event stream) is not offered (405).
      */
-    /**
-     * Jarvis' endpoint gives every MCP connection its own session id (each agent process of a chat connects on its own),
-     * and passes it with each tool call as `_mcp_session`: Jarvis then knows which of its chats is calling, even when
-     * several work at once (see JarvisManagers.resolveCaller).
-     */
-    private fun withJarvisSession(req: JSONObject, endpoint: McpEndpoint, session: String?): JSONObject {
-        if (endpoint != McpEndpoint.JARVIS || session.isNullOrBlank() || req.optString("method") != "tools/call") return req
-        val params = req.optJSONObject("params") ?: return req
-        val args = params.optJSONObject("arguments") ?: JSONObject().also { params.put("arguments", it) }
-        args.put("_mcp_session", session)
-        return req
-    }
-
     private suspend fun handleMcpHttp(
         endpoint: McpEndpoint?, method: String, body: String, out: OutputStream, session: String? = null,
         kirinoProfile: KirinoMcpAccess.Profile? = null
@@ -384,7 +368,7 @@ class AndroidLocalBridgeServer private constructor() {
         }
         suspend fun dispatch(request: JSONObject): JSONObject =
             if (kirinoProfile != null) handleKirinoMcp(request, kirinoProfile, session)
-            else checkNotNull(endpoint).let { runMcpRequest(withJarvisSession(request, it, session), it) }
+            else checkNotNull(endpoint).let { runMcpRequest(request, it) }
         val trimmed = body.trim()
         if (trimmed.startsWith("[")) {
             val batch = runCatching { JSONArray(trimmed) }.getOrNull()
@@ -412,8 +396,8 @@ class AndroidLocalBridgeServer private constructor() {
             // a notification (e.g. notifications/initialized) has no id and gets no response
             !req.has("id") -> sendResponse(out, 202, "application/json", "")
             else -> {
-                // a new connection of Jarvis' endpoint gets its session id with the initialize answer
-                val newSession = if ((endpoint == McpEndpoint.JARVIS || kirinoProfile != null) &&
+                // a new connection of Kirino's endpoint gets its session id with the initialize answer
+                val newSession = if (kirinoProfile != null &&
                     req.optString("method") == "initialize") java.util.UUID.randomUUID().toString() else null
                 val result = dispatch(req).toString()
                 sendResponse(out, 200, "application/json", result, extraHeaders = newSession?.let { mapOf("Mcp-Session-Id" to it) }.orEmpty())
@@ -509,7 +493,7 @@ class AndroidLocalBridgeServer private constructor() {
                 val name = request.optJSONObject("params")?.optString("name").orEmpty()
                 val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$name" in allowed }
                 when {
-                    endpoint != null -> runMcpRequest(withJarvisSession(request, endpoint, session), endpoint)
+                    endpoint != null -> runMcpRequest(request, endpoint)
                     "$NETWORK_MCP_NAME/$name" in allowed && ai.antigem.data.netcap.NetcapFeature.active.value ->
                         networkMcpRequest(context, request)
                     else -> jsonRpcError(id, -32601, "Tool '$name' is not enabled in Kirino MCP")
@@ -522,17 +506,17 @@ class AndroidLocalBridgeServer private constructor() {
     /** One JSON-RPC request; a failure becomes a JSON-RPC error instead of a dropped connection. */
     /**
      * Runs one MCP JSON-RPC request in-process for a mini app (no HTTP, no device ID handed out).
-     * Null when [serverName] is not one of this server's endpoints. Jarvis needs a session, so it is not offered.
+     * Null when [serverName] is not one of this server's endpoints.
      */
     suspend fun callMcpInProcess(context: Context, serverName: String, request: JSONObject): JSONObject? {
-        // Jarvis needs a session; the developer servers install plugins or script other apps; app_mcp controls the app itself;
+        // the developer servers install plugins or script other apps; app_mcp controls the app itself;
         // chat_mcp reaches every chat, sends prompts, approves tools and deletes chats;
         // Teams' tools act as a member of the user's company; agents_mcp reads the user's agent accounts and answers approvals;
         // automation_mcp schedules prompts and commands and posts attention; files_mcp restores project files;
         // x11_mcp runs programs on the desktop and can lock the screen; mcp_mcp rewrites the MCP configs of every
         // harness and the Kirino grants: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
-            it.serverName == serverName && it != McpEndpoint.JARVIS && it != McpEndpoint.APP &&
+            it.serverName == serverName && it != McpEndpoint.APP &&
                 it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER && it != McpEndpoint.EXTENSION_DEVELOPER &&
                 it != McpEndpoint.TEAM && it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES &&
                 it != McpEndpoint.X11 && it != McpEndpoint.MCP_MANAGER
@@ -627,7 +611,6 @@ class AndroidLocalBridgeServer private constructor() {
                     put("protocolVersion", "2024-11-05")
                     if (endpoint == McpEndpoint.ANDROID) put("instructions", ai.antigem.data.automation.AndroidAutomation.instructions(appContext!!))
                     if (endpoint == McpEndpoint.NOTES) put("instructions", ai.antigem.data.notes.NotesMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.JARVIS) put("instructions", ai.antigem.data.jarvis.JarvisMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.APP) put("instructions", ai.antigem.data.app.KirinoAppMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.CHAT) put("instructions", ai.antigem.data.chat.ChatMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.AGENTS) put("instructions", ai.antigem.data.agents.AgentsMcp.INSTRUCTIONS)
@@ -690,7 +673,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) return ai.antigem.ui.browser.WebViewExtensionDeveloper.tools(appContext!!)
         if (endpoint == McpEndpoint.ANDROID) return ai.antigem.data.automation.AndroidAutomation.tools(appContext!!)
         if (endpoint == McpEndpoint.NOTES) return ai.antigem.data.notes.NotesMcp.tools()
-        if (endpoint == McpEndpoint.JARVIS) return ai.antigem.data.jarvis.JarvisMcp.tools()
         if (endpoint == McpEndpoint.APP) return ai.antigem.data.app.KirinoAppMcp.tools()
         if (endpoint == McpEndpoint.CHAT) return ai.antigem.data.chat.ChatMcp.tools()
         if (endpoint == McpEndpoint.AGENTS) return ai.antigem.data.agents.AgentsMcp.tools()
@@ -815,7 +797,6 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("webview_extension_")) return ai.antigem.ui.browser.WebViewExtensionDeveloper.call(appContext!!, toolName, args)
         if (toolName.startsWith("android_")) return ai.antigem.data.automation.AndroidAutomation.call(appContext!!, toolName, args)
         if (toolName.startsWith("notes_")) return ai.antigem.data.notes.NotesMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("jarvis_")) return ai.antigem.data.jarvis.JarvisMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("app_")) return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("chat_")) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("agent_") || toolName.startsWith("model_")) return ai.antigem.data.agents.AgentsMcp.call(appContext!!, toolName, args)

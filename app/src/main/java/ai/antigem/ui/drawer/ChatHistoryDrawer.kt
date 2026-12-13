@@ -102,6 +102,7 @@ import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.teams.accentColor
 import ai.antigem.theme.GeminiBlue
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SmartToy
 import ai.antigem.ui.components.ConversationExportHelper
 import ai.antigem.ui.components.ConversationShareHelper
 import ai.antigem.ui.components.DrawerEngineWarmingUpView
@@ -1052,7 +1053,7 @@ fun ChatHistoryDrawer(
                         val agent = if (key.startsWith("agent:")) visibleAgents.firstOrNull { "agent:${it.name}" == key } else null
                         when {
                             key == "jarvis" -> {
-                                val jarvisAccent = ai.antigem.ui.jarvis.Cyan
+                                val jarvisAccent = MaterialTheme.colorScheme.tertiary
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
@@ -1061,7 +1062,7 @@ fun ChatHistoryDrawer(
                                         .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ai.antigem.ui.jarvis.JarvisBotIcon(15.dp, if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f))
+                                    Icon(Icons.Outlined.SmartToy, null, tint = if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = L.common.jarvis,
@@ -2311,7 +2312,7 @@ private fun ChatHistoryItemRow(
                 if (member != null) {
                     ai.antigem.ui.teams.MemberFace(member, 19.dp)
                 } else if (isJarvis) {
-                    ai.antigem.ui.jarvis.JarvisBotIcon(19.dp, ai.antigem.ui.jarvis.Cyan.copy(alpha = if (isSelected) 1f else 0.85f))
+                    Icon(Icons.Outlined.SmartToy, null, tint = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isSelected) 1f else 0.85f), modifier = Modifier.size(19.dp))
                 } else Icon(
                     // an Antigravity cloud chat (Remote Agents) shows a cloud
                     imageVector = if (conv.isCloud) Icons.Outlined.Cloud else Icons.Outlined.ChatBubbleOutline,
@@ -3350,7 +3351,7 @@ private fun JarvisNewChatRow(
     @Suppress("UNUSED_PARAMETER") agents: List<ai.antigem.domain.model.AgentKind>,
     onNew: (ai.antigem.domain.model.AgentKind?) -> Unit
 ) {
-    val accent = ai.antigem.ui.jarvis.Cyan
+    val accent = MaterialTheme.colorScheme.tertiary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3362,7 +3363,7 @@ private fun JarvisNewChatRow(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ai.antigem.ui.jarvis.JarvisBotIcon(26.dp, accent, animated = true)
+        Icon(Icons.Outlined.SmartToy, null, tint = accent, modifier = Modifier.size(26.dp))
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(L.drawer.chatHistoryDrawer.newJarvisChat, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)

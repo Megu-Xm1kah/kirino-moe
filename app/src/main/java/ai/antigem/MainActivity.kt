@@ -150,14 +150,11 @@ class MainActivity : ComponentActivity() {
         ai.antigem.data.remote.AndroidLocalBridgeServer.instance.start(this)
         ai.antigem.data.jarvis.JarvisController.attach(application, chatViewModel)
         ai.antigem.data.teams.TeamCore.attach(application, chatViewModel)
-        // Jarvis over other apps (Settings → Jarvis → Screen & look → Float over other apps)
-        ai.antigem.ui.jarvis.JarvisFloating.attach(this)
         ai.antigem.data.agent.ChatCompletionMonitor.start(application, chatViewModel)
         // notifications and the in-app banner when a chat needs you or finishes (Settings → Agents)
         ai.antigem.data.attention.AgentNotifier.start(application, chatViewModel)
         ai.antigem.data.memory.MemorySync.start(chatViewModel)
         handleIncomingFileIntent(intent)
-        handleJarvisIntent(intent)
         handleVoiceCallIntent(intent)
         // the capture notification's tap: the Network page (also on a cold start, through the first page shown)
         if (ai.antigem.ui.netcap.NetFloating.handleIntent(intent)) chatViewModel.requestViewMode("NETWORK")
@@ -1251,9 +1248,6 @@ class MainActivity : ComponentActivity() {
                                 // Floating Video Player Overlay for active background/in-app playback controls
                                 ai.antigem.ui.components.FloatingVideoPlayerOverlay()
 
-                                // Jarvis: voice orb (only when Jarvis is turned on in Settings)
-                                ai.antigem.ui.jarvis.JarvisOverlay()
-
                                 // questions only the user may answer (Jarvis' looser approval modes, the AI reply language…)
                                 ai.antigem.ui.components.UserConfirmHost()
                                 // "Add to home screen" anywhere: the icon dialog first (Settings, chats, browser, mini apps)
@@ -1429,7 +1423,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingFileIntent(intent)
-        handleJarvisIntent(intent)
         handleVoiceCallIntent(intent)
         // the capture notification's tap: the Network page (also on a cold start, through the first page shown)
         if (ai.antigem.ui.netcap.NetFloating.handleIntent(intent)) chatViewModel.requestViewMode("NETWORK")
@@ -1451,19 +1444,6 @@ class MainActivity : ComponentActivity() {
             prefs.setTerminalLauncherEnabled(false)
             prefs.setHasSeenTerminalLauncherOnboarding(false)
         }
-    }
-
-    /**
-     * The Jarvis Quick Settings tile opened the app: start listening once the window is in front. Only for an intent
-     * the app signed: this screen is exported, and another app must not switch the microphone on.
-     */
-    private fun handleJarvisIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(ai.antigem.data.jarvis.JarvisTileService.EXTRA_TALK, false) != true) return
-        intent.removeExtra(ai.antigem.data.jarvis.JarvisTileService.EXTRA_TALK)
-        if (!ai.antigem.data.security.AppIntentKey.isTrusted(this, intent, ai.antigem.data.security.AppIntentKey.JARVIS_TALK)) return
-        window.decorView.postDelayed({
-            if (ai.antigem.data.jarvis.JarvisController.isAttached) ai.antigem.data.jarvis.JarvisController.startListening()
-        }, 700)
     }
 
     /** The Voice call tile or shortcut opened the app: the chat screen starts the call once the server is up (signed only). */

@@ -7,10 +7,8 @@ import android.util.Log
 import android.widget.Toast
 import ai.antigem.MainActivity
 import ai.antigem.TerminalActivity
-import ai.antigem.data.jarvis.JarvisLauncher
 import ai.antigem.data.security.AppIntentKey
 import ai.antigem.i18n.L
-import ai.antigem.data.jarvis.JarvisTalkActivity
 import ai.antigem.data.voice.VoiceCallLaunchActivity
 import ai.antigem.data.voice.VoiceCallLauncher
 import ai.antigem.ui.bubble.FloatingChatActivity
@@ -19,7 +17,7 @@ import ai.antigem.ui.miniapps.MiniAppsActivity
 
 /**
  * The invisible screen every home-screen shortcut, app-icon menu entry and widget tap opens (see [HomeLinks]). It
- * hands the link on and closes at once: the voice call, Jarvis, the floating chat, the terminal window, the mini apps
+ * hands the link on and closes at once: the voice call, the floating chat, the terminal window, the mini apps
  * and background scripts open on their own; everything else opens in the app ([HomeRouter]).
  */
 class HomeLaunchActivity : Activity() {
@@ -46,9 +44,7 @@ class HomeLaunchActivity : Activity() {
             HomeLinks.Target.VoiceCall ->
                 if (!trusted) openApp(intent)
                 else startActivity(Intent(this, VoiceCallLaunchActivity::class.java).setAction(VoiceCallLauncher.ACTION_CALL))
-            HomeLinks.Target.Jarvis ->
-                if (!trusted) openApp(intent)
-                else startActivity(Intent(this, JarvisTalkActivity::class.java).setAction(JarvisLauncher.ACTION_TALK))
+            HomeLinks.Target.Jarvis -> openApp(intent)
             HomeLinks.Target.TerminalWindow ->
                 startActivity(Intent(this, TerminalActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             HomeLinks.Target.MiniApps ->

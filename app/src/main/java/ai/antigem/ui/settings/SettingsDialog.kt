@@ -160,17 +160,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     AGENT_HISTORY({ L.settings.dialog.savedChats }, { L.settings.dialog.theChatHistoryTheAgentsCan }),
     TEAMS({ L.common.teams }, { L.settings.dialog.aiMembersAndTeamsNotificationsQuiet }),
     MEMBERS({ L.teams.team.members }, { L.settings.dialog.membersSubtitle }),
-    JARVIS({ L.common.jarvis }, { L.settings.dialog.handsFreeVoiceControlOfThe }),
-    JARVIS_AGENT({ L.settings.dialog.jarvisAgent }, { L.settings.dialog.whichAgentAndModelJarvisTalks }),
-    JARVIS_PERSONALITY({ L.settings.dialog.jarvisPersonalityYou }, { L.settings.dialog.howJarvisSpeaksAndWhatIt }),
-    JARVIS_SETUP({ L.settings.dialog.jarvisSetup }, { L.settings.dialog.theJarvisMcpServerPermissionsAnd }),
-    JARVIS_WAKE({ L.settings.dialog.jarvisWakingJarvis }, { L.settings.dialog.buttonWakePhraseHandsFreeMode }),
-    JARVIS_LISTEN({ L.settings.dialog.jarvisListeningSending }, { L.settings.dialog.whenYourWordsAreSentSend }),
-    JARVIS_VOICE({ L.settings.dialog.jarvisVoiceOutput }, { L.settings.dialog.jarvisVoiceSpeedPitchAndQuiet }),
-    JARVIS_TASKS({ L.settings.dialog.jarvisManagerTasks }, { L.settings.dialog.whatJarvisTellsYouAboutTasks }),
-    JARVIS_APPROVALS({ L.settings.dialog.jarvisApprovals }, { L.settings.dialog.approvalsByVoiceAndAppSetting }),
-    JARVIS_SCREEN({ L.settings.dialog.jarvisScreenLook }, { L.settings.dialog.screenOnTheOrbAndWhat }),
-    JARVIS_CHAT({ L.settings.dialog.jarvisJarvisChat }, { L.settings.dialog.liveContextFreshChatsAndJarvis }),
     DIAGNOSTICS({ L.settings.dialog.diagnosticsPerformance }, { L.settings.dialog.liveNetworkConnectionsActiveStreams }),
     UTILITIES({ L.settings.dialog.utilities }, { L.settings.dialog.handyDeviceTools }),
     GITHUB({ "GitHub" }, { L.settings.dialog.signInWithTheGithubCli }),
@@ -191,21 +180,6 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     val title: String get() = titleText()
     val subtitle: String get() = subtitleText()
 
-    /** The Jarvis section this page shows (Settings → Jarvis → …), or null. */
-    val jarvisPage: ai.antigem.ui.jarvis.JarvisSettingsPage? get() = when (this) {
-        JARVIS_AGENT -> ai.antigem.ui.jarvis.JarvisSettingsPage.AGENT
-        JARVIS_PERSONALITY -> ai.antigem.ui.jarvis.JarvisSettingsPage.PERSONALITY
-        JARVIS_SETUP -> ai.antigem.ui.jarvis.JarvisSettingsPage.SETUP
-        JARVIS_WAKE -> ai.antigem.ui.jarvis.JarvisSettingsPage.WAKE
-        JARVIS_LISTEN -> ai.antigem.ui.jarvis.JarvisSettingsPage.LISTEN
-        JARVIS_VOICE -> ai.antigem.ui.jarvis.JarvisSettingsPage.VOICE
-        JARVIS_TASKS -> ai.antigem.ui.jarvis.JarvisSettingsPage.TASKS
-        JARVIS_APPROVALS -> ai.antigem.ui.jarvis.JarvisSettingsPage.APPROVALS
-        JARVIS_SCREEN -> ai.antigem.ui.jarvis.JarvisSettingsPage.SCREEN
-        JARVIS_CHAT -> ai.antigem.ui.jarvis.JarvisSettingsPage.CHAT
-        else -> null
-    }
-
     /** Where Back goes from this section. */
     val parent: SettingsSection get() = when (this) {
         AGY_CLI, AGY_CLOUD, AGY_VOICE, MCP, SKILLS_PLUGINS, COMMANDS -> ANTIGRAVITY
@@ -222,7 +196,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         CHANGELOG -> ABOUT
         LANGUAGE_TEXTS -> LANGUAGE
         DIAGNOSTICS, DEV_LOGS, DEV_RUNTIME -> DEVELOPER
-        else -> if (jarvisPage != null) JARVIS else MAIN
+        else -> MAIN
     }
 }
 
@@ -1009,19 +983,6 @@ fun SettingsDialog(
                     SettingsSection.MEMBERS -> ai.antigem.ui.teams.MembersSettingsPage(
                         vm = ai.antigem.ui.chat.ChatViewModelHolder.get(androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application)
                     )
-                    SettingsSection.JARVIS -> ai.antigem.ui.jarvis.JarvisSettingsScreen(
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onOpen = { page -> currentSection = SettingsSection.entries.first { it.jarvisPage == page } }
-                    )
-                    SettingsSection.JARVIS_AGENT, SettingsSection.JARVIS_PERSONALITY, SettingsSection.JARVIS_SETUP,
-                    SettingsSection.JARVIS_WAKE, SettingsSection.JARVIS_LISTEN, SettingsSection.JARVIS_VOICE,
-                    SettingsSection.JARVIS_TASKS, SettingsSection.JARVIS_APPROVALS, SettingsSection.JARVIS_SCREEN,
-                    SettingsSection.JARVIS_CHAT -> ai.antigem.ui.jarvis.JarvisSettingsSectionPage(
-                        page = section.jarvisPage!!,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder
-                    )
                     SettingsSection.ANTIGRAVITY -> AntigravitySettingsMenu(
                         mcpServers = mcpServers,
                         allSkills = allSkills,
@@ -1243,7 +1204,6 @@ private fun MainSettingsMenu(
         isServerOnline || isBridgeOnline -> L.settings.dialog.partial to c.warning
         else -> L.settings.dialog.offline to c.danger
     }
-    val jarvisOn by ai.antigem.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
     // Project checkpoints: off / chosen projects / all git projects
     val checkpointSettings by ai.antigem.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
     LaunchedEffect(Unit) { ai.antigem.data.checkpoint.ProjectCheckpoints.refreshSettings() }
@@ -1388,9 +1348,7 @@ private fun MainSettingsMenu(
                         if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
                     if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
                     row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
-                    row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink),
-                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) L.common.on else L.common.off,
-                        if (jarvisOn) QuotaGreen else null)
+                    row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink)
                 )
             ),
             SettingsSectionSpec(
@@ -3559,7 +3517,6 @@ private fun McpSubScreen(
                 McpPreset(L.netcap.preset.title, L.netcap.preset.subtitle, Icons.Outlined.NetworkCheck, ai.antigem.theme.AppColors.accentIndigo,
                     localSpec(bridge.NETWORK_MCP_NAME, "/network")).takeIf { netcapOn },
                 McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
-                McpPreset(L.common.jarvis, L.settings.dialog.voiceControlOfThisApp, Icons.Outlined.RecordVoiceOver, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.JARVIS_MCP_NAME, "/jarvis"), individual = true),
                 McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme"), individual = true),
                 McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
                 McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,

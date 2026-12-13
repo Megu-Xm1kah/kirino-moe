@@ -135,7 +135,7 @@ object JarvisPreferences {
     val answerSend = pref("answer_send", "same")
     /** Saying one of [sendPhrases] at the end sends at once (the phrase itself is not sent). */
     val sendPhrasesOn = pref("send_phrases_on", true)
-    /** One phrase per line, the user's own (empty until they add some); see [JarvisPhrases] for when a phrase counts. */
+    /** One phrase per line, the user's own (empty until they add some). */
     val sendPhrases = pref("send_phrases", "")
     /** Saying one of [cancelPhrases] at the end throws the capture away. */
     val cancelPhrasesOn = pref("cancel_phrases_on", true)
@@ -209,7 +209,7 @@ object JarvisPreferences {
     val textChatAgent = pref("text_chat_agent", "")
     /** Jarvis chats in the chat list's other tabs too: "none" (only under Jarvis), "text" (the user's Jarvis chats) or "all". */
     val jarvisInAll = pref("jarvis_in_all", "none")
-    /** Quick switches shown in the Jarvis panel, in order (ids of [ai.antigem.ui.jarvis.QuickSwitch]). */
+    /** Quick switches shown in the Jarvis panel, in order. */
     val quickPins = pref("quick_pins", "handsfree,voice,send,pause,answers,screen")
 
     // ---- look
