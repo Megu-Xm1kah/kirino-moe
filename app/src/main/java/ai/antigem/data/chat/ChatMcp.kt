@@ -1990,19 +1990,27 @@ object ChatMcp {
      */
     private fun replyPreview(reply: String): String {
         if (reply.length <= CALLBACK_REPLY_CHARS) return reply
-        val headTarget = 120
+        var headTarget = 120
         var tailTarget = CALLBACK_REPLY_CHARS - headTarget
-        var marker = ""
-        // the marker's own length depends on the omitted count: settle head/tail so the preview stays in the cap
-        repeat(3) {
-            val omitted = (reply.length - headTarget - tailTarget).coerceAtLeast(0)
-            marker = "\n[… $omitted chars omitted; call chat_messages for the full reply …]\n"
-            tailTarget = (CALLBACK_REPLY_CHARS - headTarget - marker.length).coerceAtLeast(0)
+        while (true) {
+            val head = headSafely(reply, headTarget)
+            val tail = tailSafely(reply, tailTarget)
+            // the count is what is actually left out after surrogate-safe trimming, never the requested lengths
+            val omitted = (reply.length - head.length - tail.length).coerceAtLeast(0)
+            val marker = omissionMarker(omitted)
+            val excess = head.length + marker.length + tail.length - CALLBACK_REPLY_CHARS
+            if (excess <= 0) return head + marker + tail
+            // a wider marker (digit rollover) or a split surrogate took the room: shrink and recompute
+            when {
+                tailTarget > 0 -> tailTarget = (tailTarget - excess).coerceAtLeast(0)
+                headTarget > 0 -> headTarget = (headTarget - excess).coerceAtLeast(0)
+                else -> return head + marker + tail
+            }
         }
-        val omitted = (reply.length - headTarget - tailTarget).coerceAtLeast(0)
-        marker = "\n[… $omitted chars omitted; call chat_messages for the full reply …]\n"
-        return headSafely(reply, headTarget) + marker + tailSafely(reply, tailTarget)
     }
+
+    private fun omissionMarker(omitted: Int): String =
+        "\n[… $omitted chars omitted; call chat_messages for the full reply …]\n"
 
     /** The first [n] UTF-16 units, backed off so a surrogate pair is never split. */
     private fun headSafely(s: String, n: Int): String {
