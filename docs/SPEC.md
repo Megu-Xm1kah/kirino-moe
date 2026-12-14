@@ -8,6 +8,8 @@ Kirino is the Android fork of AntiGem after the rebrand to `kirino.moe`. It lets
 
 ## Stack and UI
 
+Cloud Desktop provides an independent, secure remote desktop window with adaptive resolution, live viewing, explicit input control and protected credentials.
+
 The app uses Kotlin and Jetpack Compose. Its main surfaces are chat, settings, the project editor, a terminal, a WebView browser with DevTools automation, a Termux:X11 desktop, and a second virtual screen. Gradle includes `:app` and `:termux-am`. Go provides the IDE bridge and network capture engine.
 
 ## Architecture
