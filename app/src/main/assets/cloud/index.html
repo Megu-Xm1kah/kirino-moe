@@ -16,7 +16,7 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 #pad{position:absolute;inset:0;overflow:hidden;background:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
 #scene{position:absolute;inset:0;transform-origin:0 0}
 #scene canvas{display:block;pointer-events:none}
-#cursor{position:absolute;left:0;top:0;pointer-events:none;z-index:3;filter:drop-shadow(0 2px 2px #29213980);display:none}
+#cursor{position:absolute;left:0;top:0;pointer-events:none;z-index:3;will-change:transform;display:none}
 #tip{position:absolute;left:0;right:0;top:max(8px,env(safe-area-inset-top));z-index:2;text-align:center;pointer-events:none;font-size:12px;text-shadow:0 1px 3px #000}
 #tip span{display:inline-block;max-width:94%;padding:5px 11px;border-radius:16px;background:#191528ba;line-height:1.5}
 #rail{position:absolute;right:max(var(--edge),env(safe-area-inset-right));bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
@@ -117,9 +117,6 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
     <svg id="zoomIn" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     <svg id="zoomOut" hidden viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg>
    </button>
-   <button type="button" id="full" aria-label="Fullscreen" title="Fullscreen">
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-   </button>
    <button type="button" id="retry" aria-label="Reconnect" title="Reconnect" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg>
    </button>
@@ -206,8 +203,26 @@ let moveDx = 0, moveDy = 0;    // pending trackpad delta
 let panDx = 0, panDy = 0;      // pending local pan delta
 let moveFb = null;            // pending direct-touch framebuffer target
 let padBox = null;            // cached pad rect (stable between viewport changes)
-let canvasCache = null;       // cached canvas rect keyed by transform + fb size
+let baseCanvas = null;        // cached unscaled canvas rect relative to pad, keyed by fb size
 let sceneKey = '', cursorKey = '';
+const PTR_INTERVAL_MS = 33;   // throttle outbound pointer moves to ~30 Hz
+let ptrTimer = 0, ptrLast = 0, ptrPending = false, ptrPendingMask = 0;
+let zoomRaf = 0, zoomAnchor = null, zoomLatest = null; // coalesced pinch zoom frame
+let fbPaused = false, fbUpdateDeferred = false, fbWasContinuous = false;
+const origFbUpdateRequest = RFB.messages.fbUpdateRequest;
+// While backgrounded, swallow incremental framebuffer requests so the server
+// stops sending frames; the deferred request is replayed on return.
+RFB.messages.fbUpdateRequest = (sock, incremental, x, y, w, h) => {
+ if (fbPaused && incremental) { fbUpdateDeferred = true; return; }
+ return origFbUpdateRequest(sock, incremental, x, y, w, h);
+};
+const origEnableContinuousUpdates = RFB.messages.enableContinuousUpdates;
+// rfb.js re-enables continuous updates on resize/reconnect; while backgrounded
+// swallow those enables and remember to turn them back on at resume.
+RFB.messages.enableContinuousUpdates = (sock, enable, x, y, w, h) => {
+ if (fbPaused && enable) { fbWasContinuous = true; return; }
+ return origEnableContinuousUpdates(sock, enable, x, y, w, h);
+};
 const points = new Map();     // active touches
 let start = null, last = null, prevPair = null;
 let moved = false, multi = false, muted = false, dragging = false, startButton = 0;
@@ -255,18 +270,49 @@ function setState(text, color) {
 }
 
 function padRect() { return padBox || (padBox = pad.getBoundingClientRect()); }
+// Measure the canvas once (never on the per-frame path) and store its rect
+// un-transformed, relative to pad. Transformed bounds are then derived
+// mathematically from (baseCanvas, z, tx, ty) with no layout reads.
+function refreshBaseCanvas() {
+ if (!r || !r._canvas || document.hidden) { baseCanvas = null; return; }
+ const p = padRect();
+ const b = r._canvas.getBoundingClientRect();
+ baseCanvas = {
+  left: (b.left - p.left - tx) / z,
+  top: (b.top - p.top - ty) / z,
+  width: b.width / z,
+  height: b.height / z,
+  fbW: r._fbWidth, fbH: r._fbHeight,
+ };
+}
 function canvasRect() {
  if (!r || !r._canvas) return null;
- const c = canvasCache;
- if (c && c.w === r._fbWidth && c.h === r._fbHeight && c.scene === sceneKey) return c.box;
- const box = r._canvas.getBoundingClientRect();
- canvasCache = { box, w: r._fbWidth, h: r._fbHeight, scene: sceneKey };
- return box;
+ if (!baseCanvas || baseCanvas.fbW !== r._fbWidth || baseCanvas.fbH !== r._fbHeight) refreshBaseCanvas();
+ if (!baseCanvas) return null;
+ const p = padRect();
+ return {
+  left: p.left + tx + baseCanvas.left * z,
+  top: p.top + ty + baseCanvas.top * z,
+  width: baseCanvas.width * z,
+  height: baseCanvas.height * z,
+  right: p.left + tx + (baseCanvas.left + baseCanvas.width) * z,
+  bottom: p.top + ty + (baseCanvas.top + baseCanvas.height) * z,
+ };
 }
-function invalidateLayout() { padBox = null; canvasCache = null; }
+function cursorPadPos() {
+ const b = canvasRect();
+ if (!b || !r || !r._fbWidth || !r._fbHeight) return null;
+ const p = padRect();
+ return {
+  x: b.left - p.left + px * b.width / r._fbWidth,
+  y: b.top - p.top + py * b.height / r._fbHeight,
+ };
+}
+function invalidateLayout() { padBox = null; baseCanvas = null; }
 
 function applyScene() {
- const w = pad.clientWidth, h = pad.clientHeight;
+ const pr = padRect();
+ const w = pr.width, h = pr.height;
  tx = clamp(tx, w * (1 - z), 0);
  ty = clamp(ty, h * (1 - z), 0);
  if (document.hidden) return;
@@ -279,7 +325,6 @@ function applyScene() {
  $('zoomOut').toggleAttribute('hidden', !zoomed);
  $('zoom').setAttribute('aria-label', zoomed ? 'Fit desktop' : 'Zoom in');
  $('zoom').title = zoomed ? 'Fit desktop' : 'Zoom in';
- canvasCache = null;
 }
 function placeCursor() {
  if (document.hidden) return;
@@ -289,7 +334,7 @@ function placeCursor() {
  const b = canvasRect(), p = padRect();
  if (!b) { cursor.style.display = 'none'; return; }
  cursor.style.display = mode === 0 ? 'none' : 'block';
- const next = 'translate(' + (b.left - p.left + px * b.width / r._fbWidth) + 'px,' + (b.top - p.top + py * b.height / r._fbHeight) + 'px)';
+ const next = 'translate3d(' + (b.left - p.left + px * b.width / r._fbWidth) + 'px,' + (b.top - p.top + py * b.height / r._fbHeight) + 'px,0)';
  if (next !== cursorKey) { cursorKey = next; cursor.style.transform = next; }
 }
 function render() { applyScene(); placeCursor(); }
@@ -305,9 +350,9 @@ function fit() { z = 1; tx = 0; ty = 0; render(); saveView(); }
 function zoomToggle() {
  if (z > 1.01) { fit(); return; }
  const p = padRect();
- const cr = cursor.getBoundingClientRect();
- const ax = mode && cr.width ? cr.left - p.left : p.width / 2;
- const ay = mode && cr.height ? cr.top - p.top : p.height / 2;
+ const c = (mode && fbReady()) ? cursorPadPos() : null;
+ const ax = c ? c.x : p.width / 2;
+ const ay = c ? c.y : p.height / 2;
  scale(2, ax, ay, p.width / 2, p.height / 2);
  saveView();
 }
@@ -346,8 +391,22 @@ function queueDirect(x, y) {
 function cancelMove() {
  if (moveRaf) cancelAnimationFrame(moveRaf);
  moveRaf = 0;
+ if (zoomRaf) cancelAnimationFrame(zoomRaf);
+ zoomRaf = 0;
+ zoomAnchor = zoomLatest = null;
+ if (ptrTimer) clearTimeout(ptrTimer);
+ ptrTimer = 0;
+ ptrPending = false;
  moveDx = moveDy = panDx = panDy = 0;
  moveFb = null;
+}
+function flushZoom() {
+ if (zoomRaf) { cancelAnimationFrame(zoomRaf); zoomRaf = 0; }
+ const latest = zoomLatest, anchor = zoomAnchor;
+ zoomLatest = null;
+ if (!latest || !anchor || document.hidden) { zoomAnchor = null; return; }
+ zoomAnchor = latest;
+ scale(z * latest.d / Math.max(1, anchor.d), anchor.x, anchor.y, latest.x, latest.y);
 }
 // Applies all movement queued since the last frame in one go: one local layout
 // pass and at most one pointer message per frame.
@@ -371,21 +430,61 @@ function flushMove() {
  if (mode === 1 && z > 1) keepCursorVisible();
 }
 
-function sendPtr(mask) {
+function sendPtrNow(mask) {
  if (!canInput()) return;
  RFB.messages.pointerEvent(r._sock,
   Math.round(clamp(px, 0, r._fbWidth - 1)),
   Math.round(clamp(py, 0, r._fbHeight - 1)), mask);
+ ptrLast = performance.now();
+ ptrPending = false;
+}
+// Immediate send for discrete actions (press/release, click, scroll, drag
+// start/end): cancels any throttled trailing move and sends the current
+// position now, so ordering is preserved.
+function flushPtr(mask) {
+ if (ptrTimer) { clearTimeout(ptrTimer); ptrTimer = 0; }
+ ptrPending = false;
+ sendPtrNow(mask);
+}
+// Movement-only send, coalesced to ~30 Hz with a trailing timer so the final
+// position is still delivered when movement stops. The local cursor itself is
+// updated every animation frame in placeCursor() regardless.
+function sendPtr(mask) {
+ if (!canInput()) return;
+ const now = performance.now();
+ const wait = PTR_INTERVAL_MS - (now - ptrLast);
+ if (wait <= 0) {
+  if (ptrTimer) { clearTimeout(ptrTimer); ptrTimer = 0; }
+  sendPtrNow(mask);
+  return;
+ }
+ ptrPending = true;
+ ptrPendingMask = mask;
+ if (!ptrTimer) {
+  ptrTimer = setTimeout(() => {
+   ptrTimer = 0;
+   if (!ptrPending) return;
+   const m = ptrPendingMask;
+   ptrPending = false;
+   sendPtrNow(m);
+  }, wait);
+ }
 }
 function sendKey(keysym, down) {
  if (!canInput() || !keysym) return;
  flushMove(); // keep pointer and key events in the order the user made them
+ if (ptrTimer || ptrPending) flushPtr(dragging ? 1 : 0);
  RFB.messages.keyEvent(r._sock, keysym, down ? 1 : 0);
 }
 
 function releasePointer() {
  clearTimeout(holdTimer); holdTimer = 0;
- if (dragging) sendPtr(0);
+ if (dragging) {
+  // A throttled final drag move may not have been sent yet: land it with the
+  // button still held before releasing, instead of dropping at the older spot.
+  if (ptrPending) flushPtr(1);
+  flushPtr(0);
+ }
  dragging = false;
 }
 function releaseKeys() {
@@ -403,9 +502,11 @@ function releaseAll() {
 }
 
 function keepCursorVisible() {
- const c = cursor.getBoundingClientRect(), p = padRect();
- const dx = clamp(c.left, p.left + 22, p.right - 22) - c.left;
- const dy = clamp(c.top, p.top + 22, p.bottom - 28) - c.top;
+ const c = cursorPadPos();
+ if (!c) return;
+ const p = padRect();
+ const dx = clamp(c.x, 22, p.width - 22) - c.x;
+ const dy = clamp(c.y, 22, p.height - 28) - c.y;
  if (dx || dy) { tx += dx; ty += dy; render(); }
 }
 
@@ -423,7 +524,7 @@ pad.addEventListener('pointerdown', e => {
  if (points.size > 1) {
   cancelMove();
   clearTimeout(holdTimer); holdTimer = 0;
-  if (dragging) { sendPtr(0); dragging = false; }
+  if (dragging) { flushPtr(0); dragging = false; }
   multi = true; gesture = ''; scrollAcc = 0; prevPair = pair();
   if (points.size > 2) moved = true;
   return;
@@ -437,7 +538,7 @@ pad.addEventListener('pointerdown', e => {
    if (!points.size || moved || multi || !canInput()) return;
    flushMove();
    dragging = true;
-   sendPtr(1);
+   flushPtr(1);
    hint('Dragging · Lift to release');
   }, 430);
  }
@@ -466,12 +567,15 @@ pad.addEventListener('pointermove', e => {
    moved = true;
   }
   if (gesture === 'zoom') {
-   scale(z * q.d / Math.max(1, prevPair.d), prevPair.x, prevPair.y, q.x, q.y);
+   // Coalesce into one scale per frame, cumulative from the last applied pair.
+   if (!zoomAnchor) zoomAnchor = prevPair;
+   zoomLatest = q;
+   if (!zoomRaf && !document.hidden) zoomRaf = requestAnimationFrame(flushZoom);
   } else {
    scrollAcc += q.y - prevPair.y;
    while (Math.abs(scrollAcc) >= 24) {
-    sendPtr(scrollAcc > 0 ? 16 : 8);
-    sendPtr(0);
+    flushPtr(scrollAcc > 0 ? 16 : 8);
+    flushPtr(0);
     scrollAcc -= 24 * Math.sign(scrollAcc);
    }
   }
@@ -500,7 +604,9 @@ pad.addEventListener('pointerup', e => {
  if (points.size) return;
 
  if (multi) {
-  if (!moved && canInput()) { sendPtr(4); sendPtr(0); hint('Right click'); }
+  flushZoom();
+  zoomAnchor = zoomLatest = null;
+  if (!moved && canInput()) { flushPtr(4); flushPtr(0); hint('Right click'); }
   releasePointer();
   points.clear(); multi = false; gesture = '';
   saveView();
@@ -511,8 +617,8 @@ pad.addEventListener('pointerup', e => {
 
  if (canInput() && !moved && !dragging && !muted) {
   if (mode === 2) { const f = toFb(e); if (f.inside) { px = f.x; py = f.y; } }
-  sendPtr(startButton === 2 ? 4 : 1);
-  sendPtr(0);
+  flushPtr(startButton === 2 ? 4 : 1);
+  flushPtr(0);
  }
  if (dragging) { releasePointer(); hint('Released'); }
  else releasePointer();
@@ -541,8 +647,8 @@ pad.addEventListener('wheel', e => {
   }
   return;
  }
- sendPtr(e.deltaY > 0 ? 16 : 8);
- sendPtr(0);
+ flushPtr(e.deltaY > 0 ? 16 : 8);
+ flushPtr(0);
 }, { passive: false });
 
 /* ---------- keyboard ---------- */
@@ -608,11 +714,13 @@ kbd.addEventListener('beforeinput', e => {
 });
 kbd.addEventListener('input', e => { if (!e.isComposing) drainKbd(); });
 kbd.addEventListener('compositionend', () => setTimeout(drainKbd, 0));
-kbd.addEventListener('focus', () => showKeys(true));
+let kbdFocusW = window.innerWidth; // width when the IME opened, for blur resize guard
+kbd.addEventListener('focus', () => { kbdFocusW = window.innerWidth; showKeys(true); });
 kbd.addEventListener('blur', () => setTimeout(() => {
  if (keyboardActive()) return;
  showKeys(false);
- if (resolution !== 'keep') scheduleRemoteResize(300);
+ // Height-only restore after the IME closes needs no remote resize.
+ if (resolution !== 'keep' && (window.innerWidth !== kbdFocusW || !desktopMatches())) scheduleRemoteResize(300);
 }, 60));
 
 function setFnLayer(on) {
@@ -729,8 +837,8 @@ panel.querySelectorAll('[data-res]').forEach(b => b.addEventListener('click', ()
 $('speed').addEventListener('input', e => {
  speed = clamp(parseFloat(e.target.value) || 1.4, .5, 3);
  $('speedOut').textContent = speed.toFixed(1) + '×';
- updateHash();
 });
+$('speed').addEventListener('change', () => updateHash());
 $('autoReconnect').addEventListener('change', e => {
  reconnect = e.target.checked;
  if (!reconnect) {
@@ -748,12 +856,6 @@ $('end').addEventListener('click', e => {
 });
 $('kbd').addEventListener('click', () => toggleKeyboard());
 $('zoom').addEventListener('click', zoomToggle);
-$('full').addEventListener('click', async () => {
- try {
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else await app.requestFullscreen();
- } catch (err) { hint('Fullscreen unavailable'); }
-});
 $('retry').addEventListener('click', () => { retryCount = 0; connect(); });
 
 function updateHash() {
@@ -840,6 +942,22 @@ function scheduleRemoteResize(delay = 450) {
  cancelRemoteResize();
  resizeTimer = setTimeout(applyResolution, delay);
 }
+function desiredDesktopSize() {
+ if (resolution === 'auto') {
+  const box = padRect();
+  const aspect = clamp(box.width / Math.max(1, box.height), 0.3, 3.5);
+  let w = clamp(Math.round(800 * aspect), 480, 2560);
+  let h = clamp(Math.round(w / aspect), 320, 1600);
+  w = Math.round(h * aspect);
+  return [w, h];
+ }
+ return resolution.split('x').map(Number);
+}
+function desktopMatches() {
+ if (!fbReady()) return false;
+ const [w, h] = desiredDesktopSize();
+ return !!w && !!h && w === r._fbWidth && h === r._fbHeight;
+}
 function applyResolution() {
  resizeTimer = 0;
  if (document.hidden) { resizePending = true; return; }
@@ -851,18 +969,7 @@ function applyResolution() {
   resizeTimer = setTimeout(applyResolution, RESIZE_RETRY_MS);
   return;
  }
- let w, h;
- if (resolution === 'auto') {
-  const box = padRect();
-  const aspect = clamp(box.width / Math.max(1, box.height), 0.3, 3.5);
-  h = 800;
-  w = Math.round(h * aspect);
-  w = clamp(w, 480, 2560);
-  h = clamp(Math.round(w / aspect), 320, 1600);
-  w = Math.round(h * aspect);
- } else {
-  [w, h] = resolution.split('x').map(Number);
- }
+ const [w, h] = desiredDesktopSize();
  if (!w || !h) return;
  if (w === r._fbWidth && h === r._fbHeight) return;
  try {
@@ -881,7 +988,9 @@ function onViewportChange() {
  invalidateLayout();
  clearTimeout(fitTimer);
  fitTimer = setTimeout(render, 120);
- if (widthChanged || !keyboardActive()) scheduleRemoteResize();
+ // Height-only changes while the IME is up (keyboard show/hide animation)
+ // must not churn remote resizes; neither must changes the desktop already fits.
+ if ((widthChanged || !keyboardActive()) && !desktopMatches()) scheduleRemoteResize();
 }
 window.addEventListener('resize', onViewportChange);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
@@ -895,7 +1004,7 @@ function wsUrl() {
 }
 const canvasResize = new ResizeObserver(() => {
  invalidateLayout();
- if (live && !document.hidden) placeCursor();
+ if (live && !document.hidden) { refreshBaseCanvas(); placeCursor(); }
 });
 function teardown() {
  canvasResize.disconnect();
@@ -947,7 +1056,11 @@ function connect() {
   canvasResize.disconnect();
   live = false;
   releaseAll();
-  scene.replaceChildren();
+  fbWasContinuous = false;
+  fbUpdateDeferred = false;
+  // Unexpected drop with reconnect on: keep the last frame on screen while
+  // retrying; teardown() in connect() replaces it when the new session starts.
+  if (manualClose || !reconnect) scene.replaceChildren();
   invalidateLayout();
   render();
   setState('Offline', '#f8bd76');
@@ -982,12 +1095,35 @@ function requestDisconnect() {
 }
 document.addEventListener('visibilitychange', () => {
  if (document.hidden) {
+  fbPaused = true;
+  if (fbReady() && r._enabledContinuousUpdates) {
+   fbWasContinuous = true;
+   try { RFB.messages.enableContinuousUpdates(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); } catch (err) { /* ignore */ }
+  }
   if (resizeTimer) { cancelRemoteResize(); resizePending = true; }
   cancelMove();
   releaseAll();
-  setMode(0);
-  toggleKeyboard(false);
+  toggleKeyboard(false); // mode intentionally preserved across backgrounding
   return;
+ }
+ fbPaused = false;
+ if (fbReady()) {
+  if (r._enabledContinuousUpdates || fbWasContinuous) {
+   fbWasContinuous = false;
+   fbUpdateDeferred = false;
+   // Re-enable continuous updates, plus a one-shot request: a delayed
+   // EndOfContinuousUpdates ack for the hide-time disable can race this
+   // resume and clear the enabled flag in rfb.js, and the one-shot keeps
+   // the screen refreshing regardless.
+   try {
+    origEnableContinuousUpdates(r._sock, true, 0, 0, r._fbWidth, r._fbHeight);
+    origFbUpdateRequest(r._sock, true, 0, 0, r._fbWidth, r._fbHeight);
+   } catch (err) { /* ignore */ }
+   r._enabledContinuousUpdates = true; // server clears this when it ends continuous updates above
+  } else if (fbUpdateDeferred) {
+   fbUpdateDeferred = false;
+   origFbUpdateRequest(r._sock, true, 0, 0, r._fbWidth, r._fbHeight);
+  }
  }
  invalidateLayout();
  onViewportChange();
