@@ -186,6 +186,7 @@
              process, so the main process's WebView debugging can never inspect this window -->
         <activity
             android:name=".ui.cloud.CloudDesktopActivity"
+            android:screenOrientation="sensorLandscape"
             android:exported="false"
             android:process=":clouddesktop"
             android:label="Cloud Desktop"

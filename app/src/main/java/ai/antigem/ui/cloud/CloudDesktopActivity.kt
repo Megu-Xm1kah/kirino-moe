@@ -115,8 +115,7 @@ import kotlinx.coroutines.delay
  *
  * The app starts [CloudDesktopServer] on this phone (a local page plus a WebSocket tunnel to the
  * machine) and shows it in a locked-down WebView: only the server's own origin is reachable, there
- * is no JavaScript bridge, no file access, no autofill and no console logging, and the window is
- * FLAG_SECURE so Recents, screenshots and screen recordings never show the desktop.
+ * is no JavaScript bridge, no file access, no autofill and no console logging.
  *
  * The private key is entered here and kept encrypted by [CloudDesktopPrefs] (Android Keystore);
  * it is never put in a saved state bundle, an intent, a log or the page. The viewer's own settings
@@ -143,8 +142,6 @@ class CloudDesktopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // the desktop and the key field never appear in Recents, screenshots or recordings
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             // never over the lock screen, even if the manifest asked for it
             setShowWhenLocked(false)
