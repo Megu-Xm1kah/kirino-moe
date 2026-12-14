@@ -567,9 +567,16 @@ $('speed').addEventListener('input', e => {
  $('speedOut').textContent = speed.toFixed(1) + '×';
  updateHash();
 });
-$('autoReconnect').addEventListener('change', e => { reconnect = e.target.checked; updateHash(); });
+$('autoReconnect').addEventListener('change', e => {
+ reconnect = e.target.checked;
+ if (!reconnect) {
+  clearTimeout(retryTimer); retryTimer = 0;
+  if (!live) { setState('Offline', '#f8bd76'); $('retry').hidden = false; }
+ }
+ updateHash();
+});
 $('fit').addEventListener('click', () => { fit(); panel.hidden = true; });
-$('end').addEventListener('click', () => { panel.hidden = true; disconnect(); });
+$('end').addEventListener('click', () => { panel.hidden = true; requestDisconnect(); });
 $('kbd').addEventListener('click', () => toggleKeyboard());
 $('zoom').addEventListener('click', zoomToggle);
 $('full').addEventListener('click', async () => {
@@ -628,15 +635,28 @@ function clampBar() {
 /* ---------- responsive desktop size ---------- */
 
 let lastW = window.innerWidth, lastH = window.innerHeight;
-let resizeTimer = 0, fitTimer = 0;
+let resizeTimer = 0, resizeTries = 0, fitTimer = 0;
+const RESIZE_RETRIES = 10, RESIZE_RETRY_MS = 250;
 
-function scheduleRemoteResize(delay = 450) {
+function cancelRemoteResize() {
  clearTimeout(resizeTimer);
+ resizeTimer = 0;
+ resizeTries = 0;
+}
+function scheduleRemoteResize(delay = 450) {
+ cancelRemoteResize();
  resizeTimer = setTimeout(applyResolution, delay);
 }
 function applyResolution() {
+ resizeTimer = 0;
  if (!fbReady() || resolution === 'keep' || keyboardActive()) return;
  if (dragging) { scheduleRemoteResize(500); return; }
+ if (!r._supportsSetDesktopSize) {
+  if (resizeTries >= RESIZE_RETRIES) { resizeTries = 0; return; }
+  resizeTries++;
+  resizeTimer = setTimeout(applyResolution, RESIZE_RETRY_MS);
+  return;
+ }
  let w, h;
  if (resolution === 'auto') {
   const box = pad.getBoundingClientRect();
@@ -679,6 +699,7 @@ function wsUrl() {
  return u.href;
 }
 function teardown() {
+ cancelRemoteResize();
  releaseAll();
  if (r) { try { r.disconnect(); } catch (err) { /* ignore */ } }
  r = null;
@@ -712,7 +733,7 @@ function connect() {
   px = rfb._fbWidth / 2;
   py = rfb._fbHeight / 2;
   render();
-  if (resolution !== 'keep') setTimeout(applyResolution, 700);
+  if (resolution !== 'keep') scheduleRemoteResize(700);
  });
  rfb.addEventListener('desktopname', e => {
   if (gen !== generation) return;
@@ -744,13 +765,15 @@ function connect() {
   hint(e.detail.reason || 'Security handshake failed');
  });
 }
-function disconnect() {
+function requestDisconnect() {
  manualClose = true;
  generation++;
  clearTimeout(retryTimer); retryTimer = 0;
- teardown();
- setState('Disconnected', '#f8bd76');
- $('retry').hidden = false;
+ cancelRemoteResize();
+ releaseAll();
+ try { r && r.disconnect(); } catch (err) { /* ignore */ }
+ // The Android host intercepts this navigation, closes the viewer and stops the session.
+ location.href = './disconnect';
 }
 document.addEventListener('visibilitychange', () => {
  if (document.hidden) {
