@@ -699,7 +699,7 @@ $('settings').addEventListener('click', () => {
  $('settings').setAttribute('aria-expanded', String(!panel.hidden));
  if (!panel.hidden) {
   syncPanel();
-  if (!keys.hidden) showKeys(false);
+  toggleKeyboard(false);
  }
  armIdle();
 });
@@ -893,7 +893,12 @@ function wsUrl() {
  u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
  return u.href;
 }
+const canvasResize = new ResizeObserver(() => {
+ invalidateLayout();
+ if (live && !document.hidden) placeCursor();
+});
 function teardown() {
+ canvasResize.disconnect();
  cancelRemoteResize();
  releaseAll();
  if (r) { try { r.disconnect(); } catch (err) { /* ignore */ } }
@@ -928,6 +933,7 @@ function connect() {
   $('retry').hidden = true;
   px = rfb._fbWidth / 2;
   py = rfb._fbHeight / 2;
+  canvasResize.observe(rfb._canvas);
   invalidateLayout();
   render();
   if (resolution !== 'keep') scheduleRemoteResize(700);
@@ -938,6 +944,7 @@ function connect() {
  });
  rfb.addEventListener('disconnect', () => {
   if (gen !== generation) return;
+  canvasResize.disconnect();
   live = false;
   releaseAll();
   scene.replaceChildren();
@@ -985,6 +992,7 @@ document.addEventListener('visibilitychange', () => {
  invalidateLayout();
  onViewportChange();
  render();
+ armIdle();
  if (resizePending && live && resolution !== 'keep') { resizePending = false; scheduleRemoteResize(300); }
  if (!live && !manualClose && reconnect && !retryTimer) connect();
 });

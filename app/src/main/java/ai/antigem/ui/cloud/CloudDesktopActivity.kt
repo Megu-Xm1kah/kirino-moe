@@ -2,8 +2,10 @@ package ai.antigem.ui.cloud
 
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
@@ -149,6 +151,14 @@ class CloudDesktopActivity : ComponentActivity() {
 
     /** Runs after [HIDDEN_GRACE_MS] in the background: closes the tunnel and the local server. */
     private val releaseHidden = Runnable { session.stop() }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                hiddenHandler.removeCallbacks(releaseHidden)
+                session.stop()
+            }
+        }
+    }
 
     /** Setup is portrait; the remote desktop is landscape only. */
     private fun applyOrientation(viewer: Boolean) {
@@ -161,6 +171,8 @@ class CloudDesktopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep listening through the grace period, even after onStop.
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             // never over the lock screen, even if the manifest asked for it
             setShowWhenLocked(false)
@@ -262,6 +274,7 @@ class CloudDesktopActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOff)
         hiddenHandler.removeCallbacks(releaseHidden)
         super.onDestroy()
     }
@@ -315,7 +328,7 @@ private fun SetupScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_PAUSE) {
                 keyVisible = false
                 if (revealedSaved) {
                     key = ""
