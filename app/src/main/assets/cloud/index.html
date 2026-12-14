@@ -36,7 +36,9 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
 #bar.fold #keys{display:none!important}
 #bar.fold .hide-fold{display:none}
 #bar.fold #kbd.on{display:flex}
-#bar .modes{display:flex;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f}
+#bar{max-height:calc(100% - 20px);overflow-y:auto;touch-action:pan-y}
+#bar>*{flex-shrink:0}
+#bar .modes{display:flex;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f;position:sticky;top:0;background:var(--panel);z-index:1}
 #bar .modes button{flex:1;height:34px;min-width:0;padding:0 6px;border-radius:12px;background:#2a2440;color:#fff;font:600 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;touch-action:manipulation}
 #bar .modes button.on{background:var(--accent);color:#2b174b}
 #bar.fold .modes{display:none}
@@ -563,16 +565,10 @@ $('settings').addEventListener('click', () => {
  panel.hidden = !panel.hidden;
  if (!panel.hidden) { syncPanel(); placePanel(); }
 });
-// Modes answer to pointerup as well as click: a WebView can drop a synthesized
-// click after a prevented pointerdown, and the guard keeps one tap to one switch.
+// Handle touch immediately. Ignore its follow-up click even after another tap.
 document.querySelectorAll('[data-mode]').forEach(b => {
- let sx = 0, sy = 0, down = false, last = 0;
- const activate = () => {
-  const now = Date.now();
-  if (now - last < 400) return;
-  last = now;
-  setMode(Number(b.dataset.mode));
- };
+ let sx = 0, sy = 0, down = false;
+ const activate = () => setMode(Number(b.dataset.mode));
  b.addEventListener('pointerdown', e => { down = true; sx = e.clientX; sy = e.clientY; });
  b.addEventListener('pointerup', e => {
   if (!down) return;
@@ -581,7 +577,10 @@ document.querySelectorAll('[data-mode]').forEach(b => {
   activate();
  });
  b.addEventListener('pointercancel', () => { down = false; });
- b.addEventListener('click', activate);
+ b.addEventListener('click', e => {
+  if (e.detail && (e.pointerType === 'touch' || e.pointerType === 'pen' || e.sourceCapabilities?.firesTouchEvents)) return;
+  activate();
+ });
 });
 panel.querySelectorAll('[data-res]').forEach(b => b.addEventListener('click', () => {
  resolution = b.dataset.res;
@@ -659,13 +658,14 @@ function clampBar() {
  bar.style.left = clamp(parseFloat(bar.style.left) || 0, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
  bar.style.top = clamp(parseFloat(bar.style.top) || 0, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
 }
-// The panel floats just above the toolbar, whatever its height or place.
+new ResizeObserver(() => { clampBar(); placePanel(); }).observe(bar);
 function placePanel() {
  if (panel.hidden) return;
  const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
- const bottom = clamp(ar.bottom - br.top + 6, 56, Math.max(56, ar.height - 120));
- panel.style.bottom = bottom + 'px';
- panel.style.maxHeight = Math.max(96, ar.height - bottom - 10) + 'px';
+ const above = br.top - ar.top, below = ar.bottom - br.bottom;
+ panel.style.bottom = above >= below ? (ar.bottom - br.top + 6) + 'px' : 'auto';
+ panel.style.top = above >= below ? 'auto' : (br.bottom - ar.top + 6) + 'px';
+ panel.style.maxHeight = Math.max(0, Math.max(above, below) - 12) + 'px';
 }
 
 /* ---------- responsive desktop size ---------- */
