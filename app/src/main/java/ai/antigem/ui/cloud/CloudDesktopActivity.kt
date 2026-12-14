@@ -100,7 +100,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.currentStateFlow
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import ai.antigem.theme.GeminiTheme
@@ -110,7 +109,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 
 /**
  * Cloud Desktop: a secure window on a cloud machine's desktop.
@@ -269,6 +267,8 @@ private fun SetupScreen(
     var confirmForget by remember { mutableStateOf(false) }
     var setupError by remember { mutableStateOf<String?>(null) }
     val sessionError = session.error.takeIf { session.state == CloudViewerState.Failed }
+    val typedKey = key.trim()
+    val keyInvalid = typedKey.isNotEmpty() && !validCloudKey(typedKey)
 
     // The key field and the desktop are outside Android's autofill.
     DisposableEffect(localView) {
@@ -329,6 +329,7 @@ private fun SetupScreen(
                 autoCorrectEnabled = false
             ),
             singleLine = true,
+            isError = keyInvalid,
             trailingIcon = {
                 IconButton(onClick = { keyVisible = !keyVisible }) {
                     Icon(
@@ -339,8 +340,11 @@ private fun SetupScreen(
             },
             supportingText = {
                 Text(
-                    if (hasKey) "Stored encrypted in Android Keystore. It is never shown again."
-                    else "Stored encrypted in Android Keystore, never in plain text."
+                    when {
+                        keyInvalid -> "The key starts with ibk_ and uses only letters, digits, _ and -."
+                        hasKey -> "Stored encrypted in Android Keystore. It is never shown again."
+                        else -> "Stored encrypted in Android Keystore, never in plain text."
+                    }
                 )
             },
             modifier = Modifier.fillMaxWidth()
@@ -395,24 +399,29 @@ private fun SetupScreen(
 
         Spacer(Modifier.height(18.dp))
         Button(
-            enabled = machine.isNotBlank() && (hasKey || key.isNotBlank()),
+            enabled = machine.isNotBlank() && (hasKey || validCloudKey(typedKey)),
             onClick = {
                 setupError = null
-                runCatching {
-                    CloudDesktopPrefs.save(
-                        context = context,
-                        machine = machine,
-                        speed = speed,
-                        resolution = resolution,
-                        reconnect = reconnect,
-                        key = key.takeIf { it.isNotBlank() }
-                    )
-                }.onSuccess {
-                    key = ""
-                    hasKey = CloudDesktopPrefs.hasKey(context)
-                    onConnect()
-                }.onFailure {
-                    setupError = "The private key could not be saved securely."
+                val value = key.trim()
+                if (value.isNotEmpty() && !validCloudKey(value)) {
+                    setupError = "The key starts with ibk_ and uses only letters, digits, _ and -."
+                } else {
+                    runCatching {
+                        CloudDesktopPrefs.save(
+                            context = context,
+                            machine = machine,
+                            speed = speed,
+                            resolution = resolution,
+                            reconnect = reconnect,
+                            key = value.takeIf { it.isNotEmpty() }
+                        )
+                    }.onSuccess {
+                        key = ""
+                        hasKey = CloudDesktopPrefs.hasKey(context)
+                        onConnect()
+                    }.onFailure {
+                        setupError = "The private key could not be saved securely."
+                    }
                 }
             },
             modifier = Modifier
@@ -458,8 +467,10 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
     // which reopens the viewer (and this composable) afterwards.
     val speed = remember { CloudDesktopPrefs.speed(context) }
     val resolution = remember { CloudDesktopPrefs.resolution(context) }
-    val reconnect = remember { CloudDesktopPrefs.reconnect(context) }
-    val pageUrl = remember(baseUrl, speed, resolution, reconnect) {
+    // The viewer can change it (its checkbox updates the fragment): the renewal follows, but the
+    // loaded URL must not change with it (that would reload the page).
+    var reconnect by remember { mutableStateOf(CloudDesktopPrefs.reconnect(context)) }
+    val pageUrl = remember(baseUrl) {
         baseUrl?.let { viewerUrl(it, speed, resolution, reconnect) }
     }
 
@@ -480,7 +491,8 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
         val deadline = startedAt + if (reconnect) RENEW_AFTER_MS else EXPIRE_AFTER_MS
         val wait = deadline - SystemClock.elapsedRealtime()
         if (wait > 0) delay(wait)
-        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        // Only while the desktop is in front (paused or stopped waits here).
+        while (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) delay(250)
         // A stop/start while this waited (background, manual disconnect) is not ours to renew.
         if (session.startedAtElapsed != startedAt) return@LaunchedEffect
         if (reconnect) {
@@ -523,7 +535,16 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
                                 rendererKey++
                                 pageError = "The web viewer stopped. Retry to open it again."
                             },
-                            onPageError = { pageError = it }
+                            onPageError = { pageError = it },
+                            // the viewer's Disconnect is a navigation to ./disconnect
+                            onDisconnect = onLeave,
+                            // its reconnect checkbox rewrites the fragment: follow the renewal
+                            onReconnectChanged = { enabled ->
+                                if (reconnect != enabled) {
+                                    reconnect = enabled
+                                    CloudDesktopPrefs.setReconnect(context, enabled)
+                                }
+                            }
                         ).apply { loadUrl(startUrl) }
                     },
                     onRelease = { ChatWebViewCache.destroyView(it) }
@@ -637,7 +658,9 @@ private fun createViewerWebView(
     context: Context,
     allowed: Uri,
     onRendererGone: () -> Unit,
-    onPageError: (String?) -> Unit
+    onPageError: (String?) -> Unit,
+    onDisconnect: () -> Unit,
+    onReconnectChanged: (Boolean) -> Unit
 ): WebView {
     val host = allowed.host ?: "127.0.0.1"
     val port = allowed.port
@@ -689,7 +712,15 @@ private fun createViewerWebView(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
         }
-        webViewClient = CloudViewerClient(host, port, prefix, onRendererGone, onPageError)
+        webViewClient = CloudViewerClient(
+            host,
+            port,
+            prefix,
+            onRendererGone,
+            onPageError,
+            onDisconnect,
+            onReconnectChanged
+        )
         webChromeClient = CloudViewerChrome()
     }
 }
@@ -700,7 +731,9 @@ private class CloudViewerClient(
     private val port: Int,
     private val pathPrefix: String,
     private val onRendererGone: () -> Unit,
-    private val onPageError: (String?) -> Unit
+    private val onPageError: (String?) -> Unit,
+    private val onDisconnect: () -> Unit,
+    private val onReconnectChanged: (Boolean) -> Unit
 ) : WebViewClient() {
 
     private fun allowed(uri: Uri): Boolean =
@@ -709,8 +742,36 @@ private class CloudViewerClient(
             uri.port == port &&
             (uri.encodedPath ?: "/").startsWith(pathPrefix)
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-        !allowed(request.url)
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val uri = request.url
+        // The viewer's explicit Disconnect is a link back to the native side, not a page.
+        if (allowed(uri) && uri.encodedPath == pathPrefix + "disconnect") {
+            onDisconnect()
+            return true
+        }
+        return !allowed(uri)
+    }
+
+    /**
+     * The viewer rewrites its own fragment with history.replaceState when its settings change
+     * (speed, resolution, reconnect). Only the reconnect choice matters here: it decides whether
+     * the 30 minute link is renewed or the user is asked. The page is not reloaded.
+     */
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        if (url == null || isReload) return
+        val uri = Uri.parse(url)
+        if (!allowed(uri)) return
+        val fragment = uri.fragment ?: return
+        val reconnect = fragment.split('&').firstNotNullOfOrNull { part ->
+            if (!part.startsWith("reconnect=")) return@firstNotNullOfOrNull null
+            when (part.removePrefix("reconnect=")) {
+                "1" -> true
+                "0" -> false
+                else -> null
+            }
+        } ?: return
+        onReconnectChanged(reconnect)
+    }
 
     override fun shouldInterceptRequest(
         view: WebView,
@@ -738,9 +799,8 @@ private class CloudViewerClient(
         request: WebResourceRequest,
         error: WebResourceError
     ) {
-        if (request.isForMainFrame) {
-            onPageError(error.description?.toString() ?: "The page could not load.")
-        }
+        // never the technical detail (net::… codes, hosts): a plain sentence and the actions.
+        if (request.isForMainFrame) onPageError("The desktop page could not load.")
     }
 
     override fun onReceivedHttpError(
@@ -748,9 +808,7 @@ private class CloudViewerClient(
         request: WebResourceRequest,
         errorResponse: WebResourceResponse
     ) {
-        if (request.isForMainFrame) {
-            onPageError("The server answered ${errorResponse.statusCode}.")
-        }
+        if (request.isForMainFrame) onPageError("The desktop page could not load.")
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -797,8 +855,9 @@ private class CloudViewerChrome : WebChromeClient() {
 enum class CloudViewerState { Idle, Starting, Ready, Failed }
 
 /**
- * Owns the local server for as long as the window (or a rotation of it) lives. Starting and
- * closing both happen on one background thread; the UI only sees [state], [baseUrl] and [error].
+ * Owns the local server for as long as the window (or a rotation of it) lives. Opening runs on
+ * a background thread; closing is immediate (the server's close only closes sockets and
+ * workers, it does not wait for a start). The UI only sees [state], [baseUrl] and [error].
  */
 class CloudDesktopSessionViewModel : ViewModel() {
     var state by mutableStateOf(CloudViewerState.Idle)
@@ -831,18 +890,24 @@ class CloudDesktopSessionViewModel : ViewModel() {
         worker.execute { open(app, generation) }
     }
 
+    private fun isCurrent(generation: Int): Boolean =
+        synchronized(lock) { this.generation == generation }
+
     private fun open(app: Context, generation: Int) {
-        val created = runCatching {
-            val machine = CloudDesktopPrefs.machine(app)
-            val key = CloudDesktopPrefs.loadKey(app)
-                ?: throw IllegalStateException(
-                    "The saved private key can't be read. Enter it again in Settings."
-                )
-            CloudDesktopServer(app, machine, key)
-        }.getOrElse { failure ->
+        // stop() may have cancelled this before it started: do not even build a server.
+        if (!isCurrent(generation)) return
+        val machine = CloudDesktopPrefs.machine(app)
+        val key = CloudDesktopPrefs.loadKey(app)
+        if (key == null) {
             publish(generation) {
-                error = failure.message?.takeIf { it.isNotBlank() }
-                    ?: failure.javaClass.simpleName
+                error = "The saved private key can't be read. Enter it again in Settings."
+                state = CloudViewerState.Failed
+            }
+            return
+        }
+        val created = runCatching { CloudDesktopServer(app, machine, key) }.getOrElse {
+            publish(generation) {
+                error = "Could not start the desktop connection. Check the machine name and key."
                 state = CloudViewerState.Failed
             }
             return
@@ -856,7 +921,7 @@ class CloudDesktopSessionViewModel : ViewModel() {
                 false
             }
         }
-        if (!kept) {
+        if (!kept || !isCurrent(generation)) {
             runCatching { created.close() }
             return
         }
@@ -868,28 +933,30 @@ class CloudDesktopSessionViewModel : ViewModel() {
                 startedAtElapsed = SystemClock.elapsedRealtime()
                 state = CloudViewerState.Ready
             }
-        } catch (failure: Throwable) {
+        } catch (_: Throwable) {
             synchronized(lock) { if (server === created) server = null }
             runCatching { created.close() }
             publish(generation) {
-                error = failure.message?.takeIf { it.isNotBlank() }
-                    ?: failure.javaClass.simpleName
+                error = "Could not start the desktop connection. Check the machine name and key."
                 state = CloudViewerState.Failed
             }
         }
     }
 
-    /** Ends the session; the server is closed on the worker, never on the main thread. */
+    /**
+     * Ends the session. The server is closed right here (its close only closes sockets and
+     * workers, it does not wait for a start); the UI thread is not blocked by it.
+     */
     fun stop() {
-        synchronized(lock) { generation++ }
+        val running = synchronized(lock) {
+            generation++
+            server.also { server = null }
+        }
         baseUrl = null
         error = null
         startedAtElapsed = 0L
         state = CloudViewerState.Idle
-        worker.execute {
-            val running = synchronized(lock) { server.also { server = null } }
-            runCatching { running?.close() }
-        }
+        runCatching { running?.close() }
     }
 
     private fun publish(generation: Int, block: () -> Unit) {
@@ -908,6 +975,15 @@ class CloudDesktopSessionViewModel : ViewModel() {
 // ------------------------------------------------------------------------------------ helpers
 
 private val ViewerBackground = Color(0xFF100F17)
+
+/** An InstaBox key: ibk_ and then only ASCII letters, digits, _ and -. */
+private fun validCloudKey(key: String): Boolean {
+    if (!key.startsWith("ibk_")) return false
+    val rest = key.substring(4)
+    return rest.isNotEmpty() && rest.all { c ->
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
+    }
+}
 
 /** The server's ticket lasts 30 minutes; renew it 5 minutes early so no request hits a dead link. */
 private const val SERVER_LIFETIME_MS = 30 * 60_000L

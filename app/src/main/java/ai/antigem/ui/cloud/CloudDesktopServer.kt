@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import ai.antigem.data.security.LocalPorts
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -69,6 +70,7 @@ class CloudDesktopServer(
 
         const val API_HOST = "api.instabox.sh"
         const val ASSET_DIR = "cloud"
+        const val CLOSED_MESSAGE = "The Cloud Desktop server was closed"
 
         const val TICKET_BYTES = 32
         const val LIFETIME_MS = 30 * 60 * 1000L
@@ -130,9 +132,11 @@ class CloudDesktopServer(
 
     private val assets = context.applicationContext.assets
     private val startLock = Any()
+    private val bindLock = Any()
     private val closed = AtomicBoolean(false)
     private val sockets: MutableSet<Socket> = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
     private val upstreams: MutableSet<WebSocket> = Collections.newSetFromMap(ConcurrentHashMap<WebSocket, Boolean>())
+    private val activeCalls: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
 
     private val pool: ExecutorService = Executors.newFixedThreadPool(MAX_WORKERS) { runnable ->
         Thread(runnable, "cloud-desktop-worker").apply { isDaemon = true }
@@ -162,51 +166,87 @@ class CloudDesktopServer(
     @Volatile private var url: String? = null
     @Volatile private var expiresAtNanos = Long.MAX_VALUE
     @Volatile private var expiryThread: Thread? = null
+    @Volatile private var startThread: Thread? = null
     @Volatile private var machineId = ""
 
     /**
      * Resolves [machine] (resuming a suspended one on this explicit Connect), binds the loopback server and returns the
-     * viewer link `http://127.0.0.1:<port>/<ticket>/index.html`. Blocks: call it off the main thread.
+     * viewer link `http://127.0.0.1:<port>/<ticket>/index.html`. Blocks: call it off the main thread. [close] may run
+     * on any thread while this blocks: it cancels the calls and the polling, and this method then fails.
      */
     fun start(): String = synchronized(startLock) {
-        check(!closed.get()) { "The Cloud Desktop server is closed" }
+        check(!closed.get()) { CLOSED_MESSAGE }
         url?.let { return it }
         require(machine.isNotBlank()) { "No Cloud Desktop machine" }
         require(apiKey.isNotBlank()) { "No InstaBox API key" }
+        // OkHttp refuses control characters in a header; say so without ever echoing the key
+        require(apiKey.all { it == '\t' || it.code in 0x20..0x7e }) { "The InstaBox API key has unsupported characters" }
 
+        startThread = Thread.currentThread()
         try {
             val resolved = getMachine(listOf(machine.trim()))
+            checkOpen()
             when (resolved.state) {
                 "running" -> Unit
                 "suspended" -> resume(resolved)
-                else -> throw IOException("The machine is ${resolved.state.ifBlank { "unknown" }}; start it in InstaBox first")
+                else -> throw CloudException("The machine is not running; start it in InstaBox first")
             }
             machineId = resolved.id
+            checkOpen()
 
-            val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
-            serverSocket = server
-            port = server.localPort
+            val server = try {
+                ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+            } catch (_: IOException) {
+                throw CloudException("The viewer server could not start")
+            }
+            synchronized(bindLock) {
+                // close() may have run between the check above and the bind: never leave the socket behind
+                if (closed.get()) {
+                    runCatching { server.close() }
+                    throw CloudException(CLOSED_MESSAGE)
+                }
+                serverSocket = server
+                port = server.localPort
+            }
             LocalPorts.add(port)
-            if (closed.get()) throw IOException("The Cloud Desktop server was closed")
+            checkOpen()
 
             ticket = newTicket()
             expiresAtNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LIFETIME_MS)
             acceptLoop(server)
             startExpiry()
             val link = "http://127.0.0.1:$port/$ticket/index.html"
-            url = link
+            synchronized(bindLock) {
+                if (closed.get()) throw CloudException(CLOSED_MESSAGE)
+                url = link
+            }
             Log.i(TAG, "Cloud Desktop viewer started")
             link
-        } catch (e: Exception) {
+        } catch (e: CloudException) {
             close()
             throw e
+        } catch (_: Exception) {
+            // never hand a caller (or the UI) an exception's raw, possibly remote, text
+            val message = if (closed.get()) CLOSED_MESSAGE else "Cloud Desktop could not start"
+            close()
+            throw CloudException(message)
+        } finally {
+            if (startThread === Thread.currentThread()) startThread = null
         }
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        serverSocket?.let { runCatching { it.close() } }
-        serverSocket = null
+        // first: a start() blocked on a lookup, resume or poll gets its call cancelled and its thread woken
+        activeCalls.toList().forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
+        startThread?.let { if (it !== Thread.currentThread()) it.interrupt() }
+        startThread = null
+        synchronized(bindLock) {
+            url = null
+            serverSocket?.let { runCatching { it.close() } }
+            serverSocket = null
+        }
         upstreams.toList().forEach { runCatching { it.cancel() } }
         upstreams.clear()
         sockets.toList().forEach { runCatching { it.close() } }
@@ -225,7 +265,14 @@ class CloudDesktopServer(
 
     private data class Machine(val id: String, val name: String, val state: String)
 
-    private fun machineUrl(vararg segments: String): HttpUrl =
+    /** Fails with a fixed message: the caller may show it, so it never carries untrusted text. */
+    private class CloudException(message: String) : IOException(message)
+
+    private fun checkOpen() {
+        if (closed.get()) throw CloudException(CLOSED_MESSAGE)
+    }
+
+    private fun machineUrl(vararg segments: String): HttpUrl = try {
         HttpUrl.Builder()
             .scheme("https")
             .host(API_HOST)
@@ -233,6 +280,30 @@ class CloudDesktopServer(
             .addPathSegment("machines")
             .apply { segments.forEach { addPathSegment(it) } }
             .build()
+    } catch (_: IllegalArgumentException) {
+        throw CloudException("The machine name is not usable")
+    }
+
+    /** Runs one API call, registered so [close] can cancel it, and maps every failure to a fixed message. */
+    private fun <T> withApi(request: Request, block: (Response) -> T): T {
+        checkOpen()
+        val call = apiClient.newCall(request)
+        activeCalls.add(call)
+        try {
+            if (closed.get()) {
+                call.cancel()
+                throw CloudException(CLOSED_MESSAGE)
+            }
+            val response = try {
+                call.execute()
+            } catch (_: IOException) {
+                throw CloudException(if (closed.get()) CLOSED_MESSAGE else "Could not reach InstaBox")
+            }
+            response.use { return block(it) }
+        } finally {
+            activeCalls.remove(call)
+        }
+    }
 
     private fun getMachine(path: List<String>): Machine {
         val request = Request.Builder()
@@ -240,23 +311,27 @@ class CloudDesktopServer(
             .header("X-API-Key", apiKey)
             .get()
             .build()
-        apiClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("InstaBox answered ${response.code}")
-            val text = response.body?.string().orEmpty()
+        return withApi(request) { response ->
+            if (!response.isSuccessful) throw CloudException("InstaBox answered ${response.code}")
+            val text = try {
+                response.body?.string().orEmpty()
+            } catch (_: IOException) {
+                throw CloudException(if (closed.get()) CLOSED_MESSAGE else "Could not read InstaBox's answer")
+            }
             val json = try {
                 JSONObject(text)
             } catch (_: Exception) {
-                throw IOException("InstaBox returned an unreadable answer")
+                throw CloudException("InstaBox returned an unreadable answer")
             }
-            return parseMachine(json)
+            parseMachine(json)
         }
     }
 
     private fun parseMachine(json: JSONObject): Machine {
         val id = json.optString("id").trim()
-        if (!MACHINE_ID.matches(id)) throw IOException("InstaBox returned an invalid machine id")
+        if (!MACHINE_ID.matches(id)) throw CloudException("InstaBox returned an invalid machine id")
         val name = json.optString("name")
-        if (name.isNotEmpty() && name != machine.trim()) throw IOException("InstaBox returned another machine")
+        if (name.isNotEmpty() && name != machine.trim()) throw CloudException("InstaBox returned another machine")
         return Machine(id, name, json.optString("state").trim().lowercase(Locale.ROOT))
     }
 
@@ -268,22 +343,23 @@ class CloudDesktopServer(
             .header("Idempotency-Key", UUID.randomUUID().toString())
             .post("{}".toRequestBody(JSON))
             .build()
-        apiClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("InstaBox could not start the machine (HTTP ${response.code})")
+        withApi(request) { response ->
+            if (!response.isSuccessful) throw CloudException("InstaBox could not start the machine (HTTP ${response.code})")
         }
         val deadline = System.currentTimeMillis() + RESUME_TIMEOUT_MS
         while (true) {
-            when (val state = getMachine(listOf(machine.id)).state) {
+            checkOpen()
+            when (getMachine(listOf(machine.id)).state) {
                 "running" -> return
                 "suspended", "starting", "resuming", "pending" -> Unit
-                else -> throw IOException("The machine is ${state.ifBlank { "unknown" }}; start it in InstaBox first")
+                else -> throw CloudException("The machine could not start; open InstaBox to check it")
             }
-            if (System.currentTimeMillis() >= deadline) throw IOException("The machine did not start in time")
+            if (System.currentTimeMillis() >= deadline) throw CloudException("The machine did not start in time")
             try {
                 Thread.sleep(RESUME_POLL_MS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                throw IOException("Interrupted while starting the machine")
+                throw CloudException(if (closed.get()) CLOSED_MESSAGE else "Interrupted while starting the machine")
             }
         }
     }
@@ -444,6 +520,7 @@ class CloudDesktopServer(
             respond(output, 405, "Method Not Allowed", mapOf("Allow" to "GET"))
             return
         }
+        if (closed.get()) return
         if (!isUpgrade(headers)) {
             respond(output, 400, "Bad Request")
             return
@@ -539,6 +616,7 @@ class CloudDesktopServer(
         private val closeSent = AtomicBoolean(false)
 
         fun run() {
+            if (closed.get()) return
             val ws = try {
                 openUpstream()
             } catch (_: Exception) {
@@ -546,6 +624,11 @@ class CloudDesktopServer(
                 return
             }
             upstreams.add(ws)
+            // close() may have run while the upgrade was in flight: it must not leave this socket open
+            if (closed.get() && upstreams.remove(ws)) {
+                runCatching { ws.cancel() }
+                return
+            }
             try {
                 synchronized(writeLock) {
                     output.write(
