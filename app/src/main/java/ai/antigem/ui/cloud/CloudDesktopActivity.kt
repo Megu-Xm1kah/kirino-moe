@@ -1,11 +1,8 @@
 package ai.antigem.ui.cloud
 
 import android.annotation.SuppressLint
-import android.app.KeyguardManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
@@ -131,9 +128,6 @@ class CloudDesktopActivity : ComponentActivity() {
     companion object {
         private const val KEY_VIEWER = "viewer"
 
-        /** How long a hidden window keeps its session (and WebView) before it is released. */
-        private const val HIDDEN_GRACE_MS = 60_000L
-
         /** The Cloud Desktop window (the launcher and app tools open it). */
         fun intent(context: Context): Intent =
             Intent(context, CloudDesktopActivity::class.java)
@@ -147,19 +141,6 @@ class CloudDesktopActivity : ComponentActivity() {
     /** Whether the viewer (not setup) is on screen; kept across a rotation. */
     private var showingViewer = false
 
-    private val hiddenHandler = Handler(Looper.getMainLooper())
-
-    /** Runs after [HIDDEN_GRACE_MS] in the background: closes the tunnel and the local server. */
-    private val releaseHidden = Runnable { session.stop() }
-    private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                hiddenHandler.removeCallbacks(releaseHidden)
-                session.stop()
-            }
-        }
-    }
-
     /** Setup is portrait; the remote desktop is landscape only. */
     private fun applyOrientation(viewer: Boolean) {
         requestedOrientation = if (viewer) {
@@ -171,8 +152,6 @@ class CloudDesktopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Keep listening through the grace period, even after onStop.
-        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             // never over the lock screen, even if the manifest asked for it
             setShowWhenLocked(false)
@@ -192,9 +171,7 @@ class CloudDesktopActivity : ComponentActivity() {
         }
 
         showingViewer = savedInstanceState?.getBoolean(KEY_VIEWER) == true
-        val startInViewer =
-            showingViewer || (savedInstanceState == null && CloudDesktopPrefs.hasKey(this))
-        showingViewer = startInViewer
+        val startInViewer = showingViewer
         // Before the first frame, so setup never flashes in landscape (and the viewer never in portrait).
         applyOrientation(startInViewer)
 
@@ -239,44 +216,11 @@ class CloudDesktopActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        // Visible again (a quick app switch, Recents or the lock screen): keep what was running
-        // instead of releasing it. The WebView and the viewer's zoom stay exactly as they were.
-        hiddenHandler.removeCallbacks(releaseHidden)
-    }
-
     override fun onResume() {
         super.onResume()
-        // Start only in the foreground. A session kept through the hidden grace is a no-op, and
-        // nothing is started or renewed while the window is hidden.
+        // No-op when already Ready; recovers if stopped. The session and WebView are kept
+        // alive across Recents/background and screen-off until explicit teardown.
         if (showingViewer) session.start(this)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        // The lock screen can cover the window without a rotation: end the session right away.
-        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
-            hiddenHandler.removeCallbacks(releaseHidden)
-            session.stop()
-        }
-    }
-
-    override fun onStop() {
-        // Recents, Home or another app: keep the session (and the live WebView) for a short
-        // grace period so a quick switch back does not reload the desktop or lose its zoom.
-        // After that the tunnel and server are closed; a rotation is not a leave at all.
-        if (!isChangingConfigurations) {
-            hiddenHandler.removeCallbacks(releaseHidden)
-            hiddenHandler.postDelayed(releaseHidden, HIDDEN_GRACE_MS)
-        }
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        unregisterReceiver(screenOff)
-        hiddenHandler.removeCallbacks(releaseHidden)
-        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
