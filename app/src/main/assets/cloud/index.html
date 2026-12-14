@@ -8,46 +8,50 @@
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-:root{--head:42px;--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76}
+:root{--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76;--edge:8px}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
 main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var(--ink)}
-header{position:relative;z-index:6;height:var(--head);display:flex;align-items:center;gap:9px;padding:0 14px;background:#191724;font-size:13px}
-header i{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none}
-header b{min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
-#retry{background:#2c2742;color:#ead9ff;border:0;border-radius:14px;padding:6px 10px;font:600 12px system-ui;touch-action:manipulation}
-#pad{position:absolute;inset:var(--head) 0 0;overflow:hidden;background:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+#pad{position:absolute;inset:0;overflow:hidden;background:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
 #scene{position:absolute;inset:0;transform-origin:0 0}
 #scene canvas{display:block;pointer-events:none}
 #cursor{position:absolute;left:0;top:0;pointer-events:none;z-index:3;filter:drop-shadow(0 2px 2px #29213980);display:none}
-#tip{position:absolute;left:0;right:0;bottom:82px;z-index:2;text-align:center;pointer-events:none;font-size:12px;text-shadow:0 1px 3px #000}
+#tip{position:absolute;left:0;right:0;top:max(8px,env(safe-area-inset-top));z-index:2;text-align:center;pointer-events:none;font-size:12px;text-shadow:0 1px 3px #000}
 #tip span{display:inline-block;max-width:94%;padding:5px 11px;border-radius:16px;background:#191528ba;line-height:1.5}
-#bar{position:absolute;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:8;display:flex;flex-direction:column;gap:5px;padding:5px;max-width:calc(100vw - 12px);border:1px solid #ffffff35;border-radius:24px;background:#1d192df5;box-shadow:0 6px 18px #08052455;touch-action:none}
-#bar .dock{display:flex;align-items:center;justify-content:center;gap:2px}
-#bar button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:42px;height:42px;padding:0 10px;border:0;border-radius:21px;background:none;color:#fff;font:600 13px system-ui;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-#bar button:active{background:#ffffff22}
-#bar button:disabled{opacity:.35}
-#settings{background:var(--accent);color:#2b174b;padding:0 14px}
+#rail{position:absolute;right:max(var(--edge),env(safe-area-inset-right));bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
+#rail[data-side="left"]{right:auto;left:max(var(--edge),env(safe-area-inset-left));align-items:flex-start}
+#railMenu{display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 84px);overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid #ffffff2e;border-radius:17px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y;scrollbar-width:none}
+#railMenu::-webkit-scrollbar{display:none}
+#rail.collapsed #railMenu{display:none}
+#railMenu button{display:flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;border:0;border-radius:12px;background:none;color:#fff;font:600 12px system-ui;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#railMenu button svg{width:20px;height:20px;pointer-events:none}
+#railMenu button:active{background:#ffffff22}
+#railMenu button:disabled{opacity:.35}
+#railMenu button.on,#railMenu button[aria-pressed="true"]{background:#493660;color:#ead9ff}
+#railMenu .modes{display:flex;flex-direction:column;gap:2px}
+#railMenu .modes button{background:#2a2440}
+#railMenu .modes button svg{width:19px;height:19px}
+#railMenu .modes button.on{background:var(--accent);color:#2b174b}
+.rail-divider{height:1px;margin:3px 5px;background:#ffffff1f;flex:none}
+#settings{background:var(--accent);color:#2b174b}
 #settings:active{background:#c9b4f5}
-#grip{cursor:move;touch-action:none;color:#c9b8e8;font-size:18px}
-#foldIcon{display:inline-block;transition:transform .2s}
-#bar.fold #foldIcon{transform:rotate(180deg)}
-#bar.fold #keys{display:none!important}
-#bar.fold .hide-fold{display:none}
-#bar.fold #kbd.on{display:flex}
-#bar{max-height:calc(100% - 20px);overflow-y:auto;touch-action:pan-y}
-#bar>*{flex-shrink:0}
-#bar .modes{display:flex;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f;position:sticky;top:0;background:var(--panel);z-index:1}
-#bar .modes button{flex:1;height:34px;min-width:0;padding:0 6px;border-radius:12px;background:#2a2440;color:#fff;font:600 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;touch-action:manipulation}
-#bar .modes button.on{background:var(--accent);color:#2b174b}
-#bar.fold .modes{display:none}
-#keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:100%;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f}
-#keys button{height:36px;min-width:0;padding:0 4px;font-size:13px;background:#2a2440}
+#retry{background:#2c2742;color:#ead9ff}
+#handle{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:30px;height:62px;padding:0;border:1px solid #ffffff2e;border-radius:14px;background:#1d192df5;color:#e9ddff;box-shadow:0 8px 24px #08052466;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#handle .chev{width:16px;height:16px;transition:transform .2s}
+#dot{width:8px;height:8px;border-radius:50%;background:var(--warn);flex:none}
+#rail[data-side="right"] #handle .chev{transform:rotate(180deg)}
+#rail[data-side="right"]:not(.collapsed) #handle .chev{transform:none}
+#rail[data-side="left"]:not(.collapsed) #handle .chev{transform:rotate(180deg)}
+#keys{position:absolute;right:60px;bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:9;display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:calc(100vw - 76px);max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;border:1px solid #ffffff35;border-radius:16px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y}
+#rail[data-side="left"] ~ #keys{left:60px;right:auto}
+#keys button{height:36px;min-width:0;padding:0 4px;border:0;border-radius:10px;background:#2a2440;color:#fff;font:600 13px system-ui;touch-action:manipulation}
 #keys button.armed{background:var(--accent);color:#2b174b}
 #keys button.on{background:#493660;color:#ead9ff}
 #keys button[data-layer="fn"]{font-size:11px}
-#panel{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 116px);transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;gap:9px;width:min(330px,94vw);max-height:min(72vh,calc(100% - 110px));overflow:auto;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777}
+#panel{position:absolute;top:50%;transform:translateY(-50%);z-index:9;display:flex;flex-direction:column;gap:9px;width:min(330px,calc(100vw - 76px));max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777;touch-action:pan-y}
+#rail[data-side="right"] ~ #panel{right:60px;left:auto}
+#rail[data-side="left"] ~ #panel{left:60px;right:auto}
 #panel .res{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 #panel .res button{min-width:0;height:34px;padding:0 4px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;white-space:nowrap;touch-action:manipulation}
 #panel .res button.on{background:#493660;color:#ead9ff}
@@ -56,103 +60,127 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
 #panel input[type=range]{width:100%;accent-color:#c9adff;margin:0}
 #panel .check{display:flex;align-items:center;gap:8px;padding:4px}
 #panel .check input{width:17px;height:17px;accent-color:#c9adff}
-#panel .wide{width:100%;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;touch-action:manipulation}
+#panel .wide{display:flex;align-items:center;justify-content:center;width:100%;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;text-decoration:none;touch-action:manipulation}
 #panel .wide:active{background:#3a3354}
 #panel p{margin:2px 4px 0;color:#b7accb;font-size:12px;line-height:1.5}
 #type{position:fixed;left:4px;top:4px;width:2px;height:2px;opacity:0;border:0;padding:0;margin:0;font-size:16px;resize:none;pointer-events:none;z-index:-1;caret-color:transparent}
 @media (max-height:480px){
- :root{--head:30px}
- header{padding:0 10px;font-size:12px}
- header small{font-size:10px}
- #bar{padding:4px;border-radius:20px;bottom:max(8px,env(safe-area-inset-bottom))}
- #bar button{height:36px;min-width:38px;font-size:12px}
- #bar .modes button{height:30px;font-size:11px}
- #settings{padding:0 11px}
+ #railMenu{gap:1px;padding:3px;border-radius:14px;max-height:calc(100dvh - 60px)}
+ #railMenu button{width:32px;height:32px;border-radius:10px}
+ #railMenu button svg{width:17px;height:17px}
+ .rail-divider{margin:2px 4px}
+ #handle{width:26px;height:44px}
  #tip{display:none}
- #panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 92px);max-height:calc(100% - 84px);padding:10px;gap:7px}
+ #panel{width:min(300px,calc(100vw - 66px));max-height:calc(100% - 12px);padding:10px;gap:7px}
  #panel p{display:none}
- #keys button{height:32px;min-width:34px}
+ #keys{right:54px;bottom:max(6px,env(safe-area-inset-bottom));width:min(90vw,420px);max-width:calc(100vw - 66px)}
+ #rail[data-side="left"] ~ #keys{left:54px}
+ #keys button{height:32px;font-size:12px}
 }
 @media (max-width:380px){
- #bar button{min-width:38px;padding:0 8px}
- #settings{padding:0 10px;font-size:12px}
+ #railMenu button{width:36px;height:36px}
+ #panel{width:min(300px,calc(100vw - 66px));padding:10px}
 }
 </style>
 </head>
 <body>
 <main id="app">
- <header>
-  <i id="dot"></i>
-  <b id="title">Cloud Desktop</b>
-  <small id="state">Connecting…</small>
-  <button id="retry" hidden>Reconnect</button>
- </header>
- <article id="pad">
+ <article id="pad" aria-label="Remote desktop">
   <div id="scene"></div>
-  <svg id="cursor" width="25" height="30" aria-hidden="true"><path d="M2 2L22 17 13 18 9 27Z" fill="#21192f" stroke="white" stroke-width="2"/></svg>
+  <svg id="cursor" width="18" height="22" viewBox="0 0 25 30" aria-hidden="true"><path d="M2 2L22 17 13 18 9 27Z" fill="#21192f" stroke="white" stroke-width="2"/></svg>
  </article>
  <div id="tip"><span id="tipText">Watch only · Drag to pan · Pinch to zoom</span></div>
- <div id="panel" hidden>
+
+ <aside id="rail" data-side="right" aria-label="Desktop controls">
+  <div id="railMenu">
+   <b id="title" class="sr-only">Cloud Desktop</b>
+   <span id="state" class="sr-only" role="status" aria-live="polite">Connecting…</span>
+   <div class="modes" role="group" aria-label="Input mode">
+    <button type="button" data-mode="0" class="on" aria-pressed="true" aria-label="Watch only" title="Watch only">
+     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button type="button" data-mode="1" aria-pressed="false" aria-label="Trackpad" title="Trackpad">
+     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 3 14 8-6.3 1.1L9.5 19Z"/></svg>
+    </button>
+    <button type="button" data-mode="2" aria-pressed="false" aria-label="Direct touch" title="Direct touch">
+     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5V6a1.5 1.5 0 0 1 3 0v4.5m0-1a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v5.5a5.5 5.5 0 0 1-5.5 5.5h-1.2a5 5 0 0 1-3.7-1.6L5 15.4a1.6 1.6 0 0 1 2.4-2.1L9 15"/></svg>
+    </button>
+   </div>
+   <div class="rail-divider"></div>
+   <button type="button" id="settings" aria-label="Viewer settings" aria-expanded="false" aria-controls="panel" title="Viewer settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+   </button>
+   <button type="button" id="kbd" aria-label="Android keyboard" aria-pressed="false" disabled title="Android keyboard">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+   </button>
+   <button type="button" id="zoom" aria-label="Zoom in" title="Zoom">
+    <svg id="zoomIn" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    <svg id="zoomOut" hidden viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg>
+   </button>
+   <button type="button" id="full" aria-label="Fullscreen" title="Fullscreen">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+   </button>
+   <button type="button" id="retry" aria-label="Reconnect" title="Reconnect" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg>
+   </button>
+   <div class="rail-divider"></div>
+   <button type="button" id="side" aria-label="Move controls to the left" title="Move controls left">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></svg>
+   </button>
+  </div>
+  <button type="button" id="handle" aria-label="Hide controls" aria-expanded="true" aria-controls="railMenu">
+   <i id="dot" role="img" aria-label="Connecting…" title="Connecting…"></i>
+   <svg class="chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+  </button>
+ </aside>
+
+ <div id="keys" hidden>
+  <button type="button" data-key="ctrl" data-layer="nav">Ctrl</button>
+  <button type="button" data-key="alt" data-layer="nav">Alt</button>
+  <button type="button" data-key="esc" data-layer="nav">Esc</button>
+  <button type="button" data-key="tab" data-layer="nav">Tab</button>
+  <button type="button" data-key="left" data-layer="nav" aria-label="Left arrow">←</button>
+  <button type="button" data-key="up" data-layer="nav" aria-label="Up arrow">↑</button>
+  <button type="button" data-key="down" data-layer="nav" aria-label="Down arrow">↓</button>
+  <button type="button" data-key="right" data-layer="nav" aria-label="Right arrow">→</button>
+  <button type="button" data-key="enter" data-layer="nav" aria-label="Enter">⏎</button>
+  <button type="button" data-key="back" data-layer="nav" aria-label="Backspace">⌫</button>
+  <button type="button" data-key="f1" data-layer="fn" hidden>F1</button>
+  <button type="button" data-key="f2" data-layer="fn" hidden>F2</button>
+  <button type="button" data-key="f3" data-layer="fn" hidden>F3</button>
+  <button type="button" data-key="f4" data-layer="fn" hidden>F4</button>
+  <button type="button" data-key="f5" data-layer="fn" hidden>F5</button>
+  <button type="button" data-key="f6" data-layer="fn" hidden>F6</button>
+  <button type="button" data-key="f7" data-layer="fn" hidden>F7</button>
+  <button type="button" data-key="f8" data-layer="fn" hidden>F8</button>
+  <button type="button" data-key="f9" data-layer="fn" hidden>F9</button>
+  <button type="button" data-key="f10" data-layer="fn" hidden>F10</button>
+  <button type="button" data-key="f11" data-layer="fn" hidden>F11</button>
+  <button type="button" data-key="f12" data-layer="fn" hidden>F12</button>
+  <button type="button" id="fnToggle" aria-label="Function keys" aria-pressed="false">Fn</button>
+ </div>
+
+ <div id="panel" hidden role="dialog" aria-label="Viewer settings">
   <label for="speed">Cursor speed <output id="speedOut">1.4×</output></label>
   <input id="speed" type="range" min=".5" max="3" step=".1" value="1.4">
   <div class="res">
-   <button data-res="auto">Auto</button>
-   <button data-res="1280x720">1280×720</button>
-   <button data-res="1920x1080">1920×1080</button>
-   <button data-res="keep">Keep</button>
+   <button type="button" data-res="auto">Auto</button>
+   <button type="button" data-res="1280x720">1280×720</button>
+   <button type="button" data-res="1920x1080">1920×1080</button>
+   <button type="button" data-res="keep">Keep</button>
   </div>
   <label class="check"><input id="autoReconnect" type="checkbox" checked> Auto reconnect</label>
-  <button id="fit" class="wide">Fit desktop</button>
-  <button id="end" class="wide">Disconnect</button>
-  <p>Two-finger tap is a right click. Hold, then drag, to drag. ⌨ opens the Android keyboard.</p>
+  <button type="button" id="fit" class="wide">Fit desktop</button>
+  <a id="end" class="wide" href="./disconnect" aria-label="Disconnect and open settings">Disconnect to settings</a>
+  <p>Two-finger tap is a right click. Hold, then drag, to drag. The keyboard button opens the Android keyboard.</p>
  </div>
- <footer id="bar">
-  <div class="modes" role="group" aria-label="Input mode">
-   <button data-mode="0" class="on" aria-pressed="true">Watch</button>
-   <button data-mode="1" aria-pressed="false">Trackpad</button>
-   <button data-mode="2" aria-pressed="false">Direct touch</button>
-  </div>
-  <div id="keys" hidden>
-   <button data-key="ctrl" data-layer="nav">Ctrl</button>
-   <button data-key="alt" data-layer="nav">Alt</button>
-   <button data-key="esc" data-layer="nav">Esc</button>
-   <button data-key="tab" data-layer="nav">Tab</button>
-   <button data-key="left" data-layer="nav" aria-label="Left arrow">←</button>
-   <button data-key="up" data-layer="nav" aria-label="Up arrow">↑</button>
-   <button data-key="down" data-layer="nav" aria-label="Down arrow">↓</button>
-   <button data-key="right" data-layer="nav" aria-label="Right arrow">→</button>
-   <button data-key="enter" data-layer="nav" aria-label="Enter">⏎</button>
-   <button data-key="back" data-layer="nav" aria-label="Backspace">⌫</button>
-   <button data-key="f1" data-layer="fn" hidden>F1</button>
-   <button data-key="f2" data-layer="fn" hidden>F2</button>
-   <button data-key="f3" data-layer="fn" hidden>F3</button>
-   <button data-key="f4" data-layer="fn" hidden>F4</button>
-   <button data-key="f5" data-layer="fn" hidden>F5</button>
-   <button data-key="f6" data-layer="fn" hidden>F6</button>
-   <button data-key="f7" data-layer="fn" hidden>F7</button>
-   <button data-key="f8" data-layer="fn" hidden>F8</button>
-   <button data-key="f9" data-layer="fn" hidden>F9</button>
-   <button data-key="f10" data-layer="fn" hidden>F10</button>
-   <button data-key="f11" data-layer="fn" hidden>F11</button>
-   <button data-key="f12" data-layer="fn" hidden>F12</button>
-   <button id="fnToggle" aria-label="Function keys" aria-pressed="false">Fn</button>
-  </div>
-  <div class="dock">
-   <button id="grip" aria-label="Move toolbar">⠿</button>
-   <button id="settings" aria-label="Viewer settings">⚙</button>
-   <button id="kbd" class="hide-fold" aria-label="Android keyboard" aria-pressed="false" disabled>⌨</button>
-   <button id="zoom" class="hide-fold" aria-label="Zoom">＋</button>
-   <button id="full" class="hide-fold" aria-label="Fullscreen">⛶</button>
-   <button id="fold" aria-label="Collapse toolbar"><span id="foldIcon">⌄</span></button>
-  </div>
- </footer>
 </main>
 <textarea id="type" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Remote keyboard input"></textarea>
 <script type="module">
 import RFB from './core/rfb.js';
 
 const $ = id => document.getElementById(id);
-const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), bar = $('bar'), panel = $('panel'), kbd = $('type'), keys = $('keys');
+const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const MODE_HINT = [
@@ -173,6 +201,13 @@ let mode = 0;                 // 0 watch, 1 trackpad, 2 direct touch
 let r = null, live = false, generation = 0, retryTimer = 0, retryCount = 0, manualClose = false;
 let z = 1, tx = 0, ty = 0;     // local zoom and pan
 let px = 0, py = 0;            // remote pointer in framebuffer pixels
+let moveRaf = 0;              // coalesces pointer movement to one frame
+let moveDx = 0, moveDy = 0;    // pending trackpad delta
+let panDx = 0, panDy = 0;      // pending local pan delta
+let moveFb = null;            // pending direct-touch framebuffer target
+let padBox = null;            // cached pad rect (stable between viewport changes)
+let canvasCache = null;       // cached canvas rect keyed by transform + fb size
+let sceneKey = '', cursorKey = '';
 const points = new Map();     // active touches
 let start = null, last = null, prevPair = null;
 let moved = false, multi = false, muted = false, dragging = false, startButton = 0;
@@ -213,22 +248,51 @@ function hint(text) {
 }
 function setState(text, color) {
  $('state').textContent = text;
- $('dot').style.background = color;
+ const dot = $('dot');
+ dot.style.background = color;
+ dot.title = text;
+ dot.setAttribute('aria-label', text);
 }
 
-function render() {
+function padRect() { return padBox || (padBox = pad.getBoundingClientRect()); }
+function canvasRect() {
+ if (!r || !r._canvas) return null;
+ const c = canvasCache;
+ if (c && c.w === r._fbWidth && c.h === r._fbHeight && c.scene === sceneKey) return c.box;
+ const box = r._canvas.getBoundingClientRect();
+ canvasCache = { box, w: r._fbWidth, h: r._fbHeight, scene: sceneKey };
+ return box;
+}
+function invalidateLayout() { padBox = null; canvasCache = null; }
+
+function applyScene() {
  const w = pad.clientWidth, h = pad.clientHeight;
  tx = clamp(tx, w * (1 - z), 0);
  ty = clamp(ty, h * (1 - z), 0);
- scene.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + z + ')';
- $('zoom').textContent = z > 1.01 ? '−' : '＋';
+ if (document.hidden) return;
+ const next = 'translate(' + tx + 'px,' + ty + 'px) scale(' + z + ')';
+ if (next === sceneKey) return;
+ sceneKey = next;
+ scene.style.transform = next;
+ const zoomed = z > 1.01;
+ $('zoomIn').toggleAttribute('hidden', zoomed);
+ $('zoomOut').toggleAttribute('hidden', !zoomed);
+ $('zoom').setAttribute('aria-label', zoomed ? 'Fit desktop' : 'Zoom in');
+ $('zoom').title = zoomed ? 'Fit desktop' : 'Zoom in';
+ canvasCache = null;
+}
+function placeCursor() {
+ if (document.hidden) return;
  if (!fbReady()) { cursor.style.display = 'none'; return; }
  px = clamp(px, 0, r._fbWidth - 1);
  py = clamp(py, 0, r._fbHeight - 1);
- const b = r._canvas.getBoundingClientRect(), p = pad.getBoundingClientRect();
+ const b = canvasRect(), p = padRect();
+ if (!b) { cursor.style.display = 'none'; return; }
  cursor.style.display = mode === 0 ? 'none' : 'block';
- cursor.style.transform = 'translate(' + (b.left - p.left + px * b.width / r._fbWidth) + 'px,' + (b.top - p.top + py * b.height / r._fbHeight) + 'px)';
+ const next = 'translate(' + (b.left - p.left + px * b.width / r._fbWidth) + 'px,' + (b.top - p.top + py * b.height / r._fbHeight) + 'px)';
+ if (next !== cursorKey) { cursorKey = next; cursor.style.transform = next; }
 }
+function render() { applyScene(); placeCursor(); }
 
 function scale(n, a, b, c = a, d = b) {
  n = clamp(n, 1, 5);
@@ -237,26 +301,74 @@ function scale(n, a, b, c = a, d = b) {
  z = n;
  render();
 }
-function fit() { z = 1; tx = 0; ty = 0; render(); }
+function fit() { z = 1; tx = 0; ty = 0; render(); saveView(); }
 function zoomToggle() {
  if (z > 1.01) { fit(); return; }
- const p = pad.getBoundingClientRect();
+ const p = padRect();
  const cr = cursor.getBoundingClientRect();
  const ax = mode && cr.width ? cr.left - p.left : p.width / 2;
  const ay = mode && cr.height ? cr.top - p.top : p.height / 2;
  scale(2, ax, ay, p.width / 2, p.height / 2);
+ saveView();
 }
 
-function pos(e) { const p = pad.getBoundingClientRect(); return { x: e.clientX - p.left, y: e.clientY - p.top }; }
+function pos(e) { const p = padRect(); return { x: e.clientX - p.left, y: e.clientY - p.top }; }
 function pair() {
  const [a, b] = points.values();
  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
 }
 function toFb(e) {
- const b = r._canvas.getBoundingClientRect();
+ const b = canvasRect();
+ if (!b) return { x: 0, y: 0, inside: false };
  const x = (e.clientX - b.left) * r._fbWidth / Math.max(1, b.width);
  const y = (e.clientY - b.top) * r._fbHeight / Math.max(1, b.height);
  return { x, y, inside: x >= 0 && y >= 0 && x < r._fbWidth && y < r._fbHeight };
+}
+
+function scheduleMove() {
+ if (!moveRaf && !document.hidden) moveRaf = requestAnimationFrame(flushMove);
+}
+function queuePan(dx, dy) {
+ if (document.hidden) return;
+ panDx += dx; panDy += dy;
+ scheduleMove();
+}
+function queueTrack(dx, dy) {
+ if (document.hidden) return;
+ moveDx += dx; moveDy += dy;
+ scheduleMove();
+}
+function queueDirect(x, y) {
+ if (document.hidden) return;
+ moveFb = { x, y };
+ scheduleMove();
+}
+function cancelMove() {
+ if (moveRaf) cancelAnimationFrame(moveRaf);
+ moveRaf = 0;
+ moveDx = moveDy = panDx = panDy = 0;
+ moveFb = null;
+}
+// Applies all movement queued since the last frame in one go: one local layout
+// pass and at most one pointer message per frame.
+function flushMove() {
+ if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+ if (document.hidden) { cancelMove(); return; }
+ const pdx = panDx, pdy = panDy, dx = moveDx, dy = moveDy, fb = moveFb;
+ panDx = panDy = moveDx = moveDy = 0;
+ moveFb = null;
+ if (pdx || pdy) { tx += pdx; ty += pdy; render(); }
+ if (mode === 0 || !fbReady()) return;
+ if (mode === 2) {
+  if (!fb) return;
+  px = fb.x; py = fb.y;
+ } else {
+  if (!dx && !dy) return;
+  px += dx * speed; py += dy * speed;
+ }
+ placeCursor();
+ sendPtr(dragging ? 1 : 0);
+ if (mode === 1 && z > 1) keepCursorVisible();
 }
 
 function sendPtr(mask) {
@@ -267,6 +379,7 @@ function sendPtr(mask) {
 }
 function sendKey(keysym, down) {
  if (!canInput() || !keysym) return;
+ flushMove(); // keep pointer and key events in the order the user made them
  RFB.messages.keyEvent(r._sock, keysym, down ? 1 : 0);
 }
 
@@ -282,6 +395,7 @@ function releaseKeys() {
  syncArmed();
 }
 function releaseAll() {
+ cancelMove();
  releasePointer();
  releaseKeys();
  points.clear();
@@ -289,7 +403,7 @@ function releaseAll() {
 }
 
 function keepCursorVisible() {
- const c = cursor.getBoundingClientRect(), p = pad.getBoundingClientRect();
+ const c = cursor.getBoundingClientRect(), p = padRect();
  const dx = clamp(c.left, p.left + 22, p.right - 22) - c.left;
  const dy = clamp(c.top, p.top + 22, p.bottom - 28) - c.top;
  if (dx || dy) { tx += dx; ty += dy; render(); }
@@ -302,10 +416,12 @@ pad.addEventListener('contextmenu', e => e.preventDefault());
 pad.addEventListener('pointerdown', e => {
  if (!panel.hidden) { panel.hidden = true; return; }
  if (!fbReady()) return;
+ flushMove();
  try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
  const p = pos(e);
  points.set(e.pointerId, p);
  if (points.size > 1) {
+  cancelMove();
   clearTimeout(holdTimer); holdTimer = 0;
   if (dragging) { sendPtr(0); dragging = false; }
   multi = true; gesture = ''; scrollAcc = 0; prevPair = pair();
@@ -319,6 +435,7 @@ pad.addEventListener('pointerdown', e => {
  if (canInput() && !muted && e.button === 0) {
   holdTimer = setTimeout(() => {
    if (!points.size || moved || multi || !canInput()) return;
+   flushMove();
    dragging = true;
    sendPtr(1);
    hint('Dragging · Lift to release');
@@ -366,17 +483,16 @@ pad.addEventListener('pointermove', e => {
  last = p;
  if (Math.hypot(p.x - start.x, p.y - start.y) > 5) { moved = true; clearTimeout(holdTimer); holdTimer = 0; }
 
- if (mode === 0 || !fbReady()) { tx += dx; ty += dy; render(); return; }
+ if (mode === 0 || !fbReady()) { queuePan(dx, dy); return; }
 
  if (mode === 1) {
-  px += dx * speed;
-  py += dy * speed;
- } else {
-  if (!directTo(e)) { tx += dx; ty += dy; render(); return; }
+  queueTrack(dx, dy);
+  return;
  }
- render();
- sendPtr(dragging ? 1 : 0);
- if (mode === 1 && z > 1) keepCursorVisible();
+ const f = toFb(e);
+ if (!f.inside) { muted = true; queuePan(dx, dy); return; }
+ muted = false;
+ queueDirect(f.x, f.y);
 });
 
 pad.addEventListener('pointerup', e => {
@@ -387,8 +503,11 @@ pad.addEventListener('pointerup', e => {
   if (!moved && canInput()) { sendPtr(4); sendPtr(0); hint('Right click'); }
   releasePointer();
   points.clear(); multi = false; gesture = '';
+  saveView();
   return;
  }
+
+ flushMove(); // land any pending move before the click/release
 
  if (canInput() && !moved && !dragging && !muted) {
   if (mode === 2) { const f = toFb(e); if (f.inside) { px = f.x; py = f.y; } }
@@ -398,9 +517,11 @@ pad.addEventListener('pointerup', e => {
  if (dragging) { releasePointer(); hint('Released'); }
  else releasePointer();
  points.clear(); gesture = '';
+ saveView();
 });
 
 function cancelPointers() {
+ cancelMove();
  releasePointer();
  points.clear();
  multi = false; moved = false; gesture = '';
@@ -411,10 +532,12 @@ pad.addEventListener('lostpointercapture', e => { if (points.has(e.pointerId)) c
 
 pad.addEventListener('wheel', e => {
  e.preventDefault();
+ flushMove();
  if (mode === 0 || !canInput()) {
   if (mode === 0) {
    const p = pos(e);
    scale(z * Math.exp(-e.deltaY / 400), p.x, p.y);
+   saveView();
   }
   return;
  }
@@ -501,11 +624,14 @@ function setFnLayer(on) {
 }
 function showKeys(on) {
  keys.hidden = !on;
- if (on) panel.hidden = true;
+ if (on) {
+  panel.hidden = true;
+  $('settings').setAttribute('aria-expanded', 'false');
+ }
  $('kbd').classList.toggle('on', on);
  $('kbd').setAttribute('aria-pressed', on ? 'true' : 'false');
  if (!on) { releaseKeys(); setFnLayer(false); }
- placePanel();
+ armIdle();
 }
 function toggleKeyboard(force) {
  const want = force === undefined ? !keyboardActive() : force;
@@ -534,7 +660,7 @@ $('fnToggle').addEventListener('click', () => setFnLayer(!fnLayer));
 
 // Keep the IME open when a toolbar or panel button is pressed.
 document.addEventListener('pointerdown', e => {
- if (keyboardActive() && e.target.closest('#bar button, #panel button')) e.preventDefault();
+ if (keyboardActive() && e.target.closest('#rail button, #panel button, #keys button')) e.preventDefault();
 }, { passive: false });
 
 /* ---------- modes ---------- */
@@ -551,7 +677,12 @@ function syncPanel() {
  $('speedOut').textContent = speed.toFixed(1) + '×';
 }
 function setMode(m) {
- if (m === mode) { panel.hidden = true; return; }
+ if (m === mode) {
+  if (m === 0) cancelMove();
+  panel.hidden = true;
+  $('settings').setAttribute('aria-expanded', 'false');
+  return;
+ }
  releaseAll();
  mode = m;
  if (mode === 0) { kbd.blur(); showKeys(false); }
@@ -559,11 +690,18 @@ function setMode(m) {
  syncPanel();
  hint(modeHint());
  panel.hidden = true;
+ $('settings').setAttribute('aria-expanded', 'false');
  render();
+ armIdle();
 }
 $('settings').addEventListener('click', () => {
  panel.hidden = !panel.hidden;
- if (!panel.hidden) { syncPanel(); placePanel(); }
+ $('settings').setAttribute('aria-expanded', String(!panel.hidden));
+ if (!panel.hidden) {
+  syncPanel();
+  if (!keys.hidden) showKeys(false);
+ }
+ armIdle();
 });
 // Handle touch immediately. Ignore its follow-up click even after another tap.
 document.querySelectorAll('[data-mode]').forEach(b => {
@@ -601,8 +739,13 @@ $('autoReconnect').addEventListener('change', e => {
  }
  updateHash();
 });
-$('fit').addEventListener('click', () => { fit(); panel.hidden = true; });
-$('end').addEventListener('click', () => { panel.hidden = true; requestDisconnect(); });
+$('fit').addEventListener('click', () => { fit(); panel.hidden = true; $('settings').setAttribute('aria-expanded', 'false'); });
+$('end').addEventListener('click', e => {
+ e.preventDefault();
+ panel.hidden = true;
+ $('settings').setAttribute('aria-expanded', 'false');
+ requestDisconnect();
+});
 $('kbd').addEventListener('click', () => toggleKeyboard());
 $('zoom').addEventListener('click', zoomToggle);
 $('full').addEventListener('click', async () => {
@@ -610,13 +753,6 @@ $('full').addEventListener('click', async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
   else await app.requestFullscreen();
  } catch (err) { hint('Fullscreen unavailable'); }
-});
-$('fold').addEventListener('click', () => {
- panel.hidden = true;
- if (!bar.classList.contains('fold') && keyboardActive()) toggleKeyboard(false);
- bar.classList.toggle('fold');
- clampBar();
- placePanel();
 });
 $('retry').addEventListener('click', () => { retryCount = 0; connect(); });
 
@@ -628,50 +764,71 @@ function updateHash() {
  try { history.replaceState(null, '', '#' + p.toString()); } catch (err) { /* ignore */ }
 }
 
-/* ---------- toolbar drag ---------- */
+/* ---------- floating rail ---------- */
 
-let barDrag = null;
-$('grip').addEventListener('pointerdown', e => {
- const rect = bar.getBoundingClientRect(), ar = app.getBoundingClientRect();
- barDrag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
- bar.style.transform = 'none';
- bar.style.left = (rect.left - ar.left) + 'px';
- bar.style.top = (rect.top - ar.top) + 'px';
- bar.style.right = 'auto';
- bar.style.bottom = 'auto';
- try { $('grip').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
- e.preventDefault();
-});
-$('grip').addEventListener('pointermove', e => {
- if (!barDrag || e.pointerId !== barDrag.id) return;
- const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
- bar.style.left = clamp(e.clientX - ar.left - barDrag.dx, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
- bar.style.top = clamp(e.clientY - ar.top - barDrag.dy, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
-});
-function endBarDrag(e) { if (barDrag && e.pointerId === barDrag.id) { barDrag = null; placePanel(); } }
-$('grip').addEventListener('pointerup', endBarDrag);
-$('grip').addEventListener('pointercancel', endBarDrag);
+const IDLE_MS = 4500;
+const SIDE_KEY = 'cloud.side';
+const VIEW_KEY = 'cloud.view';
+let idleTimer = 0;
 
-function clampBar() {
- if (!bar.style.left) return;
- const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
- bar.style.left = clamp(parseFloat(bar.style.left) || 0, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
- bar.style.top = clamp(parseFloat(bar.style.top) || 0, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
+function armIdle() {
+ clearTimeout(idleTimer);
+ idleTimer = 0;
+ if (rail.classList.contains('collapsed') || document.hidden) return;
+ if (!panel.hidden || !keys.hidden || keyboardActive() || points.size || dragging) return;
+ idleTimer = setTimeout(() => {
+  if (document.hidden || !panel.hidden || !keys.hidden || keyboardActive() || points.size || dragging) return;
+  setRail(false);
+ }, IDLE_MS);
 }
-new ResizeObserver(() => { clampBar(); placePanel(); }).observe(bar);
-function placePanel() {
- if (panel.hidden) return;
- const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
- const above = br.top - ar.top, below = ar.bottom - br.bottom;
- panel.style.bottom = above >= below ? (ar.bottom - br.top + 6) + 'px' : 'auto';
- panel.style.top = above >= below ? 'auto' : (br.bottom - ar.top + 6) + 'px';
- panel.style.maxHeight = Math.max(0, Math.max(above, below) - 12) + 'px';
+function setRail(open) {
+ rail.classList.toggle('collapsed', !open);
+ handle.setAttribute('aria-expanded', String(open));
+ handle.setAttribute('aria-label', open ? 'Hide controls' : 'Show controls');
+ if (open) armIdle();
+ else {
+  clearTimeout(idleTimer);
+  idleTimer = 0;
+  panel.hidden = true;
+  $('settings').setAttribute('aria-expanded', 'false');
+ }
 }
+handle.addEventListener('click', () => setRail(rail.classList.contains('collapsed')));
+
+function setSide(side, save = true) {
+ rail.dataset.side = side === 'left' ? 'left' : 'right';
+ const onLeft = rail.dataset.side === 'left';
+ $('side').setAttribute('aria-label', onLeft ? 'Move controls to the right' : 'Move controls to the left');
+ $('side').title = onLeft ? 'Move controls right' : 'Move controls left';
+ if (save) { try { sessionStorage.setItem(SIDE_KEY, rail.dataset.side); } catch (err) { /* ignore */ } }
+}
+$('side').addEventListener('click', () => setSide(rail.dataset.side === 'left' ? 'right' : 'left'));
+try {
+ const savedSide = sessionStorage.getItem(SIDE_KEY);
+ if (savedSide === 'left' || savedSide === 'right') setSide(savedSide, false);
+} catch (err) { /* ignore */ }
+
+function saveView() {
+ try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ z, tx, ty })); } catch (err) { /* ignore */ }
+}
+function restoreView() {
+ try {
+  const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
+  if (!v || !Number.isFinite(v.z) || v.z < 1 || v.z > 5) return;
+  z = v.z;
+  tx = Number.isFinite(v.tx) ? v.tx : 0;
+  ty = Number.isFinite(v.ty) ? v.ty : 0;
+ } catch (err) { /* ignore */ }
+}
+
+document.addEventListener('pointerdown', armIdle, { passive: true });
+document.addEventListener('pointerup', armIdle, { passive: true });
+document.addEventListener('wheel', armIdle, { passive: true });
 
 /* ---------- responsive desktop size ---------- */
 
 let lastW = window.innerWidth, lastH = window.innerHeight;
-let resizeTimer = 0, resizeTries = 0, fitTimer = 0;
+let resizeTimer = 0, resizeTries = 0, fitTimer = 0, resizePending = false;
 const RESIZE_RETRIES = 10, RESIZE_RETRY_MS = 250;
 
 function cancelRemoteResize() {
@@ -685,6 +842,7 @@ function scheduleRemoteResize(delay = 450) {
 }
 function applyResolution() {
  resizeTimer = 0;
+ if (document.hidden) { resizePending = true; return; }
  if (!fbReady() || resolution === 'keep' || keyboardActive()) return;
  if (dragging) { scheduleRemoteResize(500); return; }
  if (!r._supportsSetDesktopSize) {
@@ -695,7 +853,7 @@ function applyResolution() {
  }
  let w, h;
  if (resolution === 'auto') {
-  const box = pad.getBoundingClientRect();
+  const box = padRect();
   const aspect = clamp(box.width / Math.max(1, box.height), 0.3, 3.5);
   h = 800;
   w = Math.round(h * aspect);
@@ -717,13 +875,13 @@ function applyResolution() {
 function onViewportChange() {
  const w = window.innerWidth, h = window.innerHeight;
  if (w === lastW && h === lastH) return;
+ if (document.hidden) return; // defer until visible, keep zoom and state
  const widthChanged = w !== lastW;
  lastW = w; lastH = h;
+ invalidateLayout();
  clearTimeout(fitTimer);
  fitTimer = setTimeout(render, 120);
  if (widthChanged || !keyboardActive()) scheduleRemoteResize();
- clampBar();
- placePanel();
 }
 window.addEventListener('resize', onViewportChange);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
@@ -742,6 +900,7 @@ function teardown() {
  r = null;
  live = false;
  scene.replaceChildren();
+ invalidateLayout();
  render();
 }
 function connect() {
@@ -769,6 +928,7 @@ function connect() {
   $('retry').hidden = true;
   px = rfb._fbWidth / 2;
   py = rfb._fbHeight / 2;
+  invalidateLayout();
   render();
   if (resolution !== 'keep') scheduleRemoteResize(700);
  });
@@ -781,6 +941,7 @@ function connect() {
   live = false;
   releaseAll();
   scene.replaceChildren();
+  invalidateLayout();
   render();
   setState('Offline', '#f8bd76');
   $('retry').hidden = false;
@@ -814,12 +975,18 @@ function requestDisconnect() {
 }
 document.addEventListener('visibilitychange', () => {
  if (document.hidden) {
+  if (resizeTimer) { cancelRemoteResize(); resizePending = true; }
+  cancelMove();
   releaseAll();
   setMode(0);
   toggleKeyboard(false);
- } else if (!live && !manualClose && reconnect && !retryTimer) {
-  connect();
+  return;
  }
+ invalidateLayout();
+ onViewportChange();
+ render();
+ if (resizePending && live && resolution !== 'keep') { resizePending = false; scheduleRemoteResize(300); }
+ if (!live && !manualClose && reconnect && !retryTimer) connect();
 });
 window.addEventListener('pagehide', () => {
  manualClose = true;
@@ -834,8 +1001,10 @@ $('kbd').disabled = mode === 0;
 syncPanel();
 syncArmed();
 hint(modeHint());
+restoreView();
 render();
 connect();
+armIdle();
 </script>
 </body>
 </html>
