@@ -182,6 +182,19 @@
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
+        <!-- Cloud Desktop: the remote desktop of a cloud machine, in its own task like the terminal -->
+        <activity
+            android:name=".ui.cloud.CloudDesktopActivity"
+            android:exported="false"
+            android:label="Cloud Desktop"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.clouddesktop"
+            android:theme="@style/Theme.Gemini"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- AntiTerm Style Launcher Alias (off by default: turn it on in Settings > Appearance) -->
         <activity-alias
             android:name=".AntiTermAlias"

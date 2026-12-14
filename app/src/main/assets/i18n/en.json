@@ -7595,6 +7595,8 @@
     "settings.x11Desktop.companionIsInstalledButThisTermux": "{companion} is installed, but this Termux:X11 needs {neededCompanion}. Installing replaces it.",
     "settings.x11Desktop.installNeededcompanion": "Install {neededCompanion}",
     "settings.x11Desktop.desktop": "Desktop",
+    "settings.x11Desktop.cloudDesktop": "Cloud Desktop",
+    "settings.x11Desktop.cloudDesktopHint": "Open the remote desktop of your cloud machine",
     "settings.x11Desktop.xfceIsAFullLightDesktop": "XFCE is a full, light desktop and a good place to start.",
     "settings.x11Desktop.lxqtIsALightQtDesktop": "LXQt is a light Qt desktop.",
     "settings.x11Desktop.itComesFromUbuntuAptAnd": " It comes from Ubuntu (apt) and runs in the Ubuntu chroot as your user. A large download.",
