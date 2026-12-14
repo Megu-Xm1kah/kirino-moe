@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Kirino · Cloud Desktop</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--head:42px;--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+main{position:relative;height:100vh;height:100dvh;min-height:240px;overflow:hidden;background:var(--ink)}
+header{position:relative;z-index:6;height:var(--head);display:flex;align-items:center;gap:9px;padding:0 14px;background:#191724;font-size:13px}
+header i{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none}
+header b{min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+#retry{background:#2c2742;color:#ead9ff;border:0;border-radius:14px;padding:6px 10px;font:600 12px system-ui;touch-action:manipulation}
+#pad{position:absolute;inset:var(--head) 0 0;overflow:hidden;background:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
+#scene{position:absolute;inset:0;transform-origin:0 0}
+#scene canvas{display:block;pointer-events:none}
+#cursor{position:absolute;left:0;top:0;pointer-events:none;z-index:3;filter:drop-shadow(0 2px 2px #29213980);display:none}
+#tip{position:absolute;left:0;right:0;bottom:82px;z-index:2;text-align:center;pointer-events:none;font-size:12px;text-shadow:0 1px 3px #000}
+#tip span{display:inline-block;max-width:94%;padding:5px 11px;border-radius:16px;background:#191528ba;line-height:1.5}
+#bar{position:absolute;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:8;display:flex;flex-direction:column;gap:5px;padding:5px;max-width:calc(100vw - 12px);border:1px solid #ffffff35;border-radius:24px;background:#1d192df5;box-shadow:0 6px 18px #08052455;touch-action:none}
+#bar .dock{display:flex;align-items:center;justify-content:center;gap:2px}
+#bar button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:42px;height:42px;padding:0 10px;border:0;border-radius:21px;background:none;color:#fff;font:600 13px system-ui;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#bar button:active{background:#ffffff22}
+#bar button:disabled{opacity:.35}
+#mode{background:var(--accent);color:#2b174b;padding:0 14px}
+#mode:active{background:#c9b4f5}
+#grip{cursor:move;touch-action:none;color:#c9b8e8;font-size:18px}
+#foldIcon{display:inline-block;transition:transform .2s}
+#bar.fold #foldIcon{transform:rotate(180deg)}
+#bar.fold #keys{display:none!important}
+#bar.fold .hide-fold{display:none}
+#bar.fold #kbd.on{display:flex}
+#keys{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f;max-width:min(94vw,460px)}
+#keys button{height:36px;min-width:38px;padding:0 8px;font-size:13px;background:#2a2440}
+#keys button.armed{background:var(--accent);color:#2b174b}
+#panel{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;gap:9px;width:min(330px,94vw);max-height:min(72vh,calc(100% - 110px));overflow:auto;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777}
+#panel .modes{display:flex;gap:4px}
+#panel .modes button{flex:1;min-width:0;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;touch-action:manipulation}
+#panel .modes button.on{background:#493660;color:#ead9ff}
+#panel .res{display:flex;flex-wrap:wrap;gap:4px}
+#panel .res button{flex:1;min-width:64px;height:34px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;touch-action:manipulation}
+#panel .res button.on{background:#493660;color:#ead9ff}
+#panel label{display:block;padding:2px 4px;color:#d7cde9;font-size:13px}
+#panel label output{float:right;color:#fff}
+#panel input[type=range]{width:100%;accent-color:#c9adff;margin:0}
+#panel .check{display:flex;align-items:center;gap:8px;padding:4px}
+#panel .check input{width:17px;height:17px;accent-color:#c9adff}
+#panel .wide{width:100%;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;touch-action:manipulation}
+#panel .wide:active{background:#3a3354}
+#panel p{margin:2px 4px 0;color:#b7accb;font-size:12px;line-height:1.5}
+#type{position:fixed;left:4px;top:4px;width:2px;height:2px;opacity:0;border:0;padding:0;margin:0;font-size:16px;resize:none;pointer-events:none;z-index:-1;caret-color:transparent}
+@media (max-height:480px){
+ :root{--head:30px}
+ header{padding:0 10px;font-size:12px}
+ header small{font-size:10px}
+ #bar{padding:4px;border-radius:20px;bottom:max(8px,env(safe-area-inset-bottom))}
+ #bar button{height:36px;min-width:38px;font-size:12px}
+ #mode{padding:0 11px}
+ #tip{display:none}
+ #panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 58px);max-height:calc(100% - 84px);padding:10px;gap:7px}
+ #panel p{display:none}
+ #keys button{height:32px;min-width:34px}
+}
+@media (max-width:380px){
+ #bar button{min-width:38px;padding:0 8px}
+ #mode{padding:0 10px;font-size:12px}
+}
+</style>
+</head>
+<body>
+<main id="app">
+ <header>
+  <i id="dot"></i>
+  <b id="title">Cloud Desktop</b>
+  <small id="state">Connecting…</small>
+  <button id="retry" hidden>Reconnect</button>
+ </header>
+ <article id="pad">
+  <div id="scene"></div>
+  <svg id="cursor" width="25" height="30" aria-hidden="true"><path d="M2 2L22 17 13 18 9 27Z" fill="#21192f" stroke="white" stroke-width="2"/></svg>
+ </article>
+ <div id="tip"><span id="tipText">Watch only · Drag to pan · Pinch to zoom</span></div>
+ <div id="panel" hidden>
+  <div class="modes">
+   <button data-mode="0" class="on">Watch</button>
+   <button data-mode="1">Trackpad</button>
+   <button data-mode="2">Direct touch</button>
+  </div>
+  <label for="speed">Cursor speed <output id="speedOut">1.4×</output></label>
+  <input id="speed" type="range" min=".5" max="3" step=".1" value="1.4">
+  <div class="res">
+   <button data-res="auto">Auto</button>
+   <button data-res="1280x720">1280×720</button>
+   <button data-res="1920x1080">1920×1080</button>
+   <button data-res="keep">Keep</button>
+  </div>
+  <label class="check"><input id="autoReconnect" type="checkbox" checked> Auto reconnect</label>
+  <button id="fit" class="wide">Fit desktop</button>
+  <button id="end" class="wide">Disconnect</button>
+  <p>Two-finger tap is a right click. Hold, then drag, to drag. ⌨ opens the Android keyboard.</p>
+ </div>
+ <footer id="bar">
+  <div id="keys" hidden>
+   <button data-key="ctrl">Ctrl</button>
+   <button data-key="alt">Alt</button>
+   <button data-key="esc">Esc</button>
+   <button data-key="tab">Tab</button>
+   <button data-key="left" aria-label="Left arrow">←</button>
+   <button data-key="up" aria-label="Up arrow">↑</button>
+   <button data-key="down" aria-label="Down arrow">↓</button>
+   <button data-key="right" aria-label="Right arrow">→</button>
+   <button data-key="enter" aria-label="Enter">⏎</button>
+   <button data-key="back" aria-label="Backspace">⌫</button>
+  </div>
+  <div class="dock">
+   <button id="grip" aria-label="Move toolbar">⠿</button>
+   <button id="mode">Watch</button>
+   <button id="kbd" class="hide-fold" aria-label="Android keyboard" aria-pressed="false" disabled>⌨</button>
+   <button id="zoom" class="hide-fold" aria-label="Zoom">＋</button>
+   <button id="full" class="hide-fold" aria-label="Fullscreen">⛶</button>
+   <button id="fold" aria-label="Collapse toolbar"><span id="foldIcon">⌄</span></button>
+  </div>
+ </footer>
+</main>
+<textarea id="type" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Remote keyboard input"></textarea>
+<script type="module">
+import RFB from './core/rfb.js';
+
+const $ = id => document.getElementById(id);
+const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), bar = $('bar'), panel = $('panel'), kbd = $('type'), keys = $('keys');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const MODE_LABEL = ['Watch', 'Trackpad', 'Direct'];
+const MODE_HINT = [
+ 'Watch only · Drag to pan · Pinch to zoom',
+ 'Drag to move · Tap to click · Hold to drag · Two fingers to scroll',
+ 'Touch the desktop · Hold to drag · Two fingers to scroll · Pinch to zoom',
+];
+const MODE_NAMES = ['watch', 'trackpad', 'direct'];
+
+// The native app owns settings and passes them in the fragment; nothing is stored here.
+const params = new URLSearchParams(location.hash.slice(1));
+const initialSpeed = parseFloat(params.get('speed'));
+let speed = Number.isFinite(initialSpeed) ? clamp(initialSpeed, .5, 3) : 1.4;
+let resolution = ['auto', '1280x720', '1920x1080', 'keep'].includes(params.get('resolution')) ? params.get('resolution') : 'auto';
+let reconnect = params.get('reconnect') !== '0';
+
+let mode = 0;                 // 0 watch, 1 trackpad, 2 direct touch
+let r = null, live = false, generation = 0, retryTimer = 0, retryCount = 0, manualClose = false;
+let z = 1, tx = 0, ty = 0;     // local zoom and pan
+let px = 0, py = 0;            // remote pointer in framebuffer pixels
+const points = new Map();     // active touches
+let start = null, last = null, prevPair = null;
+let moved = false, multi = false, muted = false, dragging = false, startButton = 0;
+let holdTimer = 0, gesture = '', scrollAcc = 0;
+const heldMods = new Map();   // hardware modifier code -> keysym
+const armed = new Set();      // one-shot soft modifiers
+let hintTimer = 0;
+
+const K = {
+ backspace: 0xff08, tab: 0xff09, enter: 0xff0d, esc: 0xff1b, delete: 0xffff,
+ home: 0xff50, end: 0xff57, pageup: 0xff55, pagedown: 0xff56,
+ left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54,
+ ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, meta: 0xffeb,
+};
+const SPECIAL = {
+ Enter: K.enter, Backspace: K.backspace, Tab: K.tab, Escape: K.esc, Delete: K.delete,
+ Home: K.home, End: K.end, PageUp: K.pageup, PageDown: K.pagedown,
+ ArrowLeft: K.left, ArrowUp: K.up, ArrowRight: K.right, ArrowDown: K.down,
+};
+for (let i = 1; i <= 12; i++) SPECIAL['F' + i] = 0xffbe + i - 1;
+const MODKEY = { Control: K.ctrl, Alt: K.alt, Shift: K.shift, Meta: K.meta };
+const KEY_BUTTON = {
+ esc: [K.esc], tab: [K.tab], left: [K.left], up: [K.up], down: [K.down], right: [K.right],
+ enter: [K.enter], back: [K.backspace],
+};
+
+function fbReady() { return live && r && r._sock && r._fbWidth > 0 && r._fbHeight > 0; }
+function canInput() { return fbReady() && mode !== 0; }
+function keyboardActive() { return document.activeElement === kbd; }
+function modeHint() { return MODE_HINT[mode]; }
+
+function hint(text) {
+ $('tipText').textContent = text;
+ clearTimeout(hintTimer);
+ if (text !== modeHint()) hintTimer = setTimeout(() => hint(modeHint()), 1600);
+}
+function setState(text, color) {
+ $('state').textContent = text;
+ $('dot').style.background = color;
+}
+
+function render() {
+ const w = pad.clientWidth, h = pad.clientHeight;
+ tx = clamp(tx, w * (1 - z), 0);
+ ty = clamp(ty, h * (1 - z), 0);
+ scene.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + z + ')';
+ $('zoom').textContent = z > 1.01 ? '−' : '＋';
+ if (!fbReady()) { cursor.style.display = 'none'; return; }
+ px = clamp(px, 0, r._fbWidth - 1);
+ py = clamp(py, 0, r._fbHeight - 1);
+ const b = r._canvas.getBoundingClientRect(), p = pad.getBoundingClientRect();
+ cursor.style.display = mode === 0 ? 'none' : 'block';
+ cursor.style.transform = 'translate(' + (b.left - p.left + px * b.width / r._fbWidth) + 'px,' + (b.top - p.top + py * b.height / r._fbHeight) + 'px)';
+}
+
+function scale(n, a, b, c = a, d = b) {
+ n = clamp(n, 1, 5);
+ tx = c - (a - tx) * n / z;
+ ty = d - (b - ty) * n / z;
+ z = n;
+ render();
+}
+function fit() { z = 1; tx = 0; ty = 0; render(); }
+function zoomToggle() {
+ if (z > 1.01) { fit(); return; }
+ const p = pad.getBoundingClientRect();
+ const cr = cursor.getBoundingClientRect();
+ const ax = mode && cr.width ? cr.left - p.left : p.width / 2;
+ const ay = mode && cr.height ? cr.top - p.top : p.height / 2;
+ scale(2, ax, ay, p.width / 2, p.height / 2);
+}
+
+function pos(e) { const p = pad.getBoundingClientRect(); return { x: e.clientX - p.left, y: e.clientY - p.top }; }
+function pair() {
+ const [a, b] = points.values();
+ return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+function toFb(e) {
+ const b = r._canvas.getBoundingClientRect();
+ const x = (e.clientX - b.left) * r._fbWidth / Math.max(1, b.width);
+ const y = (e.clientY - b.top) * r._fbHeight / Math.max(1, b.height);
+ return { x, y, inside: x >= 0 && y >= 0 && x < r._fbWidth && y < r._fbHeight };
+}
+
+function sendPtr(mask) {
+ if (!canInput()) return;
+ RFB.messages.pointerEvent(r._sock,
+  Math.round(clamp(px, 0, r._fbWidth - 1)),
+  Math.round(clamp(py, 0, r._fbHeight - 1)), mask);
+}
+function sendKey(keysym, down) {
+ if (!canInput() || !keysym) return;
+ RFB.messages.keyEvent(r._sock, keysym, down ? 1 : 0);
+}
+
+function releasePointer() {
+ clearTimeout(holdTimer); holdTimer = 0;
+ if (dragging) sendPtr(0);
+ dragging = false;
+}
+function releaseKeys() {
+ for (const ks of heldMods.values()) sendKey(ks, false);
+ heldMods.clear();
+ armed.clear();
+ syncArmed();
+}
+function releaseAll() {
+ releasePointer();
+ releaseKeys();
+ points.clear();
+ multi = false; moved = false; gesture = ''; scrollAcc = 0;
+}
+
+function keepCursorVisible() {
+ const c = cursor.getBoundingClientRect(), p = pad.getBoundingClientRect();
+ const dx = clamp(c.left, p.left + 22, p.right - 22) - c.left;
+ const dy = clamp(c.top, p.top + 22, p.bottom - 28) - c.top;
+ if (dx || dy) { tx += dx; ty += dy; render(); }
+}
+
+/* ---------- pointer gestures ---------- */
+
+pad.addEventListener('contextmenu', e => e.preventDefault());
+
+pad.addEventListener('pointerdown', e => {
+ if (!panel.hidden) { panel.hidden = true; return; }
+ if (!fbReady()) return;
+ try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+ const p = pos(e);
+ points.set(e.pointerId, p);
+ if (points.size > 1) {
+  clearTimeout(holdTimer); holdTimer = 0;
+  if (dragging) { sendPtr(0); dragging = false; }
+  multi = true; gesture = ''; scrollAcc = 0; prevPair = pair();
+  if (points.size > 2) moved = true;
+  return;
+ }
+ multi = false; moved = false; gesture = ''; muted = false;
+ start = last = p; startButton = e.button;
+ if (mode === 2) directTo(e);
+ render();
+ if (canInput() && !muted && e.button === 0) {
+  holdTimer = setTimeout(() => {
+   if (!points.size || moved || multi || !canInput()) return;
+   dragging = true;
+   sendPtr(1);
+   hint('Dragging · Lift to release');
+  }, 430);
+ }
+});
+
+function directTo(e) {
+ const f = toFb(e);
+ muted = !f.inside;
+ if (f.inside) { px = f.x; py = f.y; }
+ return f.inside;
+}
+
+pad.addEventListener('pointermove', e => {
+ if (!points.has(e.pointerId)) return;
+ const p = pos(e);
+ points.set(e.pointerId, p);
+
+ if (multi) {
+  if (points.size !== 2 || !prevPair) return;
+  const q = pair();
+  const spread = Math.abs(q.d - prevPair.d);
+  const travel = Math.hypot(q.x - prevPair.x, q.y - prevPair.y);
+  if (!gesture) {
+   if (Math.max(spread, travel) < 6) return;
+   gesture = (mode === 0 || spread > travel) ? 'zoom' : 'scroll';
+   moved = true;
+  }
+  if (gesture === 'zoom') {
+   scale(z * q.d / Math.max(1, prevPair.d), prevPair.x, prevPair.y, q.x, q.y);
+  } else {
+   scrollAcc += q.y - prevPair.y;
+   while (Math.abs(scrollAcc) >= 24) {
+    sendPtr(scrollAcc > 0 ? 16 : 8);
+    sendPtr(0);
+    scrollAcc -= 24 * Math.sign(scrollAcc);
+   }
+  }
+  prevPair = q;
+  return;
+ }
+
+ const dx = p.x - last.x, dy = p.y - last.y;
+ last = p;
+ if (Math.hypot(p.x - start.x, p.y - start.y) > 5) { moved = true; clearTimeout(holdTimer); holdTimer = 0; }
+
+ if (mode === 0 || !fbReady()) { tx += dx; ty += dy; render(); return; }
+
+ if (mode === 1) {
+  px += dx * speed;
+  py += dy * speed;
+ } else {
+  if (!directTo(e)) { tx += dx; ty += dy; render(); return; }
+ }
+ render();
+ sendPtr(dragging ? 1 : 0);
+ if (mode === 1 && z > 1) keepCursorVisible();
+});
+
+pad.addEventListener('pointerup', e => {
+ if (!points.delete(e.pointerId)) return;
+ if (points.size) return;
+
+ if (multi) {
+  if (!moved && canInput()) { sendPtr(4); sendPtr(0); hint('Right click'); }
+  releasePointer();
+  points.clear(); multi = false; gesture = '';
+  return;
+ }
+
+ if (canInput() && !moved && !dragging && !muted) {
+  if (mode === 2) { const f = toFb(e); if (f.inside) { px = f.x; py = f.y; } }
+  sendPtr(startButton === 2 ? 4 : 1);
+  sendPtr(0);
+ }
+ if (dragging) { releasePointer(); hint('Released'); }
+ else releasePointer();
+ points.clear(); gesture = '';
+});
+
+function cancelPointers() {
+ releasePointer();
+ points.clear();
+ multi = false; moved = false; gesture = '';
+ render();
+}
+pad.addEventListener('pointercancel', cancelPointers);
+pad.addEventListener('lostpointercapture', e => { if (points.has(e.pointerId)) cancelPointers(); });
+
+pad.addEventListener('wheel', e => {
+ e.preventDefault();
+ if (mode === 0 || !canInput()) {
+  if (mode === 0) {
+   const p = pos(e);
+   scale(z * Math.exp(-e.deltaY / 400), p.x, p.y);
+  }
+  return;
+ }
+ sendPtr(e.deltaY > 0 ? 16 : 8);
+ sendPtr(0);
+}, { passive: false });
+
+/* ---------- keyboard ---------- */
+
+function keysymForChar(ch) {
+ const cp = ch.codePointAt(0);
+ if (cp >= 0x20 && cp <= 0xff) return cp;
+ return 0x01000000 | cp;
+}
+function activeMods() { return ['ctrl', 'alt'].filter(m => armed.has(m)); }
+function modKeysym(m) { return m === 'ctrl' ? K.ctrl : K.alt; }
+function syncArmed() {
+ keys.querySelectorAll('[data-key]').forEach(b => b.classList.toggle('armed', armed.has(b.dataset.key)));
+}
+function tapKey(keysym, mods = activeMods()) {
+ if (!canInput()) return;
+ const list = mods.slice();
+ for (const m of list) sendKey(modKeysym(m), true);
+ sendKey(keysym, true);
+ sendKey(keysym, false);
+ for (const m of list.reverse()) sendKey(modKeysym(m), false);
+ if (mods.length) { armed.clear(); syncArmed(); }
+}
+function typeText(text) {
+ for (const ch of text) {
+  if (ch === '\n' || ch === '\r') tapKey(K.enter);
+  else tapKey(keysymForChar(ch));
+ }
+}
+function drainKbd() {
+ if (!kbd.value) return;
+ const text = kbd.value;
+ kbd.value = '';
+ typeText(text);
+}
+
+kbd.addEventListener('keydown', e => {
+ if (e.isComposing) return;
+ const mod = MODKEY[e.key];
+ if (mod) {
+  e.preventDefault();
+  const id = e.code || e.key;
+  if (!heldMods.has(id)) { heldMods.set(id, mod); sendKey(mod, true); }
+  return;
+ }
+ const special = SPECIAL[e.key];
+ if (special) { e.preventDefault(); tapKey(special); return; }
+ if (e.key.length === 1) { e.preventDefault(); tapKey(keysymForChar(e.key)); }
+});
+kbd.addEventListener('keyup', e => {
+ const mod = MODKEY[e.key];
+ if (!mod) return;
+ e.preventDefault();
+ const id = e.code || e.key;
+ if (heldMods.has(id)) { heldMods.delete(id); sendKey(mod, false); }
+});
+kbd.addEventListener('beforeinput', e => {
+ if (e.isComposing) return;
+ if (e.inputType === 'insertText' && e.data) { e.preventDefault(); typeText(e.data); }
+ else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') { e.preventDefault(); tapKey(K.enter); }
+ else if (e.inputType === 'deleteContentBackward') { e.preventDefault(); tapKey(K.backspace); }
+ else if (e.inputType === 'deleteContentForward') { e.preventDefault(); tapKey(K.delete); }
+});
+kbd.addEventListener('input', e => { if (!e.isComposing) drainKbd(); });
+kbd.addEventListener('compositionend', () => setTimeout(drainKbd, 0));
+kbd.addEventListener('focus', () => showKeys(true));
+kbd.addEventListener('blur', () => setTimeout(() => {
+ if (keyboardActive()) return;
+ showKeys(false);
+ if (resolution !== 'keep') scheduleRemoteResize(300);
+}, 60));
+
+function showKeys(on) {
+ keys.hidden = !on;
+ if (on) panel.hidden = true;
+ $('kbd').classList.toggle('on', on);
+ $('kbd').setAttribute('aria-pressed', on ? 'true' : 'false');
+ if (!on) releaseKeys();
+}
+function toggleKeyboard(force) {
+ const want = force === undefined ? !keyboardActive() : force;
+ if (want && mode === 0) return;
+ if (!want) { kbd.blur(); showKeys(false); return; }
+ kbd.value = '';
+ kbd.focus({ preventScroll: true });
+ showKeys(true);
+}
+
+for (const btn of keys.querySelectorAll('[data-key]')) {
+ btn.addEventListener('pointerdown', e => e.preventDefault());
+ btn.addEventListener('click', () => {
+  const k = btn.dataset.key;
+  if (k === 'ctrl' || k === 'alt') {
+   if (armed.has(k)) armed.delete(k); else armed.add(k);
+   syncArmed();
+   return;
+  }
+  const it = KEY_BUTTON[k];
+  if (it) tapKey(it[0]);
+ });
+}
+
+// Keep the IME open when a toolbar or panel button is pressed.
+document.addEventListener('pointerdown', e => {
+ if (keyboardActive() && e.target.closest('#bar button, #panel button')) e.preventDefault();
+}, { passive: false });
+
+/* ---------- modes ---------- */
+
+function syncPanel() {
+ panel.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', Number(b.dataset.mode) === mode));
+ panel.querySelectorAll('[data-res]').forEach(b => b.classList.toggle('on', b.dataset.res === resolution));
+ $('autoReconnect').checked = reconnect;
+ $('speed').value = speed;
+ $('speedOut').textContent = speed.toFixed(1) + '×';
+}
+function setMode(m) {
+ if (m === mode) { panel.hidden = true; return; }
+ releaseAll();
+ mode = m;
+ if (mode === 0) { kbd.blur(); showKeys(false); }
+ $('mode').textContent = MODE_LABEL[mode];
+ $('kbd').disabled = mode === 0;
+ syncPanel();
+ hint(modeHint());
+ panel.hidden = true;
+ render();
+}
+$('mode').addEventListener('click', () => { panel.hidden = !panel.hidden; syncPanel(); });
+panel.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(Number(b.dataset.mode))));
+panel.querySelectorAll('[data-res]').forEach(b => b.addEventListener('click', () => {
+ resolution = b.dataset.res;
+ syncPanel();
+ updateHash();
+ scheduleRemoteResize(0);
+}));
+$('speed').addEventListener('input', e => {
+ speed = clamp(parseFloat(e.target.value) || 1.4, .5, 3);
+ $('speedOut').textContent = speed.toFixed(1) + '×';
+ updateHash();
+});
+$('autoReconnect').addEventListener('change', e => { reconnect = e.target.checked; updateHash(); });
+$('fit').addEventListener('click', () => { fit(); panel.hidden = true; });
+$('end').addEventListener('click', () => { panel.hidden = true; disconnect(); });
+$('kbd').addEventListener('click', () => toggleKeyboard());
+$('zoom').addEventListener('click', zoomToggle);
+$('full').addEventListener('click', async () => {
+ try {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await app.requestFullscreen();
+ } catch (err) { hint('Fullscreen unavailable'); }
+});
+$('fold').addEventListener('click', () => {
+ panel.hidden = true;
+ if (!bar.classList.contains('fold') && keyboardActive()) toggleKeyboard(false);
+ bar.classList.toggle('fold');
+ clampBar();
+});
+$('retry').addEventListener('click', () => { retryCount = 0; connect(); });
+
+function updateHash() {
+ const p = new URLSearchParams();
+ p.set('speed', speed.toFixed(1));
+ p.set('resolution', resolution);
+ p.set('reconnect', reconnect ? '1' : '0');
+ try { history.replaceState(null, '', '#' + p.toString()); } catch (err) { /* ignore */ }
+}
+
+/* ---------- toolbar drag ---------- */
+
+let barDrag = null;
+$('grip').addEventListener('pointerdown', e => {
+ const rect = bar.getBoundingClientRect(), ar = app.getBoundingClientRect();
+ barDrag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+ bar.style.transform = 'none';
+ bar.style.left = (rect.left - ar.left) + 'px';
+ bar.style.top = (rect.top - ar.top) + 'px';
+ bar.style.right = 'auto';
+ bar.style.bottom = 'auto';
+ try { $('grip').setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+ e.preventDefault();
+});
+$('grip').addEventListener('pointermove', e => {
+ if (!barDrag || e.pointerId !== barDrag.id) return;
+ const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
+ bar.style.left = clamp(e.clientX - ar.left - barDrag.dx, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
+ bar.style.top = clamp(e.clientY - ar.top - barDrag.dy, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
+});
+function endBarDrag(e) { if (barDrag && e.pointerId === barDrag.id) barDrag = null; }
+$('grip').addEventListener('pointerup', endBarDrag);
+$('grip').addEventListener('pointercancel', endBarDrag);
+
+function clampBar() {
+ if (!bar.style.left) return;
+ const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
+ bar.style.left = clamp(parseFloat(bar.style.left) || 0, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
+ bar.style.top = clamp(parseFloat(bar.style.top) || 0, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
+}
+
+/* ---------- responsive desktop size ---------- */
+
+let lastW = window.innerWidth, lastH = window.innerHeight;
+let resizeTimer = 0, fitTimer = 0;
+
+function scheduleRemoteResize(delay = 450) {
+ clearTimeout(resizeTimer);
+ resizeTimer = setTimeout(applyResolution, delay);
+}
+function applyResolution() {
+ if (!fbReady() || resolution === 'keep' || keyboardActive()) return;
+ if (dragging) { scheduleRemoteResize(500); return; }
+ let w, h;
+ if (resolution === 'auto') {
+  const box = pad.getBoundingClientRect();
+  const aspect = clamp(box.width / Math.max(1, box.height), 0.3, 3.5);
+  h = 800;
+  w = Math.round(h * aspect);
+  w = clamp(w, 480, 2560);
+  h = clamp(Math.round(w / aspect), 320, 1600);
+  w = Math.round(h * aspect);
+ } else {
+  [w, h] = resolution.split('x').map(Number);
+ }
+ if (!w || !h) return;
+ if (w === r._fbWidth && h === r._fbHeight) return;
+ try {
+  RFB.messages.setDesktopSize(r._sock, w, h, r._screenID, r._screenFlags);
+  hint('Desktop ' + w + '×' + h);
+ } catch (err) {
+  hint('Resize unavailable');
+ }
+}
+function onViewportChange() {
+ const w = window.innerWidth, h = window.innerHeight;
+ if (w === lastW && h === lastH) return;
+ const widthChanged = w !== lastW;
+ lastW = w; lastH = h;
+ clearTimeout(fitTimer);
+ fitTimer = setTimeout(render, 120);
+ if (widthChanged || !keyboardActive()) scheduleRemoteResize();
+ clampBar();
+}
+window.addEventListener('resize', onViewportChange);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
+
+/* ---------- connection ---------- */
+
+function wsUrl() {
+ const u = new URL('./view', location.href);
+ u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+ return u.href;
+}
+function teardown() {
+ releaseAll();
+ if (r) { try { r.disconnect(); } catch (err) { /* ignore */ } }
+ r = null;
+ live = false;
+ scene.replaceChildren();
+ render();
+}
+function connect() {
+ clearTimeout(retryTimer); retryTimer = 0;
+ const gen = ++generation;
+ teardown();
+ manualClose = false;
+ setState('Connecting…', '#f8bd76');
+ $('retry').hidden = true;
+ const rfb = new RFB(scene, wsUrl(), { shared: true });
+ r = rfb;
+ rfb.viewOnly = true;
+ rfb.scaleViewport = true;
+ rfb.resizeSession = false;
+ rfb.clipViewport = false;
+ rfb.dragViewport = false;
+ rfb.focusOnClick = false;
+ rfb.background = '#100f17';
+
+ rfb.addEventListener('connect', () => {
+  if (gen !== generation) return;
+  live = true; retryCount = 0;
+  setState('Live', '#70dfc0');
+  $('retry').hidden = true;
+  px = rfb._fbWidth / 2;
+  py = rfb._fbHeight / 2;
+  render();
+  if (resolution !== 'keep') setTimeout(applyResolution, 700);
+ });
+ rfb.addEventListener('desktopname', e => {
+  if (gen !== generation) return;
+  if (e.detail.name) $('title').textContent = e.detail.name;
+ });
+ rfb.addEventListener('disconnect', () => {
+  if (gen !== generation) return;
+  live = false;
+  releaseAll();
+  scene.replaceChildren();
+  render();
+  setState('Offline', '#f8bd76');
+  $('retry').hidden = false;
+  if (!manualClose && reconnect && !document.hidden && retryCount < 6) {
+   const delay = Math.min(8000, 500 * 2 ** retryCount);
+   retryCount++;
+   setState('Retry in ' + Math.round(delay / 1000) + 's…', '#f8bd76');
+   retryTimer = setTimeout(() => { retryTimer = 0; if (!document.hidden) connect(); }, delay);
+  }
+ });
+ rfb.addEventListener('credentialsrequired', () => {
+  if (gen !== generation) return;
+  setState('Password required', '#f8bd76');
+  hint('This desktop asks for a password the viewer cannot provide');
+ });
+ rfb.addEventListener('securityfailure', e => {
+  if (gen !== generation) return;
+  setState('Security failed', '#f8bd76');
+  hint(e.detail.reason || 'Security handshake failed');
+ });
+}
+function disconnect() {
+ manualClose = true;
+ generation++;
+ clearTimeout(retryTimer); retryTimer = 0;
+ teardown();
+ setState('Disconnected', '#f8bd76');
+ $('retry').hidden = false;
+}
+document.addEventListener('visibilitychange', () => {
+ if (document.hidden) {
+  releaseAll();
+  toggleKeyboard(false);
+ } else if (!live && !manualClose && reconnect && !retryTimer) {
+  connect();
+ }
+});
+window.addEventListener('pagehide', () => {
+ manualClose = true;
+ generation++;
+ releaseAll();
+ try { r && r.disconnect(); } catch (err) { /* ignore */ }
+});
+
+/* ---------- init ---------- */
+
+$('mode').textContent = MODE_LABEL[mode];
+$('kbd').disabled = mode === 0;
+syncPanel();
+syncArmed();
+hint(modeHint());
+render();
+connect();
+</script>
+</body>
+</html>
