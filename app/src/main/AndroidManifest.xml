@@ -182,10 +182,12 @@
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
-        <!-- Cloud Desktop: the remote desktop of a cloud machine, in its own task like the terminal -->
+        <!-- Cloud Desktop: the remote desktop of a cloud machine, in its own task like the terminal and in its own
+             process, so the main process's WebView debugging can never inspect this window -->
         <activity
             android:name=".ui.cloud.CloudDesktopActivity"
             android:exported="false"
+            android:process=":clouddesktop"
             android:label="Cloud Desktop"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"

@@ -107,6 +107,14 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         ai.antigem.crash.CrashHandler.install(this)
         // the crash screen's own process needs none of the startup below
         if (ai.antigem.crash.CrashHandler.isCrashProcess(this)) return
+        // Cloud Desktop has its own process (:clouddesktop in the manifest), out of reach of the main process's
+        // WebView debugging: it needs the theme and the language for its window, none of the services below.
+        // WebViewDataDir already gave this process its own WebView folder (attachBaseContext).
+        if (isCloudDesktopProcess()) {
+            ai.antigem.theme.ThemeManager.init(this)
+            ai.antigem.i18n.LanguageManager.init(this)
+            return
+        }
         // loads the saved server addresses, Remote mode and the SSH key into memory before anything connects
         ai.antigem.data.preferences.AuthPreferences(this)
         // whether replies show their cost (Settings → Appearance), from the prefs file just read
@@ -220,6 +228,17 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         }
     }
 
+    /** True in the `:clouddesktop` process, which hosts only Cloud Desktop (see AndroidManifest.xml). */
+    private fun isCloudDesktopProcess(): Boolean = processName().endsWith(CLOUD_DESKTOP_PROCESS_SUFFIX)
+
+    /**
+     * This process's name. [Application.getProcessName] is Android 9+; on older phones the name comes from
+     * /proc/self/cmdline, the same fallback the crash handler uses.
+     */
+    private fun processName(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Application.getProcessName()
+        else runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000') }.getOrDefault(packageName)
+
     private fun isOfficialRelease(): Boolean = runCatching {
         val signatures: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val info = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return false
@@ -237,6 +256,9 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
     private companion object {
         // SHA-256 of the release.jks certificate (alias "antigem"). Public, safe to commit.
         const val RELEASE_CERT_SHA256 = "CCF2C681063BA941641519E4EAC7F024E92880CCD06EED5070DAA9717380F315"
+
+        /** The process Cloud Desktop runs in (the manifest's android:process). */
+        const val CLOUD_DESKTOP_PROCESS_SUFFIX = ":clouddesktop"
     }
 }
 
