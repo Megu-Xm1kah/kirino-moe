@@ -11,7 +11,7 @@
 :root{--head:42px;--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
-main{position:relative;height:100vh;height:100dvh;min-height:240px;overflow:hidden;background:var(--ink)}
+main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var(--ink)}
 header{position:relative;z-index:6;height:var(--head);display:flex;align-items:center;gap:9px;padding:0 14px;background:#191724;font-size:13px}
 header i{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none}
 header b{min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -28,23 +28,24 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
 #bar button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:42px;height:42px;padding:0 10px;border:0;border-radius:21px;background:none;color:#fff;font:600 13px system-ui;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #bar button:active{background:#ffffff22}
 #bar button:disabled{opacity:.35}
-#mode{background:var(--accent);color:#2b174b;padding:0 14px}
-#mode:active{background:#c9b4f5}
+#settings{background:var(--accent);color:#2b174b;padding:0 14px}
+#settings:active{background:#c9b4f5}
 #grip{cursor:move;touch-action:none;color:#c9b8e8;font-size:18px}
 #foldIcon{display:inline-block;transition:transform .2s}
 #bar.fold #foldIcon{transform:rotate(180deg)}
 #bar.fold #keys{display:none!important}
 #bar.fold .hide-fold{display:none}
 #bar.fold #kbd.on{display:flex}
+#bar .modes{display:flex;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f}
+#bar .modes button{flex:1;height:34px;min-width:0;padding:0 6px;border-radius:12px;background:#2a2440;color:#fff;font:600 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;touch-action:manipulation}
+#bar .modes button.on{background:var(--accent);color:#2b174b}
+#bar.fold .modes{display:none}
 #keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:100%;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f}
 #keys button{height:36px;min-width:0;padding:0 4px;font-size:13px;background:#2a2440}
 #keys button.armed{background:var(--accent);color:#2b174b}
 #keys button.on{background:#493660;color:#ead9ff}
 #keys button[data-layer="fn"]{font-size:11px}
-#panel{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;gap:9px;width:min(330px,94vw);max-height:min(72vh,calc(100% - 110px));overflow:auto;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777}
-#panel .modes{display:flex;gap:4px}
-#panel .modes button{flex:1;min-width:0;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;touch-action:manipulation}
-#panel .modes button.on{background:#493660;color:#ead9ff}
+#panel{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 116px);transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;gap:9px;width:min(330px,94vw);max-height:min(72vh,calc(100% - 110px));overflow:auto;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777}
 #panel .res{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 #panel .res button{min-width:0;height:34px;padding:0 4px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;white-space:nowrap;touch-action:manipulation}
 #panel .res button.on{background:#493660;color:#ead9ff}
@@ -63,15 +64,16 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
  header small{font-size:10px}
  #bar{padding:4px;border-radius:20px;bottom:max(8px,env(safe-area-inset-bottom))}
  #bar button{height:36px;min-width:38px;font-size:12px}
- #mode{padding:0 11px}
+ #bar .modes button{height:30px;font-size:11px}
+ #settings{padding:0 11px}
  #tip{display:none}
- #panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 58px);max-height:calc(100% - 84px);padding:10px;gap:7px}
+ #panel{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 92px);max-height:calc(100% - 84px);padding:10px;gap:7px}
  #panel p{display:none}
  #keys button{height:32px;min-width:34px}
 }
 @media (max-width:380px){
  #bar button{min-width:38px;padding:0 8px}
- #mode{padding:0 10px;font-size:12px}
+ #settings{padding:0 10px;font-size:12px}
 }
 </style>
 </head>
@@ -89,11 +91,6 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
  </article>
  <div id="tip"><span id="tipText">Watch only · Drag to pan · Pinch to zoom</span></div>
  <div id="panel" hidden>
-  <div class="modes">
-   <button data-mode="0" class="on">Watch</button>
-   <button data-mode="1">Trackpad</button>
-   <button data-mode="2">Direct touch</button>
-  </div>
   <label for="speed">Cursor speed <output id="speedOut">1.4×</output></label>
   <input id="speed" type="range" min=".5" max="3" step=".1" value="1.4">
   <div class="res">
@@ -108,6 +105,11 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
   <p>Two-finger tap is a right click. Hold, then drag, to drag. ⌨ opens the Android keyboard.</p>
  </div>
  <footer id="bar">
+  <div class="modes" role="group" aria-label="Input mode">
+   <button data-mode="0" class="on" aria-pressed="true">Watch</button>
+   <button data-mode="1" aria-pressed="false">Trackpad</button>
+   <button data-mode="2" aria-pressed="false">Direct touch</button>
+  </div>
   <div id="keys" hidden>
    <button data-key="ctrl" data-layer="nav">Ctrl</button>
    <button data-key="alt" data-layer="nav">Alt</button>
@@ -135,7 +137,7 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
   </div>
   <div class="dock">
    <button id="grip" aria-label="Move toolbar">⠿</button>
-   <button id="mode">Watch</button>
+   <button id="settings" aria-label="Viewer settings">⚙</button>
    <button id="kbd" class="hide-fold" aria-label="Android keyboard" aria-pressed="false" disabled>⌨</button>
    <button id="zoom" class="hide-fold" aria-label="Zoom">＋</button>
    <button id="full" class="hide-fold" aria-label="Fullscreen">⛶</button>
@@ -151,7 +153,6 @@ const $ = id => document.getElementById(id);
 const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), bar = $('bar'), panel = $('panel'), kbd = $('type'), keys = $('keys');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const MODE_LABEL = ['Watch', 'Trackpad', 'Direct'];
 const MODE_HINT = [
  'Watch only · Drag to pan · Pinch to zoom',
  'Drag to move · Tap to click · Hold to drag · Two fingers to scroll',
@@ -502,6 +503,7 @@ function showKeys(on) {
  $('kbd').classList.toggle('on', on);
  $('kbd').setAttribute('aria-pressed', on ? 'true' : 'false');
  if (!on) { releaseKeys(); setFnLayer(false); }
+ placePanel();
 }
 function toggleKeyboard(force) {
  const want = force === undefined ? !keyboardActive() : force;
@@ -536,7 +538,11 @@ document.addEventListener('pointerdown', e => {
 /* ---------- modes ---------- */
 
 function syncPanel() {
- panel.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', Number(b.dataset.mode) === mode));
+ document.querySelectorAll('[data-mode]').forEach(b => {
+  const on = Number(b.dataset.mode) === mode;
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+ });
  panel.querySelectorAll('[data-res]').forEach(b => b.classList.toggle('on', b.dataset.res === resolution));
  $('autoReconnect').checked = reconnect;
  $('speed').value = speed;
@@ -547,15 +553,36 @@ function setMode(m) {
  releaseAll();
  mode = m;
  if (mode === 0) { kbd.blur(); showKeys(false); }
- $('mode').textContent = MODE_LABEL[mode];
  $('kbd').disabled = mode === 0;
  syncPanel();
  hint(modeHint());
  panel.hidden = true;
  render();
 }
-$('mode').addEventListener('click', () => { panel.hidden = !panel.hidden; syncPanel(); });
-panel.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(Number(b.dataset.mode))));
+$('settings').addEventListener('click', () => {
+ panel.hidden = !panel.hidden;
+ if (!panel.hidden) { syncPanel(); placePanel(); }
+});
+// Modes answer to pointerup as well as click: a WebView can drop a synthesized
+// click after a prevented pointerdown, and the guard keeps one tap to one switch.
+document.querySelectorAll('[data-mode]').forEach(b => {
+ let sx = 0, sy = 0, down = false, last = 0;
+ const activate = () => {
+  const now = Date.now();
+  if (now - last < 400) return;
+  last = now;
+  setMode(Number(b.dataset.mode));
+ };
+ b.addEventListener('pointerdown', e => { down = true; sx = e.clientX; sy = e.clientY; });
+ b.addEventListener('pointerup', e => {
+  if (!down) return;
+  down = false;
+  if (e.pointerType === 'mouse' || Math.hypot(e.clientX - sx, e.clientY - sy) > 14) return;
+  activate();
+ });
+ b.addEventListener('pointercancel', () => { down = false; });
+ b.addEventListener('click', activate);
+});
 panel.querySelectorAll('[data-res]').forEach(b => b.addEventListener('click', () => {
  resolution = b.dataset.res;
  syncPanel();
@@ -590,6 +617,7 @@ $('fold').addEventListener('click', () => {
  if (!bar.classList.contains('fold') && keyboardActive()) toggleKeyboard(false);
  bar.classList.toggle('fold');
  clampBar();
+ placePanel();
 });
 $('retry').addEventListener('click', () => { retryCount = 0; connect(); });
 
@@ -621,7 +649,7 @@ $('grip').addEventListener('pointermove', e => {
  bar.style.left = clamp(e.clientX - ar.left - barDrag.dx, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
  bar.style.top = clamp(e.clientY - ar.top - barDrag.dy, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
 });
-function endBarDrag(e) { if (barDrag && e.pointerId === barDrag.id) barDrag = null; }
+function endBarDrag(e) { if (barDrag && e.pointerId === barDrag.id) { barDrag = null; placePanel(); } }
 $('grip').addEventListener('pointerup', endBarDrag);
 $('grip').addEventListener('pointercancel', endBarDrag);
 
@@ -630,6 +658,14 @@ function clampBar() {
  const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
  bar.style.left = clamp(parseFloat(bar.style.left) || 0, 4, Math.max(4, ar.width - br.width - 4)) + 'px';
  bar.style.top = clamp(parseFloat(bar.style.top) || 0, 4, Math.max(4, ar.height - br.height - 4)) + 'px';
+}
+// The panel floats just above the toolbar, whatever its height or place.
+function placePanel() {
+ if (panel.hidden) return;
+ const ar = app.getBoundingClientRect(), br = bar.getBoundingClientRect();
+ const bottom = clamp(ar.bottom - br.top + 6, 56, Math.max(56, ar.height - 120));
+ panel.style.bottom = bottom + 'px';
+ panel.style.maxHeight = Math.max(96, ar.height - bottom - 10) + 'px';
 }
 
 /* ---------- responsive desktop size ---------- */
@@ -687,6 +723,7 @@ function onViewportChange() {
  fitTimer = setTimeout(render, 120);
  if (widthChanged || !keyboardActive()) scheduleRemoteResize();
  clampBar();
+ placePanel();
 }
 window.addEventListener('resize', onViewportChange);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
@@ -793,7 +830,6 @@ window.addEventListener('pagehide', () => {
 
 /* ---------- init ---------- */
 
-$('mode').textContent = MODE_LABEL[mode];
 $('kbd').disabled = mode === 0;
 syncPanel();
 syncArmed();
