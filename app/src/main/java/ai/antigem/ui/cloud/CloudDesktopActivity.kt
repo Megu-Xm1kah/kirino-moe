@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -97,6 +98,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -127,6 +129,9 @@ class CloudDesktopActivity : ComponentActivity() {
     companion object {
         private const val KEY_VIEWER = "viewer"
 
+        /** How long a hidden window keeps its session (and WebView) before it is released. */
+        private const val HIDDEN_GRACE_MS = 60_000L
+
         /** The Cloud Desktop window (the launcher and app tools open it). */
         fun intent(context: Context): Intent =
             Intent(context, CloudDesktopActivity::class.java)
@@ -139,6 +144,20 @@ class CloudDesktopActivity : ComponentActivity() {
 
     /** Whether the viewer (not setup) is on screen; kept across a rotation. */
     private var showingViewer = false
+
+    private val hiddenHandler = Handler(Looper.getMainLooper())
+
+    /** Runs after [HIDDEN_GRACE_MS] in the background: closes the tunnel and the local server. */
+    private val releaseHidden = Runnable { session.stop() }
+
+    /** Setup is portrait; the remote desktop is landscape only. */
+    private fun applyOrientation(viewer: Boolean) {
+        requestedOrientation = if (viewer) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -164,6 +183,8 @@ class CloudDesktopActivity : ComponentActivity() {
         val startInViewer =
             showingViewer || (savedInstanceState == null && CloudDesktopPrefs.hasKey(this))
         showingViewer = startInViewer
+        // Before the first frame, so setup never flashes in landscape (and the viewer never in portrait).
+        applyOrientation(startInViewer)
 
         setContent {
             GeminiTheme(darkTheme = true) {
@@ -171,7 +192,10 @@ class CloudDesktopActivity : ComponentActivity() {
 
                 // No secret of this screen is saveable: the key field is a plain remember, and
                 // only which page is open goes into the bundle.
-                LaunchedEffect(viewer) { showingViewer = viewer }
+                LaunchedEffect(viewer) {
+                    showingViewer = viewer
+                    applyOrientation(viewer)
+                }
 
                 BackHandler(enabled = viewer) {
                     viewer = false
@@ -205,8 +229,15 @@ class CloudDesktopActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // coming back from Home, another app or the lock screen: the session was closed in
-        // onStop, so it starts again with a fresh ticket; a rotation keeps the running one.
+        // Visible again (a quick app switch, Recents or the lock screen): keep what was running
+        // instead of releasing it. The WebView and the viewer's zoom stay exactly as they were.
+        hiddenHandler.removeCallbacks(releaseHidden)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Start only in the foreground. A session kept through the hidden grace is a no-op, and
+        // nothing is started or renewed while the window is hidden.
         if (showingViewer) session.start(this)
     }
 
@@ -214,15 +245,25 @@ class CloudDesktopActivity : ComponentActivity() {
         super.onPause()
         // The lock screen can cover the window without a rotation: end the session right away.
         if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            hiddenHandler.removeCallbacks(releaseHidden)
             session.stop()
         }
     }
 
     override fun onStop() {
-        // Leaving the app (or locking the phone) ends the remote session. A rotation is not a
-        // leave: the view model keeps the server and the new window reloads it.
-        if (!isChangingConfigurations) session.stop()
+        // Recents, Home or another app: keep the session (and the live WebView) for a short
+        // grace period so a quick switch back does not reload the desktop or lose its zoom.
+        // After that the tunnel and server are closed; a rotation is not a leave at all.
+        if (!isChangingConfigurations) {
+            hiddenHandler.removeCallbacks(releaseHidden)
+            hiddenHandler.postDelayed(releaseHidden, HIDDEN_GRACE_MS)
+        }
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        hiddenHandler.removeCallbacks(releaseHidden)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -260,12 +301,31 @@ private fun SetupScreen(
     var reconnect by rememberSaveable { mutableStateOf(CloudDesktopPrefs.reconnect(context)) }
     var key by remember { mutableStateOf("") }
     var keyVisible by remember { mutableStateOf(false) }
+    /** [key] came from the encrypted saved key (not typed): hide it again when the app leaves. */
+    var revealedSaved by remember { mutableStateOf(false) }
     var hasKey by remember { mutableStateOf(CloudDesktopPrefs.hasKey(context)) }
     var confirmForget by remember { mutableStateOf(false) }
     var setupError by remember { mutableStateOf<String?>(null) }
     val sessionError = session.error.takeIf { session.state == CloudViewerState.Failed }
     val typedKey = key.trim()
     val keyInvalid = typedKey.isNotEmpty() && !validCloudKey(typedKey)
+
+    // The saved key is only decrypted for an explicit reveal. Backgrounding the app masks it
+    // again and drops the plaintext from memory.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                keyVisible = false
+                if (revealedSaved) {
+                    key = ""
+                    revealedSaved = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // The key field and the desktop are outside Android's autofill.
     DisposableEffect(localView) {
@@ -278,10 +338,15 @@ private fun SetupScreen(
         }
     }
 
+    // Surface, not a bare Column: it supplies the theme's content colour (light text on the dark
+    // background) instead of Compose's default black.
+    Surface(
+        Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .safeDrawingPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
@@ -313,10 +378,14 @@ private fun SetupScreen(
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = key,
-            onValueChange = { key = it },
+            onValueChange = {
+                key = it
+                // An edit is a replacement, not the revealed saved key any more.
+                revealedSaved = false
+            },
             label = { Text("Private key") },
             placeholder = {
-                Text(if (hasKey) "Saved · enter a new key to replace it" else "InstaBox API key")
+                Text(if (hasKey) "Saved · tap the eye to reveal, or type a new key" else "InstaBox API key")
             },
             visualTransformation =
                 if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -328,10 +397,34 @@ private fun SetupScreen(
             singleLine = true,
             isError = keyInvalid,
             trailingIcon = {
-                IconButton(onClick = { keyVisible = !keyVisible }) {
+                IconButton(onClick = {
+                    when {
+                        keyVisible -> {
+                            keyVisible = false
+                            // Do not keep the decrypted saved key around after it is masked.
+                            if (revealedSaved) {
+                                key = ""
+                                revealedSaved = false
+                            }
+                        }
+                        key.isEmpty() && hasKey -> {
+                            // Explicit tap: decrypt the saved key just for this view.
+                            val saved = CloudDesktopPrefs.loadKey(context)
+                            if (saved != null) {
+                                key = saved
+                                revealedSaved = true
+                                keyVisible = true
+                            } else {
+                                hasKey = false
+                                setupError = "The saved key can't be read. Enter it again."
+                            }
+                        }
+                        else -> keyVisible = true
+                    }
+                }) {
                     Icon(
                         if (keyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        if (keyVisible) "Hide key" else "Show key"
+                        if (keyVisible) "Hide key" else "Show saved key"
                     )
                 }
             },
@@ -339,15 +432,35 @@ private fun SetupScreen(
                 Text(
                     when {
                         keyInvalid -> "The key starts with ibk_ and uses only letters, digits, _ and -."
-                        hasKey -> "Stored encrypted in Android Keystore. It is never shown again."
+                        revealedSaved -> "The saved key, shown only until you leave this screen. Edits replace it."
+                        hasKey -> "Stored encrypted in Android Keystore. Tap the eye to reveal it."
                         else -> "Stored encrypted in Android Keystore, never in plain text."
                     }
                 )
             },
             modifier = Modifier.fillMaxWidth()
         )
-        if (hasKey) {
-            TextButton(onClick = { confirmForget = true }) { Text("Forget saved key") }
+        if (hasKey || typedKey.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (typedKey.isNotEmpty() && !keyInvalid) {
+                    TextButton(onClick = {
+                        setupError = null
+                        runCatching { CloudDesktopPrefs.saveKey(context, typedKey) }
+                            .onSuccess {
+                                key = ""
+                                keyVisible = false
+                                revealedSaved = false
+                                hasKey = true
+                            }
+                            .onFailure {
+                                setupError = "The private key could not be saved securely."
+                            }
+                    }) { Text("Save key") }
+                }
+                if (hasKey) {
+                    TextButton(onClick = { confirmForget = true }) { Text("Forget saved key") }
+                }
+            }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -414,6 +527,8 @@ private fun SetupScreen(
                         )
                     }.onSuccess {
                         key = ""
+                        keyVisible = false
+                        revealedSaved = false
                         hasKey = CloudDesktopPrefs.hasKey(context)
                         onConnect()
                     }.onFailure {
@@ -429,6 +544,7 @@ private fun SetupScreen(
         }
         Spacer(Modifier.height(24.dp))
     }
+    }
 
     if (confirmForget) {
         AlertDialog(
@@ -440,6 +556,8 @@ private fun SetupScreen(
                     CloudDesktopPrefs.forgetKey(context)
                     hasKey = false
                     key = ""
+                    keyVisible = false
+                    revealedSaved = false
                     confirmForget = false
                     session.stop()
                 }) { Text("Forget") }
