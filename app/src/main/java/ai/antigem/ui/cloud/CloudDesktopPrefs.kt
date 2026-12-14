@@ -1,0 +1,169 @@
+package ai.antigem.ui.cloud
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Cloud Desktop settings: the machine name, the viewer preferences and the InstaBox private key.
+ *
+ * The key is only ever stored encrypted: an AES/GCM key made by Android Keystore wraps it, and that
+ * key's material never leaves the phone's security chip. No file on the phone holds the key in
+ * plaintext, and it is never written to a saved state bundle or an intent.
+ */
+object CloudDesktopPrefs {
+    const val DEFAULT_MACHINE = "kirino-lab"
+
+    /** Fragment values the viewer reads; "auto" fits the desktop to the window. */
+    const val RESOLUTION_AUTO = "auto"
+    const val RESOLUTION_720 = "1280x720"
+    const val RESOLUTION_1080 = "1920x1080"
+    const val RESOLUTION_KEEP = "keep"
+    val RESOLUTIONS = listOf(RESOLUTION_AUTO, RESOLUTION_720, RESOLUTION_1080, RESOLUTION_KEEP)
+
+    const val DEFAULT_SPEED = 1.4f
+
+    private const val PREFS = "cloud_desktop"
+    private const val KEY_MACHINE = "machine"
+    private const val KEY_SECRET = "private_key"
+    private const val KEY_SPEED = "speed"
+    private const val KEY_RESOLUTION = "resolution"
+    private const val KEY_RECONNECT = "reconnect"
+
+    private const val KEYSTORE = "AndroidKeyStore"
+    private const val ALIAS = "cloud_desktop_private_key"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // ---------------------------------------------------------------- machine and viewer
+
+    fun machine(context: Context): String =
+        prefs(context).getString(KEY_MACHINE, null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_MACHINE
+
+    fun setMachine(context: Context, machine: String) {
+        prefs(context).edit()
+            .putString(KEY_MACHINE, machine.trim().ifEmpty { DEFAULT_MACHINE })
+            .apply()
+    }
+
+    fun speed(context: Context): Float =
+        prefs(context).getFloat(KEY_SPEED, DEFAULT_SPEED).coerceIn(0.5f, 3f)
+
+    fun setSpeed(context: Context, speed: Float) {
+        prefs(context).edit().putFloat(KEY_SPEED, speed.coerceIn(0.5f, 3f)).apply()
+    }
+
+    fun resolution(context: Context): String =
+        prefs(context).getString(KEY_RESOLUTION, RESOLUTION_AUTO)?.takeIf { it in RESOLUTIONS }
+            ?: RESOLUTION_AUTO
+
+    fun setResolution(context: Context, resolution: String) {
+        prefs(context).edit()
+            .putString(KEY_RESOLUTION, resolution.takeIf { it in RESOLUTIONS } ?: RESOLUTION_AUTO)
+            .apply()
+    }
+
+    fun reconnect(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RECONNECT, true)
+
+    fun setReconnect(context: Context, reconnect: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RECONNECT, reconnect).apply()
+    }
+
+    // ---------------------------------------------------------------- private key
+
+    /** Whether a key is stored (it can still fail to decrypt if its Keystore key is gone). */
+    fun hasKey(context: Context): Boolean =
+        !prefs(context).getString(KEY_SECRET, null).isNullOrEmpty()
+
+    /**
+     * The saved key, decrypted, or null when none is saved or it can't be read any more (the
+     * Keystore key was deleted, or the stored text was changed). The caller should not keep it.
+     */
+    fun loadKey(context: Context): String? {
+        val blob = prefs(context).getString(KEY_SECRET, null) ?: return null
+        return runCatching {
+            val bytes = Base64.decode(blob, Base64.NO_WRAP)
+            require(bytes.size > IV_BYTES)
+            val key = wrappingKey(create = false) ?: return@runCatching null
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    /** Encrypts and stores [key]; the plaintext is not written anywhere. */
+    fun saveKey(context: Context, key: String) {
+        val plain = key.trim().toByteArray(Charsets.UTF_8)
+        try {
+            require(plain.isNotEmpty()) { "The private key is empty" }
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(create = true) ?: error("No Keystore key"))
+            val iv = cipher.iv
+            check(iv.size == IV_BYTES) { "Unexpected IV" }
+            val encrypted = cipher.doFinal(plain)
+            val blob = Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
+            prefs(context).edit().putString(KEY_SECRET, blob).apply()
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    /** Drops the saved key and the Keystore key that wraps it; it cannot be recovered. */
+    fun forgetKey(context: Context) {
+        prefs(context).edit().remove(KEY_SECRET).apply()
+        runCatching {
+            KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS)
+        }
+    }
+
+    /** Everything the setup screen edits, saved at once; a non-blank [key] replaces the saved one. */
+    fun save(
+        context: Context,
+        machine: String,
+        speed: Float,
+        resolution: String,
+        reconnect: Boolean,
+        key: String?
+    ) {
+        setMachine(context, machine)
+        setSpeed(context, speed)
+        setResolution(context, resolution)
+        setReconnect(context, reconnect)
+        if (!key.isNullOrBlank()) saveKey(context, key)
+    }
+
+    // ---------------------------------------------------------------- Keystore
+
+    /** The AES/GCM wrapping key; with [create] false it is only read, never made. */
+    @Synchronized
+    private fun wrappingKey(create: Boolean): SecretKey? {
+        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
+        if (!create) return null
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+}
