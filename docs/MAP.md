@@ -94,6 +94,11 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/bubble` · `FloatingChatActivity.kt` Hosts floating chat.
 - `ui/attention` · `AttentionBanner.kt` Shows pending chat attention.
 - `ui/cloud` · `AgyCloudUi.kt` Presents AGY cloud controls and status.
+- `ui/cloud` · `CloudDesktopActivity.kt` Hosts the separate Cloud Desktop window, connection settings and restricted viewer.
+- `ui/cloud` · `CloudDesktopPrefs.kt` Saves desktop preferences and encrypts the InstaBox key with Android Keystore.
+- `ui/cloud` · `CloudDesktopServer.kt` Resolves and resumes an InstaBox machine, serves bundled assets on loopback and relays the desktop stream.
+- `app/src/main/assets/cloud/index.html` Handles watch mode, touch gestures, keyboard input and remote display sizing.
+- `app/src/main/assets/cloud/core/` and `vendor/` contain noVNC 1.7.0. See `LICENSE-noVNC.txt` and `LICENSE.MPL-2.0` in the same asset bundle.
 - `ui/claude` · `ClaudeSettingsScreen.kt` Hosts Claude Code settings pages.
 - `ui/codex` · `CodexSettingsScreen.kt` Hosts Codex settings, including the CLI diagnostics report and warnings.
 - `ui/dsh` · `DshSettingsScreen.kt` Hosts DeepSeek Harness settings pages.
@@ -279,6 +284,7 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 - Terminal: `TerminalActivity.kt` or `MainActivity.kt` → `ui/components/LocalTerminalDialog.kt` → `data/local/LocalTerminalManager.kt` and `LocalTerminalBridge.kt` → `agy_ide_bridge/pkg/term/`.
 - Browser DevTools: `ui/browser/BrowserScreen.kt` → `ui/browser/BrowserSessionManager.kt` → `ui/browser/mcp/WebViewCdp.kt`. MCP enters via `BrowserMcp.kt`; external CDP enters via `CdpEndpoint.kt` and `CdpBrowserMux.kt`.
 - X11: `ui/settings/X11DesktopScreen.kt` → `data/x11/X11DesktopManager.kt` → Termux:X11 companion and Linux desktop session.
+- Cloud Desktop: `ui/settings/X11DesktopScreen.kt` → `ui/cloud/CloudDesktopActivity.kt` → `CloudDesktopServer.kt` → InstaBox. The local X11 installation is optional.
 - Second screen: `ui/vscreen/VScreenActivity.kt` and `VScreenScreen.kt` → `data/vscreen/VScreen.kt` → `VScreenService.kt`.
 - Network interception: `ui/netcap/NetworkScreen.kt` → `data/netcap/NetcapManager.kt` with `NetcapVpnService.kt` or `NetcapRootCapture.kt` → `netcap/cmd/netcap/main.go`.
 
