@@ -36,15 +36,17 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
 #bar.fold #keys{display:none!important}
 #bar.fold .hide-fold{display:none}
 #bar.fold #kbd.on{display:flex}
-#keys{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f;max-width:min(94vw,460px)}
-#keys button{height:36px;min-width:38px;padding:0 8px;font-size:13px;background:#2a2440}
+#keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:100%;padding-bottom:3px;margin-bottom:1px;border-bottom:1px solid #ffffff1f}
+#keys button{height:36px;min-width:0;padding:0 4px;font-size:13px;background:#2a2440}
 #keys button.armed{background:var(--accent);color:#2b174b}
+#keys button.on{background:#493660;color:#ead9ff}
+#keys button[data-layer="fn"]{font-size:11px}
 #panel{position:absolute;left:50%;bottom:calc(max(12px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);z-index:7;display:flex;flex-direction:column;gap:9px;width:min(330px,94vw);max-height:min(72vh,calc(100% - 110px));overflow:auto;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777}
 #panel .modes{display:flex;gap:4px}
 #panel .modes button{flex:1;min-width:0;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;touch-action:manipulation}
 #panel .modes button.on{background:#493660;color:#ead9ff}
-#panel .res{display:flex;flex-wrap:wrap;gap:4px}
-#panel .res button{flex:1;min-width:64px;height:34px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;touch-action:manipulation}
+#panel .res{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#panel .res button{min-width:0;height:34px;padding:0 4px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;white-space:nowrap;touch-action:manipulation}
 #panel .res button.on{background:#493660;color:#ead9ff}
 #panel label{display:block;padding:2px 4px;color:#d7cde9;font-size:13px}
 #panel label output{float:right;color:#fff}
@@ -107,16 +109,29 @@ header small{max-width:52%;margin-left:auto;color:#cebedf;letter-spacing:.5px;wh
  </div>
  <footer id="bar">
   <div id="keys" hidden>
-   <button data-key="ctrl">Ctrl</button>
-   <button data-key="alt">Alt</button>
-   <button data-key="esc">Esc</button>
-   <button data-key="tab">Tab</button>
-   <button data-key="left" aria-label="Left arrow">←</button>
-   <button data-key="up" aria-label="Up arrow">↑</button>
-   <button data-key="down" aria-label="Down arrow">↓</button>
-   <button data-key="right" aria-label="Right arrow">→</button>
-   <button data-key="enter" aria-label="Enter">⏎</button>
-   <button data-key="back" aria-label="Backspace">⌫</button>
+   <button data-key="ctrl" data-layer="nav">Ctrl</button>
+   <button data-key="alt" data-layer="nav">Alt</button>
+   <button data-key="esc" data-layer="nav">Esc</button>
+   <button data-key="tab" data-layer="nav">Tab</button>
+   <button data-key="left" data-layer="nav" aria-label="Left arrow">←</button>
+   <button data-key="up" data-layer="nav" aria-label="Up arrow">↑</button>
+   <button data-key="down" data-layer="nav" aria-label="Down arrow">↓</button>
+   <button data-key="right" data-layer="nav" aria-label="Right arrow">→</button>
+   <button data-key="enter" data-layer="nav" aria-label="Enter">⏎</button>
+   <button data-key="back" data-layer="nav" aria-label="Backspace">⌫</button>
+   <button data-key="f1" data-layer="fn" hidden>F1</button>
+   <button data-key="f2" data-layer="fn" hidden>F2</button>
+   <button data-key="f3" data-layer="fn" hidden>F3</button>
+   <button data-key="f4" data-layer="fn" hidden>F4</button>
+   <button data-key="f5" data-layer="fn" hidden>F5</button>
+   <button data-key="f6" data-layer="fn" hidden>F6</button>
+   <button data-key="f7" data-layer="fn" hidden>F7</button>
+   <button data-key="f8" data-layer="fn" hidden>F8</button>
+   <button data-key="f9" data-layer="fn" hidden>F9</button>
+   <button data-key="f10" data-layer="fn" hidden>F10</button>
+   <button data-key="f11" data-layer="fn" hidden>F11</button>
+   <button data-key="f12" data-layer="fn" hidden>F12</button>
+   <button id="fnToggle" aria-label="Function keys" aria-pressed="false">Fn</button>
   </div>
   <div class="dock">
    <button id="grip" aria-label="Move toolbar">⠿</button>
@@ -161,6 +176,7 @@ let moved = false, multi = false, muted = false, dragging = false, startButton =
 let holdTimer = 0, gesture = '', scrollAcc = 0;
 const heldMods = new Map();   // hardware modifier code -> keysym
 const armed = new Set();      // one-shot soft modifiers
+let fnLayer = false;          // F1-F12 layer of the on-screen key strip
 let hintTimer = 0;
 
 const K = {
@@ -180,6 +196,7 @@ const KEY_BUTTON = {
  esc: [K.esc], tab: [K.tab], left: [K.left], up: [K.up], down: [K.down], right: [K.right],
  enter: [K.enter], back: [K.backspace],
 };
+for (let i = 1; i <= 12; i++) KEY_BUTTON['f' + i] = [SPECIAL['F' + i]];
 
 function fbReady() { return live && r && r._sock && r._fbWidth > 0 && r._fbHeight > 0; }
 function canInput() { return fbReady() && mode !== 0; }
@@ -472,12 +489,19 @@ kbd.addEventListener('blur', () => setTimeout(() => {
  if (resolution !== 'keep') scheduleRemoteResize(300);
 }, 60));
 
+function setFnLayer(on) {
+ fnLayer = on;
+ keys.querySelectorAll('[data-layer]').forEach(b => { b.hidden = (b.dataset.layer === 'fn') !== on; });
+ const t = $('fnToggle');
+ t.classList.toggle('on', on);
+ t.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
 function showKeys(on) {
  keys.hidden = !on;
  if (on) panel.hidden = true;
  $('kbd').classList.toggle('on', on);
  $('kbd').setAttribute('aria-pressed', on ? 'true' : 'false');
- if (!on) releaseKeys();
+ if (!on) { releaseKeys(); setFnLayer(false); }
 }
 function toggleKeyboard(force) {
  const want = force === undefined ? !keyboardActive() : force;
@@ -501,6 +525,8 @@ for (const btn of keys.querySelectorAll('[data-key]')) {
   if (it) tapKey(it[0]);
  });
 }
+$('fnToggle').addEventListener('pointerdown', e => e.preventDefault());
+$('fnToggle').addEventListener('click', () => setFnLayer(!fnLayer));
 
 // Keep the IME open when a toolbar or panel button is pressed.
 document.addEventListener('pointerdown', e => {
@@ -662,6 +688,7 @@ function teardown() {
 }
 function connect() {
  clearTimeout(retryTimer); retryTimer = 0;
+ setMode(0);
  const gen = ++generation;
  teardown();
  manualClose = false;
@@ -728,6 +755,7 @@ function disconnect() {
 document.addEventListener('visibilitychange', () => {
  if (document.hidden) {
   releaseAll();
+  setMode(0);
   toggleKeyboard(false);
  } else if (!live && !manualClose && reconnect && !retryTimer) {
   connect();
