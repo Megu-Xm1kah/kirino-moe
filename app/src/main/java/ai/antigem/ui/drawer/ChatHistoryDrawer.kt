@@ -260,6 +260,9 @@ fun ChatHistoryDrawer(
     // pinned chats (app level, by conversation id) sit at the top of the list
     remember { ai.antigem.data.preferences.PinnedChats.init(context) }
     val pinnedIds by ai.antigem.data.preferences.PinnedChats.ids.collectAsState()
+    // Box (remote host) OpenCode/Codex chats carry a small Box tag in their row
+    val boxOpenCodeIds by ai.antigem.data.agent.dsh.DshPreferences.boxOpenCodeIdsSnapshot.collectAsState()
+    val boxCodexIds by ai.antigem.data.agent.dsh.DshPreferences.boxCodexIdsSnapshot.collectAsState()
     // cross-harness summons (display only): a chat started by another chat nests under it
     remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
@@ -1353,7 +1356,7 @@ fun ChatHistoryDrawer(
                                         },
                                         onForkConversation = onForkConversation,
                                         onRequestDelete = { conversationToDelete = it },
-                                        isPinned = item.depth == 0 && conv.id in pinnedIds,
+                                        isPinned = item.depth == 0 && conv.id in pinnedIds, isBoxChat = conv.id in boxOpenCodeIds || conv.id in boxCodexIds,
                                         onTogglePin = if (item.depth == 0) {
                                             { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
                                         } else null,
@@ -1504,7 +1507,7 @@ fun ChatHistoryDrawer(
                                             },
                                             onForkConversation = onForkConversation,
                                             onRequestDelete = { conversationToDelete = it },
-                                            isPinned = item.depth == 0 && conv.id in pinnedIds,
+                                            isPinned = item.depth == 0 && conv.id in pinnedIds, isBoxChat = conv.id in boxOpenCodeIds || conv.id in boxCodexIds,
                                             onTogglePin = if (item.depth == 0) {
                                                 { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
                                             } else null,
@@ -2199,6 +2202,8 @@ private fun ChatHistoryItemRow(
     onTerminateInstance: (ai.antigem.data.remote.AgyActiveInstance, String) -> Unit,
     /** Pinned to the top of the list: a small pin shows next to the time. */
     isPinned: Boolean = false,
+    /** A Box (remote host) OpenCode/Codex chat: a small Box tag shows next to the time. */
+    isBoxChat: Boolean = false,
     /** Pins / unpins from the ⋮ menu; null (sub-agent rows) hides the item. */
     onTogglePin: (() -> Unit)? = null,
     claudeActions: ClaudeDrawerActions? = null
@@ -2398,6 +2403,25 @@ private fun ChatHistoryItemRow(
                     }
                 }
 
+                if (isBoxChat) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                    ) {
+                        Text(
+                            text = L.chat.remoteTarget.box,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (isPinned) {
                     Icon(
                         imageVector = Icons.Outlined.PushPin,

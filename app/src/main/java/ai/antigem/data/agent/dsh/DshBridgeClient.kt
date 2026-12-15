@@ -400,7 +400,7 @@ internal fun dshRemoteBaseUrl(raw: String): HttpUrl? = raw.trim().toHttpUrlOrNul
  * win, and instabox-port's `_token`, which is stripped here and sent as a header instead ([dshApplyAuth]): live
  * testing against `instabox-port publish --private` showed `?_token=` in the query answers `303`, which breaks
  * POSTs and WebSocket upgrades, while `Authorization: Bearer <_token>` passes its gate. Shared with
- * [DshMcpRelayClient] and [DshTranscript].
+ * [DshMcpRelayClient], [DshTranscript] and the remote (Box) OpenCode/Codex bridge clients.
  */
 internal fun dshRemoteUrl(base: HttpUrl, routePath: String, routeQuery: List<Pair<String, String>> = emptyList()): HttpUrl {
     val prefix = base.encodedPath.trimEnd('/')
@@ -460,7 +460,9 @@ data class DshMcpRelayStatus(
 data class DshConnectionTest(
     val healthOk: Boolean,
     val status: DshStatus,
-    val relay: DshMcpRelayStatus
+    val relay: DshMcpRelayStatus,
+    /** The harnesses the remote bridge itself reports in `/health` (e.g. dsh, opencode, codex); empty when it does not say. */
+    val harnesses: List<String> = emptyList()
 )
 
 /**
@@ -539,18 +541,20 @@ class DshBridgeClient(private val prefs: DshPreferences) {
      */
     suspend fun testConnection(): Result<DshConnectionTest> = runCatching {
         val healthUrl = dshRemoteUrl(remoteBase(), "/health").toString()
-        val healthOk = withContext(Dispatchers.IO) {
+        val (healthOk, harnesses) = withContext(Dispatchers.IO) {
             client.newCall(authBuilder(healthUrl).get().build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (resp.code != 200) error("Bridge health check failed: HTTP ${resp.code} ${text.take(200)}")
-                DshJson.parseToJsonElement(text).obj()?.bool("ok") == true
+                val health = DshJson.parseToJsonElement(text).obj()
+                (health?.bool("ok") == true) to
+                    ((health?.get("harnesses") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())
             }
         }
         if (!healthOk) error("Bridge health check did not answer ok")
         val st = status().getOrThrow()
         val relayUrl = dshRemoteUrl(remoteBase(), "/api/dsh/mcp-relay/status").toString()
         val relay = DshJson.decodeFromString<DshMcpRelayStatus>(execute(authBuilder(relayUrl).get().build()))
-        DshConnectionTest(healthOk = true, status = st, relay = relay)
+        DshConnectionTest(healthOk = true, status = st, relay = relay, harnesses = harnesses)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")

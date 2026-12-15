@@ -1,6 +1,11 @@
 package ai.antigem.data.agent.opencode
 
 import ai.antigem.ui.chat.ChatPerf
+import ai.antigem.data.agent.dsh.DshPreferences
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
+import ai.antigem.data.agent.dsh.dshRemoteUrl
+import ai.antigem.data.agent.dsh.dshRouteParts
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +21,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
@@ -102,21 +109,59 @@ private data class SimpleResponse(val success: Boolean = false, val error: Strin
  * Talks to the bridge's `/api/opencode/` endpoints. `/x/...` is OpenCode's own v2 API relayed by the bridge (which
  * runs `opencode serve` and adds its password); the rest is the bridge's own (status, custom providers).
  */
-class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.instance) {
+class OpenCodeBridgeClient(
+    private val bridge: AgyBridgeService = AgyBridgeService.instance,
+    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/opencode/*`; the local bridge is never used. */
+    val remote: Boolean = false,
+    private val remotePrefs: DshPreferences? = null
+) {
     private val jsonType = "application/json".toMediaType()
 
-    private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/opencode" + path
+    private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(remotePrefs?.remoteUrl?.value ?: DshPreferences.remoteSnapshot().first)
+        ?: throw OpenCodeUnavailableException("Remote OpenCode is not configured: set the remote host in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun remoteToken(): String =
+        (remotePrefs?.remoteToken?.value ?: DshPreferences.remoteSnapshot().second).trim().takeIf { it.isNotBlank() }
+            ?: throw OpenCodeUnavailableException("Remote OpenCode token is not set: set it in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun url(path: String): String {
+        if (!remote) return AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/opencode" + path
+        val (routePath, routeQuery) = dshRouteParts(path)
+        return dshRemoteUrl(remoteBase(), "/api/opencode$routePath", routeQuery).toString()
+    }
+
+    /** A builder for [path] with the remote bridge's auth headers (see `dshApplyAuth`); unused on the local bridge. */
+    private fun authBuilder(path: String): Request.Builder =
+        dshApplyAuth(Request.Builder().url(url(path)), remoteBase(), remoteToken())
+
+    private fun uploadUrl(): String =
+        if (!remote) AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/upload"
+        else dshRemoteUrl(remoteBase(), "/api/upload").toString()
 
     /** Cold starts of `opencode serve` can take a while on a phone. */
-    private val client by lazy { bridge.client.newBuilder().readTimeout(75, TimeUnit.SECONDS).build() }
+    private val client by lazy {
+        if (remote) OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+        else bridge.client.newBuilder().readTimeout(75, TimeUnit.SECONDS).build()
+    }
 
     /** The event stream: OpenCode sends a heartbeat every 15 s, so a minute of silence means the connection is dead. */
-    private val streamClient by lazy { bridge.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build() }
+    private val streamClient by lazy {
+        if (remote) OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
+        else bridge.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
+    }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { resp ->
+        // remote calls always carry the bridge token (and the InstaBox gate token when the URL has one):
+        // applied here, the one choke point every HTTP request goes through, exactly as DshBridgeClient does
+        val authed = if (remote) dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build() else request
+        client.newCall(authed).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
+            if (remote && resp.code == 401) {
+                throw OpenCodeUnavailableException("Remote OpenCode rejected the token (401). Check it in Settings → DeepSeek Harness.", disabled = true)
+            }
             if (resp.code == 404 && !isJson) throw OpenCodeUnavailableException("This server has no OpenCode support yet. Update and restart the server.", outdated = true)
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
                 throw OpenCodeUnavailableException("The server was started with OpenCode turned off. Restart it to use OpenCode.", disabled = true)
@@ -167,7 +212,8 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
         while (currentCoroutineContext().isActive) {
             var failure: Throwable? = null
             try {
-                val req = Request.Builder().url(url("/x/event")).header("Accept", "text/event-stream").get().build()
+                val req = (if (remote) authBuilder("/x/event") else Request.Builder().url(url("/x/event")))
+                    .header("Accept", "text/event-stream").get().build()
                 streamClient.newCall(req).execute().use { resp ->
                     if (resp.code == 503 && resp.peekBody(4096).string().contains("\"disabled\":true")) {
                         throw OpenCodeUnavailableException("OpenCode is turned off on the server.", disabled = true)
@@ -395,7 +441,7 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
             put("base64Data", kotlinx.serialization.json.JsonPrimitive(base64))
             if (projectPath.isNotBlank()) put("projectPath", kotlinx.serialization.json.JsonPrimitive(projectPath))
         }
-        val req = Request.Builder().url(AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/upload")
+        val req = Request.Builder().url(uploadUrl())
             .post(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
         OpenCodeJson.parseToJsonElement(execute(req)).obj().str("path") ?: error("the server did not save the file")
     }

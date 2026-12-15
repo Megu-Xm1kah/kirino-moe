@@ -48,8 +48,71 @@ class DshPreferences(context: Context) {
     /** Whether dsh on the remote host may call this phone's MCP endpoints back over the relay WebSocket. */
     val mcpRelayEnabled: StateFlow<Boolean> = _mcpRelayEnabled.asStateFlow()
 
+    // ---- remote Box (OpenCode / Codex on the same dsh-bridge host) ----
+
+    private val _boxOpenCodeIds = MutableStateFlow(loadIdSet(KEY_BOX_OPENCODE_IDS))
+    /** OpenCode chat ids pinned to the remote host (Box); every other OpenCode chat stays on this phone. */
+    val boxOpenCodeIds: StateFlow<Set<String>> = _boxOpenCodeIds.asStateFlow()
+
+    private val _boxCodexIds = MutableStateFlow(loadIdSet(KEY_BOX_CODEX_IDS))
+    /** Codex chat ids pinned to the remote host (Box); every other Codex chat stays on this phone. */
+    val boxCodexIds: StateFlow<Set<String>> = _boxCodexIds.asStateFlow()
+
+    private val _newChatBoxTarget = MutableStateFlow(prefs.getBoolean(KEY_NEW_CHAT_BOX_TARGET, false))
+    /** Where a new OpenCode/Codex chat runs (the Phone/Box toggle on a fresh chat); false = this phone. */
+    val newChatBoxTarget: StateFlow<Boolean> = _newChatBoxTarget.asStateFlow()
+
     init {
         noteRemoteConfig(_remoteUrl.value, _remoteToken.value)
+        noteBoxConfig(_boxOpenCodeIds.value, _boxCodexIds.value)
+    }
+
+    fun addBoxOpenCodeId(id: String) {
+        val v = id.trim()
+        if (v.isEmpty() || v in _boxOpenCodeIds.value) return
+        val next = _boxOpenCodeIds.value + v
+        saveIdSet(KEY_BOX_OPENCODE_IDS, next)
+        _boxOpenCodeIds.value = next
+        noteBoxConfig(next, _boxCodexIds.value)
+    }
+
+    fun removeBoxOpenCodeId(id: String) {
+        val v = id.trim()
+        if (v.isEmpty() || v !in _boxOpenCodeIds.value) return
+        val next = _boxOpenCodeIds.value - v
+        saveIdSet(KEY_BOX_OPENCODE_IDS, next)
+        _boxOpenCodeIds.value = next
+        noteBoxConfig(next, _boxCodexIds.value)
+    }
+
+    fun addBoxCodexId(id: String) {
+        val v = id.trim()
+        if (v.isEmpty() || v in _boxCodexIds.value) return
+        val next = _boxCodexIds.value + v
+        saveIdSet(KEY_BOX_CODEX_IDS, next)
+        _boxCodexIds.value = next
+        noteBoxConfig(_boxOpenCodeIds.value, next)
+    }
+
+    fun removeBoxCodexId(id: String) {
+        val v = id.trim()
+        if (v.isEmpty() || v !in _boxCodexIds.value) return
+        val next = _boxCodexIds.value - v
+        saveIdSet(KEY_BOX_CODEX_IDS, next)
+        _boxCodexIds.value = next
+        noteBoxConfig(_boxOpenCodeIds.value, next)
+    }
+
+    fun setNewChatBoxTarget(box: Boolean) {
+        prefs.edit().putBoolean(KEY_NEW_CHAT_BOX_TARGET, box).apply()
+        _newChatBoxTarget.value = box
+    }
+
+    private fun loadIdSet(key: String): Set<String> =
+        prefs.getString(key, "").orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    private fun saveIdSet(key: String, ids: Set<String>) {
+        prefs.edit().putString(key, ids.joinToString("\n")).apply()
     }
 
     fun setRemoteUrl(url: String) {
@@ -88,6 +151,9 @@ class DshPreferences(context: Context) {
         internal const val KEY_REMOTE_URL = "remote_url"
         internal const val KEY_REMOTE_TOKEN = "remote_token"
         internal const val KEY_MCP_RELAY = "mcp_relay_enabled"
+        private const val KEY_BOX_OPENCODE_IDS = "box_opencode_ids"
+        private const val KEY_BOX_CODEX_IDS = "box_codex_ids"
+        private const val KEY_NEW_CHAT_BOX_TARGET = "new_chat_box_target"
 
         /**
          * Process-wide snapshot of the remote URL/token, kept fresh by every instance (they all read the same
@@ -103,6 +169,21 @@ class DshPreferences(context: Context) {
 
         /** The last remote URL/token any [DshPreferences] instance was given ("" to "" until one is created). */
         fun remoteSnapshot(): Pair<String, String> = remoteSnapshot
+
+        private val _boxOpenCodeIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
+        private val _boxCodexIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
+
+        /**
+         * Process-wide Box chat ids, kept fresh by every instance (like [remoteSnapshot]): the history drawer
+         * tags Box chats from these without holding a prefs instance of its own.
+         */
+        val boxOpenCodeIdsSnapshot: StateFlow<Set<String>> = _boxOpenCodeIdsSnapshot.asStateFlow()
+        val boxCodexIdsSnapshot: StateFlow<Set<String>> = _boxCodexIdsSnapshot.asStateFlow()
+
+        internal fun noteBoxConfig(openCodeIds: Set<String>, codexIds: Set<String>) {
+            _boxOpenCodeIdsSnapshot.value = openCodeIds
+            _boxCodexIdsSnapshot.value = codexIds
+        }
 
         /** "provider" + "model" → "provider/model" ("" when either is missing). */
         fun join(provider: String?, model: String?): String =

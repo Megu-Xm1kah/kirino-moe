@@ -6,6 +6,11 @@ import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.dsh.DshPreferences
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
+import ai.antigem.data.agent.dsh.dshRemoteUrl
+import ai.antigem.data.agent.dsh.dshRouteParts
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +28,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -92,18 +99,57 @@ sealed class CodexSocketEvent {
  * the one the VSCode extension speaks) for every Codex chat: [rpc] calls one of its methods, [events] follows every
  * notification and request it sends, and [reply] answers a request (approval, question).
  */
-class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.instance) {
+class CodexBridgeClient(
+    private val bridge: AgyBridgeService = AgyBridgeService.instance,
+    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/codex/*`; the local bridge is never used. */
+    val remote: Boolean = false,
+    private val remotePrefs: DshPreferences? = null
+) {
     private val jsonType = "application/json".toMediaType()
 
-    private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/codex" + path
+    private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(remotePrefs?.remoteUrl?.value ?: DshPreferences.remoteSnapshot().first)
+        ?: throw CodexUnavailableException("Remote Codex is not configured: set the remote host in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun remoteToken(): String =
+        (remotePrefs?.remoteToken?.value ?: DshPreferences.remoteSnapshot().second).trim().takeIf { it.isNotBlank() }
+            ?: throw CodexUnavailableException("Remote Codex token is not set: set it in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun url(path: String): String {
+        if (!remote) return AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/codex" + path
+        val (routePath, routeQuery) = dshRouteParts(path)
+        return dshRemoteUrl(remoteBase(), "/api/codex$routePath", routeQuery).toString()
+    }
+
+    /** A builder for [path] with the remote bridge's auth headers (see `dshApplyAuth`); unused on the local bridge. */
+    private fun authBuilder(path: String): Request.Builder =
+        dshApplyAuth(Request.Builder().url(url(path)), remoteBase(), remoteToken())
+
+    private fun uploadUrl(): String =
+        if (!remote) AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/upload"
+        else dshRemoteUrl(remoteBase(), "/api/upload").toString()
 
     /** A cold app-server start can take a while on a phone (the bridge waits up to 45 s). */
-    private val client by lazy { bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
+    private val client by lazy {
+        if (remote) OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(150, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+        else bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build()
+    }
+
+    /** The remote event socket's client (the local bridge's is only for the phone bridge). */
+    private val remoteWsClient by lazy {
+        OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+    }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(request).execute().use { resp ->
+        // remote calls always carry the bridge token (and the InstaBox gate token when the URL has one):
+        // applied here, the one choke point every HTTP request goes through, exactly as DshBridgeClient does
+        val authed = if (remote) dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build() else request
+        client.newCall(authed).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
+            if (remote && resp.code == 401) {
+                throw CodexUnavailableException("Remote Codex rejected the token (401). Check it in Settings → DeepSeek Harness.", disabled = true)
+            }
             if (resp.code == 404 && !isJson) throw CodexUnavailableException("This server has no Codex support yet. Update and restart the server.", outdated = true)
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
                 throw CodexUnavailableException("The server was started with Codex turned off. Restart it to use Codex.", disabled = true)
@@ -183,7 +229,8 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
                 close()
             }
         }
-        val ws = bridge.wsClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
+        val ws = if (remote) remoteWsClient.newWebSocket(authBuilder("/ws?since=$since").build(), listener)
+            else bridge.wsClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
         awaitClose { ws.close(1000, null) }
         // never drop a frame: a lost turn/completed would leave the chat running forever
     }.buffer(Channel.UNLIMITED)
@@ -311,7 +358,7 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
             put("base64Data", JsonPrimitive(base64))
             if (projectPath.isNotBlank()) put("projectPath", JsonPrimitive(projectPath))
         }
-        val req = Request.Builder().url(AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/upload")
+        val req = Request.Builder().url(uploadUrl())
             .post(CodexJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
         CodexJson.parseToJsonElement(execute(req)).obj().str("path") ?: error("the server did not save the file")
     }

@@ -111,7 +111,9 @@ class CodexChatBackend(
     /** Codex's questions are answered empty at once (a chat nobody looks at: Jarvis asks through jarvis_ask instead). */
     private val skipQuestions: Boolean = false,
     /** Big tool outputs of a loaded history come as previews, read whole when their card is opened (the chat screen's chats only). */
-    private val toolPreviews: Boolean = false
+    private val toolPreviews: Boolean = false,
+    /** Remote (Box) backend only: told a thread id once its thread exists on the Box (in [remap]), so the chat stays pinned to the Box. */
+    private val onRemoteChatCreated: ((String) -> Unit)? = null
 ) : AgentChatBackend {
 
     override val kind = AgentKind.CODEX
@@ -1187,6 +1189,7 @@ class CodexChatBackend(
     /** A new chat got its thread id: the app's temporary id is replaced everywhere (on [worker]). */
     private fun remap(tempId: String, threadId: String, planMode: Boolean) {
         synchronized(created) { created.add(threadId) }
+        onRemoteChatCreated?.invoke(threadId)
         val local = localConversations.remove(tempId)
         if (attachedId == tempId) {
             attachedId = threadId
@@ -1334,6 +1337,7 @@ class CodexChatBackend(
                 .onSuccess { res ->
                     val newId = res.obj().o("thread").str("id")
                     refreshThreads()
+                    if (newId != null) onRemoteChatCreated?.invoke(newId)
                     if (newId != null) selectConversation(newId)
                 }
                 .onFailure { _toasts.tryEmit("Could not copy the chat: ${it.message}") }

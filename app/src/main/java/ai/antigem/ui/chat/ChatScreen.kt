@@ -431,7 +431,12 @@ fun ChatScreen(
     val isDshChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.DSH
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
     val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isLocalChat && !isDshChat
-    val openCodeBackend = viewModel.openCodeBackend
+    val activeRemoteTarget by viewModel.activeRemoteTarget.collectAsState()
+    val dshRemoteUrl by viewModel.dshPrefs.remoteUrl.collectAsState()
+    val dshRemoteToken by viewModel.dshPrefs.remoteToken.collectAsState()
+    val isRemoteBoxConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
+    val newChatBoxTarget by viewModel.dshPrefs.newChatBoxTarget.collectAsState()
+    val openCodeBackend = if (isOpenCodeChat && activeRemoteTarget) viewModel.remoteOpenCodeBackend else viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
     val openCodeStatus by openCodeBackend.status.collectAsState()
@@ -439,12 +444,12 @@ fun ChatScreen(
     var openOpenCodeSettings by remember { mutableStateOf(false) }
     // the OpenCode page Settings opens on (OpenCode CLI for the Install button, Providers from the model picker)
     val settingsPages = remember { ChatSettingsPages() }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(openCodeBackend) {
         openCodeBackend.toasts.collect {
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
         }
     }
-    val codexBackend = viewModel.codexBackend
+    val codexBackend = if (isCodexChat && activeRemoteTarget) viewModel.remoteCodexBackend else viewModel.codexBackend
     val codexPending by codexBackend.pendingApprovals.collectAsState()
     val codexState by codexBackend.chatState.collectAsState()
     val codexStatus by codexBackend.status.collectAsState()
@@ -452,7 +457,7 @@ fun ChatScreen(
     val codexModelsError by codexBackend.modelsError.collectAsState()
     var openCodexSettings by remember { mutableStateOf(false) }
     // the Codex page Settings opens on (Account & CLI for the Install button and Sign in, MCP for /mcp)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(codexBackend) {
         codexBackend.toasts.collect {
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
         }
@@ -555,8 +560,10 @@ fun ChatScreen(
     val chatDrawerActions = remember(viewModel) {
         ai.antigem.ui.drawer.ClaudeDrawerActions(
             loadMessages = { id ->
-                if (viewModel.openCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
-                else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
+                if (viewModel.openCodeBackend.conversations.value.any { it.id == id } ||
+                    viewModel.remoteOpenCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
+                else if (viewModel.codexBackend.conversations.value.any { it.id == id } ||
+                    viewModel.remoteCodexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
                 else if (viewModel.localBackend.conversations.value.any { it.id == id }) viewModel.loadLocalMessages(id)
                 else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
                 else viewModel.loadClaudeMessages(id)
@@ -894,15 +901,15 @@ fun ChatScreen(
             serverRestarting = serverRestarting,
             // installs right away; Settings → OpenCode shows the progress
             onSetup = {
-                viewModel.openCodeBackend.startCliJob("install")
+                openCodeBackend.startCliJob("install")
                 settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER
                 showSettingsDialog = true
             },
             onRestartServer = restartLocalServer,
-            onRetry = { viewModel.openCodeBackend.retryConnections() },
-            onStart = { viewModel.openCodeBackend.restartServer() },
-            onRestart = { viewModel.openCodeBackend.restartServer() },
-            onStop = { viewModel.openCodeBackend.stopServer() }
+            onRetry = { openCodeBackend.retryConnections() },
+            onStart = { openCodeBackend.restartServer() },
+            onRestart = { openCodeBackend.restartServer() },
+            onStop = { openCodeBackend.stopServer() }
         )
     } else null
     val codexEntry = if (ai.antigem.domain.model.AgentKind.CODEX in enabledAgents) {
@@ -3314,8 +3321,8 @@ fun ChatScreen(
                         lastSlashRefresh = now
                         when {
                             isClaudeChat -> viewModel.claudeBackend.refreshInfoForChat()
-                            isCodexChat -> viewModel.codexBackend.refreshSkills()
-                            isOpenCodeChat -> viewModel.openCodeBackend.refreshSlashCommands()
+                            isCodexChat -> codexBackend.refreshSkills()
+                            isOpenCodeChat -> openCodeBackend.refreshSlashCommands()
                             ai.antigem.ui.dsh.dshChatOnScreenNow() -> viewModel.dshBackend.refreshSkills()
                             systemConnectionState.isHubOnline -> ai.antigem.data.remote.SlashCommandsCache.refresh(agyHubUrl)
                         }
@@ -3374,7 +3381,7 @@ fun ChatScreen(
                                     else inputState.text.substring(0, slash?.index ?: return@SlashCommandOverlay)
                                 slashPicker.search = null
                                 val appCmd = if (isClaudeChat && item.type == "app") viewModel.claudeBackend.appCommand(item.command) else null
-                                val codexCmd = if (isCodexChat && item.type == "app") viewModel.codexBackend.appCommand(item.command) else null
+                                val codexCmd = if (isCodexChat && item.type == "app") codexBackend.appCommand(item.command) else null
                                 val agyContext = isAgyChat && item.type == "app" && item.name == ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT
                                 val openCodeContext = isOpenCodeChat && item.type == "app" && item.name == ai.antigem.data.remote.SlashCommandsCache.APP_CONTEXT
                                 when {
@@ -3648,9 +3655,9 @@ fun ChatScreen(
                     if (dshOnScreen) {
                         ai.antigem.ui.dsh.dshApprovalItems(dshPendingNow, viewModel.dshBackend, messages)
                     } else if (isCodexChat) {
-                        ai.antigem.ui.codex.codexApprovalItems(codexPending, viewModel.codexBackend, messages)
+                        ai.antigem.ui.codex.codexApprovalItems(codexPending, codexBackend, messages)
                     } else if (isOpenCodeChat) {
-                        ai.antigem.ui.opencode.openCodeApprovalItems(openCodePending, viewModel.openCodeBackend)
+                        ai.antigem.ui.opencode.openCodeApprovalItems(openCodePending, openCodeBackend)
                     } else if (isClaudeChat) {
                         ai.antigem.ui.claude.claudeApprovalItems(claudePending, viewModel.claudeBackend)
                     } else {
@@ -3674,9 +3681,9 @@ fun ChatScreen(
                         onAllowAll = if (dshOnScreen) {
                             { dshPendingNow.forEach { viewModel.dshBackend.approve(it.key) } }
                         } else if (isCodexChat) {
-                            { codexPending.forEach { viewModel.codexBackend.approve(it.key) } }
+                            { codexPending.forEach { codexBackend.approve(it.key) } }
                         } else if (isOpenCodeChat) {
-                            { openCodePending.forEach { viewModel.openCodeBackend.replyPermission(it.id, "once") } }
+                            { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "once") } }
                         } else if (isClaudeChat) {
                             { claudePending.filter { it.toolName != "ExitPlanMode" }.forEach { viewModel.claudeBackend.approveToolAlways(it.toolUseId, -1) } }
                         } else {
@@ -3685,9 +3692,9 @@ fun ChatScreen(
                         onDenyAll = if (dshOnScreen) {
                             { dshPendingNow.forEach { viewModel.dshBackend.deny(it.key) } }
                         } else if (isCodexChat) {
-                            { codexPending.forEach { viewModel.codexBackend.deny(it.key) } }
+                            { codexPending.forEach { codexBackend.deny(it.key) } }
                         } else if (isOpenCodeChat) {
-                            { openCodePending.forEach { viewModel.openCodeBackend.replyPermission(it.id, "reject") } }
+                            { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "reject") } }
                         } else if (isClaudeChat) {
                             { claudePending.forEach { viewModel.claudeBackend.rejectToolById(it.toolUseId, null) } }
                         } else {
@@ -3754,15 +3761,63 @@ fun ChatScreen(
                             onOpenSubagent = { id -> fileLinkHandler.onOpenConversation(id) }
                         )
                     }
+                    // Phone / Box target (OpenCode/Codex on the remote host): a toggle on a fresh chat, a
+                    // read-only Box badge on a chat that already runs there. Hidden without a remote host.
+                    if ((isOpenCodeChat || isCodexChat) && isRemoteBoxConfigured) {
+                        if (isFreshNewChat) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (!newChatBoxTarget) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable { viewModel.setNewChatRemoteTarget(false) }
+                                ) {
+                                    Text(
+                                        L.chat.remoteTarget.phone,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (newChatBoxTarget) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable { viewModel.setNewChatRemoteTarget(true) }
+                                ) {
+                                    Text(
+                                        L.chat.remoteTarget.box,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        } else if (activeRemoteTarget) {
+                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        L.chat.remoteTarget.box,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (isOpenCodeChat) {
-                        ai.antigem.ui.opencode.OpenCodeControlsStrip(viewModel.openCodeBackend)
-                        val stagedUndo by viewModel.openCodeBackend.stagedUndo.collectAsState()
+                        ai.antigem.ui.opencode.OpenCodeControlsStrip(openCodeBackend)
+                        val stagedUndo by openCodeBackend.stagedUndo.collectAsState()
                         if (!isActivelyRunning && currentConv?.id?.let(stagedUndo::containsKey) == true) {
-                            TextButton(onClick = { viewModel.openCodeBackend.redoUndo() }) { Text("Redo") }
+                            TextButton(onClick = { openCodeBackend.redoUndo() }) { Text("Redo") }
                         }
                     }
                     if (isCodexChat) {
-                        ai.antigem.ui.codex.CodexControlsStrip(viewModel.codexBackend)
+                        ai.antigem.ui.codex.CodexControlsStrip(codexBackend)
                     }
                     if (ai.antigem.ui.local.isLocalChatOnScreen()) {
                         ai.antigem.ui.local.LocalControlsStripOnScreen()
@@ -3895,7 +3950,7 @@ fun ChatScreen(
                             return@ChatInputBar
                         }
                         val appCmd = if (isClaudeChat && attachments.isEmpty()) viewModel.claudeBackend.appCommand(text) else null
-                        val codexCmd = if (isCodexChat && attachments.isEmpty()) viewModel.codexBackend.appCommand(text) else null
+                        val codexCmd = if (isCodexChat && attachments.isEmpty()) codexBackend.appCommand(text) else null
                         if (codexCmd != null) {
                             handleCodexCommand(codexCmd)
                             clearDraftIfOwn()
@@ -4058,7 +4113,7 @@ fun ChatScreen(
         ai.antigem.ui.claude.ClaudeModelSheet(viewModel.claudeBackend, viewModel.claudeAccount) { showModelSelector = false }
     } else if (showModelSelector && isCodexChat) {
         ai.antigem.ui.codex.CodexModelSheet(
-            viewModel.codexBackend,
+            codexBackend,
             onOpenSettings = { openCodexSettings = true; showSettingsDialog = true }
         ) { showModelSelector = false }
     } else if (showModelSelector && ai.antigem.ui.dsh.isDshChatOnScreen()) {
@@ -4070,7 +4125,7 @@ fun ChatScreen(
         ) { showModelSelector = false }
     } else if (showModelSelector && isOpenCodeChat) {
         ai.antigem.ui.opencode.OpenCodeModelSheet(
-            viewModel.openCodeBackend,
+            openCodeBackend,
             onOpenSettings = { settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
     } else if (showModelSelector) {
@@ -4125,10 +4180,10 @@ fun ChatScreen(
         AgyContextDialog(agyContextUsage?.usage, currentModel.contextLimit, agyCompact) { showAgyContext = false }
     }
     if (showOpenCodeContext) {
-        ai.antigem.ui.opencode.OpenCodeContextDialog(viewModel.openCodeBackend) { showOpenCodeContext = false }
+        ai.antigem.ui.opencode.OpenCodeContextDialog(openCodeBackend) { showOpenCodeContext = false }
     }
     openCodeSideQuestion?.let { question ->
-        ai.antigem.ui.opencode.OpenCodeSideQuestionDialog(viewModel.openCodeBackend, question) {
+        ai.antigem.ui.opencode.OpenCodeSideQuestionDialog(openCodeBackend, question) {
             openCodeSideQuestion = null
         }
     }
@@ -4171,7 +4226,7 @@ fun ChatScreen(
                 codexAccount?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" },
                 codexStatus?.version?.let { "CLI $it" }
             ),
-            onCodexSignOut = { viewModel.codexBackend.logout() },
+            onCodexSignOut = { codexBackend.logout() },
             onCodexSettings = {
                 scope.launch { drawerState.close() }
                 openCodexSettings = true
@@ -4229,7 +4284,7 @@ fun ChatScreen(
         var restoreOpenCodeFiles by remember(action.message.id) { mutableStateOf(false) }
         if (openCodeUndo) LaunchedEffect(action.message.id) {
             val lastUser = messages.lastOrNull { it.role == MessageRole.USER }?.id
-            viewModel.openCodeBackend.undoFiles(action.message.id, lastUser)
+            openCodeBackend.undoFiles(action.message.id, lastUser)
                 .onSuccess { undoFiles = it }
                 .onFailure { undoFileError = true }
         }
@@ -4307,7 +4362,7 @@ fun ChatScreen(
                     onClick = {
                         val target = action.message
                         if (isOpenCodeChat && action.type == MessageActionType.EDIT) {
-                            viewModel.openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
+                            openCodeBackend.stageUndo(target.id, restoreOpenCodeFiles) { restoredText ->
                                 // only once the backend has taken the edit back: a rejected edit leaves the box as it was
                                 viewModel.restoreAttachmentsForEdit(target)
                                 // the box gets what the user typed, not the hidden context sent with it

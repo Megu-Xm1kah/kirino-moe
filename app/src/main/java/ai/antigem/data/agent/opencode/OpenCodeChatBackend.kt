@@ -78,7 +78,9 @@ class OpenCodeChatBackend(
     /** Extra permission rules for every chat of this backend (Jarvis' chat: no question forms nobody sees). */
     private val extraRules: List<JsonObject> = emptyList(),
     /** Big tool outputs of a loaded history come as previews, read whole when their card is opened (the chat screen's chats only). */
-    private val toolPreviews: Boolean = false
+    private val toolPreviews: Boolean = false,
+    /** Remote (Box) backend only: told a session id once its session exists on the Box, so the chat stays pinned to the Box. */
+    private val onRemoteChatCreated: ((String) -> Unit)? = null
 ) : AgentChatBackend {
 
     override val kind = AgentKind.OPENCODE
@@ -1084,6 +1086,7 @@ class OpenCodeChatBackend(
                     return@launch
                 }
                 synchronized(created) { created.add(conv.id) }
+                onRemoteChatCreated?.invoke(conv.id)
                 // a title asked for before the session existed now has somewhere to go
                 pendingTitles.remove(conv.id)?.let { saved ->
                     client.api("PATCH", "/session/${conv.id}", buildJsonObject { put("title", saved) })
@@ -1205,6 +1208,7 @@ class OpenCodeChatBackend(
                 .onSuccess { res ->
                     val newId = res.obj().o("data").str("id") ?: res.obj().str("id")
                     refreshSessions()
+                    if (newId != null) onRemoteChatCreated?.invoke(newId)
                     if (newId != null) selectConversation(newId)
                 }
                 .onFailure { _toasts.tryEmit("Could not copy the chat: ${it.message}") }
