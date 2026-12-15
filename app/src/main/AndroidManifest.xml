@@ -208,6 +208,18 @@
             android:theme="@style/Theme.Gemini"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ui.cloud.ColabDesktopViewerActivity"
+            android:exported="false"
+            android:process=":clouddesktop"
+            android:label="Colab Desktop"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.clouddesktop.colab"
+            android:theme="@style/Theme.Gemini"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- AntiTerm Style Launcher Alias (off by default: turn it on in Settings > Appearance) -->
         <activity-alias

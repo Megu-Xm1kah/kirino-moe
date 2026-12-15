@@ -40,6 +40,9 @@ object CloudDesktopPrefs {
         QuickKeyItem("Full", "f11")
     )
 
+    const val DEFAULT_COLAB_SESSION = "xfce"
+    const val DEFAULT_COLAB_PORT = 6080
+
     private const val PREFS = "cloud_desktop"
     private const val KEY_MACHINE = "machine"
     private const val KEY_SECRET = "private_key"
@@ -49,6 +52,10 @@ object CloudDesktopPrefs {
     private const val KEY_KEEP_RAIL_OPEN = "keep_rail_open"
     private const val KEY_KEEP_QUICK_OPEN = "keep_quick_open"
     private const val KEY_QUICK_KEYS = "quick_keys"
+    private const val KEY_COLAB_SESSION = "colab_session"
+    private const val KEY_COLAB_GPU = "colab_gpu"
+    private const val KEY_COLAB_PORT = "colab_port"
+    private const val KEY_COLAB_CUSTOM_URL = "colab_custom_url"
 
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "cloud_desktop_private_key"
@@ -151,6 +158,68 @@ object CloudDesktopPrefs {
                 "$label:$combo"
             }
         }.joinToString(",")
+
+    // ---------------------------------------------------------------- Colab
+
+    fun colabSession(context: Context): String =
+        prefs(context).getString(KEY_COLAB_SESSION, null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_COLAB_SESSION
+
+    fun setColabSession(context: Context, session: String) {
+        prefs(context).edit()
+            .putString(KEY_COLAB_SESSION, session.trim().ifEmpty { DEFAULT_COLAB_SESSION })
+            .apply()
+    }
+
+    /** "" is the CPU Standard runtime; "T4" is the T4 GPU one. */
+    fun colabGpu(context: Context): String =
+        prefs(context).getString(KEY_COLAB_GPU, "").orEmpty().trim()
+
+    fun setColabGpu(context: Context, gpu: String) {
+        prefs(context).edit().putString(KEY_COLAB_GPU, gpu.trim()).apply()
+    }
+
+    fun colabPort(context: Context): Int =
+        prefs(context).getInt(KEY_COLAB_PORT, DEFAULT_COLAB_PORT).coerceIn(1, 65535)
+
+    fun setColabPort(context: Context, port: Int) {
+        prefs(context).edit().putInt(KEY_COLAB_PORT, port.coerceIn(1, 65535)).apply()
+    }
+
+    fun colabCustomUrl(context: Context): String =
+        prefs(context).getString(KEY_COLAB_CUSTOM_URL, "").orEmpty().trim()
+
+    /**
+     * Whether [url] may be stored in plaintext preferences: blank, or an http/https/ws/wss URL
+     * with no embedded userinfo (`@` in the authority) and no credential-bearing query
+     * parameter (`token`, `key`, …). A custom URL must never carry credentials into [prefs].
+     */
+    fun isSafeColabCustomUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return true
+        val prefix = listOf("http://", "https://", "ws://", "wss://")
+            .firstOrNull { trimmed.startsWith(it, ignoreCase = true) } ?: return false
+        val authority = trimmed.substring(prefix.length)
+            .takeWhile { it != '/' && it != '?' && it != '#' }
+        if (authority.contains('@')) return false
+        val query = trimmed.substringAfter('?', "").substringBefore('#')
+        if (query.isEmpty()) return true
+        val sensitive = setOf(
+            "token", "key", "api_key", "apikey", "secret", "auth", "password",
+            "colab-runtime-proxy-token"
+        )
+        return query.split('&').all { part ->
+            part.substringBefore('=').trim().lowercase() !in sensitive
+        }
+    }
+
+    fun setColabCustomUrl(context: Context, url: String) {
+        val trimmed = url.trim()
+        if (!isSafeColabCustomUrl(trimmed)) {
+            throw IllegalArgumentException("Custom URL must not include embedded credentials or tokens.")
+        }
+        prefs(context).edit().putString(KEY_COLAB_CUSTOM_URL, trimmed).apply()
+    }
 
     // ---------------------------------------------------------------- private key
 

@@ -47,6 +47,22 @@ import kotlin.concurrent.thread
 data class MachineStatus(val id: String, val name: String, val state: String)
 
 /**
+ * Where the viewer's WebSocket tunnel goes: an InstaBox machine's VNC port (looked up and resumed
+ * through the InstaBox API), or a direct WebSocket URL with its own headers (Colab's authenticated
+ * VNC proxy). Either way the local loopback server and the viewer are the same.
+ */
+sealed class CloudDesktopBackend {
+    data class InstaBox(val machine: String, val apiKey: String) : CloudDesktopBackend()
+    data class DirectWebSocket(
+        val url: String,
+        val headers: Map<String, String> = emptyMap()
+    ) : CloudDesktopBackend()
+}
+
+/** Fails with a fixed message: the caller may show it, so it never carries untrusted text. */
+internal class CloudException(message: String) : IOException(message)
+
+/**
  * The native half of Cloud Desktop: a loopback HTTP server for the viewer and a WebSocket tunnel to the machine's
  * VNC port in InstaBox.
  *
@@ -64,9 +80,24 @@ data class MachineStatus(val id: String, val name: String, val state: String)
  */
 class CloudDesktopServer(
     context: Context,
-    private val machine: String,
-    private val apiKey: String,
+    private val backend: CloudDesktopBackend,
 ) : Closeable {
+
+    /** The InstaBox callers keep working unchanged; the backend is an [CloudDesktopBackend.InstaBox]. */
+    constructor(context: Context, machine: String, apiKey: String) :
+        this(context, CloudDesktopBackend.InstaBox(machine, apiKey))
+
+    /** The InstaBox backend, or null for a direct WebSocket. */
+    private val instaBox: CloudDesktopBackend.InstaBox?
+        get() = backend as? CloudDesktopBackend.InstaBox
+
+    /** The InstaBox API key (empty for a direct WebSocket, which never reaches the InstaBox API). */
+    private val apiKey: String
+        get() = instaBox?.apiKey.orEmpty()
+
+    /** The InstaBox machine name (empty for a direct WebSocket). */
+    private val machine: String
+        get() = instaBox?.machine.orEmpty()
 
     companion object {
         const val TAG = "CloudDesktop"
@@ -264,29 +295,50 @@ class CloudDesktopServer(
     @Volatile private var machineId = ""
 
     /**
-     * Resolves [machine] (resuming a suspended one on this explicit Connect), binds the loopback server and returns the
+     * For InstaBox, resolves the machine (resuming a suspended one on this explicit Connect); a
+     * direct WebSocket skips the lookup. Either way this binds the loopback server and returns the
      * viewer link `http://127.0.0.1:<port>/<ticket>/index.html`. Blocks: call it off the main thread. [close] may run
      * on any thread while this blocks: it cancels the calls and the polling, and this method then fails.
      */
     fun start(): String = synchronized(startLock) {
         check(!closed.get()) { CLOSED_MESSAGE }
         url?.let { return it }
-        require(machine.isNotBlank()) { "No Cloud Desktop machine" }
-        require(apiKey.isNotBlank()) { "No InstaBox API key" }
-        // OkHttp refuses control characters in a header; say so without ever echoing the key
-        require(apiKey.all { it == '\t' || it.code in 0x20..0x7e }) { "The InstaBox API key has unsupported characters" }
+        when (val current = backend) {
+            is CloudDesktopBackend.InstaBox -> {
+                require(current.machine.isNotBlank()) { "No Cloud Desktop machine" }
+                require(current.apiKey.isNotBlank()) { "No InstaBox API key" }
+                // OkHttp refuses control characters in a header; say so without ever echoing the key
+                require(current.apiKey.all { it == '\t' || it.code in 0x20..0x7e }) { "The InstaBox API key has unsupported characters" }
+            }
+            is CloudDesktopBackend.DirectWebSocket -> {
+                val target = current.url.trim()
+                require(target.isNotEmpty()) { "No desktop address" }
+                require(
+                    target.startsWith("http://") || target.startsWith("https://") ||
+                        target.startsWith("ws://") || target.startsWith("wss://")
+                ) { "The desktop address is not usable" }
+                // OkHttp refuses control characters in a header; say so without ever echoing a value
+                require(current.headers.all { (name, value) ->
+                    name.isNotBlank() &&
+                        name.none { it == ':' || it.isWhitespace() || it.code < 0x20 || it.code == 0x7f } &&
+                        value.all { it == '\t' || it.code in 0x20..0x7e }
+                }) { "The desktop headers have unsupported characters" }
+            }
+        }
 
         startThread = Thread.currentThread()
         try {
-            val resolved = getMachine(listOf(machine.trim()))
-            checkOpen()
-            when (resolved.state) {
-                "running" -> Unit
-                "suspended" -> resume(resolved)
-                else -> throw CloudException("The machine is not running; start it in InstaBox first")
+            if (backend is CloudDesktopBackend.InstaBox) {
+                val resolved = getMachine(listOf(machine.trim()))
+                checkOpen()
+                when (resolved.state) {
+                    "running" -> Unit
+                    "suspended" -> resume(resolved)
+                    else -> throw CloudException("The machine is not running; start it in InstaBox first")
+                }
+                machineId = resolved.id
+                checkOpen()
             }
-            machineId = resolved.id
-            checkOpen()
 
             val server = try {
                 ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -358,9 +410,6 @@ class CloudDesktopServer(
     // ---- InstaBox machine API ----
 
     private data class Machine(val id: String, val name: String, val state: String)
-
-    /** Fails with a fixed message: the caller may show it, so it never carries untrusted text. */
-    private class CloudException(message: String) : IOException(message)
 
     private fun checkOpen() {
         if (closed.get()) throw CloudException(CLOSED_MESSAGE)
@@ -756,11 +805,23 @@ class CloudDesktopServer(
             val latch = CountDownLatch(1)
             val opened = AtomicReference<WebSocket>()
             val failure = AtomicReference<Throwable>()
-            val request = Request.Builder()
-                .url(machineUrl(machineId, "vnc"))
-                .header("X-API-Key", apiKey)
-                .header("User-Agent", "Kirino-Android")
-                .build()
+            val builder = Request.Builder()
+            when (val current = backend) {
+                is CloudDesktopBackend.InstaBox ->
+                    builder.url(machineUrl(machineId, "vnc")).header("X-API-Key", current.apiKey)
+                is CloudDesktopBackend.DirectWebSocket -> {
+                    val target = current.url.trim()
+                    builder.url(
+                        when {
+                            target.startsWith("ws://") -> "http://" + target.removePrefix("ws://")
+                            target.startsWith("wss://") -> "https://" + target.removePrefix("wss://")
+                            else -> target
+                        }
+                    )
+                    current.headers.forEach { (name, value) -> builder.header(name, value) }
+                }
+            }
+            val request = builder.header("User-Agent", "Kirino-Android").build()
             val ws = wsClient.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     opened.set(webSocket)
