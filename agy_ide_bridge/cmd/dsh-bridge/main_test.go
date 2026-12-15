@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,8 @@ func testHandler(t *testing.T) http.Handler {
 	t.Helper()
 	// Installed() counts an external dsh on PATH; keep status deterministic.
 	t.Setenv("PATH", "")
+	t.Setenv("OPENCODE_BIN", "")
+	t.Setenv("CODEX_BIN", "")
 	home := t.TempDir()
 	cfg := config{host: "127.0.0.1", port: 4196, token: testToken, home: home, workspace: home}
 	return newHandler(cfg, dsh.NewManager(home, home, ""))
@@ -43,6 +47,9 @@ func TestHealthWithoutAuth(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, `"ok":true`) || !strings.Contains(body, `"service":"dsh-bridge"`) {
 		t.Fatalf("health body = %s", body)
+	}
+	if !strings.Contains(body, `"harnesses":["dsh","opencode","codex"]`) {
+		t.Fatalf("health harnesses missing/wrong: %s", body)
 	}
 	if strings.Contains(body, testToken) {
 		t.Fatalf("health leaks the token: %s", body)
@@ -312,4 +319,158 @@ func TestUploadTooLarge(t *testing.T) {
 	if rec := doUpload(h, body, true); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized upload = %d, want 413 (%s)", rec.Code, rec.Body.String()[:min(120, len(rec.Body.String()))])
 	}
+}
+
+func TestOpenCodeAndCodexStatusRequireAuth(t *testing.T) {
+	h := testHandler(t)
+	for _, target := range []string{"/api/opencode/status", "/api/codex/status"} {
+		if rec := do(h, http.MethodGet, target, nil); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without credentials: status = %d, want 401 (%s)", target, rec.Code, rec.Body.String())
+		}
+		if rec := do(h, http.MethodGet, target, map[string]string{"Authorization": "Bearer wrong"}); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s with wrong bearer: status = %d, want 401 (%s)", target, rec.Code, rec.Body.String())
+		}
+		for name, headers := range map[string]map[string]string{
+			"bearer":      {"Authorization": "Bearer " + testToken},
+			"x-dsh-token": {"X-Dsh-Token": testToken},
+		} {
+			rec := do(h, http.MethodGet, target, headers)
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s with %s: status = %d, want 200 (%s)", target, name, rec.Code, rec.Body.String())
+				continue
+			}
+			if !strings.Contains(rec.Body.String(), `"success":true`) {
+				t.Errorf("%s with %s: body is not the manager status: %s", target, name, rec.Body.String())
+			}
+		}
+	}
+	// The bare paths are mounted too (their managers' unknown-endpoint 404,
+	// not a ServeMux redirect), behind the same auth.
+	for _, tc := range []struct{ target, want string }{
+		{"/api/opencode", "unknown opencode endpoint"},
+		{"/api/codex", "unknown codex endpoint"},
+	} {
+		if rec := do(h, http.MethodGet, tc.target, nil); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s without credentials: status = %d, want 401", tc.target, rec.Code)
+		}
+		rec := do(h, http.MethodGet, tc.target, map[string]string{"Authorization": "Bearer " + testToken})
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s authed: status = %d body = %s, want manager 404 %q", tc.target, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+}
+
+func TestOpenCodeWorkspaceRemapping(t *testing.T) {
+	workspace := t.TempDir()
+	project := filepath.Join(workspace, "myproj")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := t.TempDir()
+	missingWithProject := "/data/user/0/kirino.moe/files/home/projects/myproj"
+	missingNoProject := "/data/user/0/kirino.moe/files/home/projects/nope"
+
+	var gotHeader, gotDirectory string
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Get("X-Opencode-Directory")
+		gotDirectory = r.URL.Query().Get("directory")
+		w.WriteHeader(http.StatusOK)
+	})
+	h := openCodeWorkspaceMiddleware(workspace, capture)
+
+	for _, tc := range []struct {
+		name               string
+		target             string
+		headerKey, headerV string
+		wantHeader         string
+		wantDirectory      string
+	}{
+		{"header (lowercase key) missing, basename in workspace", "/api/opencode/x/session", "x-opencode-directory", missingWithProject, project, ""},
+		{"header (uppercase key) missing, no basename match", "/api/opencode/x/session", "X-OPENCODE-DIRECTORY", missingNoProject, workspace, ""},
+		{"query missing, basename in workspace", "/api/opencode/x/command?directory=" + url.QueryEscape(missingWithProject), "", "", "", project},
+		{"query missing, no basename match", "/api/opencode/x/command?directory=" + url.QueryEscape(missingNoProject), "", "", "", workspace},
+		{"existing header and query pass through", "/api/opencode/x/session?directory=" + url.QueryEscape(existing), "x-opencode-directory", existing, existing, existing},
+		{"no directory untouched", "/api/opencode/x/session", "", "", "", ""},
+	} {
+		gotHeader, gotDirectory = "<unset>", "<unset>"
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		if tc.headerKey != "" {
+			// a raw, non-canonical map key on purpose: the match must be case-insensitive
+			req.Header[tc.headerKey] = []string{tc.headerV}
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if gotHeader != tc.wantHeader || gotDirectory != tc.wantDirectory {
+			t.Errorf("%s: header = %q directory = %q, want header = %q directory = %q",
+				tc.name, gotHeader, gotDirectory, tc.wantHeader, tc.wantDirectory)
+		}
+	}
+}
+
+func TestCodexWorkspaceRemapping(t *testing.T) {
+	workspace := t.TempDir()
+	project := filepath.Join(workspace, "myproj")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := t.TempDir()
+	missingWithProject := "/data/user/0/kirino.moe/files/home/projects/myproj"
+	missingNoProject := "/data/user/0/kirino.moe/files/home/projects/nope"
+
+	var gotBody []byte
+	var gotQuery url.Values
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		gotQuery = r.URL.Query()
+		w.WriteHeader(http.StatusOK)
+	})
+	h := codexWorkspaceMiddleware(workspace, capture)
+
+	run := func(target, body string) map[string]interface{} {
+		t.Helper()
+		gotBody, gotQuery = nil, nil
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("codex remap middleware: status = %d (%s)", rec.Code, rec.Body.String())
+		}
+		var env map[string]interface{}
+		if err := json.Unmarshal(gotBody, &env); err != nil {
+			t.Fatalf("captured body is not JSON (%v): %s", err, gotBody)
+		}
+		params, _ := env["params"].(map[string]interface{})
+		return params
+	}
+
+	// thread/start params.cwd: missing phone path remaps (basename match, else workspace)
+	if p := run("/api/codex/rpc", `{"method":"thread/start","params":{"cwd":`+jsonString(missingWithProject)+`,"model":"gpt-x"}}`); p["cwd"] != project || p["model"] != "gpt-x" {
+		t.Errorf("thread/start cwd (basename match) = %v, want %q (model preserved): %v", p["cwd"], project, p)
+	}
+	if p := run("/api/codex/rpc", `{"method":"thread/start","params":{"cwd":`+jsonString(missingNoProject)+`}}`); p["cwd"] != workspace {
+		t.Errorf("thread/start cwd (no basename match) = %v, want %q", p["cwd"], workspace)
+	}
+	// an existing Linux dir passes through untouched
+	if p := run("/api/codex/rpc", `{"method":"thread/start","params":{"cwd":`+jsonString(existing)+`}}`); p["cwd"] != existing {
+		t.Errorf("thread/start cwd (existing) = %v, want passthrough %q", p["cwd"], existing)
+	}
+	// skills/list params.cwds: each entry remaps independently
+	if p := run("/api/codex/rpc", `{"method":"skills/list","params":{"cwds":[`+jsonString(missingWithProject)+`,`+jsonString(existing)+`]}}`); fmtSprint(p["cwds"]) != fmtSprint([]interface{}{project, existing}) {
+		t.Errorf("skills/list cwds = %v, want [%q %q]", p["cwds"], project, existing)
+	}
+	// ?cwd= query remaps, and an existing dir passes through
+	run("/api/codex/rpc?cwd="+url.QueryEscape(missingWithProject), `{"method":"thread/start","params":{}}`)
+	if got := gotQuery.Get("cwd"); got != project {
+		t.Errorf("query cwd = %q, want %q", got, project)
+	}
+	run("/api/codex/rpc?cwd="+url.QueryEscape(existing), `{"method":"thread/start","params":{}}`)
+	if got := gotQuery.Get("cwd"); got != existing {
+		t.Errorf("query cwd (existing) = %q, want passthrough %q", got, existing)
+	}
+}
+
+func fmtSprint(v interface{}) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

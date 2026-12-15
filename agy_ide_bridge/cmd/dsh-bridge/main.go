@@ -4,8 +4,11 @@
 // host (e.g. InstaBox) over HTTPS/WSS instead of a local one.
 //
 // The phone bridge (agy_ide_bridge/main.go) stays DSH-free; nothing here wires dsh
-// into it. Authentication is required on every /api/dsh/ route; /health is the only
-// unauthenticated endpoint and leaks nothing but {"ok":true,"service":"dsh-bridge"}.
+// into it. It also mounts pkg/opencode (/api/opencode/) and pkg/codex (/api/codex/)
+// so one remote endpoint serves all three harnesses. Authentication is required on
+// every /api/dsh/, /api/opencode/ and /api/codex/ route; /health is the only
+// unauthenticated endpoint and leaks nothing but {"ok":true,"service":"dsh-bridge",
+// "harnesses":["dsh","opencode","codex"]}.
 package main
 
 import (
@@ -29,13 +32,16 @@ import (
 	"syscall"
 	"time"
 
+	"gemini-server/pkg/codex"
 	"gemini-server/pkg/dsh"
+	"gemini-server/pkg/opencode"
 	"gemini-server/pkg/security"
 )
 
 const usage = `Usage: dsh-bridge [flags]
 
-Standalone DeepSeek Harness bridge daemon (see pkg/dsh for the /api/dsh/ routes).
+Standalone bridge daemon for DeepSeek Harness (/api/dsh/), OpenCode
+(/api/opencode/) and Codex (/api/codex/) on a Linux host.
 
 Flags (env fallback in parentheses):
   --host <addr>       listen address (DSH_BRIDGE_HOST, default 127.0.0.1)
@@ -54,7 +60,7 @@ Flags (env fallback in parentheses):
 The MCP relay forwards allowlisted local calls (/chat, /kirino/...) to the phone
 over GET /api/dsh/mcp-relay; GET /api/dsh/mcp-relay/status reports its state.
 
-Authentication on /api/dsh/* accepts any of: "Authorization: Bearer <token>",
+Authentication on /api/dsh/*, /api/opencode/* and /api/codex/* accepts any of: "Authorization: Bearer <token>",
 "X-Dsh-Token: <token>", the framed bridge header (a header named x-ag<token>_9qx,
 as the bridge validates it, or "X-Ag-Token: <token>"), or "?token=<token>".
 `
@@ -438,15 +444,20 @@ func uploadHandler(workspace string) http.HandlerFunc {
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "service": "dsh-bridge"})
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "service": "dsh-bridge", "harnesses": []string{"dsh", "opencode", "codex"}})
 }
 
 // newHandler mounts /health (no auth) and every pkg/dsh route under /api/dsh/
 // behind the auth middleware. The /api/dsh path itself is registered too so a
 // bare /api/dsh reaches the manager (its unknown-endpoint 404) instead of a
-// ServeMux redirect to /api/dsh/.
+// ServeMux redirect to /api/dsh/. OpenCode and Codex managers are built from
+// cfg (home/workspace; their binaries resolve from $OPENCODE_BIN/$CODEX_BIN,
+// PATH, then the usual install folders, as on the phone bridge).
 func newHandler(cfg config, mgr *dsh.Manager) http.Handler {
-	return newHandlerWithRelay(cfg, mgr, newMCPRelay(cfg))
+	return newHandlerWithManagers(cfg, mgr,
+		opencode.NewManager(cfg.home, cfg.workspace, ""),
+		codex.NewManager(cfg.home, cfg.workspace, ""),
+		newMCPRelay(cfg))
 }
 
 // remapWorkingDir resolves a requested working directory on the remote host.
@@ -504,11 +515,181 @@ func rpcWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
 	})
 }
 
+// openCodeWorkspaceMiddleware rewrites missing phone-local paths in the
+// x-opencode-directory header (matched case-insensitively) and the ?directory=
+// query parameter to the remote workspace (see remapWorkingDir). Paths that
+// already exist on this host pass through untouched.
+func openCodeWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var values []string
+		for key, vals := range r.Header {
+			if strings.EqualFold(key, "x-opencode-directory") {
+				values = append(values, vals...)
+				delete(r.Header, key)
+			}
+		}
+		if len(values) > 0 {
+			for i, v := range values {
+				if strings.TrimSpace(v) != "" {
+					values[i] = remapWorkingDir(workspace, v)
+				}
+			}
+			r.Header.Set("X-Opencode-Directory", values[0])
+			for _, v := range values[1:] {
+				r.Header.Add("X-Opencode-Directory", v)
+			}
+		}
+		if q := r.URL.Query(); q.Has("directory") {
+			changed := false
+			vals := q["directory"]
+			for i, v := range vals {
+				if strings.TrimSpace(v) == "" {
+					continue
+				}
+				if mapped := remapWorkingDir(workspace, v); mapped != v {
+					vals[i] = mapped
+					changed = true
+				}
+			}
+			if changed {
+				q["directory"] = vals
+				r.URL.RawQuery = q.Encode()
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// codexWorkspaceMiddleware rewrites missing phone-local paths to the remote
+// workspace (see remapWorkingDir): in POST /api/codex/rpc, the params fields
+// cwd, workingDirectory and workspace (strings, e.g. thread/start) and cwds
+// (string array, e.g. skills/list), and in the ?cwd=, ?workingDirectory= and
+// ?workspace= query parameters on any /api/codex/ route. Paths that already
+// exist on this host pass through untouched.
+func codexWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); len(q) > 0 {
+			changed := false
+			for _, key := range []string{"cwd", "workingDirectory", "workspace"} {
+				vals, ok := q[key]
+				if !ok {
+					continue
+				}
+				for i, v := range vals {
+					if strings.TrimSpace(v) == "" {
+						continue
+					}
+					if mapped := remapWorkingDir(workspace, v); mapped != v {
+						vals[i] = mapped
+						changed = true
+					}
+				}
+				q[key] = vals
+			}
+			if changed {
+				r.URL.RawQuery = q.Encode()
+			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/codex/rpc" && r.Body != nil {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+			if err == nil {
+				if updated, changed := remapCodexRPCBody(workspace, raw); changed {
+					raw = updated
+				}
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				r.ContentLength = int64(len(raw))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// remapCodexRPCBody rewrites the path fields of a codex RPC envelope's params
+// (see codexWorkspaceMiddleware), reporting the updated body and whether any
+// field changed. Other params pass through as raw JSON, untouched.
+func remapCodexRPCBody(workspace string, raw []byte) ([]byte, bool) {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(raw, &env) != nil {
+		return raw, false
+	}
+	paramsRaw, ok := env["params"]
+	if !ok || len(paramsRaw) == 0 || string(paramsRaw) == "null" {
+		return raw, false
+	}
+	var params map[string]json.RawMessage
+	if json.Unmarshal(paramsRaw, &params) != nil {
+		return raw, false
+	}
+	changed := false
+	for _, key := range []string{"cwd", "workingDirectory", "workspace"} {
+		v, ok := params[key]
+		if !ok {
+			continue
+		}
+		var s string
+		if json.Unmarshal(v, &s) != nil || strings.TrimSpace(s) == "" {
+			continue
+		}
+		if mapped := remapWorkingDir(workspace, s); mapped != s {
+			if b, err := json.Marshal(mapped); err == nil {
+				params[key] = b
+				changed = true
+			}
+		}
+	}
+	if v, ok := params["cwds"]; ok {
+		var list []string
+		if json.Unmarshal(v, &list) == nil {
+			cwdsChanged := false
+			for i, s := range list {
+				if strings.TrimSpace(s) == "" {
+					continue
+				}
+				if mapped := remapWorkingDir(workspace, s); mapped != s {
+					list[i] = mapped
+					cwdsChanged = true
+				}
+			}
+			if cwdsChanged {
+				if b, err := json.Marshal(list); err == nil {
+					params["cwds"] = b
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	pb, err := json.Marshal(params)
+	if err != nil {
+		return raw, false
+	}
+	env["params"] = pb
+	updated, err := json.Marshal(env)
+	if err != nil {
+		return raw, false
+	}
+	return updated, true
+}
+
 // newHandlerWithRelay is newHandler with an explicit relay, so serve() can run
 // the loopback listener against the same relay the WebSocket endpoint feeds.
 // The exact /api/dsh/mcp-relay* patterns win over the /api/dsh/ subtree in
 // ServeMux, so the manager never sees them.
 func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Handler {
+	return newHandlerWithManagers(cfg, mgr,
+		opencode.NewManager(cfg.home, cfg.workspace, ""),
+		codex.NewManager(cfg.home, cfg.workspace, ""),
+		relay)
+}
+
+// newHandlerWithManagers is newHandlerWithRelay with explicit OpenCode and
+// Codex managers, so serve() can stop the exact processes it mounted. A nil
+// OpenCode/Codex manager answers 503 (its route stays mounted and authed).
+// The exact /api/dsh/mcp-relay* patterns win over the /api/dsh/ subtree in
+// ServeMux, so the dsh manager never sees them.
+func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, relay *mcpRelay) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
@@ -516,16 +697,44 @@ func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Han
 	mux.Handle("/api/dsh/", authed)
 	mux.Handle("/api/dsh/mcp-relay", authMiddleware(cfg.token, http.HandlerFunc(relay.serveWS)))
 	mux.Handle("/api/dsh/mcp-relay/status", authMiddleware(cfg.token, http.HandlerFunc(relay.statusHandler)))
+	var openCodeHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "opencode is not available"})
+	})
+	if openCodeMgr != nil {
+		openCodeHandler = openCodeMgr
+	}
+	openCodeAuthed := authMiddleware(cfg.token, openCodeWorkspaceMiddleware(cfg.workspace, openCodeHandler))
+	mux.Handle("/api/opencode", openCodeAuthed)
+	mux.Handle("/api/opencode/", openCodeAuthed)
+	var codexHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "codex is not available"})
+	})
+	if codexMgr != nil {
+		codexHandler = codexMgr
+	}
+	codexAuthed := authMiddleware(cfg.token, codexWorkspaceMiddleware(cfg.workspace, codexHandler))
+	mux.Handle("/api/codex", codexAuthed)
+	mux.Handle("/api/codex/", codexAuthed)
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	return mux
 }
 
 func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
+	return serveWithManagers(ctx, cfg, mgr,
+		opencode.NewManager(cfg.home, cfg.workspace, ""),
+		codex.NewManager(cfg.home, cfg.workspace, ""))
+}
+
+func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) error {
 	relay := newMCPRelay(cfg)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandlerWithRelay(cfg, mgr, relay),
+		Handler:           newHandlerWithManagers(cfg, mgr, openCodeMgr, codexMgr, relay),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -554,10 +763,19 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 		go func() { relayErrCh <- relaySrv.Serve(relayLn) }()
 	}
 
-	// shutdown stops the dsh subprocess, closes the phone relay socket (its
-	// pending local requests fail with 502), then drains both HTTP servers.
+	// shutdown stops the dsh, OpenCode and Codex subprocesses, closes the phone
+	// relay socket (its pending local requests fail with 502), then drains both
+	// HTTP servers.
 	shutdown := func() {
-		mgr.StopAll()
+		if mgr != nil {
+			mgr.StopAll()
+		}
+		if openCodeMgr != nil {
+			openCodeMgr.StopAll()
+		}
+		if codexMgr != nil {
+			codexMgr.StopAll()
+		}
 		relay.Close()
 		if relaySrv != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -611,13 +829,15 @@ func runMain(args []string, getenv func(string) string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	mgr := dsh.NewManager(cfg.home, cfg.workspace, cfg.dshBin)
+	openCodeMgr := opencode.NewManager(cfg.home, cfg.workspace, "")
+	codexMgr := codex.NewManager(cfg.home, cfg.workspace, "")
 	fmt.Printf("dsh-bridge listening on http://%s (home=%s workspace=%s)\n",
 		net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)), cfg.home, cfg.workspace)
 	if cfg.mcpRelayPort > 0 {
 		fmt.Printf("dsh-bridge mcp relay listening on http://%s\n",
 			net.JoinHostPort(cfg.mcpRelayHost, strconv.Itoa(cfg.mcpRelayPort)))
 	}
-	if err := serve(ctx, cfg, mgr); err != nil {
+	if err := serveWithManagers(ctx, cfg, mgr, openCodeMgr, codexMgr); err != nil {
 		fmt.Fprintf(os.Stderr, "dsh-bridge: %v\n", err)
 		return 1
 	}
