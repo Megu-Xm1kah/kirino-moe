@@ -61,7 +61,7 @@ object ColabDesktopBridge {
         val entries = parseSessions(root)
         val selected: Map.Entry<String, JSONObject> =
             entries.entries.firstOrNull { it.key == name }
-                ?: if (requested.isEmpty()) entries.entries.firstOrNull() else null
+                ?: (if (requested.isEmpty()) entries.entries.firstOrNull() else null)
                 ?: return null
         val entry = selected.value
         val url = entry.optString("url").trim()
