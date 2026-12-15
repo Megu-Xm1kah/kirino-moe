@@ -154,11 +154,29 @@ import kotlinx.coroutines.withContext
 class CloudDesktopActivity : ComponentActivity() {
 
     companion object {
+        const val EXTRA_TAB = "cloud.tab"
+        const val TAB_INSTABOX = 0
+        const val TAB_COLAB = 1
+
         /** The Cloud Desktop setup window (the launcher and app tools open it). */
         fun intent(context: Context): Intent =
             Intent(context, CloudDesktopActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        /** Opens setup on [tab] ([TAB_INSTABOX] or [TAB_COLAB]), bringing its window forward. */
+        fun openSetup(context: Context, tab: Int) {
+            val launch = intent(context)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_TAB, tab)
+            context.startActivity(launch)
+        }
     }
+
+    private fun Intent.tabExtra(): Int = getIntExtra(EXTRA_TAB, -1)
+
+    /** Tab requested by the launching intent (viewer Disconnect/Setup links); -1 = none. */
+    private var requestedTab by mutableStateOf(-1)
+    private var requestedTabNonce by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -180,11 +198,27 @@ class CloudDesktopActivity : ComponentActivity() {
                 View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
 
+        requestedTab = intent.tabExtra()
+        if (requestedTab in TAB_INSTABOX..TAB_COLAB) requestedTabNonce++
         setContent {
             GeminiTheme(darkTheme = true) {
                 BackHandler { finish() }
-                SetupScreen(onClose = { finish() })
+                SetupScreen(
+                    initialTab = requestedTab,
+                    tabRequestNonce = requestedTabNonce,
+                    onClose = { finish() }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val tab = intent.tabExtra()
+        if (tab in TAB_INSTABOX..TAB_COLAB) {
+            requestedTab = tab
+            requestedTabNonce++
         }
     }
 }
@@ -203,7 +237,7 @@ class CloudDesktopViewerActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    private val finishViewer: () -> Unit = { finish() }
+    private val finishViewer: () -> Unit = { finishAndRemoveTask() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -235,7 +269,10 @@ class CloudDesktopViewerActivity : ComponentActivity() {
                     onOpenSetup = { openSetup() },
                     onDisconnect = {
                         CloudDesktopSessionManager.stop()
-                        finish()
+                        CloudDesktopActivity.openSetup(
+                            this@CloudDesktopViewerActivity, CloudDesktopActivity.TAB_INSTABOX
+                        )
+                        finishAndRemoveTask()
                     }
                 )
             }
@@ -243,7 +280,7 @@ class CloudDesktopViewerActivity : ComponentActivity() {
     }
 
     private fun openSetup() {
-        startActivity(CloudDesktopActivity.intent(this))
+        CloudDesktopActivity.openSetup(this, CloudDesktopActivity.TAB_INSTABOX)
     }
 
     override fun onResume() {
@@ -285,7 +322,7 @@ class ColabDesktopViewerActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    private val finishViewer: () -> Unit = { finish() }
+    private val finishViewer: () -> Unit = { finishAndRemoveTask() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -317,7 +354,10 @@ class ColabDesktopViewerActivity : ComponentActivity() {
                     onOpenSetup = { openSetup() },
                     onDisconnect = {
                         ColabDesktopSessionManager.stop()
-                        finish()
+                        CloudDesktopActivity.openSetup(
+                            this@ColabDesktopViewerActivity, CloudDesktopActivity.TAB_COLAB
+                        )
+                        finishAndRemoveTask()
                     }
                 )
             }
@@ -325,7 +365,7 @@ class ColabDesktopViewerActivity : ComponentActivity() {
     }
 
     private fun openSetup() {
-        startActivity(CloudDesktopActivity.intent(this))
+        CloudDesktopActivity.openSetup(this, CloudDesktopActivity.TAB_COLAB)
     }
 
     override fun onResume() {
@@ -358,7 +398,11 @@ class ColabDesktopViewerActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SetupScreen(onClose: () -> Unit) {
+private fun SetupScreen(
+    initialTab: Int = -1,
+    tabRequestNonce: Int = 0,
+    onClose: () -> Unit
+) {
     val context = LocalContext.current
     val localView = LocalView.current
     var machine by rememberSaveable { mutableStateOf(CloudDesktopPrefs.machine(context)) }
@@ -377,8 +421,11 @@ private fun SetupScreen(onClose: () -> Unit) {
     val typedKey = key.trim()
     val keyInvalid = typedKey.isNotEmpty() && !validCloudKey(typedKey)
 
-    // Provider tab: 0 = InstaBox, 1 = Colab.
-    var tab by rememberSaveable { mutableStateOf(0) }
+    // Provider tab: 0 = InstaBox, 1 = Colab. A viewer can request one via the intent.
+    var tab by rememberSaveable { mutableStateOf(if (initialTab in 0..1) initialTab else 0) }
+    LaunchedEffect(initialTab, tabRequestNonce) {
+        if (initialTab in 0..1 && tab != initialTab) tab = initialTab
+    }
     var keepRailOpen by remember { mutableStateOf(CloudDesktopPrefs.keepRailOpen(context)) }
     var keepQuickOpen by remember { mutableStateOf(CloudDesktopPrefs.keepQuickOpen(context)) }
     var showScrollStrip by remember { mutableStateOf(CloudDesktopPrefs.showScrollStrip(context)) }
@@ -397,6 +444,13 @@ private fun SetupScreen(onClose: () -> Unit) {
     var colabSessionName by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabSession(context)) }
     var colabGpu by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabGpu(context)) }
     var colabHighMem by remember { mutableStateOf(CloudDesktopPrefs.colabHighMem(context)) }
+    var colabResolution by remember { mutableStateOf(CloudDesktopPrefs.colabResolution(context)) }
+    var colabCustomResMode by remember {
+        mutableStateOf(colabResolution !in CloudDesktopPrefs.COLAB_RESOLUTION_PRESETS)
+    }
+    val parsedInitialRes = CloudDesktopPrefs.parseColabResolution(colabResolution) ?: (1600 to 900)
+    var colabCustomWidth by remember { mutableStateOf(parsedInitialRes.first.toString()) }
+    var colabCustomHeight by remember { mutableStateOf(parsedInitialRes.second.toString()) }
     var colabPortText by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabPort(context).toString()) }
     var colabCustomUrl by remember { mutableStateOf(CloudDesktopPrefs.colabCustomUrl(context)) }
     var colabStatus by remember { mutableStateOf<ColabStatusSnapshot?>(null) }
@@ -459,6 +513,7 @@ private fun SetupScreen(onClose: () -> Unit) {
         CloudDesktopPrefs.setColabSession(context, colabSessionName.trim())
         CloudDesktopPrefs.setColabGpu(context, colabGpu)
         CloudDesktopPrefs.setColabHighMem(context, colabHighMem)
+        CloudDesktopPrefs.setColabResolution(context, colabResolution)
         CloudDesktopPrefs.setColabPort(
             context,
             colabPortText.toIntOrNull() ?: CloudDesktopPrefs.DEFAULT_COLAB_PORT
@@ -496,10 +551,13 @@ private fun SetupScreen(onClose: () -> Unit) {
         colabBootStatus = "Starting Colab\u2026"
         val target = colabSessionName.trim().ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
         val gpu = colabGpu
+        val resolution = colabResolution
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    ColabDesktopBridge.bootDesktop(context, target, gpu, highMem = colabHighMem) { line ->
+                    ColabDesktopBridge.bootDesktop(
+                        context, target, gpu, highMem = colabHighMem, resolution = resolution
+                    ) { line ->
                         colabBootStatus = line
                     }
                 }
@@ -581,6 +639,13 @@ private fun SetupScreen(onClose: () -> Unit) {
                 colabSessionName = CloudDesktopPrefs.colabSession(context)
                 colabGpu = CloudDesktopPrefs.colabGpu(context)
                 colabHighMem = CloudDesktopPrefs.colabHighMem(context)
+                colabResolution = CloudDesktopPrefs.colabResolution(context)
+                colabCustomResMode =
+                    colabResolution !in CloudDesktopPrefs.COLAB_RESOLUTION_PRESETS
+                CloudDesktopPrefs.parseColabResolution(colabResolution)?.let { (w, h) ->
+                    colabCustomWidth = w.toString()
+                    colabCustomHeight = h.toString()
+                }
                 colabPortText = CloudDesktopPrefs.colabPort(context).toString()
                 colabCustomUrl = CloudDesktopPrefs.colabCustomUrl(context)
                 // A connect finished (or was abandoned) while setup was away. Manual
@@ -996,6 +1061,87 @@ private fun SetupScreen(onClose: () -> Unit) {
                                 "This accelerator only offers a single memory shape."
                             else -> "High-RAM requires Colab Pro or Pro+."
                         },
+                        fontSize = 12.sp,
+                        color = colabMuted
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("Resolution", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CloudDesktopPrefs.COLAB_RESOLUTION_PRESETS.forEach { preset ->
+                            FilterChip(
+                                selected = !colabCustomResMode && colabResolution == preset,
+                                onClick = {
+                                    colabCustomResMode = false
+                                    colabResolution = preset
+                                    CloudDesktopPrefs.parseColabResolution(preset)?.let { (w, h) ->
+                                        colabCustomWidth = w.toString()
+                                        colabCustomHeight = h.toString()
+                                    }
+                                    CloudDesktopPrefs.setColabResolution(context, preset)
+                                },
+                                label = { Text(preset.replace("x", "\u00d7")) }
+                            )
+                        }
+                        FilterChip(
+                            selected = colabCustomResMode,
+                            onClick = { colabCustomResMode = true },
+                            label = { Text("Custom") }
+                        )
+                    }
+                    if (colabCustomResMode) {
+                        Spacer(Modifier.height(8.dp))
+                        val customW = colabCustomWidth.toIntOrNull()
+                        val customH = colabCustomHeight.toIntOrNull()
+                        val widthInvalid = customW == null || customW !in 640..3840
+                        val heightInvalid = customH == null || customH !in 480..2160
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = colabCustomWidth,
+                                onValueChange = { v ->
+                                    colabCustomWidth = v.filter { it.isDigit() }
+                                    val w = colabCustomWidth.toIntOrNull()
+                                    val h = colabCustomHeight.toIntOrNull()
+                                    if (w != null && h != null && w in 640..3840 && h in 480..2160) {
+                                        colabResolution = "${w}x${h}"
+                                        CloudDesktopPrefs.setColabResolution(
+                                            context, colabResolution
+                                        )
+                                    }
+                                },
+                                label = { Text("Width") },
+                                singleLine = true,
+                                isError = widthInvalid,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = colabCustomHeight,
+                                onValueChange = { v ->
+                                    colabCustomHeight = v.filter { it.isDigit() }
+                                    val w = colabCustomWidth.toIntOrNull()
+                                    val h = colabCustomHeight.toIntOrNull()
+                                    if (w != null && h != null && w in 640..3840 && h in 480..2160) {
+                                        colabResolution = "${w}x${h}"
+                                        CloudDesktopPrefs.setColabResolution(
+                                            context, colabResolution
+                                        )
+                                    }
+                                },
+                                label = { Text("Height") },
+                                singleLine = true,
+                                isError = heightInvalid,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Applies on next boot (Colab Xvfb uses a fixed screen size).",
                         fontSize = 12.sp,
                         color = colabMuted
                     )

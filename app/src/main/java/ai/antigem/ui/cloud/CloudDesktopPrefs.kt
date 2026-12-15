@@ -42,6 +42,8 @@ object CloudDesktopPrefs {
 
     const val DEFAULT_COLAB_SESSION = "xfce"
     const val DEFAULT_COLAB_PORT = 6080
+    const val DEFAULT_COLAB_RESOLUTION = "1600x900"
+    val COLAB_RESOLUTION_PRESETS = listOf("1280x800", "1600x900", "1920x1080")
 
     private const val PREFS = "cloud_desktop"
     private const val KEY_MACHINE = "machine"
@@ -58,6 +60,7 @@ object CloudDesktopPrefs {
     private const val KEY_COLAB_PORT = "colab_port"
     private const val KEY_COLAB_CUSTOM_URL = "colab_custom_url"
     private const val KEY_COLAB_HIGH_MEM = "colab_high_mem"
+    private const val KEY_COLAB_RESOLUTION = "colab_resolution"
 
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "cloud_desktop_private_key"
@@ -207,6 +210,29 @@ object CloudDesktopPrefs {
 
     fun setColabPort(context: Context, port: Int) {
         prefs(context).edit().putInt(KEY_COLAB_PORT, port.coerceIn(1, 65535)).apply()
+    }
+
+    /** Parses a "WxH" resolution ("x"/"X`, trimmed), or null when malformed or out of range. */
+    fun parseColabResolution(raw: String): Pair<Int, Int>? {
+        val parts = raw.trim().split('x', 'X')
+        if (parts.size != 2) return null
+        val w = parts[0].trim().toIntOrNull() ?: return null
+        val h = parts[1].trim().toIntOrNull() ?: return null
+        if (w !in 640..3840 || h !in 480..2160) return null
+        return w to h
+    }
+
+    fun colabResolution(context: Context): String {
+        val parsed = prefs(context).getString(KEY_COLAB_RESOLUTION, null)
+            ?.let { parseColabResolution(it) }
+        return parsed?.let { "${it.first}x${it.second}" } ?: DEFAULT_COLAB_RESOLUTION
+    }
+
+    fun setColabResolution(context: Context, value: String) {
+        val parsed = parseColabResolution(value) ?: return
+        prefs(context).edit()
+            .putString(KEY_COLAB_RESOLUTION, "${parsed.first}x${parsed.second}")
+            .apply()
     }
 
     fun colabCustomUrl(context: Context): String =

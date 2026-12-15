@@ -404,6 +404,7 @@ object ColabDesktopBridge {
         sessionName: String,
         gpu: String,
         highMem: Boolean = false,
+        resolution: String = CloudDesktopPrefs.DEFAULT_COLAB_RESOLUTION,
         onProgress: (String) -> Unit
     ): ColabSessionInfo {
         val app = context.applicationContext
@@ -427,6 +428,10 @@ object ColabDesktopBridge {
         if (highMem && CloudDesktopPrefs.colabSupportsHighMem(trimmedAccel)) {
             args += "--high-mem"
         }
+        val normalizedRes = CloudDesktopPrefs.parseColabResolution(resolution)
+            ?.let { "${it.first}x${it.second}" }
+            ?: CloudDesktopPrefs.DEFAULT_COLAB_RESOLUTION
+        args += listOf("--resolution", normalizedRes)
         val result = try {
             runCommand(app, args, timeoutSec = 1020, onLine = allowlistedProgress(onProgress))
         } catch (_: Throwable) {
