@@ -1,0 +1,350 @@
+package ai.antigem.ui.cloud
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One saved colab-cli session: its runtime URL, proxy token and accelerator. */
+data class ColabSessionInfo(
+    val name: String,
+    val url: String,
+    val token: String,
+    val gpu: String
+)
+
+/** Everything the Colab tab needs to render: login state, session, balance and any error. */
+data class ColabStatusSnapshot(
+    val loggedIn: Boolean,
+    val session: ColabSessionInfo?,
+    val balanceText: String?,
+    val error: String?
+)
+
+/**
+ * Bridges Kirino's Termux-side colab-cli install to the Cloud Desktop viewer: reads the
+ * login and sessions colab-cli saved under its home, boots/stops the XFCE VM, and builds
+ * the authenticated websockify backend [CloudDesktopServer] serves the viewer from.
+ *
+ * Session tokens are only ever held in memory and sent as the proxy query/header; they are
+ * never logged and never put in an exception or UI string.
+ */
+object ColabDesktopBridge {
+
+    private fun homeDir(context: Context): File = File(context.filesDir, "home")
+    private fun prefixDir(context: Context): File = File(context.filesDir, "usr")
+    private fun colabBin(context: Context): File = File(homeDir(context), ".local/bin/colab")
+
+    fun hasLogin(context: Context): Boolean {
+        val loginVault = File(homeDir(context), ".local/share/colab-cli/.login")
+        return loginVault.isFile && loginVault.length() > 0
+    }
+
+    /**
+     * The session called [sessionName] (the default session when blank), or null when the
+     * sessions file is missing/invalid or the entry has no usable url/token.
+     */
+    fun readSession(context: Context, sessionName: String): ColabSessionInfo? {
+        val sessionsFile = File(homeDir(context), ".config/colab-cli/sessions.json")
+        if (!sessionsFile.isFile) return null
+        val root = try {
+            JSONObject(sessionsFile.readText())
+        } catch (_: Throwable) {
+            return null
+        }
+        val requested = sessionName.trim()
+        val name = requested.ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val entries = parseSessions(root)
+        val selected: Map.Entry<String, JSONObject> =
+            entries.entries.firstOrNull { it.key == name }
+                ?: if (requested.isEmpty()) entries.entries.firstOrNull() else null
+                ?: return null
+        val entry = selected.value
+        val url = entry.optString("url").trim()
+        val token = entry.optString("token").trim()
+        if (url.isEmpty() || token.isEmpty()) return null
+        val gpu = entry.optString("gpu").ifBlank { entry.optString("accelerator") }.trim()
+        return ColabSessionInfo(
+            name = entry.optString("name").ifBlank { selected.key },
+            url = url,
+            token = token,
+            gpu = gpu
+        )
+    }
+
+    /**
+     * Flattens the shapes colab-cli may write sessions.json in (a name→session object map,
+     * a "sessions" object/array, or a bare session object) into name→entry form.
+     */
+    private fun parseSessions(root: JSONObject): Map<String, JSONObject> {
+        val out = LinkedHashMap<String, JSONObject>()
+        when (val sessions = root.opt("sessions")) {
+            is JSONObject -> for (key in sessions.keys()) {
+                sessions.optJSONObject(key)?.let { out[key] = it }
+            }
+            is JSONArray -> for (i in 0 until sessions.length()) {
+                val entry = sessions.optJSONObject(i) ?: continue
+                val name = entry.optString("name").trim()
+                if (name.isNotEmpty()) out[name] = entry
+            }
+            else -> {
+                for (key in root.keys()) {
+                    root.optJSONObject(key)?.let { out[key] = it }
+                }
+                if (out.isEmpty() && root.optString("url").isNotBlank()) {
+                    out[root.optString("name").ifBlank { "default" }] = root
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * The websockify backend for a Colab session: the VM's runtime proxy URL (port route
+     * plus the session token) with the token also sent as a header. A custom URL wins.
+     */
+    fun buildBackend(
+        context: Context,
+        sessionName: String,
+        port: Int,
+        customUrl: String
+    ): CloudDesktopBackend.DirectWebSocket {
+        val custom = customUrl.trim()
+        if (custom.isNotEmpty()) {
+            if (!custom.startsWith("http://") && !custom.startsWith("https://") &&
+                !custom.startsWith("ws://") && !custom.startsWith("wss://")
+            ) {
+                throw CloudException("Invalid custom VNC URL.")
+            }
+            if (!CloudDesktopPrefs.isSafeColabCustomUrl(custom)) {
+                throw CloudException("Custom URL must not include embedded credentials or tokens.")
+            }
+            return CloudDesktopBackend.DirectWebSocket(custom)
+        }
+        val app = context.applicationContext
+        // Refresh expired proxy tokens / prune dead sessions before reading the file;
+        // the no-session error below propagates when nothing valid remains.
+        if (colabBin(app).isFile) refreshSessionsViaCli(app)
+        val name = sessionName.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val session = readSession(app, sessionName)
+            ?: throw CloudException(
+                "No active Colab session '$name'. Boot a Colab VM first or enter a custom VNC URL."
+            )
+        val base = session.url.trimEnd('/')
+        val cleanPort = port.coerceIn(1, 65535)
+        val wsUrl = "$base/proxy/$cleanPort/websockify" +
+            "?colab-runtime-proxy-token=${Uri.encode(session.token)}"
+        val headers = mapOf(
+            "X-Colab-Runtime-Proxy-Token" to session.token,
+            "X-Colab-Client-Agent" to "colab-cli"
+        )
+        return CloudDesktopBackend.DirectWebSocket(wsUrl, headers)
+    }
+
+    /**
+     * Asks colab-cli to refresh its saved sessions (new runtime proxy tokens, dead sessions
+     * pruned) before [readSession] runs. Best-effort: returns the result, or null when the
+     * CLI is missing or could not be run; callers decide how softly to treat a failure.
+     */
+    private fun refreshSessionsViaCli(context: Context): CommandResult? {
+        val bin = colabBin(context)
+        if (!bin.isFile) return null
+        return try {
+            runCommand(context, listOf(bin.absolutePath, "sessions"), timeoutSec = 20)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Login + session + compute-unit balance for the setup status card. Blocking; call off-main. */
+    fun fetchStatus(context: Context, sessionName: String): ColabStatusSnapshot {
+        val app = context.applicationContext
+        val loggedIn = hasLogin(app)
+        // Soft refresh: a stale/failed refresh here still falls back to the saved session.
+        if (loggedIn && colabBin(app).isFile) refreshSessionsViaCli(app)
+        val session = readSession(app, sessionName)
+        if (!loggedIn) {
+            return ColabStatusSnapshot(false, session, null, "Not signed in to Colab.")
+        }
+        val bin = colabBin(app)
+        if (!bin.isFile) {
+            return ColabStatusSnapshot(true, session, null, "colab-cli not found.")
+        }
+        val result = try {
+            runCommand(app, listOf(bin.absolutePath, "usage"), timeoutSec = 25)
+        } catch (_: Throwable) {
+            return ColabStatusSnapshot(true, session, null, "Couldn't read Colab usage.")
+        }
+        if (result.timedOut || result.exitCode != 0) {
+            return ColabStatusSnapshot(true, session, null, "Couldn't read Colab usage.")
+        }
+        return ColabStatusSnapshot(true, session, extractBalance(result.lines), null)
+    }
+
+    /** One concise balance line from `colab usage` output, or null when none is recognisable. */
+    private fun extractBalance(lines: List<String>): String? {
+        val match = lines.firstOrNull { line ->
+            val lower = stripAnsi(line).lowercase()
+            "compute" in lower || "balance" in lower || "credit" in lower || "unit" in lower
+        } ?: return null
+        return stripAnsi(match).replace(Regex("\\s+"), " ").trim().take(60)
+    }
+
+    private fun stripAnsi(text: String): String =
+        text.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "").replace("\u001B", "")
+
+    /**
+     * Boots the Colab XFCE desktop (Kirino's boot_xfce.py) and returns the session it saved.
+     * Milestone lines are forwarded to [onProgress]. Blocking; call off-main.
+     */
+    fun bootDesktop(
+        context: Context,
+        sessionName: String,
+        gpu: String,
+        onProgress: (String) -> Unit
+    ): ColabSessionInfo {
+        val app = context.applicationContext
+        if (!hasLogin(app)) {
+            throw CloudException("Sign in to Colab first in Kirino Terminal (run: colab sessions).")
+        }
+        val bootScript = File(homeDir(app), "projects/shots/boot_xfce.py")
+        if (!bootScript.isFile) {
+            throw CloudException("Missing ~/projects/shots/boot_xfce.py.")
+        }
+        val name = sessionName.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val python = File(prefixDir(app), "bin/python3")
+        val args = mutableListOf(python.absolutePath, bootScript.absolutePath, "-s", name)
+        if (gpu.isNotBlank()) args += listOf("--gpu", gpu.trim())
+        val result = try {
+            runCommand(app, args, timeoutSec = 600) { line ->
+                val clean = stripAnsi(line).trim()
+                if (clean.startsWith("==") || "DONE" in clean || "INSTALL" in clean ||
+                    "LAUNCH" in clean
+                ) {
+                    onProgress(clean)
+                }
+            }
+        } catch (_: Throwable) {
+            throw CloudException("Colab boot failed to start.")
+        }
+        if (result.timedOut) throw CloudException("Colab boot timed out.")
+        if (result.exitCode != 0) {
+            throw CloudException("Colab boot failed (exit ${result.exitCode}).")
+        }
+        return readSession(app, name)
+            ?: throw CloudException(
+                "Colab boot finished but no session was saved. Check colab sessions in Terminal."
+            )
+    }
+
+    /** Stops the VM behind [sessionName] (`colab stop`). Blocking; call off-main. */
+    fun stopVm(context: Context, sessionName: String) {
+        val app = context.applicationContext
+        val name = sessionName.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val bin = colabBin(app)
+        val result = try {
+            runCommand(app, listOf(bin.absolutePath, "stop", "-s", name), timeoutSec = 60)
+        } catch (_: Throwable) {
+            throw CloudException("Could not stop the Colab VM.")
+        }
+        if (result.timedOut) throw CloudException("Could not stop the Colab VM (timed out).")
+        if (result.exitCode != 0) {
+            throw CloudException("Could not stop the Colab VM (exit ${result.exitCode}).")
+        }
+    }
+
+    private data class CommandResult(
+        val exitCode: Int,
+        val lines: List<String>,
+        val timedOut: Boolean
+    )
+
+    /**
+     * Runs a Termux-side command with Kirino's HOME/PREFIX environment, merging stderr into
+     * stdout, streaming lines to [onLine] and enforcing [timeoutSec]. Output is held only in
+     * memory; nothing here is logged.
+     */
+    private fun runCommand(
+        context: Context,
+        args: List<String>,
+        timeoutSec: Long,
+        onLine: ((String) -> Unit)? = null
+    ): CommandResult {
+        val home = homeDir(context)
+        val prefix = prefixDir(context)
+        val tmpDir = File(prefix, "tmp").apply { mkdirs() }
+        val process = ProcessBuilder(args).apply {
+            redirectErrorStream(true)
+            environment().apply {
+                put("HOME", home.absolutePath)
+                put("PREFIX", prefix.absolutePath)
+                put("TMPDIR", tmpDir.absolutePath)
+                put("PATH", "${prefix.absolutePath}/bin:${home.absolutePath}/.local/bin:/system/bin")
+                put("LD_LIBRARY_PATH", File(prefix, "lib").absolutePath)
+            }
+        }.start()
+
+        val lines = Collections.synchronizedList(mutableListOf<String>())
+        val reader = Thread({
+            try {
+                process.inputStream.bufferedReader().use { reader ->
+                    reader.forEachLine { line ->
+                        lines.add(line)
+                        try {
+                            onLine?.invoke(line)
+                        } catch (_: Throwable) { /* progress is best-effort */ }
+                    }
+                }
+            } catch (_: Throwable) { /* stream closed when the process dies */ }
+        }, "colab-bridge").apply {
+            isDaemon = true
+            start()
+        }
+
+        var exitCode = -1
+        var timedOut = false
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
+        while (true) {
+            try {
+                exitCode = process.exitValue()
+                break
+            } catch (_: IllegalThreadStateException) {
+                if (System.nanoTime() >= deadline) {
+                    timedOut = true
+                    try {
+                        process.destroy()
+                    } catch (_: Throwable) { /* already gone */ }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        try {
+                            process.destroyForcibly()
+                        } catch (_: Throwable) { /* already gone */ }
+                    }
+                    break
+                }
+                Thread.sleep(100)
+            }
+        }
+        if (timedOut) {
+            // Reap briefly so the reader drains what the process already wrote.
+            val reapDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (System.nanoTime() < reapDeadline) {
+                try {
+                    exitCode = process.exitValue()
+                    break
+                } catch (_: IllegalThreadStateException) {
+                    Thread.sleep(50)
+                }
+            }
+        }
+        try {
+            reader.join(2000)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return CommandResult(exitCode, lines.toList(), timedOut)
+    }
+}
