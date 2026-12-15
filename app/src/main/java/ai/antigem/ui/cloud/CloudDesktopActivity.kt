@@ -227,6 +227,8 @@ class CloudDesktopViewerActivity : ComponentActivity() {
             GeminiTheme(darkTheme = true) {
                 BackHandler { openSetup() }
                 ViewerScreen(
+                    session = CloudDesktopSessionManager,
+                    connectingLabel = "InstaBox (${CloudDesktopPrefs.machine(this)})",
                     onOpenSetup = { openSetup() },
                     onDisconnect = {
                         CloudDesktopSessionManager.stop()
@@ -267,6 +269,88 @@ class CloudDesktopViewerActivity : ComponentActivity() {
     }
 }
 
+/**
+ * The Colab desktop window: its own landscape Recents task alongside setup and the InstaBox
+ * viewer, sharing the `:clouddesktop` process but not its session. Leaving it (Back, or the
+ * viewer's `./setup` link) opens setup without stopping the Colab session; Disconnect stops it.
+ */
+class ColabDesktopViewerActivity : ComponentActivity() {
+
+    companion object {
+        fun intent(context: Context): Intent =
+            Intent(context, ColabDesktopViewerActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private val finishViewer: () -> Unit = { finish() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            // never over the lock screen, even if the manifest asked for it
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
+        WebView.setWebContentsDebuggingEnabled(false)
+
+        // Autofill apps never see the remote desktop.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(AutofillManager::class.java)?.cancel()
+            window.decorView.importantForAutofill =
+                View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+
+        ColabDesktopSessionManager.registerViewer(finishViewer)
+        setContent {
+            GeminiTheme(darkTheme = true) {
+                BackHandler { openSetup() }
+                ViewerScreen(
+                    session = ColabDesktopSessionManager,
+                    connectingLabel = "Colab (${CloudDesktopPrefs.colabSession(this)})",
+                    onOpenSetup = { openSetup() },
+                    onDisconnect = {
+                        ColabDesktopSessionManager.stop()
+                        finish()
+                    }
+                )
+            }
+        }
+    }
+
+    private fun openSetup() {
+        startActivity(CloudDesktopActivity.intent(this))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // No-op when already Ready; recovers if stopped. The session and WebView are kept
+        // alive across Recents/background and screen-off until explicit teardown.
+        ColabDesktopSessionManager.start(this)
+    }
+
+    override fun onDestroy() {
+        ColabDesktopSessionManager.unregisterViewer(finishViewer)
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------ setup
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -290,7 +374,7 @@ private fun SetupScreen(onClose: () -> Unit) {
     val typedKey = key.trim()
     val keyInvalid = typedKey.isNotEmpty() && !validCloudKey(typedKey)
 
-    // Provider tab: 0 = InstaBox, 1 = Colab (coming soon).
+    // Provider tab: 0 = InstaBox, 1 = Colab.
     var tab by rememberSaveable { mutableStateOf(0) }
     var keepRailOpen by remember { mutableStateOf(CloudDesktopPrefs.keepRailOpen(context)) }
     var keepQuickOpen by remember { mutableStateOf(CloudDesktopPrefs.keepQuickOpen(context)) }
@@ -304,6 +388,21 @@ private fun SetupScreen(onClose: () -> Unit) {
     // Monotonic id of the newest status fetch/suspend: older in-flight results are dropped.
     var statusRequestId by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+
+    // Colab tab: configuration, live status, boot/stop progress and errors.
+    var colabSessionName by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabSession(context)) }
+    var colabGpu by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabGpu(context)) }
+    var colabPortText by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabPort(context).toString()) }
+    var colabCustomUrl by remember { mutableStateOf(CloudDesktopPrefs.colabCustomUrl(context)) }
+    var colabStatus by remember { mutableStateOf<ColabStatusSnapshot?>(null) }
+    var colabStatusLoading by remember { mutableStateOf(false) }
+    var colabBooting by remember { mutableStateOf(false) }
+    var colabStopping by remember { mutableStateOf(false) }
+    var colabBootStatus by remember { mutableStateOf<String?>(null) }
+    var colabError by remember { mutableStateOf<String?>(null) }
+    var confirmStopColabVm by remember { mutableStateOf<String?>(null) }
+    // Monotonic id of the newest Colab status fetch: older in-flight results are dropped.
+    var colabStatusRequestId by remember { mutableIntStateOf(0) }
 
     fun persistQuickKeys(next: List<QuickKeyItem>) {
         quickKeys = next
@@ -340,9 +439,84 @@ private fun SetupScreen(onClose: () -> Unit) {
         }
     }
 
-    // Fetch the server status when the InstaBox tab opens (and on first composition).
+    fun saveColabPrefs(): Boolean {
+        // Shared viewer prefs ride along so Colab Connect/Boot matches the InstaBox panel state.
+        CloudDesktopPrefs.setSpeed(context, speed)
+        CloudDesktopPrefs.setResolution(context, resolution)
+        CloudDesktopPrefs.setReconnect(context, reconnect)
+        CloudDesktopPrefs.setColabSession(context, colabSessionName.trim())
+        CloudDesktopPrefs.setColabGpu(context, colabGpu)
+        CloudDesktopPrefs.setColabPort(
+            context,
+            colabPortText.toIntOrNull() ?: CloudDesktopPrefs.DEFAULT_COLAB_PORT
+        )
+        return try {
+            CloudDesktopPrefs.setColabCustomUrl(context, colabCustomUrl.trim())
+            true
+        } catch (e: IllegalArgumentException) {
+            colabError = e.message ?: "Invalid custom VNC WebSocket URL."
+            false
+        }
+    }
+
+    fun refreshColabStatus() {
+        val reqId = ++colabStatusRequestId
+        val target = colabSessionName.trim().ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        colabStatusLoading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ColabDesktopBridge.fetchStatus(context, target) }
+            }
+            // A newer refresh superseded this one: never let it overwrite.
+            if (reqId != colabStatusRequestId) return@launch
+            colabStatusLoading = false
+            result
+                .onSuccess { fresh -> colabStatus = fresh }
+                .onFailure { e -> colabError = e.message ?: "Couldn't check Colab status." }
+        }
+    }
+
+    fun bootColabDesktop() {
+        if (!saveColabPrefs()) return
+        colabError = null
+        colabBooting = true
+        colabBootStatus = "Starting Colab\u2026"
+        val target = colabSessionName.trim().ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val gpu = colabGpu
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ColabDesktopBridge.bootDesktop(context, target, gpu) { line ->
+                        colabBootStatus = line
+                    }
+                }
+            }
+            colabBooting = false
+            result
+                .onSuccess {
+                    colabBootStatus = null
+                    refreshColabStatus()
+                    context.startActivity(ColabDesktopViewerActivity.intent(context))
+                }
+                .onFailure { e ->
+                    colabBootStatus = null
+                    colabError = e.message ?: "Could not boot the Colab desktop."
+                    refreshColabStatus()
+                }
+        }
+    }
+
+    // Fetch the server status when a tab opens (and on first composition).
     LaunchedEffect(tab) {
         if (tab == 0 && hasKey) refreshServerStatus()
+    }
+    // Debounced Colab status: a session-name edit restarts this, so the check that lands
+    // always belongs to the current name (and never to the previous session).
+    LaunchedEffect(tab, colabSessionName) {
+        if (tab == 1) {
+            delay(300)
+            refreshColabStatus()
+        }
     }
 
     // The saved key is only decrypted for an explicit reveal. Backgrounding the app masks it
@@ -358,6 +532,11 @@ private fun SetupScreen(onClose: () -> Unit) {
                 quickKeys = CloudDesktopPrefs.quickKeys(context)
                 hasKey = CloudDesktopPrefs.hasKey(context)
                 if (hasKey && machine.isNotBlank()) refreshServerStatus()
+                colabSessionName = CloudDesktopPrefs.colabSession(context)
+                colabGpu = CloudDesktopPrefs.colabGpu(context)
+                colabPortText = CloudDesktopPrefs.colabPort(context).toString()
+                colabCustomUrl = CloudDesktopPrefs.colabCustomUrl(context)
+                if (tab == 1) refreshColabStatus()
             }
             if (event == Lifecycle.Event.ON_PAUSE) {
                 keyVisible = false
@@ -411,7 +590,7 @@ private fun SetupScreen(onClose: () -> Unit) {
             modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 18.dp)
         )
 
-        // Provider tabs: a segmented pill. Colab is a placeholder card for now.
+        // Provider tabs: a segmented pill. Each provider runs in its own viewer window.
         Surface(
             shape = RoundedCornerShape(50.dp),
             tonalElevation = 2.dp,
@@ -462,27 +641,250 @@ private fun SetupScreen(onClose: () -> Unit) {
         Spacer(Modifier.height(14.dp))
 
         if (tab == 1) {
+            val colabDesktopState = ColabDesktopSessionManager.state
+            val colabDesktopRunning = colabDesktopState == CloudViewerState.Ready ||
+                colabDesktopState == CloudViewerState.Starting
+            val colabMuted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            val snapshot = colabStatus
+            val colabSessionInfo = snapshot?.session
+            val colabRuntimeText = when {
+                colabStatusLoading && snapshot == null -> "Checking\u2026"
+                snapshot == null -> "Not checked"
+                colabSessionInfo != null -> "Active \u00b7 ${colabSessionInfo.name}"
+                !snapshot.loggedIn -> "Not signed in"
+                else -> "No active VM"
+            }
+            val colabRuntimeColor = when {
+                colabSessionInfo != null -> StatusGreen
+                colabStatusLoading && snapshot == null -> StatusAmber
+                snapshot != null && !snapshot.loggedIn -> StatusRed
+                snapshot == null -> colabMuted
+                else -> StatusAmber
+            }
             KirinoCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Cloud, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Google Colab Desktop",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f)
+                        Text("Kirino Desktop", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        StatusPill(
+                            text = when (colabDesktopState) {
+                                CloudViewerState.Ready -> "Running"
+                                CloudViewerState.Starting -> "Starting\u2026"
+                                else -> "Stopped"
+                            },
+                            color = when (colabDesktopState) {
+                                CloudViewerState.Ready -> StatusGreen
+                                CloudViewerState.Starting -> StatusAmber
+                                else -> colabMuted
+                            }
                         )
-                        StatusPill("Coming soon", StatusAmber)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Dns, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Colab Runtime", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        StatusPill(colabRuntimeText, colabRuntimeColor)
+                        IconButton(
+                            onClick = { refreshColabStatus() },
+                            enabled = !colabStatusLoading && !colabBooting && !colabStopping,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, "Refresh Colab status", Modifier.size(18.dp))
+                        }
+                    }
+                    snapshot?.balanceText?.let { balance ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            balance,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(start = 30.dp)
+                        )
+                    }
+                    if (colabBooting) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                colabBootStatus ?: "Booting Colab\u2026",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        enabled = when {
+                            colabDesktopRunning -> true
+                            colabSessionInfo != null || colabCustomUrl.isNotBlank() ->
+                                !colabBooting && !colabStopping
+                            else -> snapshot?.loggedIn == true && !colabBooting && !colabStopping
+                        },
+                        onClick = {
+                            colabError = null
+                            when {
+                                colabDesktopRunning -> {
+                                    context.startActivity(ColabDesktopViewerActivity.intent(context))
+                                }
+                                colabSessionInfo != null || colabCustomUrl.isNotBlank() -> {
+                                    if (saveColabPrefs()) {
+                                        context.startActivity(ColabDesktopViewerActivity.intent(context))
+                                    }
+                                }
+                                else -> bootColabDesktop()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when {
+                                colabDesktopRunning -> "Return to Colab Desktop"
+                                colabSessionInfo != null || colabCustomUrl.isNotBlank() -> "Connect"
+                                colabBooting -> "Booting\u2026"
+                                else -> "Boot Colab Desktop"
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { ColabDesktopSessionManager.stopAndCloseViewer() },
+                            enabled = colabDesktopState != CloudViewerState.Idle,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.StopCircle, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("End desktop")
+                        }
+                        val stopVmEnabled = colabSessionInfo != null && !colabBooting && !colabStopping
+                        OutlinedButton(
+                            onClick = {
+                                confirmStopColabVm = colabSessionInfo?.name
+                                    ?: colabSessionName.trim()
+                                        .ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+                            },
+                            enabled = stopVmEnabled,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Outlined.PowerSettingsNew,
+                                null,
+                                tint = if (stopVmEnabled) StatusRed else colabMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (colabStopping) "Stopping\u2026" else "Stop Colab VM")
+                        }
+                    }
+                }
+            }
+            val colabStatusError = colabError ?: ColabDesktopSessionManager.error
+                .takeIf { ColabDesktopSessionManager.state == CloudViewerState.Failed }
+            if (colabStatusError != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(colabStatusError, color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
+            }
+            Spacer(Modifier.height(14.dp))
+
+            KirinoCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    KirinoSectionHeader(Icons.Outlined.Cloud, "Colab Runtime")
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = colabSessionName,
+                        onValueChange = {
+                            colabSessionName = it
+                            CloudDesktopPrefs.setColabSession(context, it)
+                            // Previous session's status must never drive Connect/Boot: clear it,
+                            // surface no stale error, and invalidate any in-flight refresh. The
+                            // debounced effect above re-checks the new name ~300ms after typing.
+                            colabStatus = null
+                            colabError = null
+                            colabStatusRequestId++
+                        },
+                        label = { Text("Session name") },
+                        singleLine = true,
+                        supportingText = { Text("Default ${CloudDesktopPrefs.DEFAULT_COLAB_SESSION}. Boot and sessions use this name.") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("Runtime", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Colab desktops will open in their own separate Recents " +
-                            "window alongside InstaBox, with the same multi-window Android support.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = colabGpu.isBlank(),
+                            onClick = {
+                                colabGpu = ""
+                                CloudDesktopPrefs.setColabGpu(context, "")
+                            },
+                            label = { Text("CPU Standard (~0.08 CU/hr)") }
+                        )
+                        FilterChip(
+                            selected = colabGpu == "T4",
+                            onClick = {
+                                colabGpu = "T4"
+                                CloudDesktopPrefs.setColabGpu(context, "T4")
+                            },
+                            label = { Text("T4 GPU (~1.32 CU/hr)") }
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = colabPortText,
+                        onValueChange = {
+                            colabPortText = it.filter { c -> c.isDigit() }
+                            colabPortText.toIntOrNull()?.let { port ->
+                                CloudDesktopPrefs.setColabPort(context, port)
+                            }
+                        },
+                        label = { Text("VNC Port") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        supportingText = { Text("Default ${CloudDesktopPrefs.DEFAULT_COLAB_PORT}.") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    val colabCustomUrlInvalid = colabCustomUrl.isNotBlank() &&
+                        !CloudDesktopPrefs.isSafeColabCustomUrl(colabCustomUrl.trim())
+                    OutlinedTextField(
+                        value = colabCustomUrl,
+                        onValueChange = {
+                            colabCustomUrl = it
+                            try {
+                                CloudDesktopPrefs.setColabCustomUrl(context, it)
+                            } catch (e: IllegalArgumentException) {
+                                colabError = e.message ?: "Invalid custom VNC WebSocket URL."
+                            }
+                        },
+                        label = { Text("Custom VNC WebSocket URL") },
+                        placeholder = { Text("Optional wss://... override") },
+                        singleLine = true,
+                        isError = colabCustomUrlInvalid,
+                        supportingText = {
+                            Text(
+                                if (colabCustomUrlInvalid) {
+                                    "Invalid or unsafe URL: use a plain wss:// URL with no embedded credentials."
+                                } else {
+                                    "Blank uses Colab's built-in authenticated proxy."
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
+            Spacer(Modifier.height(14.dp))
         } else {
         // Live status: Kirino's own session plus the InstaBox machine, with the actions.
         val desktopState = CloudDesktopSessionManager.state
@@ -719,6 +1121,7 @@ private fun SetupScreen(onClose: () -> Unit) {
         }
             }
         }
+        } // InstaBox tab
         Spacer(Modifier.height(14.dp))
 
         KirinoCard(Modifier.fillMaxWidth()) {
@@ -1018,7 +1421,6 @@ private fun SetupScreen(onClose: () -> Unit) {
             }
         }
 
-        } // InstaBox tab
         Spacer(Modifier.height(24.dp))
     }
     }
@@ -1078,14 +1480,47 @@ private fun SetupScreen(onClose: () -> Unit) {
             }
         )
     }
+
+    confirmStopColabVm?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmStopColabVm = null },
+            title = { Text("Stop Colab VM?") },
+            text = { Text("Stop (terminate) Colab VM '$target'? Colab VMs are ephemeral; stopping terminates the VM and stops compute-unit billing.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmStopColabVm = null
+                    ColabDesktopSessionManager.stopAndCloseViewer()
+                    colabError = null
+                    colabStopping = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { ColabDesktopBridge.stopVm(context, target) }
+                        }
+                        colabStopping = false
+                        result.onFailure { e ->
+                            colabError = e.message ?: "Could not stop the Colab VM."
+                        }
+                        refreshColabStatus()
+                    }
+                }) { Text("Stop Colab VM") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmStopColabVm = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 // ------------------------------------------------------------------------------------ viewer
 
 @Composable
-private fun ViewerScreen(onOpenSetup: () -> Unit, onDisconnect: () -> Unit) {
+private fun ViewerScreen(
+    session: CloudDesktopSessionHolder,
+    connectingLabel: String,
+    onOpenSetup: () -> Unit,
+    onDisconnect: () -> Unit
+) {
     val context = LocalContext.current
-    val session = CloudDesktopSessionManager
     val state = session.state
     val baseUrl = session.baseUrl
     val error = session.error
@@ -1217,7 +1652,7 @@ private fun ViewerScreen(onOpenSetup: () -> Unit, onDisconnect: () -> Unit) {
             )
             state == CloudViewerState.Starting && base == null -> ViewerMessage(
                 title = "Connecting…",
-                detail = "Starting the secure local tunnel to ${CloudDesktopPrefs.machine(context)}.",
+                detail = "Starting the secure local tunnel to $connectingLabel.",
                 busy = true,
                 onRetry = null,
                 onSettings = onOpenSetup
@@ -1508,15 +1943,19 @@ private class CloudViewerChrome : WebChromeClient() {
 enum class CloudViewerState { Idle, Starting, Ready, Failed }
 
 /**
- * Owns the local server for as long as the session runs, shared in-process by the setup and
- * viewer windows (both activities run in the `:clouddesktop` process, so this singleton is
- * the one session both Recents windows see). Opening runs on a background thread; closing is
- * immediate (the server's close only closes sockets and workers, it does not wait for a
- * start). The UI only sees [state], [baseUrl] and [error]. [stop] alone never closes the
- * viewer window (the viewer's own ticket renewal stops and restarts); [stopAndCloseViewer]
- * also finishes it via the callback registered with [registerViewer].
+ * Owns one provider's local server for as long as its session runs, shared in-process by the
+ * setup and viewer windows (all activities run in the `:clouddesktop` process). InstaBox and
+ * Colab each get their own holder singleton below, so both desktops can run side by side in
+ * separate Recents windows. Opening runs on a background thread; closing is immediate (the
+ * server's close only closes sockets and workers, it does not wait for a start). The UI only
+ * sees [state], [baseUrl] and [error]. [stop] alone never closes the viewer window (the
+ * viewer's own ticket renewal stops and restarts); [stopAndCloseViewer] also finishes it via
+ * the callback registered with [registerViewer].
  */
-object CloudDesktopSessionManager {
+open class CloudDesktopSessionHolder(
+    private val threadName: String,
+    private val buildServer: (Context) -> CloudDesktopServer
+) {
     var state by mutableStateOf(CloudViewerState.Idle)
         private set
     var baseUrl by mutableStateOf<String?>(null)
@@ -1531,7 +1970,7 @@ object CloudDesktopSessionManager {
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "cloud-desktop").apply { isDaemon = true }
+        Thread(runnable, threadName).apply { isDaemon = true }
     }
     private var generation = 0
     private var server: CloudDesktopServer? = null
@@ -1563,18 +2002,10 @@ object CloudDesktopSessionManager {
     private fun open(app: Context, generation: Int) {
         // stop() may have cancelled this before it started: do not even build a server.
         if (!isCurrent(generation)) return
-        val machine = CloudDesktopPrefs.machine(app)
-        val key = CloudDesktopPrefs.loadKey(app)
-        if (key == null) {
+        val created = runCatching { buildServer(app) }.getOrElse { e ->
             publish(generation) {
-                error = "The saved private key can't be read. Enter it again in Settings."
-                state = CloudViewerState.Failed
-            }
-            return
-        }
-        val created = runCatching { CloudDesktopServer(app, machine, key) }.getOrElse {
-            publish(generation) {
-                error = "Could not start the desktop connection. Check the machine name and key."
+                error = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Could not start the desktop connection."
                 state = CloudViewerState.Failed
             }
             return
@@ -1600,11 +2031,12 @@ object CloudDesktopSessionManager {
                 startedAtElapsed = SystemClock.elapsedRealtime()
                 state = CloudViewerState.Ready
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             synchronized(lock) { if (server === created) server = null }
             runCatching { created.close() }
             publish(generation) {
-                error = "Could not start the desktop connection. Check the machine name and key."
+                error = e.message?.takeIf { it.isNotBlank() }
+                    ?: "Could not start the desktop connection."
                 state = CloudViewerState.Failed
             }
         }
@@ -1639,8 +2071,20 @@ object CloudDesktopSessionManager {
             if (current) block()
         }
     }
-
 }
+
+/** The InstaBox session: the holder behaviour above with the saved machine + Keystore key. */
+object CloudDesktopSessionManager : CloudDesktopSessionHolder("cloud-desktop-instabox", { app ->
+    val machine = CloudDesktopPrefs.machine(app)
+    val key = CloudDesktopPrefs.loadKey(app)
+        ?: throw IllegalStateException("The saved private key can't be read. Enter it again in Settings.")
+    CloudDesktopServer(app, CloudDesktopBackend.InstaBox(machine, key))
+})
+
+/** The Colab session: the same holder behaviour with Colab's authenticated VNC proxy backend. */
+object ColabDesktopSessionManager : CloudDesktopSessionHolder("cloud-desktop-colab", { app ->
+    CloudDesktopServer(app, ColabDesktopBridge.buildBackend(app, CloudDesktopPrefs.colabSession(app), CloudDesktopPrefs.colabPort(app), CloudDesktopPrefs.colabCustomUrl(app)))
+})
 
 // ------------------------------------------------------------------------------------ helpers
 
