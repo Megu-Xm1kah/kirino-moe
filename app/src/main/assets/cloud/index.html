@@ -67,18 +67,18 @@ body.has-scroll-pad #quickMenu{max-height:calc(100dvh - 236px)}
 #keys button.armed{background:var(--accent);color:#2b174b}
 #keys button.on{background:#493660;color:#ead9ff}
 #keys button[data-layer="fn"]{font-size:11px}
-#panel{position:absolute;top:50%;transform:translateY(-50%);z-index:9;display:flex;flex-direction:column;gap:9px;width:min(330px,calc(100vw - 128px));max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777;touch-action:pan-y}
+#panel{position:absolute;top:50%;transform:translateY(-50%);z-index:9;display:flex;flex-direction:column;gap:6px;width:min(330px,calc(100vw - 128px));max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:10px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777;touch-action:pan-y}
 #rail[data-side="right"] ~ #panel{right:60px;left:auto}
 #rail[data-side="left"] ~ #panel{left:60px;right:auto}
 #panel .res{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-#panel .res button{min-width:0;height:34px;padding:0 4px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;white-space:nowrap;touch-action:manipulation}
+#panel .res button{min-width:0;height:30px;padding:0 4px;border:0;border-radius:11px;background:#2c2742;color:#fff;font:600 12px system-ui;white-space:nowrap;touch-action:manipulation}
 #panel .res button.on{background:#493660;color:#ead9ff}
 #panel label{display:block;padding:2px 4px;color:#d7cde9;font-size:13px}
 #panel label output{float:right;color:#fff}
 #panel input[type=range]{width:100%;accent-color:#c9adff;margin:0}
-#panel .check{display:flex;align-items:center;gap:8px;padding:4px}
+#panel .check{display:flex;align-items:center;gap:8px;padding:2px 4px}
 #panel .check input{width:17px;height:17px;accent-color:#c9adff}
-#panel .wide{display:flex;align-items:center;justify-content:center;width:100%;height:38px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;text-decoration:none;touch-action:manipulation}
+#panel .wide{display:flex;align-items:center;justify-content:center;width:100%;height:34px;border:0;border-radius:12px;background:#2c2742;color:#fff;font:600 13px system-ui;text-decoration:none;touch-action:manipulation}
 #panel .wide:active{background:#3a3354}
 #panel p{margin:2px 4px 0;color:#b7accb;font-size:12px;line-height:1.5}
 #type{position:fixed;left:4px;top:4px;width:2px;height:2px;opacity:0;border:0;padding:0;margin:0;font-size:16px;resize:none;pointer-events:none;z-index:-1;caret-color:transparent}
@@ -91,7 +91,7 @@ body.has-scroll-pad #quickMenu{max-height:calc(100dvh - 236px)}
  #quickMenu{gap:1px;padding:3px;border-radius:14px;max-height:calc(100dvh - 60px)}
  #quickMenu button{height:32px;min-width:44px;border-radius:10px;font-size:11px}
  #quickHandle{width:26px;height:44px}
- #panel{width:min(300px,calc(100vw - 118px));max-height:calc(100% - 12px);padding:10px;gap:7px}
+ #panel{width:min(300px,calc(100vw - 118px));max-height:calc(100% - 12px);padding:8px;gap:5px}
  #panel p{display:none}
  #keys{right:54px;bottom:max(6px,env(safe-area-inset-bottom));width:min(90vw,420px);max-width:calc(100vw - 118px)}
  #rail[data-side="left"] ~ #keys{left:54px}
@@ -193,10 +193,10 @@ body.has-scroll-pad #quickMenu{max-height:calc(100dvh - 236px)}
   <label for="speed">Cursor speed <output id="speedOut">1.4×</output></label>
   <input id="speed" type="range" min=".5" max="3" step=".1" value="1.4">
   <div class="res">
-   <button type="button" data-res="auto">Auto</button>
    <button type="button" data-res="1280x720">1280×720</button>
+   <button type="button" data-res="1600x900">1600×900</button>
    <button type="button" data-res="1920x1080">1920×1080</button>
-   <button type="button" data-res="keep">Keep</button>
+   <button type="button" id="customResBtn" hidden></button>
   </div>
   <label class="check"><input id="autoReconnect" type="checkbox" checked> Auto reconnect</label>
   <label class="check"><input id="keepRail" type="checkbox"> Keep controls open</label>
@@ -205,7 +205,7 @@ body.has-scroll-pad #quickMenu{max-height:calc(100dvh - 236px)}
   <button type="button" id="fit" class="wide">Fit desktop</button>
   <a id="openSetup" class="wide" href="./setup">Open setup</a>
   <a id="end" class="wide" href="./disconnect">Disconnect</a>
-  <p>Two-finger tap is a right click. Hold, then drag, to drag. The keyboard button opens the Android keyboard.</p>
+  <p>Hold, then drag, to drag.</p>
  </div>
 </main>
 <textarea id="type" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Remote keyboard input"></textarea>
@@ -222,7 +222,15 @@ const MODE_NAMES = ['watch', 'trackpad', 'direct'];
 const params = new URLSearchParams(location.hash.slice(1));
 const initialSpeed = parseFloat(params.get('speed'));
 let speed = Number.isFinite(initialSpeed) ? clamp(initialSpeed, .5, 3) : 1.4;
-let resolution = ['auto', '1280x720', '1920x1080', 'keep'].includes(params.get('resolution')) ? params.get('resolution') : 'auto';
+const RES_PRESETS = ['1280x720', '1600x900', '1920x1080'];
+function parseRes(raw) {
+ const m = /^(\d{3,4})x(\d{3,4})$/.exec(String(raw || '').trim().toLowerCase());
+ if (!m) return null;
+ const w = Number(m[1]), h = Number(m[2]);
+ if (w < 640 || w > 3840 || h < 480 || h > 2160) return null;
+ return { w, h, key: `${w}x${h}` };
+}
+let resolution = (parseRes(params.get('resolution')) || parseRes('1600x900')).key;
 let reconnect = params.get('reconnect') !== '0';
 let keepRail = params.get('keepRail') === '1';
 let keepQuick = params.get('keepQuick') === '1';
@@ -975,7 +983,7 @@ kbd.addEventListener('blur', () => setTimeout(() => {
  if (keyboardActive()) return;
  showKeys(false);
  // Height-only restore after the IME closes needs no remote resize.
- if (resolution !== 'keep' && (window.innerWidth !== kbdFocusW || !desktopMatches())) scheduleRemoteResize(300);
+ if (window.innerWidth !== kbdFocusW || !desktopMatches()) scheduleRemoteResize(300);
 }, 60));
 
 function setFnLayer(on) {
@@ -1034,6 +1042,15 @@ function syncPanel() {
   b.classList.toggle('on', on);
   b.setAttribute('aria-pressed', on ? 'true' : 'false');
  });
+ const customResBtn = $('customResBtn');
+ if (!RES_PRESETS.includes(resolution)) customResBtn.dataset.savedRes = resolution;
+ const savedCustom = customResBtn.dataset.savedRes || '';
+ customResBtn.hidden = !savedCustom;
+ if (savedCustom) {
+  const parsedCustom = parseRes(savedCustom);
+  customResBtn.dataset.res = savedCustom;
+  customResBtn.textContent = parsedCustom ? `${parsedCustom.w}×${parsedCustom.h}` : savedCustom;
+ }
  panel.querySelectorAll('[data-res]').forEach(b => b.classList.toggle('on', b.dataset.res === resolution));
  $('autoReconnect').checked = reconnect;
  $('keepRail').checked = keepRail;
@@ -1088,9 +1105,17 @@ document.querySelectorAll('[data-mode]').forEach(b => {
 panel.querySelectorAll('[data-res]').forEach(b => b.addEventListener('click', () => {
  resolution = b.dataset.res;
  syncPanel();
- updateHash();
+ syncHash();
  scheduleRemoteResize(0);
 }));
+$('customResBtn').addEventListener('click', () => {
+ const parsedCustom = parseRes($('customResBtn').dataset.savedRes || '');
+ if (!parsedCustom) return;
+ resolution = parsedCustom.key;
+ syncPanel();
+ syncHash();
+ scheduleRemoteResize(0);
+});
 $('speed').addEventListener('input', e => {
  speed = clamp(parseFloat(e.target.value) || 1.4, .5, 3);
  $('speedOut').textContent = speed.toFixed(1) + '×';
@@ -1132,10 +1157,11 @@ $('kbd').addEventListener('click', () => toggleKeyboard());
 $('zoom').addEventListener('click', zoomToggle);
 $('retry').addEventListener('click', () => { retryCount = 0; connect(); });
 
-function updateHash() {
+function syncHash() {
  const p = new URLSearchParams();
  p.set('speed', speed.toFixed(1));
- p.set('resolution', resolution);
+ const parsedRes = parseRes(resolution);
+ p.set('resolution', parsedRes ? parsedRes.key : '1600x900');
  p.set('reconnect', reconnect ? '1' : '0');
  p.set('keepRail', keepRail ? '1' : '0');
  p.set('keepQuick', keepQuick ? '1' : '0');
@@ -1143,6 +1169,7 @@ function updateHash() {
  if (quickParam !== null) p.set('quick', quickParam);
  try { history.replaceState(null, '', '#' + p.toString()); } catch (err) { /* ignore */ }
 }
+function updateHash() { syncHash(); }
 
 /* ---------- floating rail ---------- */
 
@@ -1243,15 +1270,8 @@ function scheduleRemoteResize(delay = 450) {
  resizeTimer = setTimeout(applyResolution, delay);
 }
 function desiredDesktopSize() {
- if (resolution === 'auto') {
-  const box = padRect();
-  const aspect = clamp(box.width / Math.max(1, box.height), 0.3, 3.5);
-  let w = clamp(Math.round(800 * aspect), 480, 2560);
-  let h = clamp(Math.round(w / aspect), 320, 1600);
-  w = Math.round(h * aspect);
-  return [w, h];
- }
- return resolution.split('x').map(Number);
+ const parsed = parseRes(resolution);
+ return parsed ? [parsed.w, parsed.h] : [1600, 900];
 }
 function desktopMatches() {
  if (!fbReady()) return false;
@@ -1261,7 +1281,7 @@ function desktopMatches() {
 function applyResolution() {
  resizeTimer = 0;
  if (document.hidden) { resizePending = true; return; }
- if (!fbReady() || resolution === 'keep' || keyboardActive()) return;
+ if (!fbReady() || keyboardActive()) return;
  if (dragging) { scheduleRemoteResize(500); return; }
  if (!r._supportsSetDesktopSize) {
   if (resizeTries >= RESIZE_RETRIES) { resizeTries = 0; return; }
@@ -1346,7 +1366,7 @@ function connect() {
   canvasResize.observe(rfb._canvas);
   invalidateLayout();
   render();
-  if (resolution !== 'keep') scheduleRemoteResize(700);
+  scheduleRemoteResize(700);
  });
  rfb.addEventListener('desktopname', e => {
   if (gen !== generation) return;
@@ -1433,7 +1453,7 @@ document.addEventListener('visibilitychange', () => {
  render();
  armIdle();
  armQuickIdle();
- if (resizePending && live && resolution !== 'keep') { resizePending = false; scheduleRemoteResize(300); }
+ if (resizePending && live) { resizePending = false; scheduleRemoteResize(300); }
  if (!live && !manualClose && reconnect && !retryTimer) connect();
 });
 window.addEventListener('pagehide', () => {
@@ -1449,6 +1469,7 @@ $('kbd').disabled = mode === 0;
 scrollPad.hidden = !showScrollStrip;
 document.body.classList.toggle('has-scroll-pad', showScrollStrip);
 syncPanel();
+syncHash();
 syncArmed();
 restoreView();
 renderQuickKeys();

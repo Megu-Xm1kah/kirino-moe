@@ -32,6 +32,10 @@ object CloudDesktopPrefs {
     const val RESOLUTION_KEEP = "keep"
     val RESOLUTIONS = listOf(RESOLUTION_AUTO, RESOLUTION_720, RESOLUTION_1080, RESOLUTION_KEEP)
 
+    /** The unified desktop resolution both providers use; old "auto"/"keep" values migrate to it. */
+    const val DEFAULT_RESOLUTION = "1600x900"
+    val RESOLUTION_PRESETS = listOf("1280x720", "1600x900", "1920x1080")
+
     const val DEFAULT_SPEED = 1.4f
 
     val DEFAULT_QUICK_KEYS = listOf(
@@ -42,8 +46,8 @@ object CloudDesktopPrefs {
 
     const val DEFAULT_COLAB_SESSION = "xfce"
     const val DEFAULT_COLAB_PORT = 6080
-    const val DEFAULT_COLAB_RESOLUTION = "1600x900"
-    val COLAB_RESOLUTION_PRESETS = listOf("1280x800", "1600x900", "1920x1080")
+    const val DEFAULT_COLAB_RESOLUTION = DEFAULT_RESOLUTION
+    val COLAB_RESOLUTION_PRESETS = RESOLUTION_PRESETS
 
     private const val PREFS = "cloud_desktop"
     private const val KEY_MACHINE = "machine"
@@ -90,13 +94,26 @@ object CloudDesktopPrefs {
         prefs(context).edit().putFloat(KEY_SPEED, speed.coerceIn(0.5f, 3f)).apply()
     }
 
-    fun resolution(context: Context): String =
-        prefs(context).getString(KEY_RESOLUTION, RESOLUTION_AUTO)?.takeIf { it in RESOLUTIONS }
-            ?: RESOLUTION_AUTO
+    /** Parses a "WxH" resolution ("x"/"X", trimmed), or null when malformed or out of range. */
+    fun parseResolution(raw: String): Pair<Int, Int>? {
+        val parts = raw.trim().split('x', 'X')
+        if (parts.size != 2) return null
+        val w = parts[0].trim().toIntOrNull() ?: return null
+        val h = parts[1].trim().toIntOrNull() ?: return null
+        if (w !in 640..3840 || h !in 480..2160) return null
+        return w to h
+    }
 
-    fun setResolution(context: Context, resolution: String) {
+    fun resolution(context: Context): String {
+        val parsed = prefs(context).getString(KEY_RESOLUTION, null)
+            ?.let { parseResolution(it) }
+        return parsed?.let { "${it.first}x${it.second}" } ?: DEFAULT_RESOLUTION
+    }
+
+    fun setResolution(context: Context, value: String) {
+        val parsed = parseResolution(value) ?: return
         prefs(context).edit()
-            .putString(KEY_RESOLUTION, resolution.takeIf { it in RESOLUTIONS } ?: RESOLUTION_AUTO)
+            .putString(KEY_RESOLUTION, "${parsed.first}x${parsed.second}")
             .apply()
     }
 
@@ -212,28 +229,12 @@ object CloudDesktopPrefs {
         prefs(context).edit().putInt(KEY_COLAB_PORT, port.coerceIn(1, 65535)).apply()
     }
 
-    /** Parses a "WxH" resolution ("x"/"X`, trimmed), or null when malformed or out of range. */
-    fun parseColabResolution(raw: String): Pair<Int, Int>? {
-        val parts = raw.trim().split('x', 'X')
-        if (parts.size != 2) return null
-        val w = parts[0].trim().toIntOrNull() ?: return null
-        val h = parts[1].trim().toIntOrNull() ?: return null
-        if (w !in 640..3840 || h !in 480..2160) return null
-        return w to h
-    }
+    /** Alias of [parseResolution]: both providers share the one resolution parser. */
+    fun parseColabResolution(raw: String): Pair<Int, Int>? = parseResolution(raw)
 
-    fun colabResolution(context: Context): String {
-        val parsed = prefs(context).getString(KEY_COLAB_RESOLUTION, null)
-            ?.let { parseColabResolution(it) }
-        return parsed?.let { "${it.first}x${it.second}" } ?: DEFAULT_COLAB_RESOLUTION
-    }
+    fun colabResolution(context: Context): String = resolution(context)
 
-    fun setColabResolution(context: Context, value: String) {
-        val parsed = parseColabResolution(value) ?: return
-        prefs(context).edit()
-            .putString(KEY_COLAB_RESOLUTION, "${parsed.first}x${parsed.second}")
-            .apply()
-    }
+    fun setColabResolution(context: Context, value: String) = setResolution(context, value)
 
     fun colabCustomUrl(context: Context): String =
         prefs(context).getString(KEY_COLAB_CUSTOM_URL, "").orEmpty().trim()
