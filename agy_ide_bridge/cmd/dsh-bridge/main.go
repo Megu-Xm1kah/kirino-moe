@@ -1,0 +1,315 @@
+// Command dsh-bridge is the standalone Linux/desktop daemon for DeepSeek Harness
+// (@deepseek-ai/dsh): it serves the same pkg/dsh HTTP + WebSocket API the phone bridge
+// used to mount at /api/dsh/, so Kirino on Android can drive a dsh running on a Linux
+// host (e.g. InstaBox) over HTTPS/WSS instead of a local one.
+//
+// The phone bridge (agy_ide_bridge/main.go) stays DSH-free; nothing here wires dsh
+// into it. Authentication is required on every /api/dsh/ route; /health is the only
+// unauthenticated endpoint and leaks nothing but {"ok":true,"service":"dsh-bridge"}.
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"gemini-server/pkg/dsh"
+	"gemini-server/pkg/security"
+)
+
+const usage = `Usage: dsh-bridge [flags]
+
+Standalone DeepSeek Harness bridge daemon (see pkg/dsh for the /api/dsh/ routes).
+
+Flags (env fallback in parentheses):
+  --host <addr>       listen address (DSH_BRIDGE_HOST, default 127.0.0.1)
+  --port <port>       listen port (DSH_BRIDGE_PORT, default 4196)
+  --token <token>     required bearer token (DSH_BRIDGE_TOKEN); refuses to start without one
+  --home <dir>        home dir for dsh state (DSH_BRIDGE_HOME, default $HOME)
+  --workspace <dir>   workspace dir (DSH_BRIDGE_WORKSPACE, default /data/workspace if it
+                      exists, else the home dir)
+  --dsh-bin <path>    dsh executable to run instead of auto-discovery (DSH_BIN)
+
+Authentication on /api/dsh/* accepts any of: "Authorization: Bearer <token>",
+"X-Dsh-Token: <token>", the framed bridge header (a header named x-ag<token>_9qx,
+as the bridge validates it, or "X-Ag-Token: <token>"), or "?token=<token>".
+`
+
+var errHelp = errors.New("help requested")
+
+type config struct {
+	host      string
+	port      int
+	token     string
+	home      string
+	workspace string
+	dshBin    string
+}
+
+// parseConfig resolves flags over env over defaults. getenv is os.Getenv in
+// production and a stub in tests.
+func parseConfig(args []string, getenv func(string) string) (config, error) {
+	cfg := config{
+		host: getenv("DSH_BRIDGE_HOST"),
+		home: getenv("DSH_BRIDGE_HOME"),
+	}
+	if cfg.host == "" {
+		cfg.host = "127.0.0.1"
+	}
+	portStr := getenv("DSH_BRIDGE_PORT")
+	cfg.token = getenv("DSH_BRIDGE_TOKEN")
+	cfg.workspace = getenv("DSH_BRIDGE_WORKSPACE")
+	cfg.dshBin = getenv("DSH_BIN")
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		name, value, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		switch name {
+		case "h", "help":
+			return cfg, errHelp
+		case "host", "port", "token", "home", "workspace", "dsh-bin":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return cfg, fmt.Errorf("flag --%s needs a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			switch name {
+			case "host":
+				cfg.host = value
+			case "port":
+				portStr = value
+			case "token":
+				cfg.token = value
+			case "home":
+				cfg.home = value
+			case "workspace":
+				cfg.workspace = value
+			case "dsh-bin":
+				cfg.dshBin = value
+			}
+		default:
+			return cfg, fmt.Errorf("unknown flag %q (see --help)", arg)
+		}
+	}
+
+	cfg.token = strings.TrimSpace(cfg.token)
+	if cfg.token == "" {
+		return cfg, errors.New("--token is required (or set DSH_BRIDGE_TOKEN): refusing to start without authentication")
+	}
+	if portStr == "" {
+		portStr = "4196"
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portStr))
+	if err != nil || port < 0 || port > 65535 {
+		return cfg, fmt.Errorf("invalid --port %q", portStr)
+	}
+	cfg.port = port
+	if cfg.host = strings.TrimSpace(cfg.host); cfg.host == "" {
+		return cfg, errors.New("--host must not be empty")
+	}
+	if cfg.home == "" {
+		cfg.home = getenv("HOME")
+	}
+	if cfg.home == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return cfg, errors.New("cannot determine home dir: pass --home or set DSH_BRIDGE_HOME")
+		}
+		cfg.home = home
+	}
+	if cfg.workspace == "" {
+		if fi, err := os.Stat("/data/workspace"); err == nil && fi.IsDir() {
+			cfg.workspace = "/data/workspace"
+		} else {
+			cfg.workspace = cfg.home
+		}
+	}
+	cfg.dshBin = strings.TrimSpace(cfg.dshBin)
+	return cfg, nil
+}
+
+// --- authentication ---------------------------------------------------------
+
+// tokenMatches is the constant-time token comparison used for every credential form.
+func tokenMatches(candidate, token string) bool {
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" || token == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(token)) == 1
+}
+
+// framedVariants are the header names that encode token the way the bridge does:
+// the literal x-ag<token>_9qx, the bridge's own BuildFramedHeader (which truncates
+// to/pads the 12-char bridge token), and the Android client's variant (truncate to
+// 12, pad with '0'). Bridge tokens are 12 chars, where all three coincide.
+func framedVariants(token string) []string {
+	short := token
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	padded := short + strings.Repeat("0", 12-len(short))
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range []string{
+		"x-ag" + token + "_9qx",
+		security.BuildFramedHeader(token),
+		"x-ag" + padded + "_9qx",
+	} {
+		lv := strings.ToLower(strings.TrimSpace(v))
+		if lv != "" && !seen[lv] {
+			seen[lv] = true
+			out = append(out, lv)
+		}
+	}
+	return out
+}
+
+// framedNameMatches reports whether a header name (or an X-Ag-Token value carrying
+// one) is a framed form of token, compared in constant time.
+func framedNameMatches(candidate, token string) bool {
+	lv := strings.ToLower(strings.TrimSpace(candidate))
+	if lv == "" {
+		return false
+	}
+	for _, variant := range framedVariants(token) {
+		if subtle.ConstantTimeCompare([]byte(lv), []byte(variant)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// authorized accepts any of the credential forms a bridge client can send:
+// Bearer token, X-Dsh-Token, the framed header (name encodes the token and must
+// carry a non-empty value, as pkg/security.AuthMiddleware requires, or an
+// X-Ag-Token header carrying the token / framed name), or ?token= for clients
+// that cannot set headers on a WebSocket upgrade.
+func authorized(r *http.Request, token string) bool {
+	if tokenMatches(r.Header.Get("X-Dsh-Token"), token) {
+		return true
+	}
+	if auth := r.Header.Get("Authorization"); len(auth) > len("Bearer ") && strings.EqualFold(auth[:len("Bearer ")], "Bearer ") {
+		if tokenMatches(auth[len("Bearer "):], token) {
+			return true
+		}
+	}
+	if v := r.Header.Get("X-Ag-Token"); tokenMatches(v, token) || framedNameMatches(v, token) {
+		return true
+	}
+	for name, values := range r.Header {
+		nonEmpty := false
+		for _, v := range values {
+			if strings.TrimSpace(v) != "" {
+				nonEmpty = true
+				break
+			}
+		}
+		if nonEmpty && framedNameMatches(name, token) {
+			return true
+		}
+	}
+	return tokenMatches(r.URL.Query().Get("token"), token)
+}
+
+func authMiddleware(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r, token) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":   "unauthorized",
+				"message": "Missing or invalid dsh-bridge token",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// --- wiring -----------------------------------------------------------------
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "service": "dsh-bridge"})
+}
+
+// newHandler mounts /health (no auth) and every pkg/dsh route under /api/dsh/
+// behind the auth middleware. The /api/dsh path itself is registered too so a
+// bare /api/dsh reaches the manager (its unknown-endpoint 404) instead of a
+// ServeMux redirect to /api/dsh/.
+func newHandler(cfg config, mgr *dsh.Manager) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", healthHandler)
+	authed := authMiddleware(cfg.token, mgr)
+	mux.Handle("/api/dsh", authed)
+	mux.Handle("/api/dsh/", authed)
+	return mux
+}
+
+func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
+	srv := &http.Server{
+		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
+		Handler:           newHandler(cfg, mgr),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	select {
+	case <-ctx.Done():
+		// Stop the dsh subprocess first (its sockets/files close with it), then
+		// drain HTTP so in-flight answered requests finish.
+		mgr.StopAll()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+		<-errCh // http.ErrServerClosed
+		return nil
+	case err := <-errCh:
+		mgr.StopAll()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+func runMain(args []string, getenv func(string) string) int {
+	cfg, err := parseConfig(args, getenv)
+	if errors.Is(err, errHelp) {
+		fmt.Fprint(os.Stderr, usage)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dsh-bridge: %v\n", err)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	mgr := dsh.NewManager(cfg.home, cfg.workspace, cfg.dshBin)
+	fmt.Printf("dsh-bridge listening on http://%s (home=%s workspace=%s)\n",
+		net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)), cfg.home, cfg.workspace)
+	if err := serve(ctx, cfg, mgr); err != nil {
+		fmt.Fprintf(os.Stderr, "dsh-bridge: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(runMain(os.Args[1:], os.Getenv))
+}

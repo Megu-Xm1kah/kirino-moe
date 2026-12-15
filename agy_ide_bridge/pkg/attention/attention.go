@@ -26,6 +26,10 @@ const (
 	Claude   = "claude"
 	OpenCode = "opencode"
 	Codex    = "codex"
+	// DSH is restored for the standalone dsh-bridge (cmd/dsh-bridge, pkg/dsh) so the
+	// restored manager can still report to the attention feed; the phone bridge does
+	// not mount DSH and never sends this agent.
+	DSH = "dsh"
 )
 
 // Chat states.
