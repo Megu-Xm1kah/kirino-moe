@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -403,6 +405,50 @@ func TestOpenCodeWorkspaceRemapping(t *testing.T) {
 		if gotHeader != tc.wantHeader || gotDirectory != tc.wantDirectory {
 			t.Errorf("%s: header = %q directory = %q, want header = %q directory = %q",
 				tc.name, gotHeader, gotDirectory, tc.wantHeader, tc.wantDirectory)
+		}
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("boom") }
+func (failingBody) Close() error             { return nil }
+
+// Oversized bodies answer 413 and unreadable bodies 400 from every remap
+// middleware, without forwarding anything downstream.
+func TestRemapMiddlewareBodyReadErrors(t *testing.T) {
+	workspace := t.TempDir()
+	called := false
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	called = false
+	big := bytes.Repeat([]byte("a"), maxRemapBodyBytes+1)
+	req := httptest.NewRequest(http.MethodPost, "/api/codex/rpc", bytes.NewReader(big))
+	rec := httptest.NewRecorder()
+	codexWorkspaceMiddleware(workspace, capture).ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge || called {
+		t.Errorf("oversized codex body: status = %d called = %v, want 413 without downstream", rec.Code, called)
+	}
+
+	for name, h := range map[string]http.Handler{
+		"opencode": openCodeWorkspaceMiddleware(workspace, capture),
+		"dsh rpc":  rpcWorkspaceMiddleware(workspace, capture),
+	} {
+		called = false
+		target := "/api/opencode/x/session"
+		if name == "dsh rpc" {
+			target = "/api/dsh/rpc"
+		}
+		rreq := httptest.NewRequest(http.MethodPost, target, strings.NewReader("{}"))
+		rreq.Body = failingBody{}
+		rreq.ContentLength = -1
+		rrec := httptest.NewRecorder()
+		h.ServeHTTP(rrec, rreq)
+		if rrec.Code != http.StatusBadRequest || called {
+			t.Errorf("%s read error: status = %d called = %v, want 400 without downstream", name, rrec.Code, called)
 		}
 	}
 }

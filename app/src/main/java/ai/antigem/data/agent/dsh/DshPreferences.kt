@@ -67,40 +67,83 @@ class DshPreferences(context: Context) {
         noteBoxConfig(_boxOpenCodeIds.value, _boxCodexIds.value)
     }
 
+    // Every add/remove below re-reads the persisted sets inside boxIdsLock, so a background discovery on
+    // one instance can never clobber a foreground deletion (or vice versa) made through another instance
+    // whose in-memory flow is stale; flows, snapshot and persistence all move together under the lock.
     fun addBoxOpenCodeId(id: String) {
-        val v = id.trim()
-        if (v.isEmpty() || v in _boxOpenCodeIds.value) return
-        val next = _boxOpenCodeIds.value + v
-        saveIdSet(KEY_BOX_OPENCODE_IDS, next)
-        _boxOpenCodeIds.value = next
-        noteBoxConfig(next, _boxCodexIds.value)
+        synchronized(boxIdsLock) {
+            val v = id.trim()
+            if (v.isEmpty()) return
+            val codexIds = loadIdSet(KEY_BOX_CODEX_IDS)
+            _boxCodexIds.value = codexIds
+            val current = loadIdSet(KEY_BOX_OPENCODE_IDS)
+            if (v in current) {
+                _boxOpenCodeIds.value = current
+                noteBoxConfig(current, codexIds)
+                return
+            }
+            val next = current + v
+            saveIdSet(KEY_BOX_OPENCODE_IDS, next)
+            _boxOpenCodeIds.value = next
+            noteBoxConfig(next, codexIds)
+        }
     }
 
     fun removeBoxOpenCodeId(id: String) {
-        val v = id.trim()
-        if (v.isEmpty() || v !in _boxOpenCodeIds.value) return
-        val next = _boxOpenCodeIds.value - v
-        saveIdSet(KEY_BOX_OPENCODE_IDS, next)
-        _boxOpenCodeIds.value = next
-        noteBoxConfig(next, _boxCodexIds.value)
+        synchronized(boxIdsLock) {
+            val v = id.trim()
+            if (v.isEmpty()) return
+            val codexIds = loadIdSet(KEY_BOX_CODEX_IDS)
+            _boxCodexIds.value = codexIds
+            val current = loadIdSet(KEY_BOX_OPENCODE_IDS)
+            if (v !in current) {
+                _boxOpenCodeIds.value = current
+                noteBoxConfig(current, codexIds)
+                return
+            }
+            val next = current - v
+            saveIdSet(KEY_BOX_OPENCODE_IDS, next)
+            _boxOpenCodeIds.value = next
+            noteBoxConfig(next, codexIds)
+        }
     }
 
     fun addBoxCodexId(id: String) {
-        val v = id.trim()
-        if (v.isEmpty() || v in _boxCodexIds.value) return
-        val next = _boxCodexIds.value + v
-        saveIdSet(KEY_BOX_CODEX_IDS, next)
-        _boxCodexIds.value = next
-        noteBoxConfig(_boxOpenCodeIds.value, next)
+        synchronized(boxIdsLock) {
+            val v = id.trim()
+            if (v.isEmpty()) return
+            val openCodeIds = loadIdSet(KEY_BOX_OPENCODE_IDS)
+            _boxOpenCodeIds.value = openCodeIds
+            val current = loadIdSet(KEY_BOX_CODEX_IDS)
+            if (v in current) {
+                _boxCodexIds.value = current
+                noteBoxConfig(openCodeIds, current)
+                return
+            }
+            val next = current + v
+            saveIdSet(KEY_BOX_CODEX_IDS, next)
+            _boxCodexIds.value = next
+            noteBoxConfig(openCodeIds, next)
+        }
     }
 
     fun removeBoxCodexId(id: String) {
-        val v = id.trim()
-        if (v.isEmpty() || v !in _boxCodexIds.value) return
-        val next = _boxCodexIds.value - v
-        saveIdSet(KEY_BOX_CODEX_IDS, next)
-        _boxCodexIds.value = next
-        noteBoxConfig(_boxOpenCodeIds.value, next)
+        synchronized(boxIdsLock) {
+            val v = id.trim()
+            if (v.isEmpty()) return
+            val openCodeIds = loadIdSet(KEY_BOX_OPENCODE_IDS)
+            _boxOpenCodeIds.value = openCodeIds
+            val current = loadIdSet(KEY_BOX_CODEX_IDS)
+            if (v !in current) {
+                _boxCodexIds.value = current
+                noteBoxConfig(openCodeIds, current)
+                return
+            }
+            val next = current - v
+            saveIdSet(KEY_BOX_CODEX_IDS, next)
+            _boxCodexIds.value = next
+            noteBoxConfig(openCodeIds, next)
+        }
     }
 
     fun setNewChatBoxTarget(box: Boolean) {
@@ -155,6 +198,9 @@ class DshPreferences(context: Context) {
         private const val KEY_BOX_CODEX_IDS = "box_codex_ids"
         private const val KEY_NEW_CHAT_BOX_TARGET = "new_chat_box_target"
 
+        /** Serializes every Box-id read-modify-write (all instances, flows, snapshot and persistence). */
+        private val boxIdsLock = Any()
+
         /**
          * Process-wide snapshot of the remote URL/token, kept fresh by every instance (they all read the same
          * prefs file). [DshTranscript] builds picture URLs from it: its companion holds no prefs instance, and
@@ -181,8 +227,10 @@ class DshPreferences(context: Context) {
         val boxCodexIdsSnapshot: StateFlow<Set<String>> = _boxCodexIdsSnapshot.asStateFlow()
 
         internal fun noteBoxConfig(openCodeIds: Set<String>, codexIds: Set<String>) {
-            _boxOpenCodeIdsSnapshot.value = openCodeIds
-            _boxCodexIdsSnapshot.value = codexIds
+            synchronized(boxIdsLock) {
+                _boxOpenCodeIdsSnapshot.value = openCodeIds
+                _boxCodexIdsSnapshot.value = codexIds
+            }
         }
 
         /** "provider" + "model" → "provider/model" ("" when either is missing). */

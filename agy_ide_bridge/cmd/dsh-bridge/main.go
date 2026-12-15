@@ -480,36 +480,64 @@ func remapWorkingDir(workspace, requested string) string {
 	return workspace
 }
 
+// maxRemapBodyBytes caps a request body the workspace-remap middlewares read
+// whole in order to rewrite it.
+const maxRemapBodyBytes = 64 << 20
+
+func writeBodyReadError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// readRemapBody reads the whole request body, capped at maxRemapBodyBytes+1
+// bytes: an oversized body answers 413 and a read error answers 400 (ok=false:
+// the response is written and the caller must return without forwarding a
+// partial or corrupt body).
+func readRemapBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRemapBodyBytes+1))
+	if err != nil {
+		writeBodyReadError(w, http.StatusBadRequest, "failed to read request body")
+		return nil, false
+	}
+	if int64(len(raw)) > maxRemapBodyBytes {
+		writeBodyReadError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return nil, false
+	}
+	return raw, true
+}
+
 // rpcWorkspaceMiddleware rewrites missing phone-local paths in
 // POST /api/dsh/rpc {"method":"session/working-directory/set"} to the remote workspace.
 func rpcWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/dsh/rpc" && r.Body != nil {
-			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
-			if err == nil {
-				var env map[string]json.RawMessage
-				var method string
-				if json.Unmarshal(raw, &env) == nil && json.Unmarshal(env["method"], &method) == nil &&
-					method == "session/working-directory/set" && len(env["params"]) > 0 {
-					var params map[string]interface{}
-					if json.Unmarshal(env["params"], &params) == nil {
-						if p, ok := params["path"].(string); ok {
-							mapped := remapWorkingDir(workspace, p)
-							if mapped != p {
-								params["path"] = mapped
-								if pb, err := json.Marshal(params); err == nil {
-									env["params"] = pb
-									if updated, err := json.Marshal(env); err == nil {
-										raw = updated
-									}
+			raw, ok := readRemapBody(w, r)
+			if !ok {
+				return
+			}
+			var env map[string]json.RawMessage
+			var method string
+			if json.Unmarshal(raw, &env) == nil && json.Unmarshal(env["method"], &method) == nil &&
+				method == "session/working-directory/set" && len(env["params"]) > 0 {
+				var params map[string]interface{}
+				if json.Unmarshal(env["params"], &params) == nil {
+					if p, ok := params["path"].(string); ok {
+						mapped := remapWorkingDir(workspace, p)
+						if mapped != p {
+							params["path"] = mapped
+							if pb, err := json.Marshal(params); err == nil {
+								env["params"] = pb
+								if updated, err := json.Marshal(env); err == nil {
+									raw = updated
 								}
 							}
 						}
 					}
 				}
-				r.Body = io.NopCloser(bytes.NewReader(raw))
-				r.ContentLength = int64(len(raw))
 			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -558,14 +586,15 @@ func openCodeWorkspaceMiddleware(workspace string, next http.Handler) http.Handl
 			}
 		}
 		if r.Method == http.MethodPost && r.Body != nil {
-			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
-			if err == nil {
-				if updated, changed := remapOpenCodeBody(workspace, raw); changed {
-					raw = updated
-				}
-				r.Body = io.NopCloser(bytes.NewReader(raw))
-				r.ContentLength = int64(len(raw))
+			raw, ok := readRemapBody(w, r)
+			if !ok {
+				return
 			}
+			if updated, changed := remapOpenCodeBody(workspace, raw); changed {
+				raw = updated
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -651,14 +680,15 @@ func codexWorkspaceMiddleware(workspace string, next http.Handler) http.Handler 
 			}
 		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/codex/rpc" && r.Body != nil {
-			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
-			if err == nil {
-				if updated, changed := remapCodexRPCBody(workspace, raw); changed {
-					raw = updated
-				}
-				r.Body = io.NopCloser(bytes.NewReader(raw))
-				r.ContentLength = int64(len(raw))
+			raw, ok := readRemapBody(w, r)
+			if !ok {
+				return
 			}
+			if updated, changed := remapCodexRPCBody(workspace, raw); changed {
+				raw = updated
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
 		}
 		next.ServeHTTP(w, r)
 	})

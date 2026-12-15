@@ -821,7 +821,11 @@ class CodexChatBackend(
         val data = client.rpc("thread/list", buildJsonObject {
             put("limit", 100); put("sortKey", "updated_at"); put("parentThreadId", threadId)
         }).getOrNull()?.obj()?.a("data") ?: return
-        subagentChats[parentId] = data.mapNotNull { conversationOf(it.obj(), false) }
+        val subs = data.mapNotNull { conversationOf(it.obj(), false) }
+        // server-backed like the main list (refreshThreads adds those to created): without this a
+        // subagent's delete would skip the server delete and touch nothing upstream
+        synchronized(created) { subs.forEach { created.add(it.id) } }
+        subagentChats[parentId] = subs
     }
 
     private fun publishConversations(serverList: List<Conversation>? = null) {
@@ -1340,6 +1344,9 @@ class CodexChatBackend(
                 localConversations.remove(id)
                 lastServerList = lastServerList.filter { it.id != id }
                 synchronized(created) { created.remove(id) }
+                for (parent in subagentChats.keys.toList()) {
+                    subagentChats[parent] = subagentChats[parent].orEmpty().filter { it.id != id }
+                }
                 publishConversations()
             }
             if (store.currentConversation.value?.id == id) startNewChat()
