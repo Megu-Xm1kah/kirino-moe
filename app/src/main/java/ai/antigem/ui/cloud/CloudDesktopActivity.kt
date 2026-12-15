@@ -32,6 +32,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +54,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -78,6 +83,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,8 +104,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -109,7 +113,10 @@ import java.io.ByteArrayInputStream
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Cloud Desktop: a secure window on a cloud machine's desktop.
@@ -120,38 +127,66 @@ import kotlinx.coroutines.delay
  *
  * The private key is entered here and kept encrypted by [CloudDesktopPrefs] (Android Keystore);
  * it is never put in a saved state bundle, an intent, a log or the page. The viewer's own settings
- * (speed, resolution, reconnect) travel in the URL fragment because the changing port/ticket makes
- * the page's localStorage useless.
+ * (speed, resolution, reconnect, keepRail, keepQuick, quick) travel in the URL fragment because
+ * the changing port/ticket makes the page's localStorage useless.
  */
 class CloudDesktopActivity : ComponentActivity() {
 
     companion object {
-        private const val KEY_VIEWER = "viewer"
-
-        /** The Cloud Desktop window (the launcher and app tools open it). */
+        /** The Cloud Desktop setup window (the launcher and app tools open it). */
         fun intent(context: Context): Intent =
             Intent(context, CloudDesktopActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
-    private val session: CloudDesktopSessionViewModel by lazy {
-        ViewModelProvider(this)[CloudDesktopSessionViewModel::class.java]
-    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // This window is always the portrait setup/hub; the desktop itself lives in
+        // CloudDesktopViewerActivity, a separate landscape Recents window that shares
+        // CloudDesktopSessionManager in this process.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            // never over the lock screen, even if the manifest asked for it
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        WebView.setWebContentsDebuggingEnabled(false)
 
-    /** Whether the viewer (not setup) is on screen; kept across a rotation. */
-    private var showingViewer = false
+        // Autofill apps (password managers, the system's autofill service) never see the key field.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(AutofillManager::class.java)?.cancel()
+            window.decorView.importantForAutofill =
+                View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
 
-    /** Setup is portrait; the remote desktop is landscape only. */
-    private fun applyOrientation(viewer: Boolean) {
-        requestedOrientation = if (viewer) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        setContent {
+            GeminiTheme(darkTheme = true) {
+                BackHandler { finish() }
+                SetupScreen(onClose = { finish() })
+            }
         }
     }
+}
+
+/**
+ * The desktop window: always landscape, in its own Recents task alongside setup. Leaving it
+ * (Back, or the viewer's `./setup` link) opens setup without stopping the session, so the
+ * desktop stays alive in Recents; its Disconnect link (`./disconnect`) stops the session and
+ * finishes this window.
+ */
+class CloudDesktopViewerActivity : ComponentActivity() {
+
+    companion object {
+        fun intent(context: Context): Intent =
+            Intent(context, CloudDesktopViewerActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    private val finishViewer: () -> Unit = { finish() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             // never over the lock screen, even if the manifest asked for it
             setShowWhenLocked(false)
@@ -162,70 +197,42 @@ class CloudDesktopActivity : ComponentActivity() {
         hideSystemBars()
         WebView.setWebContentsDebuggingEnabled(false)
 
-        // Autofill apps (password managers, the system's autofill service) never see the key field
-        // or the remote desktop.
+        // Autofill apps never see the remote desktop.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(AutofillManager::class.java)?.cancel()
             window.decorView.importantForAutofill =
                 View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
 
-        showingViewer = savedInstanceState?.getBoolean(KEY_VIEWER) == true
-        val startInViewer = showingViewer
-        // Before the first frame, so setup never flashes in landscape (and the viewer never in portrait).
-        applyOrientation(startInViewer)
-
+        CloudDesktopSessionManager.registerViewer(finishViewer)
         setContent {
             GeminiTheme(darkTheme = true) {
-                var viewer by rememberSaveable { mutableStateOf(startInViewer) }
-
-                // No secret of this screen is saveable: the key field is a plain remember, and
-                // only which page is open goes into the bundle.
-                LaunchedEffect(viewer) {
-                    showingViewer = viewer
-                    applyOrientation(viewer)
-                }
-
-                BackHandler(enabled = viewer) {
-                    viewer = false
-                    showingViewer = false
-                    session.stop()
-                }
-                BackHandler(enabled = !viewer) { finish() }
-
-                if (viewer) {
-                    ViewerScreen(
-                        session = session,
-                        onLeave = {
-                            viewer = false
-                            showingViewer = false
-                            session.stop()
-                        }
-                    )
-                } else {
-                    SetupScreen(
-                        session = session,
-                        onConnect = {
-                            viewer = true
-                            showingViewer = true
-                        },
-                        onClose = { finish() }
-                    )
-                }
+                BackHandler { openSetup() }
+                ViewerScreen(
+                    onOpenSetup = { openSetup() },
+                    onDisconnect = {
+                        CloudDesktopSessionManager.stop()
+                        finish()
+                    }
+                )
             }
         }
+    }
+
+    private fun openSetup() {
+        startActivity(CloudDesktopActivity.intent(this))
     }
 
     override fun onResume() {
         super.onResume()
         // No-op when already Ready; recovers if stopped. The session and WebView are kept
         // alive across Recents/background and screen-off until explicit teardown.
-        if (showingViewer) session.start(this)
+        CloudDesktopSessionManager.start(this)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean(KEY_VIEWER, showingViewer)
-        super.onSaveInstanceState(outState)
+    override fun onDestroy() {
+        CloudDesktopSessionManager.unregisterViewer(finishViewer)
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -245,11 +252,7 @@ class CloudDesktopActivity : ComponentActivity() {
 // ------------------------------------------------------------------------------------ setup
 
 @Composable
-private fun SetupScreen(
-    session: CloudDesktopSessionViewModel,
-    onConnect: () -> Unit,
-    onClose: () -> Unit
-) {
+private fun SetupScreen(onClose: () -> Unit) {
     val context = LocalContext.current
     val localView = LocalView.current
     var machine by rememberSaveable { mutableStateOf(CloudDesktopPrefs.machine(context)) }
@@ -263,15 +266,80 @@ private fun SetupScreen(
     var hasKey by remember { mutableStateOf(CloudDesktopPrefs.hasKey(context)) }
     var confirmForget by remember { mutableStateOf(false) }
     var setupError by remember { mutableStateOf<String?>(null) }
-    val sessionError = session.error.takeIf { session.state == CloudViewerState.Failed }
+    val sessionError = CloudDesktopSessionManager.error
+        .takeIf { CloudDesktopSessionManager.state == CloudViewerState.Failed }
     val typedKey = key.trim()
     val keyInvalid = typedKey.isNotEmpty() && !validCloudKey(typedKey)
+
+    // Provider tab: 0 = InstaBox, 1 = Colab (coming soon).
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var keepRailOpen by remember { mutableStateOf(CloudDesktopPrefs.keepRailOpen(context)) }
+    var keepQuickOpen by remember { mutableStateOf(CloudDesktopPrefs.keepQuickOpen(context)) }
+    var quickKeys by remember { mutableStateOf(CloudDesktopPrefs.quickKeys(context)) }
+
+    // Live InstaBox server status (fetched off the main thread; the state text is shown as-is).
+    var serverStatus by remember { mutableStateOf<String?>(null) }
+    var statusLoading by remember { mutableStateOf(false) }
+    var suspending by remember { mutableStateOf(false) }
+    var confirmSuspendMachine by remember { mutableStateOf<String?>(null) }
+    // Monotonic id of the newest status fetch/suspend: older in-flight results are dropped.
+    var statusRequestId by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    fun persistQuickKeys(next: List<QuickKeyItem>) {
+        quickKeys = next
+        CloudDesktopPrefs.setQuickKeys(context, next)
+    }
+
+    fun refreshServerStatus() {
+        val reqId = ++statusRequestId
+        // Read key state directly (not the composed typedKey val): the lifecycle observer
+        // below may hold an older instance of this function.
+        val effectiveKey = key.trim().takeIf { validCloudKey(it) }
+            ?: CloudDesktopPrefs.loadKey(context)
+        if (effectiveKey == null) {
+            serverStatus = "No key"
+            statusLoading = false
+            return
+        }
+        if (machine.isBlank()) {
+            serverStatus = "No machine"
+            statusLoading = false
+            return
+        }
+        statusLoading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    CloudDesktopServer.fetchMachineStatus(machine.trim(), effectiveKey)
+                }
+            }
+            // A newer refresh/suspend superseded this one: never let it overwrite.
+            if (reqId != statusRequestId) return@launch
+            statusLoading = false
+            serverStatus = result.fold({ it.state }, { "Couldn't check" })
+        }
+    }
+
+    // Fetch the server status when the InstaBox tab opens (and on first composition).
+    LaunchedEffect(tab) {
+        if (tab == 0 && hasKey) refreshServerStatus()
+    }
 
     // The saved key is only decrypted for an explicit reveal. Backgrounding the app masks it
     // again and drops the plaintext from memory.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // The viewer may have changed these in its panel while setup was away.
+                reconnect = CloudDesktopPrefs.reconnect(context)
+                keepRailOpen = CloudDesktopPrefs.keepRailOpen(context)
+                keepQuickOpen = CloudDesktopPrefs.keepQuickOpen(context)
+                quickKeys = CloudDesktopPrefs.quickKeys(context)
+                hasKey = CloudDesktopPrefs.hasKey(context)
+                if (hasKey && machine.isNotBlank()) refreshServerStatus()
+            }
             if (event == Lifecycle.Event.ON_PAUSE) {
                 keyVisible = false
                 if (revealedSaved) {
@@ -323,6 +391,177 @@ private fun SetupScreen(
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 18.dp)
         )
+
+        // Provider tabs: a segmented pill. Colab is a placeholder card for now.
+        Surface(
+            shape = RoundedCornerShape(50.dp),
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .background(
+                            if (tab == 0) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            RoundedCornerShape(50.dp)
+                        )
+                        .clickable { tab = 0 }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "InstaBox",
+                        color = if (tab == 0) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .background(
+                            if (tab == 1) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            RoundedCornerShape(50.dp)
+                        )
+                        .clickable { tab = 1 }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Colab",
+                        color = if (tab == 1) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        if (tab == 1) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Google Colab Desktop", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Coming soon. Colab desktops will open in their own separate Recents " +
+                            "window alongside InstaBox, with the same multi-window Android support.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        } else {
+        // Live status: Kirino's own session plus the InstaBox machine, with the actions.
+        val desktopState = CloudDesktopSessionManager.state
+        val desktopRunning = desktopState == CloudViewerState.Ready ||
+            desktopState == CloudViewerState.Starting
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Kirino Desktop", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(
+                        when (desktopState) {
+                            CloudViewerState.Ready -> "Running"
+                            CloudViewerState.Starting -> "Starting…"
+                            else -> "Stopped"
+                        },
+                        fontSize = 13.sp
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("InstaBox server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(
+                        when {
+                            statusLoading -> "Checking…"
+                            !hasKey && typedKey.isEmpty() -> "No key"
+                            serverStatus != null -> serverStatus!!.replaceFirstChar { it.uppercase() }
+                            else -> "Not checked"
+                        },
+                        fontSize = 13.sp
+                    )
+                    IconButton(
+                        onClick = { refreshServerStatus() },
+                        enabled = (hasKey || validCloudKey(typedKey)) && machine.isNotBlank() && !statusLoading,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Outlined.Refresh, "Refresh server status", Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    enabled = desktopRunning || (machine.isNotBlank() && (hasKey || validCloudKey(typedKey))),
+                    onClick = {
+                        setupError = null
+                        if (desktopRunning) {
+                            // Already running: just bring the viewer window forward.
+                            context.startActivity(CloudDesktopViewerActivity.intent(context))
+                        } else {
+                            val value = key.trim()
+                            if (value.isNotEmpty() && !validCloudKey(value)) {
+                                setupError = "The key starts with ibk_ and uses only letters, digits, _ and -."
+                            } else {
+                                runCatching {
+                                    CloudDesktopPrefs.save(
+                                        context = context,
+                                        machine = machine,
+                                        speed = speed,
+                                        resolution = resolution,
+                                        reconnect = reconnect,
+                                        key = value.takeIf { it.isNotEmpty() }
+                                    )
+                                }.onSuccess {
+                                    key = ""
+                                    keyVisible = false
+                                    revealedSaved = false
+                                    hasKey = CloudDesktopPrefs.hasKey(context)
+                                    context.startActivity(CloudDesktopViewerActivity.intent(context))
+                                }.onFailure {
+                                    setupError = "The private key could not be saved securely."
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(if (desktopRunning) "Return to Desktop" else "Connect")
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { CloudDesktopSessionManager.stopAndCloseViewer() },
+                        enabled = desktopState != CloudViewerState.Idle,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("End desktop") }
+                    OutlinedButton(
+                        onClick = { confirmSuspendMachine = machine.trim() },
+                        enabled = hasKey && machine.isNotBlank() && !suspending,
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (suspending) "Powering off…" else "Power off server") }
+                }
+            }
+        }
+        val statusError = setupError ?: sessionError
+        if (statusError != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(statusError, color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
+        }
+        Spacer(Modifier.height(18.dp))
 
         OutlinedTextField(
             value = machine,
@@ -458,47 +697,151 @@ private fun SetupScreen(
             Switch(checked = reconnect, onCheckedChange = { reconnect = it })
         }
 
-        val error = setupError ?: sessionError
-        if (error != null) {
-            Spacer(Modifier.height(10.dp))
-            Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Keep side controls open", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Disable auto-hide on the main control rail.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                )
+            }
+            Switch(
+                checked = keepRailOpen,
+                onCheckedChange = {
+                    keepRailOpen = it
+                    CloudDesktopPrefs.setKeepRailOpen(context, it)
+                }
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Keep quick keys open", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Disable auto-hide on the opposite-side quick keys bar.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                )
+            }
+            Switch(
+                checked = keepQuickOpen,
+                onCheckedChange = {
+                    keepQuickOpen = it
+                    CloudDesktopPrefs.setKeepQuickOpen(context, it)
+                }
+            )
         }
 
         Spacer(Modifier.height(18.dp))
-        Button(
-            enabled = machine.isNotBlank() && (hasKey || validCloudKey(typedKey)),
-            onClick = {
-                setupError = null
-                val value = key.trim()
-                if (value.isNotEmpty() && !validCloudKey(value)) {
-                    setupError = "The key starts with ibk_ and uses only letters, digits, _ and -."
-                } else {
-                    runCatching {
-                        CloudDesktopPrefs.save(
-                            context = context,
-                            machine = machine,
-                            speed = speed,
-                            resolution = resolution,
-                            reconnect = reconnect,
-                            key = value.takeIf { it.isNotEmpty() }
-                        )
-                    }.onSuccess {
-                        key = ""
-                        keyVisible = false
-                        revealedSaved = false
-                        hasKey = CloudDesktopPrefs.hasKey(context)
-                        onConnect()
-                    }.onFailure {
-                        setupError = "The private key could not be saved securely."
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-        ) {
-            Text(if (session.state == CloudViewerState.Starting) "Connecting…" else "Connect")
+        Text("Quick Keys & Combos", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Buttons in the viewer's quick-keys bar. Changes save immediately and apply on the next connect.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+        )
+        if (quickKeys.isEmpty()) {
+            Text(
+                "No quick keys yet. Add one below.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
         }
+        quickKeys.forEachIndexed { index, item ->
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("${item.label} · ${item.combo}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                IconButton(
+                    onClick = {
+                        val next = quickKeys.toMutableList()
+                        val moved = next.removeAt(index)
+                        next.add(index - 1, moved)
+                        persistQuickKeys(next)
+                    },
+                    enabled = index > 0,
+                    modifier = Modifier.size(36.dp)
+                ) { Icon(Icons.Outlined.KeyboardArrowUp, "Move up", Modifier.size(18.dp)) }
+                IconButton(
+                    onClick = {
+                        val next = quickKeys.toMutableList()
+                        val moved = next.removeAt(index)
+                        next.add(index + 1, moved)
+                        persistQuickKeys(next)
+                    },
+                    enabled = index < quickKeys.lastIndex,
+                    modifier = Modifier.size(36.dp)
+                ) { Icon(Icons.Outlined.KeyboardArrowDown, "Move down", Modifier.size(18.dp)) }
+                IconButton(
+                    onClick = {
+                        val next = quickKeys.toMutableList()
+                        next.removeAt(index)
+                        persistQuickKeys(next)
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) { Icon(Icons.Outlined.Close, "Remove ${item.label}", Modifier.size(18.dp)) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Presets", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QUICK_KEY_PRESETS.forEach { preset ->
+                FilterChip(
+                    selected = preset in quickKeys,
+                    enabled = preset !in quickKeys,
+                    onClick = { persistQuickKeys(quickKeys + preset) },
+                    label = { Text("${preset.label} (${preset.combo})") }
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        var newLabel by remember { mutableStateOf("") }
+        var newCombo by remember { mutableStateOf("") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = newLabel,
+                onValueChange = { newLabel = it },
+                label = { Text("Label") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = newCombo,
+                onValueChange = { newCombo = it },
+                label = { Text("Combo") },
+                placeholder = { Text("ctrl+shift+t") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val item = QuickKeyItem(newLabel.trim(), newCombo.trim())
+                    persistQuickKeys(quickKeys + item)
+                    newLabel = ""
+                    newCombo = ""
+                },
+                enabled = newLabel.isNotBlank() && newCombo.isNotBlank(),
+                modifier = Modifier.weight(1f)
+            ) { Text("Add") }
+            OutlinedButton(
+                onClick = { persistQuickKeys(CloudDesktopPrefs.DEFAULT_QUICK_KEYS) },
+                modifier = Modifier.weight(1f)
+            ) { Text("Reset defaults") }
+        }
+
+        } // InstaBox tab
         Spacer(Modifier.height(24.dp))
     }
     }
@@ -516,11 +859,45 @@ private fun SetupScreen(
                     keyVisible = false
                     revealedSaved = false
                     confirmForget = false
-                    session.stop()
+                    CloudDesktopSessionManager.stopAndCloseViewer()
                 }) { Text("Forget") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmForget = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    confirmSuspendMachine?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmSuspendMachine = null },
+            title = { Text("Power off server?") },
+            text = { Text("Power off (suspend) $target? This suspends the cloud machine and disconnects Kirino's desktop.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSuspendMachine = null
+                    CloudDesktopSessionManager.stopAndCloseViewer()
+                    val effectiveKey = typedKey.takeIf { validCloudKey(it) }
+                        ?: CloudDesktopPrefs.loadKey(context)
+                    if (effectiveKey != null && target.isNotBlank()) {
+                        suspending = true
+                        val reqId = ++statusRequestId
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    CloudDesktopServer.suspendMachine(target, effectiveKey)
+                                }
+                            }
+                            suspending = false
+                            if (reqId == statusRequestId) {
+                                serverStatus = result.fold({ it.state }, { "Couldn't power off" })
+                            }
+                        }
+                    }
+                }) { Text("Power off") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSuspendMachine = null }) { Text("Cancel") }
             }
         )
     }
@@ -529,8 +906,9 @@ private fun SetupScreen(
 // ------------------------------------------------------------------------------------ viewer
 
 @Composable
-private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> Unit) {
+private fun ViewerScreen(onOpenSetup: () -> Unit, onDisconnect: () -> Unit) {
     val context = LocalContext.current
+    val session = CloudDesktopSessionManager
     val state = session.state
     val baseUrl = session.baseUrl
     val error = session.error
@@ -539,11 +917,16 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
     // which reopens the viewer (and this composable) afterwards.
     val speed = remember { CloudDesktopPrefs.speed(context) }
     val resolution = remember { CloudDesktopPrefs.resolution(context) }
+    val keepRailOpen = remember { CloudDesktopPrefs.keepRailOpen(context) }
+    val keepQuickOpen = remember { CloudDesktopPrefs.keepQuickOpen(context) }
+    val quickKeys = remember { CloudDesktopPrefs.quickKeys(context) }
     // The viewer can change it (its checkbox updates the fragment): the renewal follows, but the
     // loaded URL must not change with it (that would reload the page).
     var reconnect by remember { mutableStateOf(CloudDesktopPrefs.reconnect(context)) }
     val pageUrl = remember(baseUrl) {
-        baseUrl?.let { viewerUrl(it, speed, resolution, reconnect) }
+        baseUrl?.let {
+            viewerUrl(it, speed, resolution, reconnect, keepRailOpen, keepQuickOpen, quickKeys)
+        }
     }
 
     var rendererKey by remember { mutableIntStateOf(0) }
@@ -608,8 +991,10 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
                                 pageError = "The web viewer stopped. Retry to open it again."
                             },
                             onPageError = { pageError = it },
+                            // the viewer's ./setup link reopens setup without stopping the session
+                            onOpenSetup = onOpenSetup,
                             // the viewer's Disconnect is a navigation to ./disconnect
-                            onDisconnect = onLeave,
+                            onDisconnect = onDisconnect,
                             // its reconnect checkbox rewrites the fragment: follow the renewal
                             onReconnectChanged = { enabled ->
                                 if (reconnect != enabled) {
@@ -651,14 +1036,14 @@ private fun ViewerScreen(session: CloudDesktopSessionViewModel, onLeave: () -> U
                         session.start(context)
                     }
                 },
-                onSettings = onLeave
+                onSettings = onOpenSetup
             )
             state == CloudViewerState.Starting && base == null -> ViewerMessage(
                 title = "Connecting…",
                 detail = "Starting the secure local tunnel to ${CloudDesktopPrefs.machine(context)}.",
                 busy = true,
                 onRetry = null,
-                onSettings = onLeave
+                onSettings = onOpenSetup
             )
         }
     }
@@ -731,6 +1116,7 @@ private fun createViewerWebView(
     allowed: Uri,
     onRendererGone: () -> Unit,
     onPageError: (String?) -> Unit,
+    onOpenSetup: () -> Unit,
     onDisconnect: () -> Unit,
     onReconnectChanged: (Boolean) -> Unit
 ): WebView {
@@ -790,6 +1176,7 @@ private fun createViewerWebView(
             prefix,
             onRendererGone,
             onPageError,
+            onOpenSetup,
             onDisconnect,
             onReconnectChanged
         )
@@ -804,6 +1191,7 @@ private class CloudViewerClient(
     private val pathPrefix: String,
     private val onRendererGone: () -> Unit,
     private val onPageError: (String?) -> Unit,
+    private val onOpenSetup: () -> Unit,
     private val onDisconnect: () -> Unit,
     private val onReconnectChanged: (Boolean) -> Unit
 ) : WebViewClient() {
@@ -816,6 +1204,11 @@ private class CloudViewerClient(
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url
+        // The viewer's explicit Setup link reopens the setup window; the session stays alive.
+        if (allowed(uri) && uri.encodedPath == pathPrefix + "setup") {
+            onOpenSetup()
+            return true
+        }
         // The viewer's explicit Disconnect is a link back to the native side, not a page.
         if (allowed(uri) && uri.encodedPath == pathPrefix + "disconnect") {
             onDisconnect()
@@ -826,23 +1219,29 @@ private class CloudViewerClient(
 
     /**
      * The viewer rewrites its own fragment with history.replaceState when its settings change
-     * (speed, resolution, reconnect). Only the reconnect choice matters here: it decides whether
-     * the 30 minute link is renewed or the user is asked. The page is not reloaded.
+     * (speed, resolution, reconnect, keepRail, keepQuick). Reconnect decides whether the 30
+     * minute link is renewed or the user is asked; the keep-open flags persist for next time.
+     * None of this reloads the page.
      */
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
         if (url == null || isReload) return
         val uri = Uri.parse(url)
         if (!allowed(uri)) return
-        val fragment = uri.fragment ?: return
-        val reconnect = fragment.split('&').firstNotNullOfOrNull { part ->
-            if (!part.startsWith("reconnect=")) return@firstNotNullOfOrNull null
-            when (part.removePrefix("reconnect=")) {
-                "1" -> true
-                "0" -> false
-                else -> null
-            }
-        } ?: return
-        onReconnectChanged(reconnect)
+        // Encoded form: a percent-encoded "&keepRail=0&" inside a quick-key label stays
+        // one value and cannot spoof the real flags parsed below.
+        val fragment = uri.encodedFragment ?: return
+        val params = fragment.split('&').mapNotNull { part ->
+            val name = part.substringBefore('=', "")
+            if (name.isEmpty()) null else name to part.substringAfter('=', "")
+        }.toMap()
+        fun flag(name: String): Boolean? = when (params[name]) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
+        flag("reconnect")?.let(onReconnectChanged)
+        flag("keepRail")?.let { CloudDesktopPrefs.setKeepRailOpen(view.context, it) }
+        flag("keepQuick")?.let { CloudDesktopPrefs.setKeepQuickOpen(view.context, it) }
     }
 
     override fun shouldInterceptRequest(
@@ -927,11 +1326,15 @@ private class CloudViewerChrome : WebChromeClient() {
 enum class CloudViewerState { Idle, Starting, Ready, Failed }
 
 /**
- * Owns the local server for as long as the window (or a rotation of it) lives. Opening runs on
- * a background thread; closing is immediate (the server's close only closes sockets and
- * workers, it does not wait for a start). The UI only sees [state], [baseUrl] and [error].
+ * Owns the local server for as long as the session runs, shared in-process by the setup and
+ * viewer windows (both activities run in the `:clouddesktop` process, so this singleton is
+ * the one session both Recents windows see). Opening runs on a background thread; closing is
+ * immediate (the server's close only closes sockets and workers, it does not wait for a
+ * start). The UI only sees [state], [baseUrl] and [error]. [stop] alone never closes the
+ * viewer window (the viewer's own ticket renewal stops and restarts); [stopAndCloseViewer]
+ * also finishes it via the callback registered with [registerViewer].
  */
-class CloudDesktopSessionViewModel : ViewModel() {
+object CloudDesktopSessionManager {
     var state by mutableStateOf(CloudViewerState.Idle)
         private set
     var baseUrl by mutableStateOf<String?>(null)
@@ -950,6 +1353,16 @@ class CloudDesktopSessionViewModel : ViewModel() {
     }
     private var generation = 0
     private var server: CloudDesktopServer? = null
+    private val viewerFinishes = mutableSetOf<() -> Unit>()
+
+    /** Registers the viewer window's finish callback; unregistered in its onDestroy. */
+    fun registerViewer(finish: () -> Unit) {
+        synchronized(lock) { viewerFinishes.add(finish) }
+    }
+
+    fun unregisterViewer(finish: () -> Unit) {
+        synchronized(lock) { viewerFinishes.remove(finish) }
+    }
 
     fun start(context: Context) {
         if (state == CloudViewerState.Starting || state == CloudViewerState.Ready) return
@@ -1031,6 +1444,13 @@ class CloudDesktopSessionViewModel : ViewModel() {
         runCatching { running?.close() }
     }
 
+    /** Stops the session and finishes the viewer window if it is open (End desktop, Power off). */
+    fun stopAndCloseViewer() {
+        stop()
+        val finishes = synchronized(lock) { viewerFinishes.toList() }
+        finishes.forEach { runCatching { it() } }
+    }
+
     private fun publish(generation: Int, block: () -> Unit) {
         main.post {
             val current = synchronized(lock) { this.generation == generation }
@@ -1038,10 +1458,6 @@ class CloudDesktopSessionViewModel : ViewModel() {
         }
     }
 
-    override fun onCleared() {
-        stop()
-        worker.shutdown()
-    }
 }
 
 // ------------------------------------------------------------------------------------ helpers
@@ -1063,13 +1479,38 @@ private const val RENEW_MARGIN_MS = 5 * 60_000L
 private const val RENEW_AFTER_MS = SERVER_LIFETIME_MS - RENEW_MARGIN_MS
 private const val EXPIRE_AFTER_MS = SERVER_LIFETIME_MS + 5_000L
 
+/** One-tap quick keys offered in the setup editor's preset row. */
+private val QUICK_KEY_PRESETS = listOf(
+    QuickKeyItem("Shot", "print"),
+    QuickKeyItem("XFCE", "alt+f11"),
+    QuickKeyItem("Full", "f11"),
+    QuickKeyItem("Ctrl", "ctrl"),
+    QuickKeyItem("Alt", "alt"),
+    QuickKeyItem("Shift", "shift"),
+    QuickKeyItem("Copy", "ctrl+c"),
+    QuickKeyItem("Paste", "ctrl+v"),
+    QuickKeyItem("Close", "ctrl+w"),
+    QuickKeyItem("Alt+Tab", "alt+tab"),
+    QuickKeyItem("Esc", "esc")
+)
+
 /** The fragment the viewer reads: native settings, since the page's localStorage is per origin. */
-private fun viewerUrl(base: String, speed: Float, resolution: String, reconnect: Boolean): String {
+private fun viewerUrl(
+    base: String,
+    speed: Float,
+    resolution: String,
+    reconnect: Boolean,
+    keepRailOpen: Boolean,
+    keepQuickOpen: Boolean,
+    quickKeys: List<QuickKeyItem>
+): String {
     val clean = base.substringBefore('#')
     val speedText = String.format(Locale.US, "%.1f", speed.coerceIn(0.5f, 3f))
     val res = resolution.takeIf { it in CloudDesktopPrefs.RESOLUTIONS }
         ?: CloudDesktopPrefs.RESOLUTION_AUTO
-    return "$clean#speed=$speedText&resolution=$res&reconnect=${if (reconnect) 1 else 0}"
+    val quick = Uri.encode(CloudDesktopPrefs.encodeQuickKeysParam(quickKeys))
+    return "$clean#speed=$speedText&resolution=$res&reconnect=${if (reconnect) 1 else 0}" +
+        "&keepRail=${if (keepRailOpen) 1 else 0}&keepQuick=${if (keepQuickOpen) 1 else 0}&quick=$quick"
 }
 
 private fun speedLabel(speed: Float): String =
