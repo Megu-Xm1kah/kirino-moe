@@ -104,13 +104,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         application, viewModelScope, store, openCodePrefs,
         client = ai.antigem.data.agent.opencode.OpenCodeBridgeClient(remote = true, remotePrefs = dshPrefs),
         toolPreviews = true,
-        onRemoteChatCreated = { id -> dshPrefs.addBoxOpenCodeId(id) }
+        onRemoteChatCreated = { id -> dshPrefs.addBoxOpenCodeId(id) },
+        onRemoteChatDeleted = { id -> dshPrefs.removeBoxOpenCodeId(id) }
     )
     val remoteCodexBackend = ai.antigem.data.agent.codex.CodexChatBackend(
         application, viewModelScope, store, codexPrefs,
         client = ai.antigem.data.agent.codex.CodexBridgeClient(remote = true, remotePrefs = dshPrefs),
         toolPreviews = true,
-        onRemoteChatCreated = { id -> dshPrefs.addBoxCodexId(id) }
+        onRemoteChatCreated = { newId, oldId ->
+            dshPrefs.addBoxCodexId(newId)
+            if (oldId != null && oldId != newId) dshPrefs.removeBoxCodexId(oldId)
+        },
+        onRemoteChatDeleted = { id -> dshPrefs.removeBoxCodexId(id) }
     )
 
     private fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
@@ -131,11 +136,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * follows the Phone/Box toggle ([setNewChatRemoteTarget]); every other chat stays on this phone.
      */
     val activeRemoteTarget: StateFlow<Boolean> = combine(
-        store.currentConversation, dshPrefs.boxOpenCodeIds, dshPrefs.boxCodexIds, dshPrefs.newChatBoxTarget
-    ) { conv, openCodeIds, codexIds, newBox ->
+        store.currentConversation,
+        combine(dshPrefs.boxOpenCodeIds, dshPrefs.boxCodexIds, dshPrefs.newChatBoxTarget) { oc, cx, newBox -> Triple(oc, cx, newBox) },
+        combine(dshPrefs.remoteUrl, dshPrefs.remoteToken) { url, token -> url.isNotBlank() && token.isNotBlank() }
+    ) { conv, boxIds, remoteConfigured ->
+        val (openCodeIds, codexIds, newBox) = boxIds
         when (conv?.agent) {
-            AgentKind.OPENCODE -> conv != null && (conv.id in openCodeIds || (isFreshChat(conv) && newBox))
-            AgentKind.CODEX -> conv != null && (conv.id in codexIds || (isFreshChat(conv) && newBox))
+            // a pinned Box chat stays routed to the Box even while no remote host is configured (the remote
+            // backend then surfaces its configure-the-host error); a fresh chat only follows the toggle
+            // while a remote host is configured, so new chats default to Phone otherwise
+            AgentKind.OPENCODE -> conv != null && (conv.id in openCodeIds || (remoteConfigured && isFreshChat(conv) && newBox))
+            AgentKind.CODEX -> conv != null && (conv.id in codexIds || (remoteConfigured && isFreshChat(conv) && newBox))
             else -> false
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -167,23 +178,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         get() = if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.CODEX) remoteCodexBackend else codexBackend
 
     private fun openCodeBackendFor(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend =
-        if (dshPrefs.isRemoteConfigured() && id in dshPrefs.boxOpenCodeIds.value) remoteOpenCodeBackend else openCodeBackend
+        if (id in dshPrefs.boxOpenCodeIds.value) remoteOpenCodeBackend else openCodeBackend
 
     private fun codexBackendFor(id: String): ai.antigem.data.agent.codex.CodexChatBackend =
-        if (dshPrefs.isRemoteConfigured() && id in dshPrefs.boxCodexIds.value) remoteCodexBackend else codexBackend
+        if (id in dshPrefs.boxCodexIds.value) remoteCodexBackend else codexBackend
 
-    /** OpenCode chats of both hosts (Box chats only join the list when a remote host is configured). */
+    /** OpenCode chats of both hosts (the Box list is empty while its backend never started). */
     private val allOpenCodeConversations: StateFlow<List<Conversation>> = combine(
         openCodeBackend.conversations, remoteOpenCodeBackend.conversations
     ) { phone, box ->
-        if (!dshPrefs.isRemoteConfigured() || box.isEmpty()) phone else (phone + box).distinctBy { it.id }
+        if (box.isEmpty()) phone else (phone + box).distinctBy { it.id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, openCodeBackend.conversations.value)
 
-    /** Codex chats of both hosts (Box chats only join the list when a remote host is configured). */
+    /** Codex chats of both hosts (the Box list is empty while its backend never started). */
     private val allCodexConversations: StateFlow<List<Conversation>> = combine(
         codexBackend.conversations, remoteCodexBackend.conversations
     ) { phone, box ->
-        if (!dshPrefs.isRemoteConfigured() || box.isEmpty()) phone else (phone + box).distinctBy { it.id }
+        if (box.isEmpty()) phone else (phone + box).distinctBy { it.id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, codexBackend.conversations.value)
 
     /** [local] on this phone, [box] on the remote host: the flow of the chat on screen's target. */
@@ -465,7 +476,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             listOfNotNull(group?.toModelQuota(modelId, pill))
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     /** Codex's plan limits as the model pill's quota (the account's limits apply to every model). */
-    private val codexQuotas: StateFlow<List<ModelQuota>> = combine(codexBackend.selectedModelId, codexBackend.rateLimits) { modelId, limits ->
+    private fun codexQuotasOf(backend: ai.antigem.data.agent.codex.CodexChatBackend): StateFlow<List<ModelQuota>> =
+        combine(backend.selectedModelId, backend.rateLimits) { modelId, limits ->
         val primary = limits?.primary ?: return@combine emptyList()
         fun countdown(resetsAt: Long?): String? = resetsAt?.let { s ->
             val left = s * 1000 - System.currentTimeMillis()
@@ -489,7 +501,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, codexQuotas, noQuotas, noQuotas)
+
+    private val codexQuotas = codexQuotasOf(codexBackend)
+    private val remoteCodexQuotas = codexQuotasOf(remoteCodexBackend)
+    private val routedCodexQuotas = routedFlow(codexQuotas, remoteCodexQuotas)
+    val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, routedCodexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
     private val agentLoading = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
@@ -713,7 +729,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 remoteCodexBackend.detach()
                 localBackend.detach()
                 dshBackend.detach()
-                if (dshPrefs.isRemoteConfigured() && id in dshPrefs.boxOpenCodeIds.value) {
+                if (id in dshPrefs.boxOpenCodeIds.value) {
                     ensureRemoteBackendStarted(AgentKind.OPENCODE)
                     openCodeBackend.detach()
                     remoteOpenCodeBackend.selectConversation(id)
@@ -729,7 +745,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 remoteOpenCodeBackend.detach()
                 localBackend.detach()
                 dshBackend.detach()
-                if (dshPrefs.isRemoteConfigured() && id in dshPrefs.boxCodexIds.value) {
+                if (id in dshPrefs.boxCodexIds.value) {
                     ensureRemoteBackendStarted(AgentKind.CODEX)
                     codexBackend.detach()
                     remoteCodexBackend.selectConversation(id)
@@ -874,14 +890,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteConversation(id: String) {
         when (agentOf(id)) {
             AgentKind.CLAUDE -> claudeBackend.deleteConversation(id)
-            AgentKind.OPENCODE -> {
-                openCodeBackendFor(id).deleteConversation(id)
-                dshPrefs.removeBoxOpenCodeId(id)
-            }
-            AgentKind.CODEX -> {
-                codexBackendFor(id).deleteConversation(id)
-                dshPrefs.removeBoxCodexId(id)
-            }
+            // the Box pin is dropped by the remote backend only after the remote delete succeeds
+            AgentKind.OPENCODE -> openCodeBackendFor(id).deleteConversation(id)
+            AgentKind.CODEX -> codexBackendFor(id).deleteConversation(id)
             AgentKind.LOCAL -> localBackend.deleteConversation(id)
             AgentKind.DSH -> dshBackend.deleteConversation(id)
             AgentKind.AGY -> agyBackend.deleteConversation(id)

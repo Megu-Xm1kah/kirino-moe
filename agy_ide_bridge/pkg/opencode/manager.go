@@ -600,10 +600,16 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, rest string) {
 				// a plain answer, so it can be cut
 				pr.Out.Header.Del("Accept-Encoding")
 			}
-			// none of the bridge's own headers (its secret token header included) reach OpenCode
+			// none of the bridge's own credentials reach OpenCode: the ?token= query parameter and the
+			// dsh-bridge token headers (X-Dsh-Token, framed x-ag*, Authorization) are stripped, then the
+			// server's own basic auth is set below
+			if q := pr.Out.URL.Query(); q.Has("token") {
+				q.Del("token")
+				pr.Out.URL.RawQuery = q.Encode()
+			}
 			for name := range pr.Out.Header {
 				ln := strings.ToLower(name)
-				if strings.HasPrefix(ln, "x-ag") || ln == "authorization" || ln == "cookie" || ln == "origin" || ln == "referer" {
+				if strings.HasPrefix(ln, "x-ag") || ln == "x-dsh-token" || ln == "authorization" || ln == "cookie" || ln == "origin" || ln == "referer" {
 					pr.Out.Header.Del(name)
 				}
 			}

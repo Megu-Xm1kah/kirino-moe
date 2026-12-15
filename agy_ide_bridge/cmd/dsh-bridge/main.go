@@ -516,9 +516,10 @@ func rpcWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
 }
 
 // openCodeWorkspaceMiddleware rewrites missing phone-local paths in the
-// x-opencode-directory header (matched case-insensitively) and the ?directory=
-// query parameter to the remote workspace (see remapWorkingDir). Paths that
-// already exist on this host pass through untouched.
+// x-opencode-directory header (matched case-insensitively), the ?directory=
+// query parameter, and in POST JSON bodies' "directory" and location.directory
+// fields (session creation/import) to the remote workspace (see
+// remapWorkingDir). Paths that already exist on this host pass through untouched.
 func openCodeWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var values []string
@@ -556,8 +557,67 @@ func openCodeWorkspaceMiddleware(workspace string, next http.Handler) http.Handl
 				r.URL.RawQuery = q.Encode()
 			}
 		}
+		if r.Method == http.MethodPost && r.Body != nil {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+			if err == nil {
+				if updated, changed := remapOpenCodeBody(workspace, raw); changed {
+					raw = updated
+				}
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				r.ContentLength = int64(len(raw))
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// remapOpenCodeBody rewrites the "directory" and location.directory string
+// fields of a JSON request body (session creation/import), reporting the
+// updated body and whether any field changed. Other fields pass through as
+// raw JSON; a body that is not a JSON object comes back untouched.
+func remapOpenCodeBody(workspace string, raw []byte) ([]byte, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return raw, false
+	}
+	field := func(m map[string]json.RawMessage, key string) bool {
+		v, ok := m[key]
+		if !ok {
+			return false
+		}
+		var s string
+		if json.Unmarshal(v, &s) != nil || strings.TrimSpace(s) == "" {
+			return false
+		}
+		mapped := remapWorkingDir(workspace, s)
+		if mapped == s {
+			return false
+		}
+		b, err := json.Marshal(mapped)
+		if err != nil {
+			return false
+		}
+		m[key] = b
+		return true
+	}
+	changed := field(obj, "directory")
+	if lv, ok := obj["location"]; ok {
+		var loc map[string]json.RawMessage
+		if json.Unmarshal(lv, &loc) == nil && loc != nil && field(loc, "directory") {
+			if b, err := json.Marshal(loc); err == nil {
+				obj["location"] = b
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	updated, err := json.Marshal(obj)
+	if err != nil {
+		return raw, false
+	}
+	return updated, true
 }
 
 // codexWorkspaceMiddleware rewrites missing phone-local paths to the remote

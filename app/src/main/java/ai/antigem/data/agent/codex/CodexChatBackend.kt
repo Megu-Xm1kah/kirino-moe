@@ -112,8 +112,13 @@ class CodexChatBackend(
     private val skipQuestions: Boolean = false,
     /** Big tool outputs of a loaded history come as previews, read whole when their card is opened (the chat screen's chats only). */
     private val toolPreviews: Boolean = false,
-    /** Remote (Box) backend only: told a thread id once its thread exists on the Box (in [remap]), so the chat stays pinned to the Box. */
-    private val onRemoteChatCreated: ((String) -> Unit)? = null
+    /**
+     * Remote (Box) backend only: told (new thread id, replaced id?) once a thread exists on the Box (in
+     * [remap]/[rekey] and when the server lists one), so the chat stays pinned to the Box under its real id.
+     */
+    private val onRemoteChatCreated: ((String, String?) -> Unit)? = null,
+    /** Remote (Box) backend only: told a thread id once its deletion on the Box succeeded (drops the Box pin). */
+    private val onRemoteChatDeleted: ((String) -> Unit)? = null
 ) : AgentChatBackend {
 
     override val kind = AgentKind.CODEX
@@ -824,9 +829,16 @@ class CodexChatBackend(
         // spawned agents are not in the server's own list: they are kept beside it and nested under their parent
         val listed = lastServerList + subagentChats.values.flatten()
         // a new chat is local until Codex lists it: it is running too while its first reply runs
-        _conversations.value = (localConversations.values.map { c -> c.copy(isRunning = c.id in running) } + listed.map { c -> c.copy(isRunning = c.id in running) })
+        val merged = (localConversations.values.map { c -> c.copy(isRunning = c.id in running) } + listed.map { c -> c.copy(isRunning = c.id in running) })
             .distinctBy { it.id }
             .sortedByDescending { it.updatedAt }
+        // a Box backend: every thread it lists (spawned subagents included) is a Box chat, pinned before
+        // the list is published so opening any of them stays on this backend (temporary ids excluded: the
+        // real thread id pins them in remap)
+        onRemoteChatCreated?.let { register ->
+            merged.forEach { if (!it.id.startsWith("codex-new-")) register(it.id, null) }
+        }
+        _conversations.value = merged
     }
 
     private fun conversationOf(t: JsonObject?, archived: Boolean): Conversation? {
@@ -892,6 +904,7 @@ class CodexChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        if (!id.startsWith("codex-new-")) onRemoteChatCreated?.invoke(id, null)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.codexChatBackend.codexChat, sessionId = id, agent = AgentKind.CODEX)
         store.currentConversation.value = conv
@@ -1189,7 +1202,7 @@ class CodexChatBackend(
     /** A new chat got its thread id: the app's temporary id is replaced everywhere (on [worker]). */
     private fun remap(tempId: String, threadId: String, planMode: Boolean) {
         synchronized(created) { created.add(threadId) }
-        onRemoteChatCreated?.invoke(threadId)
+        onRemoteChatCreated?.invoke(threadId, tempId)
         val local = localConversations.remove(tempId)
         if (attachedId == tempId) {
             attachedId = threadId
@@ -1224,6 +1237,8 @@ class CodexChatBackend(
     /** The chat on screen continues as thread [newId] (moved to another provider); its old id is replaced (on [worker]). */
     private fun rekey(oldId: String, newId: String, planMode: Boolean) {
         synchronized(created) { created.add(newId) }
+        // the Box pin moves to the new thread id before any conversation state below changes
+        onRemoteChatCreated?.invoke(newId, oldId)
         if (attachedId == oldId) {
             attachedId = newId
             transcript.threadId = newId
@@ -1319,6 +1334,7 @@ class CodexChatBackend(
                     return@launch
                 }
             }
+            onRemoteChatDeleted?.invoke(id)
             prefs.clearPlanModeOf(id)
             backendScope.launch(worker) {
                 localConversations.remove(id)
@@ -1337,7 +1353,7 @@ class CodexChatBackend(
                 .onSuccess { res ->
                     val newId = res.obj().o("thread").str("id")
                     refreshThreads()
-                    if (newId != null) onRemoteChatCreated?.invoke(newId)
+                    if (newId != null) onRemoteChatCreated?.invoke(newId, null)
                     if (newId != null) selectConversation(newId)
                 }
                 .onFailure { _toasts.tryEmit("Could not copy the chat: ${it.message}") }

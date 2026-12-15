@@ -80,7 +80,9 @@ class OpenCodeChatBackend(
     /** Big tool outputs of a loaded history come as previews, read whole when their card is opened (the chat screen's chats only). */
     private val toolPreviews: Boolean = false,
     /** Remote (Box) backend only: told a session id once its session exists on the Box, so the chat stays pinned to the Box. */
-    private val onRemoteChatCreated: ((String) -> Unit)? = null
+    private val onRemoteChatCreated: ((String) -> Unit)? = null,
+    /** Remote (Box) backend only: told a session id once its deletion on the Box succeeded (drops the Box pin). */
+    private val onRemoteChatDeleted: ((String) -> Unit)? = null
 ) : AgentChatBackend {
 
     override val kind = AgentKind.OPENCODE
@@ -729,6 +731,9 @@ class OpenCodeChatBackend(
         val merged = (localConversations.values + lastServerList.map { c -> c.copy(isRunning = c.id in running) })
             .distinctBy { it.id }
             .sortedByDescending { it.updatedAt }
+        // a Box backend: every chat it lists (server sessions, subagents included) is a Box chat, pinned
+        // before the list is published so opening any of them stays on this backend
+        onRemoteChatCreated?.let { register -> merged.forEach { register(it.id) } }
         _conversations.value = merged
         // a transcript is kept for chats that are still listed (the attached one always), newest ones over the cap
         val listed = merged.mapTo(HashSet()) { it.id }
@@ -802,6 +807,7 @@ class OpenCodeChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        onRemoteChatCreated?.invoke(id)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.openCodeChatBackend.opencodeChat, sessionId = id, agent = AgentKind.OPENCODE)
         store.currentConversation.value = conv
@@ -1033,6 +1039,9 @@ class OpenCodeChatBackend(
             val first = ai.antigem.data.remote.PromptExpansion.collapse(text.ifBlank { L.agent.openCodeChatBackend.attachment }).lines().firstOrNull { it.isNotBlank() } ?: L.agent.openCodeChatBackend.chat
             first.take(40) + if (first.length > 40) "..." else ""
         } else conv.title
+        // a Box (remote) chat pins its id BEFORE the title changes below, so the first message can never
+        // flip it back to Phone mid-send; the pin is kept even if creating the session then fails
+        if (conv.id !in createdSnapshot()) onRemoteChatCreated?.invoke(conv.id)
         val updated = conv.copy(title = title, updatedAt = System.currentTimeMillis(), modelId = _selectedModelId.value)
         store.currentConversation.value = updated
         _isStreaming.value = true
@@ -1192,6 +1201,7 @@ class OpenCodeChatBackend(
                 _toasts.tryEmit("Could not delete the chat: ${r.exceptionOrNull()?.message}")
                 return@launch
             }
+            onRemoteChatDeleted?.invoke(id)
             backendScope.launch(worker) {
                 localConversations.remove(id)
                 lastServerList = lastServerList.filter { it.id != id }

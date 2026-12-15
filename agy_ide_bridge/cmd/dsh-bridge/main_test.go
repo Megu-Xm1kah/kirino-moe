@@ -407,6 +407,62 @@ func TestOpenCodeWorkspaceRemapping(t *testing.T) {
 	}
 }
 
+func TestOpenCodeBodyWorkspaceRemapping(t *testing.T) {
+	workspace := t.TempDir()
+	project := filepath.Join(workspace, "myproj")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := t.TempDir()
+	missingWithProject := "/data/user/0/kirino.moe/files/home/projects/myproj"
+	missingNoProject := "/data/user/0/kirino.moe/files/home/projects/nope"
+
+	var gotBody []byte
+	capture := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	})
+	h := openCodeWorkspaceMiddleware(workspace, capture)
+
+	run := func(body string) map[string]interface{} {
+		t.Helper()
+		gotBody = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/opencode/x/session", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("opencode body remap middleware: status = %d (%s)", rec.Code, rec.Body.String())
+		}
+		var obj map[string]interface{}
+		if err := json.Unmarshal(gotBody, &obj); err != nil {
+			t.Fatalf("captured body is not JSON (%v): %s", err, gotBody)
+		}
+		return obj
+	}
+
+	if obj := run(`{"id":"ses1","location":{"directory":` + jsonString(missingWithProject) + `},"model":"m1"}`); obj["id"] != "ses1" || obj["model"] != "m1" {
+		t.Fatalf("session body fields not preserved: %v", obj)
+	} else if loc, _ := obj["location"].(map[string]interface{}); loc["directory"] != project {
+		t.Errorf("location.directory = %v, want %q", loc["directory"], project)
+	}
+	if obj := run(`{"directory":` + jsonString(missingNoProject) + `}`); obj["directory"] != workspace {
+		t.Errorf("top-level directory = %v, want %q", obj["directory"], workspace)
+	}
+	if obj := run(`{"location":{"directory":` + jsonString(existing) + `}}`); obj["location"].(map[string]interface{})["directory"] != existing {
+		t.Errorf("existing location.directory = %v, want passthrough %q", obj["location"], existing)
+	}
+	// not JSON, and JSON without the fields: the body reaches the handler byte for byte
+	for _, body := range []string{`not json at all`, `{"title":"hi"}`} {
+		gotBody = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/opencode/x/session", strings.NewReader(body))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if string(gotBody) != body {
+			t.Errorf("untouched body = %q, want %q", gotBody, body)
+		}
+	}
+}
+
 func TestCodexWorkspaceRemapping(t *testing.T) {
 	workspace := t.TempDir()
 	project := filepath.Join(workspace, "myproj")
