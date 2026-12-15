@@ -376,17 +376,18 @@ object LocalServerManager {
         _stoppedByUser.value = isStoppedByUser(context)
         // the user stopped the server: it stays stopped until they start it
         if (_stoppedByUser.value) return
-        // auto-start on launch is off: open Kirino without starting any local harness (manual Start still works)
-        if (!ai.antigem.data.agent.AgentPreferences.autoStartOnLaunchSync(context)) {
-            Log.d(TAG, "[ServerManager] Auto-start on launch is off, not starting the server")
-            return
-        }
         if (AuthPreferences.currentRemoteMode) {
-            // The server is another machine managed over SSH: no local bootstrap needed
+            // The server is another machine managed over SSH: no local bootstrap needed.
+            // The local auto-start preferences below must not suppress this SSH startup.
             if (hasInitialAutoStarted) return
             if (!ai.antigem.data.agent.AgentPreferences.hasChosenSync(context)) return
             hasInitialAutoStarted = true
             ai.antigem.data.remote.RemoteServerManager.autoStart(context)
+            return
+        }
+        // auto-start on launch is off: open Kirino without starting any local harness (manual Start still works)
+        if (!ai.antigem.data.agent.AgentPreferences.autoStartOnLaunchSync(context)) {
+            Log.d(TAG, "[ServerManager] Auto-start on launch is off, not starting the server")
             return
         }
         if (hasInitialAutoStarted) {

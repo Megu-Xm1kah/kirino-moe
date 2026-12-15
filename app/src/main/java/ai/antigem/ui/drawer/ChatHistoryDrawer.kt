@@ -338,12 +338,15 @@ fun ChatHistoryDrawer(
     // Cloud chats live on the remote box: DSH always does, Box OpenCode/Codex chats do too.
     fun isCloudConv(c: Conversation): Boolean =
         c.agent == ai.antigem.domain.model.AgentKind.DSH || c.id in boxOpenCodeIds || c.id in boxCodexIds
-    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, showCloudOnly, boxOpenCodeIds, boxCodexIds) {
+    // The Teams tab renders its own tree, not the filtered conversation list: suspend the cloud
+    // filter there (no filtering, no banner, no active tint) so it can't silently do nothing.
+    val effectiveCloudOnly = showCloudOnly && !filterState.teams
+    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, effectiveCloudOnly, boxOpenCodeIds, boxCodexIds) {
         val byAgent = (if (filterState.jarvis) jarvisConversations
         else if (filterState.teams) emptyList()
         else filterState.agent?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
             .filter { (it.id in archivedIds) == showArchived }
-            .filter { !showCloudOnly || isCloudConv(it) }
+            .filter { !effectiveCloudOnly || isCloudConv(it) }
         if (searchQuery.isBlank()) byAgent
         else byAgent.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
@@ -406,8 +409,8 @@ fun ChatHistoryDrawer(
 
     // On a harness tab (or the cloud filter), a matching chat can have ancestors the filter hides:
     // count them so the row can stack one arrow per hidden level instead of showing ghost parent rows.
-    val hiddenAncestorsById = remember(filtered, allFilteredIds, effectiveParentById, filterState.agent, showCloudOnly) {
-        if (filterState.agent == null && !showCloudOnly) emptyMap() else filtered.associate { conv ->
+    val hiddenAncestorsById = remember(filtered, allFilteredIds, effectiveParentById, filterState.agent, effectiveCloudOnly) {
+        if (filterState.agent == null && !effectiveCloudOnly) emptyMap() else filtered.associate { conv ->
             var hops = 0
             var parent = effectiveParentById[conv.id]
             val seen = mutableSetOf<String>()
@@ -879,7 +882,7 @@ fun ChatHistoryDrawer(
                 // ⋮: search, workspace grouping, archive, cloud chats. Tinted while grouping, the archive or the cloud filter is on
                 Box {
                     var headerMenu by remember { mutableStateOf(false) }
-                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived || showCloudOnly) { headerMenu = true }
+                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived || effectiveCloudOnly) { headerMenu = true }
                     DropdownMenu(
                         expanded = headerMenu,
                         onDismissRequest = { headerMenu = false },
@@ -914,11 +917,14 @@ fun ChatHistoryDrawer(
                             if (showArchived) L.drawer.chatHistoryDrawer.showChats else L.drawer.chatHistoryDrawer.showArchivedChats,
                             active = showArchived
                         ) { onToggleShowArchived(!showArchived) }
-                        MenuItem(
-                            if (showCloudOnly) Icons.Filled.Cloud else Icons.Outlined.Cloud,
-                            L.drawer.chatHistoryDrawer.cloudChats,
-                            active = showCloudOnly
-                        ) { showCloudOnly = !showCloudOnly }
+                        // hidden on the Teams tab too: there the cloud filter is suspended (effectiveCloudOnly)
+                        if (!filterState.teams) {
+                            MenuItem(
+                                if (effectiveCloudOnly) Icons.Filled.Cloud else Icons.Outlined.Cloud,
+                                L.drawer.chatHistoryDrawer.cloudChats,
+                                active = effectiveCloudOnly
+                            ) { showCloudOnly = !showCloudOnly }
+                        }
                         MenuItem(
                             Icons.Outlined.Tune,
                             L.drawer.chatHistoryDrawer.filterTabs,
@@ -1093,7 +1099,7 @@ fun ChatHistoryDrawer(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (filterState.teams) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .selectable(selected = filterState.teams, role = Role.RadioButton) { filterState.agent = null; filterState.jarvis = false; filterState.teams = true }
+                                        .selectable(selected = filterState.teams, role = Role.RadioButton) { filterState.agent = null; filterState.jarvis = false; filterState.teams = true; showCloudOnly = false }
                                         .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -1190,8 +1196,9 @@ fun ChatHistoryDrawer(
                 }
             }
 
-            // cloud chats view: say so (like the archive view above), or the list looks trimmed
-            if (showCloudOnly) {
+            // cloud chats view: say so (like the archive view above), or the list looks trimmed.
+            // Suspended on the Teams tab (effectiveCloudOnly), so no zero-count banner over the Teams tree.
+            if (effectiveCloudOnly) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

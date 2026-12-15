@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ import ai.antigem.data.agent.codex.CodexState
 import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
+import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
@@ -99,6 +101,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One agent's health: drives the split status dot, its popup, the accounts dialog and the new-chat picker. */
 data class AgentStatusEntry(
@@ -643,12 +648,23 @@ fun AgentStatusMenu(
     val context = LocalContext.current
     // the view model keeps its AgentPreferences private, so this menu reads its own instance of the same prefs
     val agentPrefs = remember(context) { AgentPreferences(context) }
+    val enabledAgents by agentPrefs.enabled.collectAsState()
     val serverStatus by LocalServerManager.status.collectAsState()
-    val localEntries = entries.filter { it.agent in AgentPreferences.LOCAL_LAUNCH_HARNESSES }
+    val bulkScope = rememberCoroutineScope()
+    // Bulk Stop all / Start all act on this phone's harnesses only: never on the routed (cloud) OpenCode/Codex
+    // entries ChatScreen passes during a cloud chat (their callbacks are the remote backends'), and never in
+    // SSH (remote-mode) operation, where the "server" is another machine. The explicitly local backends on
+    // the view model are used instead of entry callbacks.
+    val localBulkActions = !AuthPreferences.currentRemoteMode
     val serverRunning = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
     val runningCount = entries.count { it.running }
-    val showStopAllAction = localEntries.any { it.running } || serverRunning
-    val showStartAllAction = !showStopAllAction && localEntries.any { it.onStart != null || it.onRestart != null }
+    val localHarnessRunning = serverRunning ||
+        entries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
+        viewModel?.openCodeBackend?.status?.value?.running == true ||
+        viewModel?.codexBackend?.status?.value?.running == true
+    val showStopAllAction = localBulkActions && localHarnessRunning
+    val showStartAllAction = localBulkActions && !showStopAllAction && viewModel != null &&
+        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -699,7 +715,45 @@ fun AgentStatusMenu(
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
                             onDismiss()
-                            if (onRestartServer != null) onRestartServer() else LocalServerManager.startServer(context)
+                            val vm = viewModel
+                            if (vm == null) {
+                                LocalServerManager.startServer(context)
+                            } else {
+                                // Latched (stopped-by-user) flags, captured before the restart: the status
+                                // flows go stale while the bridge is down, and restarting the bridge alone
+                                // leaves a latched harness stopped (persistent stop marker on the bridge).
+                                val claudeLatched = vm.claudeAccount.status.value?.stopped_by_user == true
+                                val openCodeLatched = vm.openCodeBackend.status.value?.stopped_by_user == true
+                                val codexLatched = vm.codexBackend.status.value?.stopped_by_user == true
+                                // startServer also clears the manager's own stopped-by-user marker
+                                LocalServerManager.startServer(context)
+                                bulkScope.launch {
+                                    withTimeoutOrNull(20_000L) {
+                                        LocalServerManager.status.first { it is LocalServerStatus.Running }
+                                    }
+                                    if (AgentKind.CLAUDE in enabledAgents) {
+                                        vm.claudeAccount.refreshStatus()
+                                        runCatching {
+                                            withTimeoutOrNull(5_000L) { vm.claudeAccount.status.first { it != null } }
+                                        }
+                                        if (claudeLatched || vm.claudeAccount.status.value?.stopped_by_user == true) {
+                                            vm.claudeAccount.startServer()
+                                        }
+                                    }
+                                    if (AgentKind.OPENCODE in enabledAgents) {
+                                        runCatching { vm.openCodeBackend.refreshStatus() }
+                                        if (openCodeLatched || vm.openCodeBackend.status.value?.stopped_by_user == true) {
+                                            vm.openCodeBackend.restartServer()
+                                        }
+                                    }
+                                    if (AgentKind.CODEX in enabledAgents) {
+                                        runCatching { vm.codexBackend.refreshStatus() }
+                                        if (codexLatched || vm.codexBackend.status.value?.stopped_by_user == true) {
+                                            vm.codexBackend.restartServer()
+                                        }
+                                    }
+                                }
+                            }
                         },
                         spokenLabel = L.agents.agentStatusUi.startAll
                     )
@@ -770,8 +824,17 @@ fun AgentStatusMenu(
             confirmButton = {
                 TextButton(onClick = {
                     showStopAllConfirm = false
-                    // stop each running harness first (it can still be asked while the bridge is up), then the server
-                    localEntries.filter { it.running }.forEach { it.onStop?.invoke() }
+                    // Local phone only (the pill is hidden in SSH mode): stopping the local bridge ends AGY,
+                    // OpenCode and Codex cleanly, so no per-harness stop requests are fired at the bridge
+                    // being torn down — and the routed cloud OpenCode/Codex entries are never touched.
+                    // Claude gets its own stop first so its running chats end (and latch stopped) cleanly.
+                    val claudeStatus = viewModel?.claudeAccount?.status?.value
+                    val claudeRunning = claudeStatus != null && claudeStatus.installed && !claudeStatus.stopped_by_user
+                    if (AgentKind.CLAUDE in enabledAgents &&
+                        (claudeRunning || entries.any { it.agent == AgentKind.CLAUDE && it.running })
+                    ) {
+                        viewModel?.claudeAccount?.stopServer()
+                    }
                     LocalServerManager.stopServer(context)
                 }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
             },
