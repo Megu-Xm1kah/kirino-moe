@@ -43,6 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
+/** A machine as InstaBox reports it: its [id], display [name] and lowercased [state]. */
+data class MachineStatus(val id: String, val name: String, val state: String)
+
 /**
  * The native half of Cloud Desktop: a loopback HTTP server for the viewer and a WebSocket tunnel to the machine's
  * VNC port in InstaBox.
@@ -65,7 +68,7 @@ class CloudDesktopServer(
     private val apiKey: String,
 ) : Closeable {
 
-    private companion object {
+    companion object {
         const val TAG = "CloudDesktop"
 
         const val API_HOST = "api.instabox.sh"
@@ -128,6 +131,97 @@ class CloudDesktopServer(
         )
 
         val random = SecureRandom()
+
+        /** Short-timeout client for the one-shot status/suspend calls below. */
+        private val statusClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        private fun machineApiUrl(vararg segments: String): HttpUrl = try {
+            HttpUrl.Builder()
+                .scheme("https")
+                .host(API_HOST)
+                .addPathSegment("v1")
+                .addPathSegment("machines")
+                .apply { segments.forEach { addPathSegment(it) } }
+                .build()
+        } catch (_: IllegalArgumentException) {
+            throw CloudException("The machine name is not usable")
+        }
+
+        /**
+         * The live status of [machine] from InstaBox. Blocks: call it off the main thread.
+         * Every failure is a [CloudException] with a fixed message; the API key is never echoed.
+         */
+        fun fetchMachineStatus(machine: String, apiKey: String): MachineStatus {
+            if (machine.isBlank()) throw CloudException("No Cloud Desktop machine")
+            if (apiKey.isBlank()) throw CloudException("No InstaBox API key")
+            // OkHttp refuses control characters in a header; say so without ever echoing the key
+            if (!apiKey.all { it == '\t' || it.code in 0x20..0x7e }) {
+                throw CloudException("The InstaBox API key has unsupported characters")
+            }
+            val request = Request.Builder()
+                .url(machineApiUrl(machine.trim()))
+                .header("X-API-Key", apiKey)
+                .get()
+                .build()
+            val response = try {
+                statusClient.newCall(request).execute()
+            } catch (_: IOException) {
+                throw CloudException("Could not reach InstaBox")
+            }
+            response.use {
+                if (!it.isSuccessful) throw CloudException("InstaBox answered ${it.code}")
+                val text = try {
+                    it.body?.string().orEmpty()
+                } catch (_: IOException) {
+                    throw CloudException("Could not read InstaBox's answer")
+                }
+                val json = try {
+                    JSONObject(text)
+                } catch (_: Exception) {
+                    throw CloudException("InstaBox returned an unreadable answer")
+                }
+                val id = json.optString("id").trim()
+                if (!MACHINE_ID.matches(id)) throw CloudException("InstaBox returned an invalid machine id")
+                return MachineStatus(
+                    id = id,
+                    name = json.optString("name"),
+                    state = json.optString("state").trim().lowercase(Locale.ROOT)
+                )
+            }
+        }
+
+        /**
+         * Suspends (powers off) [machine] in InstaBox, unless it is already suspended. Blocks:
+         * call it off the main thread. Every failure is a [CloudException] with a fixed message.
+         */
+        fun suspendMachine(machine: String, apiKey: String): MachineStatus {
+            val status = fetchMachineStatus(machine, apiKey)
+            if (status.state == "suspended") return status
+            val request = Request.Builder()
+                .url(machineApiUrl(status.id, "suspend"))
+                .header("X-API-Key", apiKey)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .post("{}".toRequestBody(JSON))
+                .build()
+            val response = try {
+                statusClient.newCall(request).execute()
+            } catch (_: IOException) {
+                throw CloudException("Could not reach InstaBox")
+            }
+            response.use {
+                if (!it.isSuccessful) {
+                    throw CloudException("InstaBox could not suspend the machine (HTTP ${it.code})")
+                }
+            }
+            return status.copy(state = "suspended")
+        }
     }
 
     private val assets = context.applicationContext.assets

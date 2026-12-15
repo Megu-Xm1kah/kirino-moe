@@ -4,11 +4,16 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/** One custom Quick Key: a button [label] that sends the keystroke [combo]. */
+data class QuickKeyItem(val label: String, val combo: String)
 
 /**
  * Cloud Desktop settings: the machine name, the viewer preferences and the InstaBox private key.
@@ -29,12 +34,21 @@ object CloudDesktopPrefs {
 
     const val DEFAULT_SPEED = 1.4f
 
+    val DEFAULT_QUICK_KEYS = listOf(
+        QuickKeyItem("Shot", "print"),
+        QuickKeyItem("XFCE", "alt+f11"),
+        QuickKeyItem("Full", "f11")
+    )
+
     private const val PREFS = "cloud_desktop"
     private const val KEY_MACHINE = "machine"
     private const val KEY_SECRET = "private_key"
     private const val KEY_SPEED = "speed"
     private const val KEY_RESOLUTION = "resolution"
     private const val KEY_RECONNECT = "reconnect"
+    private const val KEY_KEEP_RAIL_OPEN = "keep_rail_open"
+    private const val KEY_KEEP_QUICK_OPEN = "keep_quick_open"
+    private const val KEY_QUICK_KEYS = "quick_keys"
 
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "cloud_desktop_private_key"
@@ -80,6 +94,63 @@ object CloudDesktopPrefs {
     fun setReconnect(context: Context, reconnect: Boolean) {
         prefs(context).edit().putBoolean(KEY_RECONNECT, reconnect).apply()
     }
+
+    fun keepRailOpen(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_RAIL_OPEN, false)
+
+    fun setKeepRailOpen(context: Context, keep: Boolean) {
+        prefs(context).edit().putBoolean(KEY_KEEP_RAIL_OPEN, keep).apply()
+    }
+
+    fun keepQuickOpen(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_QUICK_OPEN, false)
+
+    fun setKeepQuickOpen(context: Context, keep: Boolean) {
+        prefs(context).edit().putBoolean(KEY_KEEP_QUICK_OPEN, keep).apply()
+    }
+
+    /**
+     * The custom Quick Keys, or [DEFAULT_QUICK_KEYS] when none were ever saved. An empty list
+     * means the user cleared them all.
+     */
+    fun quickKeys(context: Context): List<QuickKeyItem> {
+        val stored = prefs(context)
+        if (!stored.contains(KEY_QUICK_KEYS)) return DEFAULT_QUICK_KEYS
+        val raw = stored.getString(KEY_QUICK_KEYS, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    add(QuickKeyItem(item.optString("label"), item.optString("combo")))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun setQuickKeys(context: Context, items: List<QuickKeyItem>) {
+        val array = JSONArray()
+        items.forEach { item ->
+            array.put(JSONObject().put("label", item.label).put("combo", item.combo))
+        }
+        prefs(context).edit().putString(KEY_QUICK_KEYS, array.toString()).apply()
+    }
+
+    /**
+     * The Quick Keys as the viewer URL parameter: `label:combo` entries joined with commas.
+     * Commas and colons are stripped from both parts (they are the separators), the combo is
+     * trimmed and lowercased, and entries with a blank combo are skipped.
+     */
+    fun encodeQuickKeysParam(items: List<QuickKeyItem>): String =
+        items.mapNotNull { item ->
+            val combo = item.combo.replace(",", "").replace(":", "").trim().lowercase()
+            if (combo.isEmpty()) {
+                null
+            } else {
+                val label = item.label.replace(",", "").replace(":", "").trim()
+                "$label:$combo"
+            }
+        }.joinToString(",")
 
     // ---------------------------------------------------------------- private key
 
