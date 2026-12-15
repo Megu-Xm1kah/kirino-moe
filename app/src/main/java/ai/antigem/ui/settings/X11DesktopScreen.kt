@@ -5,13 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -67,38 +65,6 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         IntroCard(state.running, cardBg, cardBorder)
-
-        // Cloud Desktop: a remote desktop from a cloud machine. It needs no Termux:X11 or local desktop, so it stays
-        // reachable here before the install steps.
-        SearchableSetting(
-            SettingsSection.X11_DESKTOP, L.settings.x11Desktop.cloudDesktop,
-            hint = L.settings.x11Desktop.cloudDesktopHint, keywords = "remote vnc viewer cloud machine instabox"
-        ) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg),
-                border = cardBorder,
-                modifier = Modifier.fillMaxWidth().clickable {
-                    context.startActivity(
-                        Intent(context, ai.antigem.ui.cloud.CloudDesktopActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            ) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Cloud, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(L.settings.x11Desktop.cloudDesktop, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Hint(L.settings.x11Desktop.cloudDesktopHint)
-                    }
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
 
         state.message?.let { msg ->
             Surface(

@@ -1345,6 +1345,10 @@ private fun MainSettingsMenu(
                     row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
                         runtimeName + if (serverColor == QuotaGreen) "" else " · $serverValue", serverColor),
                     pcRow,
+                    // Cloud Desktop: a remote desktop from a cloud machine (InstaBox); opens its own Setup window
+                    SettingsRowItem(Icons.Outlined.Cloud, c.accentTeal, L.settings.x11Desktop.cloudDesktop, "InstaBox") {
+                        appContext.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(appContext))
+                    },
                     row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo,
                         if (useSshTerminal || ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) "SSH" else L.settings.dialog.local),
                     githubRow,
