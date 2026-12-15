@@ -31,6 +31,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,22 +50,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,8 +102,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -443,16 +459,21 @@ private fun SetupScreen(onClose: () -> Unit) {
         Spacer(Modifier.height(14.dp))
 
         if (tab == 1) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            KirinoCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Google Colab Desktop", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Cloud, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Google Colab Desktop",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill("Coming soon", StatusAmber)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Coming soon. Colab desktops will open in their own separate Recents " +
+                        "Colab desktops will open in their own separate Recents " +
                             "window alongside InstaBox, with the same multi-window Android support.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
@@ -464,35 +485,50 @@ private fun SetupScreen(onClose: () -> Unit) {
         val desktopState = CloudDesktopSessionManager.state
         val desktopRunning = desktopState == CloudViewerState.Ready ||
             desktopState == CloudViewerState.Starting
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(14.dp)) {
+        val mutedStatus = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+        val serverText = when {
+            statusLoading -> "Checking…"
+            !hasKey && typedKey.isEmpty() -> "No key"
+            serverStatus != null -> serverStatus!!.replaceFirstChar { it.uppercase() }
+            else -> "Not checked"
+        }
+        val serverColor = when {
+            statusLoading -> StatusAmber
+            !hasKey && typedKey.isEmpty() -> mutedStatus
+            serverStatus.equals("running", ignoreCase = true) -> StatusGreen
+            serverStatus.equals("suspended", ignoreCase = true) -> StatusAmber
+            serverStatus.equals("starting", ignoreCase = true) -> StatusAmber
+            serverStatus.equals("resuming", ignoreCase = true) -> StatusAmber
+            serverStatus.equals("pending", ignoreCase = true) -> StatusAmber
+            serverStatus == null -> mutedStatus
+            else -> StatusRed
+        }
+        val powerEnabled = hasKey && machine.isNotBlank() && !suspending
+        KirinoCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text("Kirino Desktop", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Text(
-                        when (desktopState) {
+                    StatusPill(
+                        text = when (desktopState) {
                             CloudViewerState.Ready -> "Running"
                             CloudViewerState.Starting -> "Starting…"
                             else -> "Stopped"
                         },
-                        fontSize = 13.sp
+                        color = when (desktopState) {
+                            CloudViewerState.Ready -> StatusGreen
+                            CloudViewerState.Starting -> StatusAmber
+                            else -> mutedStatus
+                        }
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("InstaBox server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Text(
-                        when {
-                            statusLoading -> "Checking…"
-                            !hasKey && typedKey.isEmpty() -> "No key"
-                            serverStatus != null -> serverStatus!!.replaceFirstChar { it.uppercase() }
-                            else -> "Not checked"
-                        },
-                        fontSize = 13.sp
-                    )
+                    Icon(Icons.Outlined.Dns, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("InstaBox Server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    StatusPill(serverText, serverColor)
                     IconButton(
                         onClick = { refreshServerStatus() },
                         enabled = (hasKey || validCloudKey(typedKey)) && machine.isNotBlank() && !statusLoading,
@@ -501,7 +537,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                         Icon(Icons.Outlined.Refresh, "Refresh server status", Modifier.size(18.dp))
                     }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
                 Button(
                     enabled = desktopRunning || (machine.isNotBlank() && (hasKey || validCloudKey(typedKey))),
                     onClick = {
@@ -539,6 +575,8 @@ private fun SetupScreen(onClose: () -> Unit) {
                         .fillMaxWidth()
                         .height(50.dp)
                 ) {
+                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(if (desktopRunning) "Return to Desktop" else "Connect")
                 }
                 Spacer(Modifier.height(8.dp))
@@ -547,12 +585,25 @@ private fun SetupScreen(onClose: () -> Unit) {
                         onClick = { CloudDesktopSessionManager.stopAndCloseViewer() },
                         enabled = desktopState != CloudViewerState.Idle,
                         modifier = Modifier.weight(1f)
-                    ) { Text("End desktop") }
+                    ) {
+                        Icon(Icons.Outlined.StopCircle, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("End desktop")
+                    }
                     OutlinedButton(
                         onClick = { confirmSuspendMachine = machine.trim() },
-                        enabled = hasKey && machine.isNotBlank() && !suspending,
+                        enabled = powerEnabled,
                         modifier = Modifier.weight(1f)
-                    ) { Text(if (suspending) "Powering off…" else "Power off server") }
+                    ) {
+                        Icon(
+                            Icons.Outlined.PowerSettingsNew,
+                            null,
+                            tint = if (powerEnabled) StatusRed else mutedStatus,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (suspending) "Powering off…" else "Power off server")
+                    }
                 }
             }
         }
@@ -561,7 +612,12 @@ private fun SetupScreen(onClose: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             Text(statusError, color = MaterialTheme.colorScheme.error, fontSize = 12.5.sp)
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
+
+        KirinoCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                KirinoSectionHeader(Icons.Outlined.Key, "Connection")
+                Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
             value = machine,
@@ -658,8 +714,15 @@ private fun SetupScreen(onClose: () -> Unit) {
                 }
             }
         }
-
+            }
+        }
         Spacer(Modifier.height(14.dp))
+
+        KirinoCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                KirinoSectionHeader(Icons.Outlined.Tune, "Viewer & Controls")
+                Spacer(Modifier.height(12.dp))
+
         Text("Cursor speed · ${speedLabel(speed)}", style = MaterialTheme.typography.titleSmall)
         Slider(
             value = speed,
@@ -684,8 +747,12 @@ private fun SetupScreen(onClose: () -> Unit) {
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Refresh, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Reconnect automatically", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -698,7 +765,11 @@ private fun SetupScreen(onClose: () -> Unit) {
         }
 
         Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.ViewSidebar, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Keep side controls open", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -716,7 +787,11 @@ private fun SetupScreen(onClose: () -> Unit) {
             )
         }
         Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Keyboard, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("Keep quick keys open", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -733,9 +808,13 @@ private fun SetupScreen(onClose: () -> Unit) {
                 }
             )
         }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
 
-        Spacer(Modifier.height(18.dp))
-        Text("Quick Keys & Combos", style = MaterialTheme.typography.titleSmall)
+        KirinoCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                KirinoSectionHeader(Icons.Outlined.Bolt, "Quick Keys & Combos")
         Text(
             "Buttons in the viewer's quick-keys bar. Changes save immediately and apply on the next connect.",
             fontSize = 12.sp,
@@ -754,7 +833,20 @@ private fun SetupScreen(onClose: () -> Unit) {
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("${item.label} · ${item.combo}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(item.label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        item.combo,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 IconButton(
                     onClick = {
                         val next = quickKeys.toMutableList()
@@ -839,6 +931,8 @@ private fun SetupScreen(onClose: () -> Unit) {
                 onClick = { persistQuickKeys(CloudDesktopPrefs.DEFAULT_QUICK_KEYS) },
                 modifier = Modifier.weight(1f)
             ) { Text("Reset defaults") }
+        }
+            }
         }
 
         } // InstaBox tab
@@ -1110,7 +1204,7 @@ private fun ViewerMessage(
  * ticket prefix it was started with); every other request is refused, there is no bridge, and
  * files, autofill, zooming and console output are off.
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 private fun createViewerWebView(
     context: Context,
     allowed: Uri,
@@ -1135,6 +1229,11 @@ private fun createViewerWebView(
         isHorizontalScrollBarEnabled = false
         isVerticalScrollBarEnabled = false
         isFocusableInTouchMode = true
+        // finger slides belong to the page (trackpad gestures), never to a parent scroller
+        setOnTouchListener { v, _ ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
@@ -1463,6 +1562,45 @@ object CloudDesktopSessionManager {
 // ------------------------------------------------------------------------------------ helpers
 
 private val ViewerBackground = Color(0xFF100F17)
+
+private val StatusGreen = Color(0xFF4ADE80)
+private val StatusAmber = Color(0xFFFBBF24)
+private val StatusRed = Color(0xFFF87171)
+
+/** A grouped Kirino-style card: rounded elevated surface with a subtle outline. */
+@Composable
+private fun KirinoCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) { content() }
+}
+
+@Composable
+private fun KirinoSectionHeader(icon: ImageVector, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+/** A small color-coded status badge with an indicator dot. */
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    Surface(shape = RoundedCornerShape(50.dp), color = color.copy(alpha = 0.16f)) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).background(color, CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
 
 /** An InstaBox key: ibk_ and then only ASCII letters, digits, _ and -. */
 private fun validCloudKey(key: String): Boolean {
