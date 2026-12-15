@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.AgentPreferences
+import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
@@ -750,7 +751,7 @@ fun AgentStatusMenu(
                                         LocalServerManager.status.first { it is LocalServerStatus.Running }
                                     }
                                     if (AgentKind.CLAUDE in enabledSnapshot &&
-                                        (freshClaudeStoppedByUser(vm) ?: claudeLatched)
+                                        (freshClaudeStoppedByUser() ?: claudeLatched)
                                     ) {
                                         vm.claudeAccount.startServer()
                                     }
@@ -892,21 +893,24 @@ fun AgentStatusMenu(
 }
 
 /**
- * Polls Claude's status until the bridge answers fresh (status present, no error), at most ~20 s, and returns
- * whether that fresh response says Claude is stopped by the user. Null when the bridge never answered in time.
- * `refreshStatus()` is re-issued each round (its internal retry only covers the app-start grace window; after
- * a restart it answers once and reports offline), with a short pause for its async result to land.
+ * Polls Claude's status with a direct suspend fetch until the bridge answers fresh, at most ~20 s, and
+ * returns whether that fresh response says Claude is stopped by the user. Null when the bridge never
+ * answered in time. A throwaway [ClaudeBridgeClient] is used on purpose: the account manager's
+ * `refreshStatus()` is fire-and-forget (re-issuing it cancels the previous request, and its StateFlow
+ * can still hold the pre-restart value), while this awaited call is the response itself.
  */
-private suspend fun freshClaudeStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
-    while (true) {
-        vm.claudeAccount.refreshStatus()
-        delay(700)
-        val st = vm.claudeAccount.status.value
-        if (st != null && vm.claudeAccount.statusError.value == null) {
-            return@withTimeoutOrNull st.stopped_by_user
+private suspend fun freshClaudeStoppedByUser(): Boolean? = withTimeoutOrNull(20_000L) {
+    var result: Boolean? = null
+    val client = ClaudeBridgeClient()
+    while (result == null) {
+        val st = client.status().getOrNull()
+        if (st != null) {
+            result = st.stopped_by_user
+        } else {
+            delay(400)
         }
-        delay(300)
     }
+    result
 }
 
 /**
@@ -915,26 +919,32 @@ private suspend fun freshClaudeStoppedByUser(vm: ChatViewModel): Boolean? = with
  * Null when the bridge never answered in time.
  */
 private suspend fun freshOpenCodeStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
-    while (true) {
+    var result: Boolean? = null
+    while (result == null) {
         runCatching { vm.openCodeBackend.refreshStatus() }
         val state = vm.openCodeBackend.state.value
         if (state != OpenCodeState.OFFLINE && state != OpenCodeState.CHECKING) {
-            return@withTimeoutOrNull vm.openCodeBackend.status.value?.stopped_by_user == true
+            result = vm.openCodeBackend.status.value?.stopped_by_user == true
+        } else {
+            delay(400)
         }
-        delay(400)
     }
+    result
 }
 
 /** Codex counterpart of [freshOpenCodeStoppedByUser]. */
 private suspend fun freshCodexStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
-    while (true) {
+    var result: Boolean? = null
+    while (result == null) {
         runCatching { vm.codexBackend.refreshStatus() }
         val state = vm.codexBackend.state.value
         if (state != CodexState.OFFLINE && state != CodexState.CHECKING) {
-            return@withTimeoutOrNull vm.codexBackend.status.value?.stopped_by_user == true
+            result = vm.codexBackend.status.value?.stopped_by_user == true
+        } else {
+            delay(400)
         }
-        delay(400)
     }
+    result
 }
 
 /**
