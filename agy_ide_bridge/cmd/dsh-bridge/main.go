@@ -9,12 +9,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -447,6 +449,61 @@ func newHandler(cfg config, mgr *dsh.Manager) http.Handler {
 	return newHandlerWithRelay(cfg, mgr, newMCPRelay(cfg))
 }
 
+// remapWorkingDir resolves a requested working directory on the remote host.
+// If the path already exists as a directory, it is kept as-is. Otherwise
+// (for example, an Android phone path like /data/user/0/.../projects/foo),
+// it falls back to <workspace>/<basename> if that directory exists, else <workspace>.
+func remapWorkingDir(workspace, requested string) string {
+	p := strings.TrimSpace(requested)
+	if p != "" {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+		if base := filepath.Base(filepath.Clean(p)); base != "" && base != "." && base != "/" {
+			cand := filepath.Join(workspace, base)
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				return cand
+			}
+		}
+	}
+	return workspace
+}
+
+// rpcWorkspaceMiddleware rewrites missing phone-local paths in
+// POST /api/dsh/rpc {"method":"session/working-directory/set"} to the remote workspace.
+func rpcWorkspaceMiddleware(workspace string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/dsh/rpc" && r.Body != nil {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+			if err == nil {
+				var env map[string]json.RawMessage
+				var method string
+				if json.Unmarshal(raw, &env) == nil && json.Unmarshal(env["method"], &method) == nil &&
+					method == "session/working-directory/set" && len(env["params"]) > 0 {
+					var params map[string]interface{}
+					if json.Unmarshal(env["params"], &params) == nil {
+						if p, ok := params["path"].(string); ok {
+							mapped := remapWorkingDir(workspace, p)
+							if mapped != p {
+								params["path"] = mapped
+								if pb, err := json.Marshal(params); err == nil {
+									env["params"] = pb
+									if updated, err := json.Marshal(env); err == nil {
+										raw = updated
+									}
+								}
+							}
+						}
+					}
+				}
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				r.ContentLength = int64(len(raw))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // newHandlerWithRelay is newHandler with an explicit relay, so serve() can run
 // the loopback listener against the same relay the WebSocket endpoint feeds.
 // The exact /api/dsh/mcp-relay* patterns win over the /api/dsh/ subtree in
@@ -454,7 +511,7 @@ func newHandler(cfg config, mgr *dsh.Manager) http.Handler {
 func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
-	authed := authMiddleware(cfg.token, mgr)
+	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
 	mux.Handle("/api/dsh", authed)
 	mux.Handle("/api/dsh/", authed)
 	mux.Handle("/api/dsh/mcp-relay", authMiddleware(cfg.token, http.HandlerFunc(relay.serveWS)))
