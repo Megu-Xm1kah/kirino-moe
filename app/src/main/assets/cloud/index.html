@@ -43,13 +43,26 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 #rail[data-side="right"] #handle .chev{transform:rotate(180deg)}
 #rail[data-side="right"]:not(.collapsed) #handle .chev{transform:none}
 #rail[data-side="left"]:not(.collapsed) #handle .chev{transform:rotate(180deg)}
-#keys{position:absolute;right:60px;bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:9;display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:calc(100vw - 76px);max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;border:1px solid #ffffff35;border-radius:16px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y}
+#quickRail{position:absolute;left:max(var(--edge),env(safe-area-inset-left));bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
+#quickRail[data-side="right"]{left:auto;right:max(var(--edge),env(safe-area-inset-right));align-items:flex-end}
+#quickMenu{display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 84px);overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid #ffffff2e;border-radius:17px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y;scrollbar-width:none}
+#quickMenu::-webkit-scrollbar{display:none}
+#quickRail.collapsed #quickMenu{display:none}
+#quickMenu button{display:flex;align-items:center;justify-content:center;min-width:44px;height:38px;padding:0 6px;border:0;border-radius:12px;background:#2a2440;color:#fff;font:700 12px system-ui;white-space:nowrap;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#quickMenu button:active{background:#ffffff22}
+#quickMenu button.armed{background:var(--accent);color:#2b174b}
+#quickHandle{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:30px;height:62px;padding:0;border:1px solid #ffffff2e;border-radius:14px;background:#1d192df5;color:#e9ddff;box-shadow:0 8px 24px #08052466;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#quickHandle .chev{width:16px;height:16px;transition:transform .2s}
+#quickRail[data-side="right"] #quickHandle .chev{transform:rotate(180deg)}
+#quickRail[data-side="right"]:not(.collapsed) #quickHandle .chev{transform:none}
+#quickRail[data-side="left"]:not(.collapsed) #quickHandle .chev{transform:rotate(180deg)}
+#keys{position:absolute;right:60px;bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:9;display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:calc(100vw - 128px);max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;border:1px solid #ffffff35;border-radius:16px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y}
 #rail[data-side="left"] ~ #keys{left:60px;right:auto}
 #keys button{height:36px;min-width:0;padding:0 4px;border:0;border-radius:10px;background:#2a2440;color:#fff;font:600 13px system-ui;touch-action:manipulation}
 #keys button.armed{background:var(--accent);color:#2b174b}
 #keys button.on{background:#493660;color:#ead9ff}
 #keys button[data-layer="fn"]{font-size:11px}
-#panel{position:absolute;top:50%;transform:translateY(-50%);z-index:9;display:flex;flex-direction:column;gap:9px;width:min(330px,calc(100vw - 76px));max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777;touch-action:pan-y}
+#panel{position:absolute;top:50%;transform:translateY(-50%);z-index:9;display:flex;flex-direction:column;gap:9px;width:min(330px,calc(100vw - 128px));max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:12px;border-radius:19px;background:var(--panel);box-shadow:0 10px 40px #16132777;touch-action:pan-y}
 #rail[data-side="right"] ~ #panel{right:60px;left:auto}
 #rail[data-side="left"] ~ #panel{left:60px;right:auto}
 #panel .res{display:grid;grid-template-columns:1fr 1fr;gap:4px}
@@ -70,16 +83,19 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
  #railMenu button svg{width:17px;height:17px}
  .rail-divider{margin:2px 4px}
  #handle{width:26px;height:44px}
+ #quickMenu{gap:1px;padding:3px;border-radius:14px;max-height:calc(100dvh - 60px)}
+ #quickMenu button{height:32px;min-width:44px;border-radius:10px;font-size:11px}
+ #quickHandle{width:26px;height:44px}
  #tip{display:none}
- #panel{width:min(300px,calc(100vw - 66px));max-height:calc(100% - 12px);padding:10px;gap:7px}
+ #panel{width:min(300px,calc(100vw - 118px));max-height:calc(100% - 12px);padding:10px;gap:7px}
  #panel p{display:none}
- #keys{right:54px;bottom:max(6px,env(safe-area-inset-bottom));width:min(90vw,420px);max-width:calc(100vw - 66px)}
+ #keys{right:54px;bottom:max(6px,env(safe-area-inset-bottom));width:min(90vw,420px);max-width:calc(100vw - 118px)}
  #rail[data-side="left"] ~ #keys{left:54px}
  #keys button{height:32px;font-size:12px}
 }
 @media (max-width:380px){
  #railMenu button{width:36px;height:36px}
- #panel{width:min(300px,calc(100vw - 66px));padding:10px}
+ #panel{width:min(300px,calc(100vw - 118px));padding:10px}
 }
 </style>
 </head>
@@ -131,6 +147,13 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
   </button>
  </aside>
 
+ <aside id="quickRail" data-side="left" aria-label="Quick keys">
+  <div id="quickMenu"></div>
+  <button type="button" id="quickHandle" aria-label="Hide quick keys" aria-expanded="true" aria-controls="quickMenu">
+   <svg class="chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+  </button>
+ </aside>
+
  <div id="keys" hidden>
   <button type="button" data-key="ctrl" data-layer="nav">Ctrl</button>
   <button type="button" data-key="alt" data-layer="nav">Alt</button>
@@ -167,8 +190,11 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
    <button type="button" data-res="keep">Keep</button>
   </div>
   <label class="check"><input id="autoReconnect" type="checkbox" checked> Auto reconnect</label>
+  <label class="check"><input id="keepRail" type="checkbox"> Keep controls open</label>
+  <label class="check"><input id="keepQuick" type="checkbox"> Keep quick keys open</label>
   <button type="button" id="fit" class="wide">Fit desktop</button>
-  <a id="end" class="wide" href="./disconnect" aria-label="Disconnect and open settings">Disconnect to settings</a>
+  <a id="openSetup" class="wide" href="./setup">Open setup</a>
+  <a id="end" class="wide" href="./disconnect">Disconnect</a>
   <p>Two-finger tap is a right click. Hold, then drag, to drag. The keyboard button opens the Android keyboard.</p>
  </div>
 </main>
@@ -177,7 +203,7 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 import RFB from './core/rfb.js';
 
 const $ = id => document.getElementById(id);
-const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys');
+const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys'), quickRail = $('quickRail'), quickMenu = $('quickMenu'), quickHandle = $('quickHandle');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const MODE_HINT = [
@@ -193,6 +219,23 @@ const initialSpeed = parseFloat(params.get('speed'));
 let speed = Number.isFinite(initialSpeed) ? clamp(initialSpeed, .5, 3) : 1.4;
 let resolution = ['auto', '1280x720', '1920x1080', 'keep'].includes(params.get('resolution')) ? params.get('resolution') : 'auto';
 let reconnect = params.get('reconnect') !== '0';
+let keepRail = params.get('keepRail') === '1';
+let keepQuick = params.get('keepQuick') === '1';
+const quickParam = params.has('quick') ? params.get('quick') : null;
+const DEFAULT_QUICK_KEYS = [
+ { label: 'Shot', combo: 'print' },
+ { label: 'XFCE', combo: 'alt+f11' },
+ { label: 'Full', combo: 'f11' },
+];
+function parseQuickKeys(raw) {
+ if (!raw) return [];
+ return raw.split(',').map(item => item.trim()).filter(Boolean).map(item => {
+  const i = item.indexOf(':');
+  if (i < 0) return { label: item.trim(), combo: item.trim() };
+  return { label: item.slice(0, i).trim(), combo: item.slice(i + 1).trim() };
+ }).filter(item => item.label && item.combo);
+}
+const quickKeys = params.has('quick') ? parseQuickKeys(params.get('quick')) : DEFAULT_QUICK_KEYS.slice();
 
 let mode = 0;                 // 0 watch, 1 trackpad, 2 direct touch
 let r = null, live = false, generation = 0, retryTimer = 0, retryCount = 0, manualClose = false;
@@ -236,7 +279,7 @@ const K = {
  backspace: 0xff08, tab: 0xff09, enter: 0xff0d, esc: 0xff1b, delete: 0xffff,
  home: 0xff50, end: 0xff57, pageup: 0xff55, pagedown: 0xff56,
  left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54,
- ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, meta: 0xffeb,
+ ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, meta: 0xffeb, print: 0xff61, space: 0x0020,
 };
 const SPECIAL = {
  Enter: K.enter, Backspace: K.backspace, Tab: K.tab, Escape: K.esc, Delete: K.delete,
@@ -606,7 +649,7 @@ pad.addEventListener('pointerup', e => {
  if (multi) {
   flushZoom();
   zoomAnchor = zoomLatest = null;
-  if (!moved && canInput()) { flushPtr(4); flushPtr(0); hint('Right click'); }
+  if (!moved && canInput()) { const mods = activeMods(); pressMods(mods); flushPtr(4); flushPtr(0); releaseModList(mods); if (mods.length) { armed.clear(); syncArmed(); } hint('Right click'); }
   releasePointer();
   points.clear(); multi = false; gesture = '';
   saveView();
@@ -617,8 +660,12 @@ pad.addEventListener('pointerup', e => {
 
  if (canInput() && !moved && !dragging && !muted) {
   if (mode === 2) { const f = toFb(e); if (f.inside) { px = f.x; py = f.y; } }
+  const mods = activeMods();
+  pressMods(mods);
   flushPtr(startButton === 2 ? 4 : 1);
   flushPtr(0);
+  releaseModList(mods);
+  if (mods.length) { armed.clear(); syncArmed(); }
  }
  if (dragging) { releasePointer(); hint('Released'); }
  else releasePointer();
@@ -658,10 +705,91 @@ function keysymForChar(ch) {
  if (cp >= 0x20 && cp <= 0xff) return cp;
  return 0x01000000 | cp;
 }
-function activeMods() { return ['ctrl', 'alt'].filter(m => armed.has(m)); }
-function modKeysym(m) { return m === 'ctrl' ? K.ctrl : K.alt; }
+const MOD_ORDER = ['ctrl', 'alt', 'shift', 'super'];
+const MOD_NAMES = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', super: 'Super' };
+function canonicalMod(token) {
+ const t = String(token).trim().toLowerCase();
+ if (t === 'ctrl' || t === 'control') return 'ctrl';
+ if (t === 'alt') return 'alt';
+ if (t === 'shift') return 'shift';
+ if (t === 'super' || t === 'meta' || t === 'win') return 'super';
+ return null;
+}
+function activeMods() { return MOD_ORDER.filter(m => armed.has(m)); }
+function modKeysym(m) { return { ctrl: K.ctrl, alt: K.alt, shift: K.shift, super: K.meta }[m]; }
 function syncArmed() {
  keys.querySelectorAll('[data-key]').forEach(b => b.classList.toggle('armed', armed.has(b.dataset.key)));
+ quickMenu.querySelectorAll('button').forEach(b => b.classList.toggle('armed', !!b.dataset.mod && armed.has(b.dataset.mod)));
+}
+function keysymForToken(token) {
+ const t = String(token).trim().toLowerCase();
+ if (!t) return null;
+ if (t === 'print' || t === 'prtsc' || t === 'prtscr' || t === 'screenshot') return K.print;
+ if (t === 'space') return K.space;
+ if (t === 'return' || t === 'enter') return K.enter;
+ if (t === 'bs' || t === 'backspace') return K.backspace;
+ if (t === 'del' || t === 'delete') return K.delete;
+ if (t === 'pgup' || t === 'pageup') return K.pageup;
+ if (t === 'pgdn' || t === 'pagedown') return K.pagedown;
+ if (t === 'esc' || t === 'escape') return K.esc;
+ if (t === 'tab') return K.tab;
+ if (t === 'home') return K.home;
+ if (t === 'end') return K.end;
+ if (t === 'left' || t === 'arrowleft') return K.left;
+ if (t === 'up' || t === 'arrowup') return K.up;
+ if (t === 'right' || t === 'arrowright') return K.right;
+ if (t === 'down' || t === 'arrowdown') return K.down;
+ if (/^f([1-9]|1[0-2])$/.test(t)) return SPECIAL['F' + t.slice(1)];
+ if (K[t] !== undefined) return K[t];
+ if (t.length === 1 && t.codePointAt(0) < 128) return keysymForChar(t);
+ return null;
+}
+function pressMods(mods) { for (const m of mods) sendKey(modKeysym(m), true); }
+function releaseModList(mods) { for (const m of mods.slice().reverse()) sendKey(modKeysym(m), false); }
+function activateQuick(item) {
+ if (!fbReady()) return;
+ const tokens = String(item.combo || '').toLowerCase().split('+').map(t => t.trim()).filter(Boolean);
+ if (!tokens.length) return;
+ if (tokens.length === 1 && canonicalMod(tokens[0])) {
+  const m = canonicalMod(tokens[0]);
+  if (armed.has(m)) armed.delete(m); else armed.add(m);
+  syncArmed();
+  hint((MOD_NAMES[m] || m) + (armed.has(m) ? ' armed' : ' disarmed'));
+  armQuickIdle();
+  return;
+ }
+ const keysym = keysymForToken(tokens[tokens.length - 1]);
+ if (keysym === null || keysym === undefined) { hint('Unknown key'); return; }
+ const modSet = new Set(activeMods());
+ for (const t of tokens.slice(0, -1)) { const m = canonicalMod(t); if (m) modSet.add(m); }
+ const mods = MOD_ORDER.filter(m => modSet.has(m));
+ flushMove();
+ for (const m of mods) RFB.messages.keyEvent(r._sock, modKeysym(m), 1);
+ RFB.messages.keyEvent(r._sock, keysym, 1);
+ RFB.messages.keyEvent(r._sock, keysym, 0);
+ for (const m of mods.slice().reverse()) RFB.messages.keyEvent(r._sock, modKeysym(m), 0);
+ armed.clear();
+ syncArmed();
+ hint(item.label);
+}
+function renderQuickKeys() {
+ quickMenu.replaceChildren();
+ if (!quickKeys.length) { quickRail.hidden = true; return; }
+ quickRail.hidden = false;
+ for (const item of quickKeys) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = item.label;
+  b.title = item.combo;
+  b.setAttribute('aria-label', item.label + ' (' + item.combo + ')');
+  b.dataset.combo = item.combo;
+  const tokens = String(item.combo).toLowerCase().split('+').map(t => t.trim()).filter(Boolean);
+  if (tokens.length === 1 && canonicalMod(tokens[0])) b.dataset.mod = canonicalMod(tokens[0]);
+  b.addEventListener('pointerdown', e => { if (keyboardActive()) e.preventDefault(); });
+  b.addEventListener('click', () => activateQuick(item));
+  quickMenu.appendChild(b);
+ }
+ syncArmed();
 }
 function tapKey(keysym, mods = activeMods()) {
  if (!canInput()) return;
@@ -768,7 +896,7 @@ $('fnToggle').addEventListener('click', () => setFnLayer(!fnLayer));
 
 // Keep the IME open when a toolbar or panel button is pressed.
 document.addEventListener('pointerdown', e => {
- if (keyboardActive() && e.target.closest('#rail button, #panel button, #keys button')) e.preventDefault();
+ if (keyboardActive() && e.target.closest('#rail button, #quickRail button, #panel button, #keys button')) e.preventDefault();
 }, { passive: false });
 
 /* ---------- modes ---------- */
@@ -781,6 +909,8 @@ function syncPanel() {
  });
  panel.querySelectorAll('[data-res]').forEach(b => b.classList.toggle('on', b.dataset.res === resolution));
  $('autoReconnect').checked = reconnect;
+ $('keepRail').checked = keepRail;
+ $('keepQuick').checked = keepQuick;
  $('speed').value = speed;
  $('speedOut').textContent = speed.toFixed(1) + '×';
 }
@@ -847,6 +977,16 @@ $('autoReconnect').addEventListener('change', e => {
  }
  updateHash();
 });
+$('keepRail').addEventListener('change', e => {
+ keepRail = e.target.checked;
+ updateHash();
+ armIdle();
+});
+$('keepQuick').addEventListener('change', e => {
+ keepQuick = e.target.checked;
+ updateHash();
+ armQuickIdle();
+});
 $('fit').addEventListener('click', () => { fit(); panel.hidden = true; $('settings').setAttribute('aria-expanded', 'false'); });
 $('end').addEventListener('click', e => {
  e.preventDefault();
@@ -863,6 +1003,9 @@ function updateHash() {
  p.set('speed', speed.toFixed(1));
  p.set('resolution', resolution);
  p.set('reconnect', reconnect ? '1' : '0');
+ p.set('keepRail', keepRail ? '1' : '0');
+ p.set('keepQuick', keepQuick ? '1' : '0');
+ if (quickParam !== null) p.set('quick', quickParam);
  try { history.replaceState(null, '', '#' + p.toString()); } catch (err) { /* ignore */ }
 }
 
@@ -876,10 +1019,11 @@ let idleTimer = 0;
 function armIdle() {
  clearTimeout(idleTimer);
  idleTimer = 0;
+ if (keepRail) return;
  if (rail.classList.contains('collapsed') || document.hidden) return;
  if (!panel.hidden || !keys.hidden || keyboardActive() || points.size || dragging) return;
  idleTimer = setTimeout(() => {
-  if (document.hidden || !panel.hidden || !keys.hidden || keyboardActive() || points.size || dragging) return;
+  if (keepRail || document.hidden || !panel.hidden || !keys.hidden || keyboardActive() || points.size || dragging) return;
   setRail(false);
  }, IDLE_MS);
 }
@@ -897,9 +1041,29 @@ function setRail(open) {
 }
 handle.addEventListener('click', () => setRail(rail.classList.contains('collapsed')));
 
+let quickIdleTimer = 0;
+function armQuickIdle() {
+ clearTimeout(quickIdleTimer);
+ quickIdleTimer = 0;
+ if (keepQuick || quickRail.hidden || quickRail.classList.contains('collapsed') || document.hidden) return;
+ quickIdleTimer = setTimeout(() => {
+  if (keepQuick || quickRail.hidden || quickRail.classList.contains('collapsed') || document.hidden) return;
+  setQuickRail(false);
+ }, IDLE_MS);
+}
+function setQuickRail(open) {
+ quickRail.classList.toggle('collapsed', !open);
+ quickHandle.setAttribute('aria-expanded', String(open));
+ quickHandle.setAttribute('aria-label', open ? 'Hide quick keys' : 'Show quick keys');
+ if (open) armQuickIdle();
+ else { clearTimeout(quickIdleTimer); quickIdleTimer = 0; }
+}
+quickHandle.addEventListener('click', () => setQuickRail(quickRail.classList.contains('collapsed')));
+
 function setSide(side, save = true) {
  rail.dataset.side = side === 'left' ? 'left' : 'right';
  const onLeft = rail.dataset.side === 'left';
+ quickRail.dataset.side = onLeft ? 'right' : 'left';
  $('side').setAttribute('aria-label', onLeft ? 'Move controls to the right' : 'Move controls to the left');
  $('side').title = onLeft ? 'Move controls right' : 'Move controls left';
  if (save) { try { sessionStorage.setItem(SIDE_KEY, rail.dataset.side); } catch (err) { /* ignore */ } }
@@ -923,9 +1087,9 @@ function restoreView() {
  } catch (err) { /* ignore */ }
 }
 
-document.addEventListener('pointerdown', armIdle, { passive: true });
-document.addEventListener('pointerup', armIdle, { passive: true });
-document.addEventListener('wheel', armIdle, { passive: true });
+document.addEventListener('pointerdown', () => { armIdle(); armQuickIdle(); }, { passive: true });
+document.addEventListener('pointerup', () => { armIdle(); armQuickIdle(); }, { passive: true });
+document.addEventListener('wheel', () => { armIdle(); armQuickIdle(); }, { passive: true });
 
 /* ---------- responsive desktop size ---------- */
 
@@ -1129,6 +1293,7 @@ document.addEventListener('visibilitychange', () => {
  onViewportChange();
  render();
  armIdle();
+ armQuickIdle();
  if (resizePending && live && resolution !== 'keep') { resizePending = false; scheduleRemoteResize(300); }
  if (!live && !manualClose && reconnect && !retryTimer) connect();
 });
@@ -1146,9 +1311,12 @@ syncPanel();
 syncArmed();
 hint(modeHint());
 restoreView();
+renderQuickKeys();
+setSide(rail.dataset.side, false);
 render();
 connect();
 armIdle();
+armQuickIdle();
 </script>
 </body>
 </html>
