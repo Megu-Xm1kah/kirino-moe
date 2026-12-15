@@ -56,6 +56,7 @@ object CloudDesktopPrefs {
     private const val KEY_COLAB_GPU = "colab_gpu"
     private const val KEY_COLAB_PORT = "colab_port"
     private const val KEY_COLAB_CUSTOM_URL = "colab_custom_url"
+    private const val KEY_COLAB_HIGH_MEM = "colab_high_mem"
 
     private const val KEYSTORE = "AndroidKeyStore"
     private const val ALIAS = "cloud_desktop_private_key"
@@ -178,6 +179,20 @@ object CloudDesktopPrefs {
     fun setColabGpu(context: Context, gpu: String) {
         prefs(context).edit().putString(KEY_COLAB_GPU, gpu.trim()).apply()
     }
+
+    fun colabHighMem(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_COLAB_HIGH_MEM, false)
+
+    fun setColabHighMem(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_COLAB_HIGH_MEM, enabled).apply()
+    }
+
+    /**
+     * Whether the high-RAM machine shape exists for [accelerator]: CPU ("") and T4/G4/A100/H100
+     * support it; L4 and the TPUs ("TPU:V5E1", "TPU:V6E1") do not.
+     */
+    fun colabSupportsHighMem(accelerator: String): Boolean =
+        accelerator.trim().lowercase() !in setOf("l4", "tpu:v5e1", "tpu:v6e1")
 
     fun colabPort(context: Context): Int =
         prefs(context).getInt(KEY_COLAB_PORT, DEFAULT_COLAB_PORT).coerceIn(1, 65535)

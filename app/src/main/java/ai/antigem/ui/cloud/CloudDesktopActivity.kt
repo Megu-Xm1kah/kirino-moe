@@ -393,6 +393,7 @@ private fun SetupScreen(onClose: () -> Unit) {
     // Colab tab: configuration, live status, boot/stop progress and errors.
     var colabSessionName by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabSession(context)) }
     var colabGpu by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabGpu(context)) }
+    var colabHighMem by remember { mutableStateOf(CloudDesktopPrefs.colabHighMem(context)) }
     var colabPortText by rememberSaveable { mutableStateOf(CloudDesktopPrefs.colabPort(context).toString()) }
     var colabCustomUrl by remember { mutableStateOf(CloudDesktopPrefs.colabCustomUrl(context)) }
     var colabStatus by remember { mutableStateOf<ColabStatusSnapshot?>(null) }
@@ -447,6 +448,7 @@ private fun SetupScreen(onClose: () -> Unit) {
         CloudDesktopPrefs.setReconnect(context, reconnect)
         CloudDesktopPrefs.setColabSession(context, colabSessionName.trim())
         CloudDesktopPrefs.setColabGpu(context, colabGpu)
+        CloudDesktopPrefs.setColabHighMem(context, colabHighMem)
         CloudDesktopPrefs.setColabPort(
             context,
             colabPortText.toIntOrNull() ?: CloudDesktopPrefs.DEFAULT_COLAB_PORT
@@ -487,7 +489,7 @@ private fun SetupScreen(onClose: () -> Unit) {
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    ColabDesktopBridge.bootDesktop(context, target, gpu) { line ->
+                    ColabDesktopBridge.bootDesktop(context, target, gpu, highMem = colabHighMem) { line ->
                         colabBootStatus = line
                     }
                 }
@@ -535,6 +537,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                 if (hasKey && machine.isNotBlank()) refreshServerStatus()
                 colabSessionName = CloudDesktopPrefs.colabSession(context)
                 colabGpu = CloudDesktopPrefs.colabGpu(context)
+                colabHighMem = CloudDesktopPrefs.colabHighMem(context)
                 colabPortText = CloudDesktopPrefs.colabPort(context).toString()
                 colabCustomUrl = CloudDesktopPrefs.colabCustomUrl(context)
                 if (tab == 1) refreshColabStatus()
@@ -820,42 +823,93 @@ private fun SetupScreen(onClose: () -> Unit) {
                     Text("Runtime", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
                     val runtimeLocked = colabSessionInfo != null || colabBooting
-                    val runningIsCpu = colabSessionInfo != null &&
-                        (colabSessionInfo.gpu.isBlank() ||
-                            colabSessionInfo.gpu.equals("NONE", ignoreCase = true))
-                    val runningIsT4 = colabSessionInfo != null &&
-                        colabSessionInfo.gpu.contains("T4", ignoreCase = true)
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Normalize the running VM's accelerator onto a chip key (null = unknown).
+                    val activeAccelKey: String? = colabSessionInfo?.let { info ->
+                        val g = info.gpu.trim()
+                        when {
+                            g.isBlank() || g.equals("NONE", ignoreCase = true) -> ""
+                            g.contains("v5e1", ignoreCase = true) -> "TPU:V5E1"
+                            g.contains("v6e1", ignoreCase = true) -> "TPU:V6E1"
+                            else -> listOf("T4", "L4", "G4", "A100", "H100")
+                                .firstOrNull { g.equals(it, ignoreCase = true) }
+                        }
+                    }
+                    val accelOptions = listOf(
+                        "" to "CPU (~0.08 CU/hr)",
+                        "T4" to "T4 GPU (~1.32 CU/hr)",
+                        "L4" to "L4 GPU",
+                        "G4" to "G4 GPU",
+                        "A100" to "A100 GPU",
+                        "H100" to "H100 GPU",
+                        "TPU:V5E1" to "v5e-1 TPU",
+                        "TPU:V6E1" to "v6e-1 TPU"
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        accelOptions.forEach { (key, label) ->
+                            FilterChip(
+                                selected = if (colabSessionInfo != null) {
+                                    activeAccelKey == key
+                                } else {
+                                    colabGpu == key
+                                },
+                                enabled = !runtimeLocked,
+                                onClick = {
+                                    colabGpu = key
+                                    CloudDesktopPrefs.setColabGpu(context, key)
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Memory shape", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    val effectiveAccel = if (colabSessionInfo != null) {
+                        activeAccelKey ?: ""
+                    } else {
+                        colabGpu
+                    }
+                    val highMemSupported = CloudDesktopPrefs.colabSupportsHighMem(effectiveAccel)
+                    val effectiveHighMem = if (colabSessionInfo != null) {
+                        colabSessionInfo.machineShape.contains("HIGH", ignoreCase = true)
+                    } else {
+                        colabHighMem && highMemSupported
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = if (colabSessionInfo != null) runningIsCpu else colabGpu.isBlank(),
-                            enabled = !runtimeLocked,
+                            selected = !effectiveHighMem,
+                            enabled = !runtimeLocked && highMemSupported,
                             onClick = {
-                                colabGpu = ""
-                                CloudDesktopPrefs.setColabGpu(context, "")
+                                colabHighMem = false
+                                CloudDesktopPrefs.setColabHighMem(context, false)
                             },
-                            label = { Text("CPU Standard (~0.08 CU/hr)") }
+                            label = { Text("Standard RAM") }
                         )
                         FilterChip(
-                            selected = if (colabSessionInfo != null) runningIsT4 else colabGpu == "T4",
-                            enabled = !runtimeLocked,
+                            selected = effectiveHighMem,
+                            enabled = !runtimeLocked && highMemSupported,
                             onClick = {
-                                colabGpu = "T4"
-                                CloudDesktopPrefs.setColabGpu(context, "T4")
+                                colabHighMem = true
+                                CloudDesktopPrefs.setColabHighMem(context, true)
                             },
-                            label = { Text("T4 GPU (~1.32 CU/hr)") }
+                            label = { Text("High-RAM") }
                         )
                     }
-                    if (runtimeLocked) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Runtime cannot be changed while the VM is running. Stop Colab VM to switch.",
-                            fontSize = 12.sp,
-                            color = colabMuted
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when {
+                            runtimeLocked ->
+                                "Runtime and memory cannot be changed while the VM is running. Stop Colab VM to switch."
+                            !highMemSupported ->
+                                "This accelerator only offers a single memory shape."
+                            else -> "High-RAM requires Colab Pro or Pro+."
+                        },
+                        fontSize = 12.sp,
+                        color = colabMuted
+                    )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = colabPortText,
@@ -1523,10 +1577,11 @@ private fun SetupScreen(onClose: () -> Unit) {
                         val accel = activeSession?.gpu
                             ?.takeIf { it.isNotBlank() && !it.equals("NONE", ignoreCase = true) }
                             ?: "CPU"
+                        val shape = activeSession?.machineShape?.trim().orEmpty()
                         ColabFileRow(
                             label = "Active VM",
                             path = endpoint,
-                            status = accel,
+                            status = if (shape.isNotEmpty()) "$accel · $shape" else accel,
                             color = StatusGreen
                         )
                     }

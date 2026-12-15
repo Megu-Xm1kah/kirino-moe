@@ -14,7 +14,8 @@ data class ColabSessionInfo(
     val url: String,
     val token: String,
     val gpu: String,
-    val endpoint: String = ""
+    val endpoint: String = "",
+    val machineShape: String = ""
 )
 
 /** The VNC tunnel boot wrote for a session: websockify URL, its token and owning endpoint. */
@@ -133,7 +134,8 @@ object ColabDesktopBridge {
             url = url,
             token = token,
             gpu = gpu,
-            endpoint = entry.optString("endpoint").trim()
+            endpoint = entry.optString("endpoint").trim(),
+            machineShape = entry.optString("machine_shape").trim()
         )
     }
 
@@ -294,6 +296,7 @@ object ColabDesktopBridge {
         context: Context,
         sessionName: String,
         gpu: String,
+        highMem: Boolean = false,
         onProgress: (String) -> Unit
     ): ColabSessionInfo {
         val app = context.applicationContext
@@ -307,7 +310,16 @@ object ColabDesktopBridge {
         val name = sessionName.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
         val python = File(prefixDir(app), "bin/python3")
         val args = mutableListOf(python.absolutePath, bootScript.absolutePath, "-s", name)
-        if (gpu.isNotBlank()) args += listOf("--gpu", gpu.trim())
+        val trimmedAccel = gpu.trim()
+        if (trimmedAccel.startsWith("TPU:", ignoreCase = true)) {
+            val tpu = trimmedAccel.substringAfter(':').trim()
+            if (tpu.isNotEmpty()) args += listOf("--tpu", tpu)
+        } else if (trimmedAccel.isNotEmpty()) {
+            args += listOf("--gpu", trimmedAccel)
+        }
+        if (highMem && CloudDesktopPrefs.colabSupportsHighMem(trimmedAccel)) {
+            args += "--high-mem"
+        }
         val result = try {
             runCommand(app, args, timeoutSec = 600) { line ->
                 val clean = stripAnsi(line).trim()
