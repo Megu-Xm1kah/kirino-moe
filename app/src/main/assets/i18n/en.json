@@ -10376,6 +10376,7 @@
     "dsh.mcp.nameTurnedOn": "{name} turned on",
     "dsh.mcp.nameTurnedOff": "{name} turned off",
     "dsh.mcp.toolsDeepseekHarnessCanCall": "Tools DeepSeek Harness can call",
+    "dsh.mcp.chatViaRelay": "Kirino chat tools, relayed back to this phone",
     "dsh.mcp.serversAddedHereAreMountedInto": "Servers added here are mounted into every DeepSeek Harness chat. The model sees their tools as mcp__name__tool. Local commands run on the server.",
     "dsh.mcp.appliesWhenDeepseekHarnessRestartsIt": "Applies when DeepSeek Harness restarts (it does by itself once no reply is running)",
     "dsh.mcp.offNoChatGetsItsTools": "Off: no chat gets its tools",

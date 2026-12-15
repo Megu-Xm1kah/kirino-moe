@@ -1,8 +1,12 @@
 package main
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -58,6 +62,8 @@ func TestUnauthenticatedDSHRoutesRejected(t *testing.T) {
 		{"wrong x-ag-token", "/api/dsh/status", map[string]string{"X-Ag-Token": "wrong"}},
 		{"wrong framed header", "/api/dsh/status", map[string]string{"x-agwrongtoken0_9qx": "true"}},
 		{"framed header without value", "/api/dsh/status", map[string]string{"x-ag" + testToken + "_9qx": ""}},
+		{"framed header truncated to 12 chars (bridge build)", "/api/dsh/status", map[string]string{security.BuildFramedHeader(testToken): "true"}},
+		{"framed header with 12-char prefix of long token", "/api/dsh/status", map[string]string{"x-agtest-token-1_9qx": "true"}},
 		{"wrong query token", "/api/dsh/status?token=wrong", nil},
 		{"ws without credentials", "/api/dsh/ws", nil},
 	} {
@@ -81,7 +87,6 @@ func TestAcceptedCredentialsReachManager(t *testing.T) {
 		{"x-ag-token value", "/api/dsh/status", map[string]string{"X-Ag-Token": testToken}},
 		{"x-ag-token framed value", "/api/dsh/status", map[string]string{"X-Ag-Token": "x-ag" + testToken + "_9qx"}},
 		{"framed header name (full token)", "/api/dsh/status", map[string]string{"x-ag" + testToken + "_9qx": "true"}},
-		{"framed header name (bridge build)", "/api/dsh/status", map[string]string{security.BuildFramedHeader(testToken): "true"}},
 		{"query token", "/api/dsh/status?token=" + testToken, nil},
 	} {
 		rec := do(h, http.MethodGet, tc.target, tc.headers)
@@ -159,5 +164,128 @@ func TestParseConfig(t *testing.T) {
 	}
 	if _, err := parseConfig([]string{"--port=99999", "--token=x"}, env(nil)); err == nil {
 		t.Fatal("out-of-range port must be refused")
+	}
+}
+
+func uploadTestHandler(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	t.Setenv("PATH", "")
+	home := t.TempDir()
+	cfg := config{host: "127.0.0.1", port: 4196, token: testToken, home: home, workspace: home}
+	return newHandler(cfg, dsh.NewManager(home, home, "")), home
+}
+
+func doUpload(h http.Handler, body string, authed bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/upload", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if authed {
+		req.Header.Set("Authorization", "Bearer "+testToken)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestUploadRequiresAuthAndPost(t *testing.T) {
+	h, _ := uploadTestHandler(t)
+	body := `{"filename":"a.txt","base64Data":"` + base64.StdEncoding.EncodeToString([]byte("hi")) + `"}`
+	if rec := doUpload(h, body, false); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated upload = %d, want 401 (%s)", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/upload", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET upload = %d, want 405", rec.Code)
+	}
+}
+
+func TestUploadSavesFileAndReturnsShape(t *testing.T) {
+	h, home := uploadTestHandler(t)
+	content := []byte("PNGDATA-bytes")
+	body := `{"filename":"my photo.png","base64Data":"` + base64.StdEncoding.EncodeToString(content) + `"}`
+	rec := doUpload(h, body, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upload = %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := resp["path"].(string)
+	savedName, _ := resp["savedName"].(string)
+	if path == "" || savedName == "" || strings.Contains(savedName, " ") || strings.Contains(savedName, "/") {
+		t.Fatalf("bad upload response: %v", resp)
+	}
+	if resp["isImage"] != true || resp["size"] != float64(len(content)) {
+		t.Fatalf("upload response fields: %v", resp)
+	}
+	wantDir := filepath.Join(home, ".gemini", "attachments")
+	if filepath.Dir(path) != wantDir {
+		t.Fatalf("saved outside the workspace attachments dir: %s (want %s)", path, wantDir)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != string(content) {
+		t.Fatalf("saved content = %q, err %v", got, err)
+	}
+}
+
+func TestUploadRejectsBadInput(t *testing.T) {
+	h, _ := uploadTestHandler(t)
+	for name, body := range map[string]string{
+		"missing filename": `{"base64Data":"aGk="}`,
+		"missing data":     `{"filename":"a.txt"}`,
+		"invalid base64":   `{"filename":"a.txt","base64Data":"!!not-base64!!"}`,
+		"not json":         `hello`,
+	} {
+		if rec := doUpload(h, body, true); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400 (%s)", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestUploadTraversalIsContained(t *testing.T) {
+	h, home := uploadTestHandler(t)
+	outside := t.TempDir() // a sibling of home; must never receive the file
+	body := `{"filename":"../../evil.txt","base64Data":"` + base64.StdEncoding.EncodeToString([]byte("x")) +
+		`","projectPath":` + jsonString(workOutside(home, outside)) + `}`
+	rec := doUpload(h, body, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("traversal upload = %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := resp["path"].(string)
+	if !strings.HasPrefix(path, filepath.Join(home, ".gemini", "attachments")+string(filepath.Separator)) {
+		t.Fatalf("file escaped the workspace: %s", path)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatalf("traversal wrote outside the workspace: %v", err)
+	}
+}
+
+// jsonString quotes s as a JSON string (test helper; keeps the traversal case readable).
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func workOutside(home, outside string) string {
+	// express outside relative to home with ../ so the handler's containment check is what stops it
+	rel, err := filepath.Rel(home, outside)
+	if err != nil {
+		return outside
+	}
+	return rel
+}
+
+func TestUploadTooLarge(t *testing.T) {
+	h, _ := uploadTestHandler(t)
+	body := `{"filename":"big.bin","base64Data":"` + strings.Repeat("A", maxUploadBodyBytes+1) + `"}`
+	if rec := doUpload(h, body, true); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload = %d, want 413 (%s)", rec.Code, rec.Body.String()[:min(120, len(rec.Body.String()))])
 	}
 }

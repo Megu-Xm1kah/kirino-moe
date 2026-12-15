@@ -71,6 +71,7 @@ import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.SettingsSectionList
 import ai.antigem.ui.settings.SettingsSectionSpec
 import ai.antigem.ui.settings.SettingsSubPageHero
+import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -190,13 +191,12 @@ private fun RemoteDshCard(backend: DshChatBackend) {
     var testFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    ClaudeCard(Modifier.searchableSetting(
-        SettingsSection.DSH_PAGE, L.dsh.settings.remoteServer, hint = L.dsh.settings.remoteServerSubtitle,
-        keywords = "remote server url instabox token bridge relay test connection", page = "SERVER"
-    )) {
+    ClaudeCard {
         Text(L.dsh.settings.remoteServer, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Muted(L.dsh.settings.remoteServerSubtitle)
         Spacer(Modifier.height(10.dp))
+        SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.remoteUrl, hint = L.dsh.settings.remoteUrlHint, keywords = "remote url address instabox bridge host", page = "SERVER") {
+        Column {
         Text(L.dsh.settings.remoteUrl, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = urlText,
@@ -217,7 +217,11 @@ private fun RemoteDshCard(backend: DshChatBackend) {
                 colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
             ) { Text(L.common.save) }
         }
+        }
+        }
         Spacer(Modifier.height(6.dp))
+        SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.bridgeToken, hint = L.dsh.settings.bridgeTokenHint, keywords = "token password credential dsh bridge token", page = "SERVER") {
+        Column {
         Text(L.dsh.settings.bridgeToken, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = tokenText,
@@ -239,7 +243,11 @@ private fun RemoteDshCard(backend: DshChatBackend) {
                 colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
             ) { Text(L.common.save) }
         }
+        }
+        }
         Spacer(Modifier.height(10.dp))
+        SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.mcpRelay, hint = L.dsh.settings.mcpRelayHint, keywords = "relay mcp kirino chat phone callback reverse", page = "SERVER") {
+        Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(L.dsh.settings.mcpRelay, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -269,7 +277,11 @@ private fun RemoteDshCard(backend: DshChatBackend) {
             color = if (relayState == RelayState.Connected) DshAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
             modifier = Modifier.padding(top = 6.dp)
         )
+        }
+        }
         Spacer(Modifier.height(10.dp))
+        SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.testConnection, keywords = "test connection health check diagnose", page = "SERVER") {
+        Column {
         Button(
             onClick = {
                 testing = true
@@ -307,6 +319,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
                 color = if (testFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                 modifier = Modifier.padding(top = 8.dp)
             )
+        }
+        }
         }
     }
 }
@@ -496,6 +510,7 @@ private fun DshBrowserPage(backend: DshChatBackend) {
     val on = config?.web == true
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ClaudeCard {
+            SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.browserAccess, hint = L.dsh.settings.dshAlsoServesItsOwnWeb, keywords = "browser web access ui page", page = "BROWSER") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(L.dsh.settings.browserAccess, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -516,12 +531,15 @@ private fun DshBrowserPage(backend: DshChatBackend) {
                     modifier = Modifier.semantics { contentDescription = L.dsh.settings.browserAccess }
                 )
             }
+            }
             config?.web_port?.takeIf { on && it > 0 }?.let { Muted(L.dsh.settings.address127001Value(it), Modifier.padding(top = 6.dp)) }
             if (restartPending) Muted(L.dsh.settings.appliesWhenDeepseekHarnessRestartsIt, Modifier.padding(top = 6.dp))
             if (on) {
                 Spacer(Modifier.height(10.dp))
-                Button(onClick = { showLink = true }, shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)) { Text(L.dsh.settings.openInABrowser) }
+                SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.openInABrowser, keywords = "open browser link login web", page = "BROWSER") {
+                    Button(onClick = { showLink = true }, shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)) { Text(L.dsh.settings.openInABrowser) }
+                }
             }
         }
         ClaudeCard {

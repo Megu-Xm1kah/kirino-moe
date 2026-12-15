@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -216,10 +217,10 @@ object DshMcpRelayClient {
             return
         }
         var backoffMs = 1_000L
-        while (isActive) {
+        while (currentCoroutineContext().isActive) {
             _state.value = RelayState.Connecting
             val outcome = runConnection(base, token)
-            if (!isActive) break
+            if (!currentCoroutineContext().isActive) break
             _state.value = outcome.error?.let { RelayState.Error(it) } ?: RelayState.Disconnected
             if (outcome.opened) {
                 backoffMs = 1_000L

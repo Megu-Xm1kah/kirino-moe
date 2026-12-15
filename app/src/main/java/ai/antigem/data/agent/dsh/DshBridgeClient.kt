@@ -409,7 +409,7 @@ internal fun dshRemoteUrl(base: HttpUrl, routePath: String, routeQuery: List<Pai
         .encodedPath(if (prefix.isEmpty()) routePath else prefix + routePath)
         .query(null)
         .fragment(null)
-    for (name in base.queryParameterNames()) {
+    for (name in base.queryParameterNames) {
         if (name == "_token" || name in routeNames) continue
         for (value in base.queryParameterValues(name)) builder.addQueryParameter(name, value)
     }
@@ -495,9 +495,15 @@ class DshBridgeClient(private val prefs: DshPreferences) {
             "Remote DeepSeek Harness token is not set: set it in Settings → DeepSeek Harness.", disabled = true
         )
 
+    /**
+     * The remote URL for a bridge route: every DSH route lives under `/api/dsh` on the daemon (only `/health`
+     * and `/api/upload` sit at the root and are built without this helper), so the prefix is added here unless
+     * the route already carries it.
+     */
     private fun url(path: String): String {
         val (routePath, routeQuery) = dshRouteParts(path)
-        return dshRemoteUrl(remoteBase(), routePath, routeQuery).toString()
+        val prefixed = if (routePath == "/api/dsh" || routePath.startsWith("/api/dsh/")) routePath else "/api/dsh$routePath"
+        return dshRemoteUrl(remoteBase(), prefixed, routeQuery).toString()
     }
 
     /** A request to the remote bridge: merged URL (instabox `_token` stripped) plus the auth headers (see [dshApplyAuth]). */

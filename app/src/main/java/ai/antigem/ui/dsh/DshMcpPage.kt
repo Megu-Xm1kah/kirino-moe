@@ -258,18 +258,15 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
         }
     }
 
-    val deviceId = remember(context) { ai.antigem.data.remote.LocalServerAuth.key(context) }
-    val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
-    val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
-    fun local(name: String, path: String) = DshMcpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = dshHeaderLines(deviceHeaders))
+    // Remote relay presets: dsh runs on the bridge host, so Kirino presets point at the daemon's loopback relay
+    // listener (its --mcp-relay-port default) and carry NO phone credentials — DshMcpRelayClient injects the
+    // live X-Device-Id / Kirino key on the phone when it forwards. Phone-only servers (/browser, /terminal,
+    // /notes, /theme, /language, /mini_app_developer) are not relay-allowlisted, so they are not offered here;
+    // their tools remain available through the Kirino unified picker above when granted.
     val presets = listOfNotNull(
         DshMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        DshMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
-        DshMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
-        DshMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
-        DshMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
-        DshMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
-        DshMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+        DshMcpPreset(L.common.chat, L.dsh.mcp.chatViaRelay, Icons.Outlined.Chat, GeminiBlue,
+            DshMcpDraft(name = "chat_mcp", url = "http://127.0.0.1:8767/chat"), individual = true),
         DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
@@ -284,14 +281,16 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
         ai.antigem.ui.settings.KirinoMcpPicker(
             profile = ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH,
             sectionTitles = sectionTitles,
-            connect = { url, key ->
+            connect = { _, _ ->
+                // remote: point at the daemon's relay listener with no credentials in the config — the phone
+                // relay injects the live Kirino key (and X-Device-Id) locally when forwarding (see presets above)
                 suspendCancellableCoroutine { cont ->
                     val name = ai.antigem.data.remote.KirinoMcpAccess.SERVER_NAME
                     val server = DshMcpServer(
                         name = name,
                         transport = DSH_MCP_HTTP,
-                        url = url,
-                        headers = mapOf(ai.antigem.data.remote.KirinoMcpAccess.TOKEN_HEADER to key),
+                        url = "http://127.0.0.1:8767/kirino/dsh",
+                        headers = emptyMap(),
                         // off stays off: the grants are kept for when the user turns it on
                         disabled = servers.firstOrNull { it.name == name }?.disabled ?: false
                     )

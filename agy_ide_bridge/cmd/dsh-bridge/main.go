@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +19,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -184,12 +188,14 @@ func tokenMatches(candidate, token string) bool {
 // framedVariants are the header names that encode token the way the bridge does:
 // the literal x-ag<token>_9qx, the bridge's own BuildFramedHeader (which truncates
 // to/pads the 12-char bridge token), and the Android client's variant (truncate to
-// 12, pad with '0'). Bridge tokens are 12 chars, where all three coincide.
+// 12, pad with '0'). The legacy 12-char forms apply only to tokens of at most 12
+// chars: for a longer token only the full-token form matches, so a 12-char
+// truncated prefix of it is never accepted.
 func framedVariants(token string) []string {
-	short := token
-	if len(short) > 12 {
-		short = short[:12]
+	if len(token) > 12 {
+		return []string{strings.ToLower("x-ag" + token + "_9qx")}
 	}
+	short := token
 	padded := short + strings.Repeat("0", 12-len(short))
 	seen := map[string]bool{}
 	var out []string
@@ -272,6 +278,134 @@ func authMiddleware(token string, next http.Handler) http.Handler {
 
 // --- wiring -----------------------------------------------------------------
 
+// maxUploadBodyBytes caps the whole JSON request body (base64 inflates the file by ~4/3).
+const maxUploadBodyBytes = 32 << 20
+
+var (
+	uploadSeq      atomic.Uint64
+	uploadBaseRe   = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+	uploadExtRe    = regexp.MustCompile(`[^a-z0-9.]`)
+	uploadImageExt = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true, ".svg": true}
+)
+
+// uploadRequest mirrors the phone bridge's models.UploadRequest (pkg/handlers UploadHandler).
+type uploadRequest struct {
+	Filename    string `json:"filename"`
+	Base64Data  string `json:"base64Data"`
+	ProjectPath string `json:"projectPath,omitempty"`
+}
+
+// uploadResponse mirrors the phone bridge's models.ChatAttachment JSON shape.
+type uploadResponse struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SavedName string `json:"savedName"`
+	Path      string `json:"path"`
+	IsImage   bool   `json:"isImage"`
+	Size      int    `json:"size"`
+	URL       string `json:"url"`
+}
+
+func writeUploadJSON(w http.ResponseWriter, status int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// uploadDir resolves where an upload lands: the requested project only when it is an existing directory
+// inside the daemon workspace; anything else (including traversal attempts) falls back to the workspace.
+func uploadDir(workspace, projectPath string) string {
+	ws := workspace
+	if ws == "" {
+		ws = "."
+	}
+	absWs, err := filepath.Abs(ws)
+	if err != nil {
+		return ws
+	}
+	if strings.TrimSpace(projectPath) == "" {
+		return absWs
+	}
+	cand := projectPath
+	if !filepath.IsAbs(cand) {
+		cand = filepath.Join(absWs, cand)
+	}
+	candAbs, err := filepath.Abs(filepath.Clean(cand))
+	if err != nil {
+		return absWs
+	}
+	rel, err := filepath.Rel(absWs, candAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return absWs
+	}
+	if fi, err := os.Stat(candAbs); err != nil || !fi.IsDir() {
+		return absWs
+	}
+	return candAbs
+}
+
+// uploadHandler is POST /api/upload (authenticated): the phone bridge's file-upload shape, saving safely
+// under <workspace>/.gemini/attachments (or the in-workspace projectPath's own .gemini/attachments).
+func uploadHandler(workspace string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeUploadJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+			return
+		}
+		var req uploadRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxUploadBodyBytes))
+		if err := dec.Decode(&req); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeUploadJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "upload too large"})
+				return
+			}
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "filename and base64Data are required"})
+			return
+		}
+		if req.Filename == "" || req.Base64Data == "" {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "filename and base64Data are required"})
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(req.Base64Data)
+		if err != nil {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid base64 payload"})
+			return
+		}
+		if len(decoded) > maxUploadBodyBytes {
+			writeUploadJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "upload too large"})
+			return
+		}
+		wsDir := uploadDir(workspace, req.ProjectPath)
+		targetDir := filepath.Join(wsDir, ".gemini", "attachments")
+		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		name := filepath.Base(req.Filename)
+		ext := uploadExtRe.ReplaceAllString(strings.ToLower(filepath.Ext(name)), "")
+		base := uploadBaseRe.ReplaceAllString(strings.TrimSuffix(name, filepath.Ext(name)), "_")
+		if base == "" {
+			base = "file"
+		}
+		uniqueName := fmt.Sprintf("%s_%d_%d%s", base, time.Now().UnixMilli(), uploadSeq.Add(1), ext)
+		targetPath := filepath.Join(targetDir, uniqueName)
+		if err := os.WriteFile(targetPath, decoded, 0o644); err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeUploadJSON(w, http.StatusOK, uploadResponse{
+			ID:        fmt.Sprintf("att_%d", time.Now().UnixMilli()),
+			Name:      req.Filename,
+			SavedName: uniqueName,
+			Path:      targetPath,
+			IsImage:   uploadImageExt[ext],
+			Size:      len(decoded),
+			URL:       "/attachments/" + uniqueName,
+		})
+	}
+}
+
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -298,6 +432,8 @@ func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Han
 	mux.Handle("/api/dsh/", authed)
 	mux.Handle("/api/dsh/mcp-relay", authMiddleware(cfg.token, http.HandlerFunc(relay.serveWS)))
 	mux.Handle("/api/dsh/mcp-relay/status", authMiddleware(cfg.token, http.HandlerFunc(relay.statusHandler)))
+	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
+	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	return mux
 }
 

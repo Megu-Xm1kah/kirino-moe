@@ -1097,26 +1097,17 @@ class DshTranscript(var sessionId: String = "") {
             content.orEmpty().mapNotNull { b -> b.obj()?.takeIf { it.str("type") == "text" }?.str("text") }.joinToString("\n")
 
         /**
-         * The bridge address of a picture sent in a chat (`sha256:<hex>`): the remote bridge's URL with the base
-         * query merged in. Picture loading sends no headers, so the gate credential rides the query here (a GET
-         * follows instabox-port's 303; POSTs and sockets use headers instead — see `dshApplyAuth`): the instabox
-         * `_token` when the base URL carries one, else the bridge token as `token`. Falls back to the local bridge
-         * address when no remote bridge is configured.
+         * The bridge address of a picture sent in a chat (`sha256:<hex>`): the remote bridge's clean URL (no
+         * credential in the query — instabox's `?_token=` would 303). The app's Coil interceptor recognises this
+         * host/path and adds both auth headers (`Authorization` + `X-Dsh-Token`, see `dshApplyAuth`) instead.
+         * Falls back to the local bridge address when no remote bridge is configured.
          */
         fun attachmentUrl(sha256: String): String {
             val hex = sha256.removePrefix("sha256:")
-            val (remoteUrl, token) = DshPreferences.remoteSnapshot()
+            val (remoteUrl, _) = DshPreferences.remoteSnapshot()
             val base = remoteUrl.trim().toHttpUrlOrNull()
             if (base != null) {
-                var url = dshRemoteUrl(base, "/api/dsh/attachment", listOf("sha256" to hex))
-                val instabox = dshInstaboxToken(base)
-                url = when {
-                    instabox.isNotBlank() -> url.newBuilder().addQueryParameter("_token", instabox).build()
-                    token.isNotBlank() && url.queryParameter("token") == null ->
-                        url.newBuilder().addQueryParameter("token", token).build()
-                    else -> url
-                }
-                return url.toString()
+                return dshRemoteUrl(base, "/api/dsh/attachment", listOf("sha256" to hex)).toString()
             }
             return ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl.trimEnd('/') +
                 "/api/dsh/attachment?sha256=" + java.net.URLEncoder.encode(hex, "UTF-8")
