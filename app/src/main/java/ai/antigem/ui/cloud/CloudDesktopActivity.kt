@@ -36,6 +36,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -267,6 +269,7 @@ class CloudDesktopViewerActivity : ComponentActivity() {
 
 // ------------------------------------------------------------------------------------ setup
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetupScreen(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -898,10 +901,42 @@ private fun SetupScreen(onClose: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         var newLabel by remember { mutableStateOf("") }
         var newCombo by remember { mutableStateOf("") }
+        var autoLabel by remember { mutableStateOf(true) }
+        var keyCategory by remember { mutableStateOf(0) }
+
+        // Tap-to-build: modifiers toggle and always sort before the key; a non-modifier
+        // tap replaces any existing trailing key, so combos stay one-key clean.
+        fun insertDesktopKey(chip: DesktopKeyChip) {
+            val tokens = newCombo.split('+')
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toMutableList()
+            val token = chip.token
+            if (token in DESKTOP_MODIFIERS) {
+                if (token in tokens) {
+                    tokens.remove(token)
+                } else {
+                    val insertAt = tokens.indexOfFirst { it !in DESKTOP_MODIFIERS }
+                        .takeIf { it >= 0 } ?: tokens.size
+                    tokens.add(insertAt, token)
+                }
+            } else {
+                val lastNonModifier = tokens.indexOfLast { it !in DESKTOP_MODIFIERS }
+                if (lastNonModifier >= 0) tokens[lastNonModifier] = token else tokens.add(token)
+            }
+            newCombo = tokens.joinToString("+")
+            if (autoLabel || newLabel.isBlank()) {
+                newLabel = tokens.joinToString("+") { desktopKeyLabel(it) }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = newLabel,
-                onValueChange = { newLabel = it },
+                onValueChange = {
+                    newLabel = it
+                    autoLabel = it.isBlank()
+                },
                 label = { Text("Label") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
@@ -912,8 +947,55 @@ private fun SetupScreen(onClose: () -> Unit) {
                 label = { Text("Combo") },
                 placeholder = { Text("ctrl+shift+t") },
                 singleLine = true,
+                trailingIcon = if (newCombo.isNotEmpty()) {
+                    {
+                        IconButton(onClick = {
+                            newCombo = ""
+                            if (autoLabel) newLabel = ""
+                        }) {
+                            Icon(Icons.Outlined.Close, "Clear combo", Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
                 modifier = Modifier.weight(1f)
             )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Insert key",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DESKTOP_KEY_CATEGORIES.forEachIndexed { index, category ->
+                FilterChip(
+                    selected = keyCategory == index,
+                    onClick = { keyCategory = index },
+                    label = { Text(category.first) }
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val tokensNow = newCombo.split('+')
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+            DESKTOP_KEY_CATEGORIES[keyCategory].second.forEach { chip ->
+                FilterChip(
+                    selected = chip.token in tokensNow,
+                    onClick = { insertDesktopKey(chip) },
+                    label = { Text(chip.label) }
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -923,6 +1005,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                     persistQuickKeys(quickKeys + item)
                     newLabel = ""
                     newCombo = ""
+                    autoLabel = true
                 },
                 enabled = newLabel.isNotBlank() && newCombo.isNotBlank(),
                 modifier = Modifier.weight(1f)
@@ -1631,6 +1714,87 @@ private val QUICK_KEY_PRESETS = listOf(
     QuickKeyItem("Alt+Tab", "alt+tab"),
     QuickKeyItem("Esc", "esc")
 )
+
+/** One insertable desktop key in the combo builder's picker: display label + combo token. */
+private data class DesktopKeyChip(val label: String, val token: String)
+
+private val DESKTOP_MODIFIERS = setOf("ctrl", "alt", "shift", "super")
+
+/** Categorized keys that Android keyboards rarely offer, for the combo builder's picker. */
+private val DESKTOP_KEY_CATEGORIES: List<Pair<String, List<DesktopKeyChip>>> = listOf(
+    "Modifiers" to listOf(
+        DesktopKeyChip("Ctrl", "ctrl"),
+        DesktopKeyChip("Alt", "alt"),
+        DesktopKeyChip("Shift", "shift"),
+        DesktopKeyChip("Super", "super")
+    ),
+    "Arrows & Nav" to listOf(
+        DesktopKeyChip("↑", "up"),
+        DesktopKeyChip("↓", "down"),
+        DesktopKeyChip("←", "left"),
+        DesktopKeyChip("→", "right"),
+        DesktopKeyChip("Home", "home"),
+        DesktopKeyChip("End", "end"),
+        DesktopKeyChip("PgUp", "pageup"),
+        DesktopKeyChip("PgDn", "pagedown"),
+        DesktopKeyChip("Tab", "tab"),
+        DesktopKeyChip("Esc", "esc"),
+        DesktopKeyChip("Enter", "enter"),
+        DesktopKeyChip("Bksp", "backspace"),
+        DesktopKeyChip("Del", "delete"),
+        DesktopKeyChip("Ins", "insert"),
+        DesktopKeyChip("Space", "space")
+    ),
+    "Function" to (1..12).map { DesktopKeyChip("F$it", "f$it") },
+    "System" to listOf(
+        DesktopKeyChip("PrtSc", "print"),
+        DesktopKeyChip("Menu", "menu"),
+        DesktopKeyChip("Caps", "capslock"),
+        DesktopKeyChip("Pause", "pause"),
+        DesktopKeyChip("Plus", "plus"),
+        DesktopKeyChip("Minus", "minus"),
+        DesktopKeyChip("Vol+", "volup"),
+        DesktopKeyChip("Vol-", "voldown"),
+        DesktopKeyChip("Mute", "mute")
+    )
+)
+
+/** Human-friendly name for one combo token, used to auto-label picker-built combos. */
+private fun desktopKeyLabel(token: String): String = when (token) {
+    "ctrl" -> "Ctrl"
+    "alt" -> "Alt"
+    "shift" -> "Shift"
+    "super" -> "Super"
+    "up" -> "↑"
+    "down" -> "↓"
+    "left" -> "←"
+    "right" -> "→"
+    "home" -> "Home"
+    "end" -> "End"
+    "pageup" -> "PgUp"
+    "pagedown" -> "PgDn"
+    "tab" -> "Tab"
+    "esc" -> "Esc"
+    "enter" -> "Enter"
+    "backspace" -> "Bksp"
+    "delete" -> "Del"
+    "insert" -> "Ins"
+    "space" -> "Space"
+    "print" -> "PrtSc"
+    "menu" -> "Menu"
+    "capslock" -> "Caps"
+    "pause" -> "Pause"
+    "plus" -> "Plus"
+    "minus" -> "Minus"
+    "volup" -> "Vol+"
+    "voldown" -> "Vol-"
+    "mute" -> "Mute"
+    else -> if (token.length > 1 && token[0] == 'f' && token.drop(1).all { it.isDigit() }) {
+        token.uppercase()
+    } else {
+        token.replaceFirstChar { it.uppercase() }
+    }
+}
 
 /** The fragment the viewer reads: native settings, since the page's localStorage is per origin. */
 private fun viewerUrl(
