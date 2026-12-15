@@ -51,6 +51,7 @@ object CloudDesktopPrefs {
     private const val KEY_RECONNECT = "reconnect"
     private const val KEY_KEEP_RAIL_OPEN = "keep_rail_open"
     private const val KEY_KEEP_QUICK_OPEN = "keep_quick_open"
+    private const val KEY_SHOW_SCROLL_STRIP = "show_scroll_strip"
     private const val KEY_QUICK_KEYS = "quick_keys"
     private const val KEY_COLAB_SESSION = "colab_session"
     private const val KEY_COLAB_GPU = "colab_gpu"
@@ -115,6 +116,13 @@ object CloudDesktopPrefs {
 
     fun setKeepQuickOpen(context: Context, keep: Boolean) {
         prefs(context).edit().putBoolean(KEY_KEEP_QUICK_OPEN, keep).apply()
+    }
+
+    fun showScrollStrip(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_SCROLL_STRIP, true)
+
+    fun setShowScrollStrip(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_SCROLL_STRIP, show).apply()
     }
 
     /**

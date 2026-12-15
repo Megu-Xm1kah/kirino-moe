@@ -41,12 +41,13 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 #rail[data-side="right"] #handle .chev{transform:rotate(180deg)}
 #rail[data-side="right"]:not(.collapsed) #handle .chev{transform:none}
 #rail[data-side="left"]:not(.collapsed) #handle .chev{transform:rotate(180deg)}
-#quickRail{position:absolute;left:max(var(--edge),env(safe-area-inset-left));bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
+#quickRail{position:absolute;left:max(var(--edge),env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
 #quickRail[data-side="right"]{left:auto;right:max(var(--edge),env(safe-area-inset-right));align-items:flex-end}
-#quickMenu{display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 84px);overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid #ffffff2e;border-radius:17px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y;scrollbar-width:none}
+#quickMenu{display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 110px);overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid #ffffff2e;border-radius:17px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y;scrollbar-width:none}
+body.has-scroll-pad #quickMenu{max-height:calc(100dvh - 236px)}
 #quickMenu::-webkit-scrollbar{display:none}
 #quickRail.collapsed #quickMenu{display:none}
-#quickMenu button{display:flex;align-items:center;justify-content:center;min-width:44px;height:38px;padding:0 6px;border:0;border-radius:12px;background:#2a2440;color:#fff;font:700 12px system-ui;white-space:nowrap;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#quickMenu button{display:flex;align-items:center;justify-content:center;flex-shrink:0;min-width:44px;height:38px;padding:0 6px;border:0;border-radius:12px;background:#2a2440;color:#fff;font:700 12px system-ui;white-space:nowrap;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #quickMenu button:active{background:#ffffff22}
 #quickMenu button.armed{background:var(--accent);color:#2b174b}
 #quickHandle{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:30px;height:62px;padding:0;border:1px solid #ffffff2e;border-radius:14px;background:#1d192df5;color:#e9ddff;box-shadow:0 8px 24px #08052466;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -54,6 +55,12 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 #quickRail[data-side="right"] #quickHandle .chev{transform:rotate(180deg)}
 #quickRail[data-side="right"]:not(.collapsed) #quickHandle .chev{transform:none}
 #quickRail[data-side="left"]:not(.collapsed) #quickHandle .chev{transform:rotate(180deg)}
+#scrollPad{position:absolute;top:max(12px,env(safe-area-inset-top));left:max(var(--edge),env(safe-area-inset-left));width:44px;height:148px;border-radius:22px;background:rgba(20,18,30,.82);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:8px 0;color:#ffffffb3}
+#scrollPad[data-side="right"]{left:auto;right:max(var(--edge),env(safe-area-inset-right))}
+#scrollPad .scroll-chev{width:16px;height:16px;pointer-events:none;opacity:.65}
+#scrollThumb{position:absolute;left:50%;top:50%;width:22px;height:34px;border-radius:11px;background:rgba(196,181,253,.85);opacity:0;transform:translate(-50%,-50%);transition:opacity .15s;pointer-events:none}
+#scrollPad.active{border-color:rgba(196,181,253,.55)}
+#scrollPad.active #scrollThumb{opacity:1}
 #keys{position:absolute;right:60px;bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:9;display:grid;grid-template-columns:repeat(auto-fit,minmax(34px,1fr));gap:2px;width:min(94vw,460px);max-width:calc(100vw - 128px);max-height:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;border:1px solid #ffffff35;border-radius:16px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y}
 #rail[data-side="left"] ~ #keys{left:60px;right:auto}
 #keys button{height:36px;min-width:0;padding:0 4px;border:0;border-radius:10px;background:#2a2440;color:#fff;font:600 13px system-ui;touch-action:manipulation}
@@ -150,6 +157,12 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
   </button>
  </aside>
 
+ <div id="scrollPad" data-side="left" aria-label="Scroll strip" role="slider" aria-orientation="vertical" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0" hidden>
+  <svg class="scroll-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 6-6 6 6"/></svg>
+  <span id="scrollThumb"></span>
+  <svg class="scroll-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 10 6 6 6-6"/></svg>
+ </div>
+
  <div id="keys" hidden>
   <button type="button" data-key="ctrl" data-layer="nav">Ctrl</button>
   <button type="button" data-key="alt" data-layer="nav">Alt</button>
@@ -188,6 +201,7 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
   <label class="check"><input id="autoReconnect" type="checkbox" checked> Auto reconnect</label>
   <label class="check"><input id="keepRail" type="checkbox"> Keep controls open</label>
   <label class="check"><input id="keepQuick" type="checkbox"> Keep quick keys open</label>
+  <label class="check"><input id="showScrollStrip" type="checkbox" checked> Scroll strip</label>
   <button type="button" id="fit" class="wide">Fit desktop</button>
   <a id="openSetup" class="wide" href="./setup">Open setup</a>
   <a id="end" class="wide" href="./disconnect">Disconnect</a>
@@ -199,7 +213,7 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
 import RFB from './core/rfb.js';
 
 const $ = id => document.getElementById(id);
-const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys'), quickRail = $('quickRail'), quickMenu = $('quickMenu'), quickHandle = $('quickHandle');
+const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys'), quickRail = $('quickRail'), quickMenu = $('quickMenu'), quickHandle = $('quickHandle'), scrollPad = $('scrollPad'), scrollThumb = $('scrollThumb');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const MODE_NAMES = ['watch', 'trackpad', 'direct'];
@@ -212,6 +226,7 @@ let resolution = ['auto', '1280x720', '1920x1080', 'keep'].includes(params.get('
 let reconnect = params.get('reconnect') !== '0';
 let keepRail = params.get('keepRail') === '1';
 let keepQuick = params.get('keepQuick') === '1';
+let showScrollStrip = params.get('scrollStrip') !== '0';
 const quickParam = params.has('quick') ? params.get('quick') : null;
 const DEFAULT_QUICK_KEYS = [
  { label: 'Shot', combo: 'print' },
@@ -543,6 +558,104 @@ function keepCursorVisible() {
  const dy = clamp(c.y, 22, p.height - 28) - c.y;
  if (dx || dy) { tx += dx; ty += dy; render(); }
 }
+
+/* ---------- scroll strip (hybrid free-origin velocity scroll) ---------- */
+
+// One wheel notch at the current remote pointer, sent whenever the framebuffer is
+// ready — including Watch mode, where canInput() would refuse ordinary pointer moves.
+function sendWheelNotch(down) {
+ if (!fbReady()) return;
+ const x = Math.round(clamp(px, 0, r._fbWidth - 1));
+ const y = Math.round(clamp(py, 0, r._fbHeight - 1));
+ const held = dragging ? 1 : 0;
+ const bit = down ? 16 : 8;
+ RFB.messages.pointerEvent(r._sock, x, y, held | bit);
+ RFB.messages.pointerEvent(r._sock, x, y, held);
+}
+
+let scrollPtrId = null, scrollRaf = 0, scrollLastTs = 0;
+let scrollOriginY = 0, scrollCurrY = 0, scrollStartTs = 0, scrollThumbBase = 0;
+let scrollMoved = false, scrollAccum = 0;
+let scrollRect = null;
+
+function placeScrollThumb(offset) {
+ if (!scrollRect) return;
+ const max = Math.max(0, scrollRect.height / 2 - 25);
+ const y = clamp(offset, -max, max);
+ scrollThumb.style.transform = 'translate(-50%,calc(-50% + ' + y + 'px))';
+}
+function cancelScroll() {
+ if (scrollRaf) cancelAnimationFrame(scrollRaf);
+ scrollRaf = 0;
+ scrollPtrId = null;
+ scrollMoved = false;
+ scrollAccum = 0;
+ scrollLastTs = 0;
+ scrollRect = null;
+ scrollPad.classList.remove('active');
+ scrollPad.setAttribute('aria-valuenow', '0');
+ scrollThumb.style.transform = 'translate(-50%,-50%)';
+}
+function stepScroll(now) {
+ scrollRaf = 0;
+ if (scrollPtrId === null || document.hidden) { cancelScroll(); return; }
+ const dt = scrollLastTs ? Math.min(0.05, (now - scrollLastTs) / 1000) : 0;
+ scrollLastTs = now;
+ const dy = scrollCurrY - scrollOriginY;
+ if (Math.abs(dy) >= 6) {
+  scrollMoved = true;
+  const norm = Math.min(2.6, (Math.abs(dy) - 6) / 30);
+  const rate = Math.pow(norm, 1.65) * 18;
+  scrollAccum += rate * dt;
+  let sent = 0;
+  while (scrollAccum >= 1 && sent < 4) {
+   sendWheelNotch(dy > 0);
+   scrollAccum -= 1;
+   sent++;
+  }
+  if (scrollAccum > 4) scrollAccum = 4;
+  scrollPad.setAttribute('aria-valuenow', dy > 0 ? '1' : '-1');
+ }
+ placeScrollThumb(scrollThumbBase + dy);
+ if (scrollPtrId !== null) scrollRaf = requestAnimationFrame(stepScroll);
+}
+function endScrollPointer(allowTap) {
+ if (allowTap && !scrollMoved && performance.now() - scrollStartTs < 350 &&
+     fbReady() && scrollRect) {
+  const mid = scrollRect.top + scrollRect.height / 2;
+  sendWheelNotch(scrollOriginY >= mid);
+ }
+ cancelScroll();
+}
+
+scrollPad.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+scrollPad.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+scrollPad.addEventListener('pointerdown', e => {
+ if (scrollPtrId !== null) return;
+ if (e.cancelable) e.preventDefault();
+ scrollPtrId = e.pointerId;
+ scrollRect = scrollPad.getBoundingClientRect();
+ scrollOriginY = scrollCurrY = e.clientY;
+ scrollStartTs = scrollLastTs = performance.now();
+ scrollMoved = false;
+ scrollAccum = 0;
+ const maxBase = Math.max(0, scrollRect.height / 2 - 25);
+ scrollThumbBase = clamp(e.clientY - (scrollRect.top + scrollRect.height / 2), -maxBase, maxBase);
+ scrollPad.classList.add('active');
+ placeScrollThumb(scrollThumbBase);
+ if (!scrollRaf) scrollRaf = requestAnimationFrame(stepScroll);
+});
+window.addEventListener('pointermove', e => {
+ if (e.pointerType === 'mouse' && e.buttons === 0) { cancelScroll(); return; }
+ if (e.pointerId === scrollPtrId) scrollCurrY = e.clientY;
+});
+window.addEventListener('pointerup', e => {
+ if (e.pointerId === scrollPtrId) endScrollPointer(true);
+});
+window.addEventListener('pointercancel', e => {
+ if (e.pointerId === scrollPtrId) cancelScroll();
+});
+window.addEventListener('blur', cancelScroll);
 
 /* ---------- pointer gestures ---------- */
 
@@ -925,6 +1038,7 @@ function syncPanel() {
  $('autoReconnect').checked = reconnect;
  $('keepRail').checked = keepRail;
  $('keepQuick').checked = keepQuick;
+ $('showScrollStrip').checked = showScrollStrip;
  $('speed').value = speed;
  $('speedOut').textContent = speed.toFixed(1) + '×';
 }
@@ -1000,6 +1114,13 @@ $('keepQuick').addEventListener('change', e => {
  updateHash();
  armQuickIdle();
 });
+$('showScrollStrip').addEventListener('change', e => {
+ showScrollStrip = e.target.checked;
+ scrollPad.hidden = !showScrollStrip;
+ document.body.classList.toggle('has-scroll-pad', showScrollStrip);
+ if (!showScrollStrip) cancelScroll();
+ updateHash();
+});
 $('fit').addEventListener('click', () => { fit(); panel.hidden = true; $('settings').setAttribute('aria-expanded', 'false'); });
 $('end').addEventListener('click', e => {
  e.preventDefault();
@@ -1018,6 +1139,7 @@ function updateHash() {
  p.set('reconnect', reconnect ? '1' : '0');
  p.set('keepRail', keepRail ? '1' : '0');
  p.set('keepQuick', keepQuick ? '1' : '0');
+ p.set('scrollStrip', showScrollStrip ? '1' : '0');
  if (quickParam !== null) p.set('quick', quickParam);
  try { history.replaceState(null, '', '#' + p.toString()); } catch (err) { /* ignore */ }
 }
@@ -1077,6 +1199,7 @@ function setSide(side, save = true) {
  rail.dataset.side = side === 'left' ? 'left' : 'right';
  const onLeft = rail.dataset.side === 'left';
  quickRail.dataset.side = onLeft ? 'right' : 'left';
+ scrollPad.dataset.side = onLeft ? 'right' : 'left';
  $('side').setAttribute('aria-label', onLeft ? 'Move controls to the right' : 'Move controls to the left');
  $('side').title = onLeft ? 'Move controls right' : 'Move controls left';
  if (save) { try { sessionStorage.setItem(SIDE_KEY, rail.dataset.side); } catch (err) { /* ignore */ } }
@@ -1186,6 +1309,7 @@ const canvasResize = new ResizeObserver(() => {
 function teardown() {
  canvasResize.disconnect();
  cancelRemoteResize();
+ cancelScroll();
  releaseAll();
  if (r) { try { r.disconnect(); } catch (err) { /* ignore */ } }
  r = null;
@@ -1279,6 +1403,7 @@ document.addEventListener('visibilitychange', () => {
    try { RFB.messages.enableContinuousUpdates(r._sock, false, 0, 0, r._fbWidth, r._fbHeight); } catch (err) { /* ignore */ }
   }
   if (resizeTimer) { cancelRemoteResize(); resizePending = true; }
+  cancelScroll();
   cancelMove();
   releaseAll();
   toggleKeyboard(false); // mode intentionally preserved across backgrounding
@@ -1321,6 +1446,8 @@ window.addEventListener('pagehide', () => {
 /* ---------- init ---------- */
 
 $('kbd').disabled = mode === 0;
+scrollPad.hidden = !showScrollStrip;
+document.body.classList.toggle('has-scroll-pad', showScrollStrip);
 syncPanel();
 syncArmed();
 restoreView();

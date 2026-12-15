@@ -288,6 +288,49 @@ object ColabDesktopBridge {
     private fun stripAnsi(text: String): String =
         text.replace(Regex("\u001B\\[[0-9;]*[A-Za-z]"), "").replace("\u001B", "")
 
+    /** Diagnostic prefixes boot_xfce.py / colab-launch-all.sh print that are safe to surface. */
+    private val BOOT_ERROR_PREFIXES = listOf(
+        "FAILED rc=",
+        "missing local file:",
+        "install timed out",
+        "launch script did not finish",
+        "PORTS_NOT_LISTENING=",
+        "VNC_TOKEN_GATE_NOT_LISTENING",
+        "VNC_TUNNEL_URL_NOT_FOUND",
+        "boot_xfce.py: error:",
+        "[colab]"
+    )
+
+    /** Milestone markers boot_xfce.py / colab-launch-all.sh print on the happy path. */
+    private val BOOT_PROGRESS_MARKERS = listOf(
+        "XFCE_APT_DONE",
+        "PLAYWRIGHT_",
+        "CLOUDFLARED_DONE",
+        "INSTALL_ALL_DONE",
+        "VNC_PORTS_OK",
+        "VNC_TOKEN_GATE_OK",
+        "LAUNCH_ALL_DONE"
+    )
+
+    /**
+     * True when a line smells like a credential: a secret keyword (token/key/secret/password/
+     * bearer/auth/ya29/ibk_) or a long token-shaped run. Blacklists miss shapes like
+     * `password=`, `ibk_...` or a bare OAuth token, so anything matching never reaches the
+     * UI — only allowlisted diagnostic/milestone lines without markers pass.
+     */
+    private fun containsSecretMarker(line: String): Boolean {
+        val lower = line.lowercase()
+        return "token" in lower || "key" in lower || "secret" in lower ||
+            "password" in lower || "bearer" in lower || "auth" in lower ||
+            "ya29" in lower || "ibk_" in lower ||
+            Regex("[A-Za-z0-9_-]{32,}").containsMatchIn(line)
+    }
+
+    /** Allowlisted boot diagnostic prefix and free of secret markers. */
+    private fun isSafeBootDiagnostic(line: String): Boolean =
+        BOOT_ERROR_PREFIXES.any { line.startsWith(it, ignoreCase = true) } &&
+            !containsSecretMarker(line)
+
     /**
      * Boots the Colab XFCE desktop (Kirino's boot_xfce.py) and returns the session it saved.
      * Milestone lines are forwarded to [onProgress]. Blocking; call off-main.
@@ -323,9 +366,9 @@ object ColabDesktopBridge {
         val result = try {
             runCommand(app, args, timeoutSec = 600) { line ->
                 val clean = stripAnsi(line).trim()
-                if (clean.startsWith("==") || "DONE" in clean || "INSTALL" in clean ||
-                    "LAUNCH" in clean
-                ) {
+                val milestone = clean.startsWith("==") ||
+                    BOOT_PROGRESS_MARKERS.any { it in clean }
+                if (milestone && !containsSecretMarker(clean)) {
                     onProgress(clean)
                 }
             }
@@ -334,7 +377,19 @@ object ColabDesktopBridge {
         }
         if (result.timedOut) throw CloudException("Colab boot timed out.")
         if (result.exitCode != 0) {
-            throw CloudException("Colab boot failed (exit ${result.exitCode}).")
+            // Strict allowlist: only known boot_xfce.py / colab-launch-all.sh diagnostic
+            // lines (last one wins), still secret-free, may reach the UI; anything else
+            // falls back to the generic message so no credential can leak through.
+            val detail = result.lines.asReversed()
+                .firstNotNullOfOrNull { raw ->
+                    val clean = stripAnsi(raw).replace(Regex("\\s+"), " ").trim()
+                    clean.takeIf { it.isNotBlank() && isSafeBootDiagnostic(it) }
+                }
+                ?.take(140)
+            if (detail.isNullOrBlank()) {
+                throw CloudException("Colab boot failed (exit ${result.exitCode}).")
+            }
+            throw CloudException("Colab boot failed (exit ${result.exitCode}): $detail")
         }
         return readSession(app, name)
             ?: throw CloudException(
@@ -390,6 +445,10 @@ object ColabDesktopBridge {
                 put("TMPDIR", tmpDir.absolutePath)
                 put("PATH", "${prefix.absolutePath}/bin:${home.absolutePath}/.local/bin:/system/bin")
                 put("LD_LIBRARY_PATH", File(prefix, "lib").absolutePath)
+                put("PYTHONUTF8", "1")
+                put("LANG", "C.UTF-8")
+                val certFile = File(prefix, "etc/tls/cert.pem")
+                if (certFile.isFile) put("SSL_CERT_FILE", certFile.absolutePath)
             }
         }.start()
 

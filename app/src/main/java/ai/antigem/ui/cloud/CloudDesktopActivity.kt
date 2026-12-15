@@ -73,6 +73,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -146,7 +147,7 @@ import kotlinx.coroutines.withContext
  *
  * The private key is entered here and kept encrypted by [CloudDesktopPrefs] (Android Keystore);
  * it is never put in a saved state bundle, an intent, a log or the page. The viewer's own settings
- * (speed, resolution, reconnect, keepRail, keepQuick, quick) travel in the URL fragment because
+ * (speed, resolution, reconnect, keepRail, keepQuick, scrollStrip, quick) travel in the URL fragment because
  * the changing port/ticket makes the page's localStorage useless.
  */
 class CloudDesktopActivity : ComponentActivity() {
@@ -379,6 +380,7 @@ private fun SetupScreen(onClose: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var keepRailOpen by remember { mutableStateOf(CloudDesktopPrefs.keepRailOpen(context)) }
     var keepQuickOpen by remember { mutableStateOf(CloudDesktopPrefs.keepQuickOpen(context)) }
+    var showScrollStrip by remember { mutableStateOf(CloudDesktopPrefs.showScrollStrip(context)) }
     var quickKeys by remember { mutableStateOf(CloudDesktopPrefs.quickKeys(context)) }
 
     // Live InstaBox server status (fetched off the main thread; the state text is shown as-is).
@@ -532,6 +534,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                 reconnect = CloudDesktopPrefs.reconnect(context)
                 keepRailOpen = CloudDesktopPrefs.keepRailOpen(context)
                 keepQuickOpen = CloudDesktopPrefs.keepQuickOpen(context)
+                showScrollStrip = CloudDesktopPrefs.showScrollStrip(context)
                 quickKeys = CloudDesktopPrefs.quickKeys(context)
                 hasKey = CloudDesktopPrefs.hasKey(context)
                 if (hasKey && machine.isNotBlank()) refreshServerStatus()
@@ -1285,6 +1288,28 @@ private fun SetupScreen(onClose: () -> Unit) {
                 }
             )
         }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.UnfoldMore, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Show scroll strip", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Dedicated upper-left vertical scroll pad.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                )
+            }
+            Switch(
+                checked = showScrollStrip,
+                onCheckedChange = {
+                    showScrollStrip = it
+                    CloudDesktopPrefs.setShowScrollStrip(context, it)
+                }
+            )
+        }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -1708,13 +1733,14 @@ private fun ViewerScreen(
     val resolution = remember { CloudDesktopPrefs.resolution(context) }
     val keepRailOpen = remember { CloudDesktopPrefs.keepRailOpen(context) }
     val keepQuickOpen = remember { CloudDesktopPrefs.keepQuickOpen(context) }
+    val showScrollStrip = remember { CloudDesktopPrefs.showScrollStrip(context) }
     val quickKeys = remember { CloudDesktopPrefs.quickKeys(context) }
     // The viewer can change it (its checkbox updates the fragment): the renewal follows, but the
     // loaded URL must not change with it (that would reload the page).
     var reconnect by remember { mutableStateOf(CloudDesktopPrefs.reconnect(context)) }
     val pageUrl = remember(baseUrl) {
         baseUrl?.let {
-            viewerUrl(it, speed, resolution, reconnect, keepRailOpen, keepQuickOpen, quickKeys)
+            viewerUrl(it, speed, resolution, reconnect, keepRailOpen, keepQuickOpen, showScrollStrip, quickKeys)
         }
     }
 
@@ -2013,8 +2039,8 @@ private class CloudViewerClient(
 
     /**
      * The viewer rewrites its own fragment with history.replaceState when its settings change
-     * (speed, resolution, reconnect, keepRail, keepQuick). Reconnect decides whether the 30
-     * minute link is renewed or the user is asked; the keep-open flags persist for next time.
+     * (speed, resolution, reconnect, keepRail, keepQuick, scrollStrip). Reconnect decides whether the 30
+     * minute link is renewed or the user is asked; the keep-open/scroll-strip flags persist for next time.
      * None of this reloads the page.
      */
     override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -2036,6 +2062,7 @@ private class CloudViewerClient(
         flag("reconnect")?.let(onReconnectChanged)
         flag("keepRail")?.let { CloudDesktopPrefs.setKeepRailOpen(view.context, it) }
         flag("keepQuick")?.let { CloudDesktopPrefs.setKeepQuickOpen(view.context, it) }
+        flag("scrollStrip")?.let { CloudDesktopPrefs.setShowScrollStrip(view.context, it) }
     }
 
     override fun shouldInterceptRequest(
@@ -2447,6 +2474,7 @@ private fun viewerUrl(
     reconnect: Boolean,
     keepRailOpen: Boolean,
     keepQuickOpen: Boolean,
+    showScrollStrip: Boolean,
     quickKeys: List<QuickKeyItem>
 ): String {
     val clean = base.substringBefore('#')
@@ -2455,7 +2483,8 @@ private fun viewerUrl(
         ?: CloudDesktopPrefs.RESOLUTION_AUTO
     val quick = Uri.encode(CloudDesktopPrefs.encodeQuickKeysParam(quickKeys))
     return "$clean#speed=$speedText&resolution=$res&reconnect=${if (reconnect) 1 else 0}" +
-        "&keepRail=${if (keepRailOpen) 1 else 0}&keepQuick=${if (keepQuickOpen) 1 else 0}&quick=$quick"
+        "&keepRail=${if (keepRailOpen) 1 else 0}&keepQuick=${if (keepQuickOpen) 1 else 0}" +
+        "&scrollStrip=${if (showScrollStrip) 1 else 0}&quick=$quick"
 }
 
 private fun speedLabel(speed: Float): String =
