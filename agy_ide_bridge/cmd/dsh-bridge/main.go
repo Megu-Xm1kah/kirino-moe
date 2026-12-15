@@ -39,6 +39,14 @@ Flags (env fallback in parentheses):
   --workspace <dir>   workspace dir (DSH_BRIDGE_WORKSPACE, default /data/workspace if it
                       exists, else the home dir)
   --dsh-bin <path>    dsh executable to run instead of auto-discovery (DSH_BIN)
+  --mcp-relay-host <addr>
+                      loopback MCP relay listen host (DSH_MCP_RELAY_HOST, default 127.0.0.1)
+  --mcp-relay-port <port>
+                      loopback MCP relay listen port (DSH_MCP_RELAY_PORT, default 8767;
+                      0 disables the local relay listener)
+
+The MCP relay forwards allowlisted local calls (/chat, /kirino/...) to the phone
+over GET /api/dsh/mcp-relay; GET /api/dsh/mcp-relay/status reports its state.
 
 Authentication on /api/dsh/* accepts any of: "Authorization: Bearer <token>",
 "X-Dsh-Token: <token>", the framed bridge header (a header named x-ag<token>_9qx,
@@ -54,6 +62,11 @@ type config struct {
 	home      string
 	workspace string
 	dshBin    string
+
+	// mcpRelayHost/mcpRelayPort are the loopback HTTP listener dsh calls to
+	// reach the phone's MCP endpoints; port 0 disables that listener.
+	mcpRelayHost string
+	mcpRelayPort int
 }
 
 // parseConfig resolves flags over env over defaults. getenv is os.Getenv in
@@ -70,6 +83,8 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 	cfg.token = getenv("DSH_BRIDGE_TOKEN")
 	cfg.workspace = getenv("DSH_BRIDGE_WORKSPACE")
 	cfg.dshBin = getenv("DSH_BIN")
+	cfg.mcpRelayHost = getenv("DSH_MCP_RELAY_HOST")
+	mcpRelayPortStr := getenv("DSH_MCP_RELAY_PORT")
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -77,7 +92,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		switch name {
 		case "h", "help":
 			return cfg, errHelp
-		case "host", "port", "token", "home", "workspace", "dsh-bin":
+		case "host", "port", "token", "home", "workspace", "dsh-bin", "mcp-relay-host", "mcp-relay-port":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return cfg, fmt.Errorf("flag --%s needs a value", name)
@@ -98,6 +113,10 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 				cfg.workspace = value
 			case "dsh-bin":
 				cfg.dshBin = value
+			case "mcp-relay-host":
+				cfg.mcpRelayHost = value
+			case "mcp-relay-port":
+				mcpRelayPortStr = value
 			}
 		default:
 			return cfg, fmt.Errorf("unknown flag %q (see --help)", arg)
@@ -116,6 +135,17 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		return cfg, fmt.Errorf("invalid --port %q", portStr)
 	}
 	cfg.port = port
+	if mcpRelayPortStr == "" {
+		mcpRelayPortStr = strconv.Itoa(defaultMCPRelayPort)
+	}
+	mcpRelayPort, err := strconv.Atoi(strings.TrimSpace(mcpRelayPortStr))
+	if err != nil || mcpRelayPort < 0 || mcpRelayPort > 65535 {
+		return cfg, fmt.Errorf("invalid --mcp-relay-port %q", mcpRelayPortStr)
+	}
+	cfg.mcpRelayPort = mcpRelayPort
+	if cfg.mcpRelayHost = strings.TrimSpace(cfg.mcpRelayHost); cfg.mcpRelayHost == "" {
+		cfg.mcpRelayHost = defaultMCPRelayHost
+	}
 	if cfg.host = strings.TrimSpace(cfg.host); cfg.host == "" {
 		return cfg, errors.New("--host must not be empty")
 	}
@@ -253,34 +283,94 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 // bare /api/dsh reaches the manager (its unknown-endpoint 404) instead of a
 // ServeMux redirect to /api/dsh/.
 func newHandler(cfg config, mgr *dsh.Manager) http.Handler {
+	return newHandlerWithRelay(cfg, mgr, newMCPRelay(cfg))
+}
+
+// newHandlerWithRelay is newHandler with an explicit relay, so serve() can run
+// the loopback listener against the same relay the WebSocket endpoint feeds.
+// The exact /api/dsh/mcp-relay* patterns win over the /api/dsh/ subtree in
+// ServeMux, so the manager never sees them.
+func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, mgr)
 	mux.Handle("/api/dsh", authed)
 	mux.Handle("/api/dsh/", authed)
+	mux.Handle("/api/dsh/mcp-relay", authMiddleware(cfg.token, http.HandlerFunc(relay.serveWS)))
+	mux.Handle("/api/dsh/mcp-relay/status", authMiddleware(cfg.token, http.HandlerFunc(relay.statusHandler)))
 	return mux
 }
 
 func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
+	relay := newMCPRelay(cfg)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandler(cfg, mgr),
+		Handler:           newHandlerWithRelay(cfg, mgr, relay),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	var relaySrv *http.Server
+	var relayLn net.Listener
+	if cfg.mcpRelayPort > 0 {
+		relaySrv = &http.Server{
+			Addr:              net.JoinHostPort(cfg.mcpRelayHost, strconv.Itoa(cfg.mcpRelayPort)),
+			Handler:           relay,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		relayLn, err = net.Listen("tcp", relaySrv.Addr)
+		if err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- srv.Serve(ln) }()
+	var relayErrCh chan error
+	if relaySrv != nil {
+		relayErrCh = make(chan error, 1)
+		go func() { relayErrCh <- relaySrv.Serve(relayLn) }()
+	}
+
+	// shutdown stops the dsh subprocess, closes the phone relay socket (its
+	// pending local requests fail with 502), then drains both HTTP servers.
+	shutdown := func() {
+		mgr.StopAll()
+		relay.Close()
+		if relaySrv != nil {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = relaySrv.Shutdown(shutdownCtx)
+			cancel()
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}
+
 	select {
 	case <-ctx.Done():
 		// Stop the dsh subprocess first (its sockets/files close with it), then
 		// drain HTTP so in-flight answered requests finish.
-		mgr.StopAll()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		shutdown()
 		<-errCh // http.ErrServerClosed
+		if relayErrCh != nil {
+			<-relayErrCh
+		}
 		return nil
 	case err := <-errCh:
-		mgr.StopAll()
+		shutdown()
+		if relayErrCh != nil {
+			<-relayErrCh
+		}
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case err := <-relayErrCh:
+		shutdown()
+		<-errCh
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
@@ -303,6 +393,10 @@ func runMain(args []string, getenv func(string) string) int {
 	mgr := dsh.NewManager(cfg.home, cfg.workspace, cfg.dshBin)
 	fmt.Printf("dsh-bridge listening on http://%s (home=%s workspace=%s)\n",
 		net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)), cfg.home, cfg.workspace)
+	if cfg.mcpRelayPort > 0 {
+		fmt.Printf("dsh-bridge mcp relay listening on http://%s\n",
+			net.JoinHostPort(cfg.mcpRelayHost, strconv.Itoa(cfg.mcpRelayPort)))
+	}
 	if err := serve(ctx, cfg, mgr); err != nil {
 		fmt.Fprintf(os.Stderr, "dsh-bridge: %v\n", err)
 		return 1
