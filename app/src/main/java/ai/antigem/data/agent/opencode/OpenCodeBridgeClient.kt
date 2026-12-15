@@ -111,7 +111,7 @@ private data class SimpleResponse(val success: Boolean = false, val error: Strin
  */
 class OpenCodeBridgeClient(
     private val bridge: AgyBridgeService = AgyBridgeService.instance,
-    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/opencode/*`; the local bridge is never used. */
+    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/opencode/`; the local bridge is never used. */
     val remote: Boolean = false,
     private val remotePrefs: DshPreferences? = null
 ) {

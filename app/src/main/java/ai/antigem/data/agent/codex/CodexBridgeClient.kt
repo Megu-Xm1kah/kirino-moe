@@ -101,7 +101,7 @@ sealed class CodexSocketEvent {
  */
 class CodexBridgeClient(
     private val bridge: AgyBridgeService = AgyBridgeService.instance,
-    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/codex/*`; the local bridge is never used. */
+    /** Remote (Box) mode: the standalone dsh-bridge on the configured remote host serves `/api/codex/`; the local bridge is never used. */
     val remote: Boolean = false,
     private val remotePrefs: DshPreferences? = null
 ) {
