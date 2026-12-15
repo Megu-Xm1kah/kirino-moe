@@ -35,30 +35,39 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
      */
     override fun newImageLoader(): coil.ImageLoader {
         val client = okhttp3.OkHttpClient.Builder().proxySelector(ai.antigem.data.remote.core.LocalDirectProxySelector)
-            .addInterceptor { chain ->
+            // A NETWORK interceptor, re-run on every redirect hop: credentials are (re)decided per request and
+            // stripped anywhere the exact match fails, so they can never follow a cross-origin redirect.
+            .addNetworkInterceptor { chain ->
                 val req = chain.request()
-                // Remote DSH pictures: the configured bridge's host:port + attachment path gets both auth
-                // headers (instabox Bearer when the URL carries _token, X-Dsh-Token always) and never a
-                // credential in the query (instabox answers ?_token= with a 303). Checked before the local
-                // bridge: a transcript URL is built from the remote base, whatever host that is.
+                // Remote DSH pictures: exact scheme+host+port+path of the configured bridge's attachment
+                // endpoint gets both auth headers (instabox Bearer when the URL carries _token, X-Dsh-Token
+                // always) and never a credential in the query (instabox answers ?_token= with a 303). Checked
+                // before the local bridge: a transcript URL is built from the remote base, whatever host that is.
                 val (remoteUrl, remoteToken) = ai.antigem.data.agent.dsh.DshPreferences.remoteSnapshot()
                 val remoteBase = remoteUrl.trim().toHttpUrlOrNull()
-                val isDshPicture = remoteBase != null && remoteToken.isNotBlank() &&
-                    req.url.host == remoteBase.host && req.url.port == remoteBase.port &&
-                    req.url.encodedPath.endsWith("/api/dsh/attachment")
+                val dshBase = remoteBase?.takeIf { base ->
+                    remoteToken.isNotBlank() &&
+                        req.url.scheme == base.scheme && req.url.host == base.host && req.url.port == base.port &&
+                        req.url.encodedPath == base.encodedPath.trimEnd('/') + "/api/dsh/attachment"
+                }
                 val bridge = ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl.toHttpUrlOrNull()
                 val sameServer = bridge != null && req.url.host == bridge.host && req.url.port == bridge.port
                 chain.proceed(
                     when {
-                        isDshPicture -> {
+                        dshBase != null -> {
                             val clean = req.url.newBuilder().removeAllQueryParameters("_token").removeAllQueryParameters("token").build()
-                            ai.antigem.data.agent.dsh.dshApplyAuth(req.newBuilder().url(clean), remoteBase!!, remoteToken).build()
+                            ai.antigem.data.agent.dsh.dshApplyAuth(req.newBuilder().url(clean), dshBase, remoteToken).build()
                         }
                         sameServer -> req.newBuilder()
                             .header(ai.antigem.data.preferences.AuthPreferences.currentFramedHeader, "true")
                             .apply { ai.antigem.data.preferences.AuthPreferences.edgeHeader()?.let { (n, v) -> header(n, v) } }
                             .build()
-                        else -> req
+                        else -> req.newBuilder()
+                            .removeHeader("Authorization")
+                            .removeHeader("X-Dsh-Token")
+                            .removeHeader(ai.antigem.data.preferences.AuthPreferences.currentFramedHeader)
+                            .apply { ai.antigem.data.preferences.AuthPreferences.edgeHeader()?.let { (n, _) -> removeHeader(n) } }
+                            .build()
                     }
                 )
             }

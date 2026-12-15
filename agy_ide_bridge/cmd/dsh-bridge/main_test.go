@@ -282,6 +282,30 @@ func workOutside(home, outside string) string {
 	return rel
 }
 
+func TestUploadSymlinkEscapeRejected(t *testing.T) {
+	h, home := uploadTestHandler(t)
+	outside := t.TempDir()
+	// .gemini inside the workspace is a symlink out of it: the write must be refused, nothing may land outside
+	if err := os.Symlink(outside, filepath.Join(home, ".gemini")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	body := `{"filename":"evil.txt","base64Data":"` + base64.StdEncoding.EncodeToString([]byte("x")) + `"}`
+	rec := doUpload(h, body, true)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("symlink-escaping upload succeeded (%s)", rec.Body.String())
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("symlink upload = %d, want 500 (%s)", rec.Code, rec.Body.String())
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("upload escaped through the symlink: %v", entries)
+	}
+}
+
 func TestUploadTooLarge(t *testing.T) {
 	h, _ := uploadTestHandler(t)
 	body := `{"filename":"big.bin","base64Data":"` + strings.Repeat("A", maxUploadBodyBytes+1) + `"}`

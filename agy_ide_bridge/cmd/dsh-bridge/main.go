@@ -312,19 +312,12 @@ func writeUploadJSON(w http.ResponseWriter, status int, v interface{}) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// uploadDir resolves where an upload lands: the requested project only when it is an existing directory
-// inside the daemon workspace; anything else (including traversal attempts) falls back to the workspace.
-func uploadDir(workspace, projectPath string) string {
-	ws := workspace
-	if ws == "" {
-		ws = "."
-	}
-	absWs, err := filepath.Abs(ws)
-	if err != nil {
-		return ws
-	}
+// uploadProjectRel resolves the requested project as a path relative to the workspace root: the project
+// only when it lands inside the workspace, "." otherwise (traversal attempts included). The caller still
+// stats and writes through os.Root, which rejects symlink escapes the lexical check cannot see.
+func uploadProjectRel(absWs, projectPath string) string {
 	if strings.TrimSpace(projectPath) == "" {
-		return absWs
+		return "."
 	}
 	cand := projectPath
 	if !filepath.IsAbs(cand) {
@@ -332,20 +325,19 @@ func uploadDir(workspace, projectPath string) string {
 	}
 	candAbs, err := filepath.Abs(filepath.Clean(cand))
 	if err != nil {
-		return absWs
+		return "."
 	}
 	rel, err := filepath.Rel(absWs, candAbs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return absWs
+		return "."
 	}
-	if fi, err := os.Stat(candAbs); err != nil || !fi.IsDir() {
-		return absWs
-	}
-	return candAbs
+	return rel
 }
 
 // uploadHandler is POST /api/upload (authenticated): the phone bridge's file-upload shape, saving safely
-// under <workspace>/.gemini/attachments (or the in-workspace projectPath's own .gemini/attachments).
+// under <workspace>/.gemini/attachments (or the in-workspace projectPath's own .gemini/attachments). All
+// directory creation and the file write go through os.Root on the workspace, so symlinks inside it
+// (.gemini, attachments, the project dir) can never redirect a write outside the workspace.
 func uploadHandler(workspace string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -376,9 +368,31 @@ func uploadHandler(workspace string) http.HandlerFunc {
 			writeUploadJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "upload too large"})
 			return
 		}
-		wsDir := uploadDir(workspace, req.ProjectPath)
-		targetDir := filepath.Join(wsDir, ".gemini", "attachments")
-		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		wsDir := workspace
+		if wsDir == "" {
+			wsDir = "."
+		}
+		absWs, err := filepath.Abs(wsDir)
+		if err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		root, err := os.OpenRoot(absWs)
+		if err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		defer func() { _ = root.Close() }()
+		relProject := uploadProjectRel(absWs, req.ProjectPath)
+		if relProject != "." {
+			// honor the project only when it is an existing directory in the root (Root.Stat also fails
+			// on a symlink that escapes the workspace)
+			if fi, err := root.Stat(relProject); err != nil || !fi.IsDir() {
+				relProject = "."
+			}
+		}
+		attachmentsRel := filepath.Join(relProject, ".gemini", "attachments")
+		if err := root.MkdirAll(attachmentsRel, 0o755); err != nil {
 			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -389,8 +403,21 @@ func uploadHandler(workspace string) http.HandlerFunc {
 			base = "file"
 		}
 		uniqueName := fmt.Sprintf("%s_%d_%d%s", base, time.Now().UnixMilli(), uploadSeq.Add(1), ext)
-		targetPath := filepath.Join(targetDir, uniqueName)
-		if err := os.WriteFile(targetPath, decoded, 0o644); err != nil {
+		targetRel := filepath.Join(attachmentsRel, uniqueName)
+		targetPath := filepath.Join(absWs, targetRel)
+		f, err := root.Create(targetRel)
+		if err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		_, writeErr := f.Write(decoded)
+		closeErr := f.Close()
+		if writeErr != nil || closeErr != nil {
+			_ = root.Remove(targetRel)
+			err := writeErr
+			if err == nil {
+				err = closeErr
+			}
 			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
