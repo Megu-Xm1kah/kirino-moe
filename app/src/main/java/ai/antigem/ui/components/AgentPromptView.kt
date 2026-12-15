@@ -41,7 +41,7 @@ internal data class AgentPromptView(
 // "[from codex chat 1234-…]" at the very start; the rest is the prompt. Only a known harness and a
 // chat-like id count, so ordinary text such as "[from Alice chat example]" is left alone.
 private val FROM_TAG = Regex("^\\[from\\s+([^\\s\\]]+)\\s+chat\\s+([^\\]\\s]+)\\]\\s*")
-private val HARNESS_NAMES = setOf("agy", "codex", "opencode", "claude")
+private val HARNESS_NAMES = setOf("agy", "codex", "opencode", "claude", "dsh")
 // a UUID, a backend session id (ses_…, dsh_…), or a hex/slug id of at least 8 characters
 private val CHAT_ID = Regex(
     "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" +

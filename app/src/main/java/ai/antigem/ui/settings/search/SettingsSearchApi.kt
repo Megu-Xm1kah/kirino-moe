@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
  * The generateSettingsIndex build task reads these calls from the sources and writes the search index
  * (GeneratedSettingsIndex), so the arguments must be plain: `SettingsSection.X`, `L.a.b.c` texts (no function texts
  * with {placeholders}), string literals. Named arguments: hint, keywords, page (a sub-page: ClaudeSettingsPage /
- * OpenCodeSettingsPage / CodexSettingsPage name). At run time the call only makes the row the target of a search
+ * OpenCodeSettingsPage / CodexSettingsPage / DshSettingsPage name). At run time the call only makes the row the target of a search
  * result: the page scrolls to it and it flashes.
  *
  * Things that aren't in the sources (a theme's name, a pet) use `Modifier.searchTarget(section, title)`: the same

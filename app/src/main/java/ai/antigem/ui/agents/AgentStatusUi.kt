@@ -345,6 +345,54 @@ fun codexStatusEntry(
     }
 }
 
+fun dshStatusEntry(
+    state: ai.antigem.data.agent.dsh.DshState,
+    status: ai.antigem.data.agent.dsh.DshStatus?,
+    serverRestarting: Boolean,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
+): AgentStatusEntry {
+    val color = when (state) {
+        ai.antigem.data.agent.dsh.DshState.READY -> SystemStatus.READY.dotColor
+        ai.antigem.data.agent.dsh.DshState.CHECKING -> SystemStatus.STARTING.dotColor
+        ai.antigem.data.agent.dsh.DshState.OFFLINE, ai.antigem.data.agent.dsh.DshState.DISABLED, ai.antigem.data.agent.dsh.DshState.OUTDATED -> SystemStatus.OFFLINE.dotColor
+        else -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(AgentKind.DSH, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
+    }
+    // stopped by the user: it stays stopped until Start
+    if (status?.stopped_by_user == true) {
+        return AgentStatusEntry(
+            AgentKind.DSH, L.common.stopped, SystemStatus.OFFLINE.dotColor, L.agents.agentStatusUi.stoppedByYouTapStart,
+            stoppedByUser = true, onStart = onStart, onRestart = onRestart, onStop = onStop
+        )
+    }
+    fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
+        AgentKind.DSH, state.label, color, detail, action,
+        pending = state == ai.antigem.data.agent.dsh.DshState.CHECKING,
+        isReady = state == ai.antigem.data.agent.dsh.DshState.READY,
+        running = status?.running == true && state == ai.antigem.data.agent.dsh.DshState.READY,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
+    )
+    return when (state) {
+        ai.antigem.data.agent.dsh.DshState.CHECKING -> entry(L.agents.agentStatusUi.startingWaitingForTheServer)
+        ai.antigem.data.agent.dsh.DshState.READY -> entry(status?.version?.takeIf { it.isNotBlank() }?.let { L.agents.agentStatusUi.dshVersion(it) })
+        // remote DSH: no local install/restart — setup means the remote server card, retry means re-asking it
+        ai.antigem.data.agent.dsh.DshState.NOT_INSTALLED -> entry(L.agents.agentStatusUi.dshRemoteNotInstalled, AgentStatusAction(L.common.setUp, onSetup))
+        ai.antigem.data.agent.dsh.DshState.DISABLED -> entry(L.agents.agentStatusUi.dshRemoteNotConfigured, AgentStatusAction(L.common.setUp, onSetup))
+        ai.antigem.data.agent.dsh.DshState.OUTDATED -> entry(L.agents.agentStatusUi.thisServerHasNoDeepseekHarness, AgentStatusAction(L.common.setUp, onSetup))
+        ai.antigem.data.agent.dsh.DshState.OFFLINE -> entry(L.agents.agentStatusUi.theServerIsNotRunning, AgentStatusAction(L.common.retry, onRetry))
+        ai.antigem.data.agent.dsh.DshState.ERROR -> entry(status?.error, AgentStatusAction(L.common.retry, onRetry))
+    }
+}
+
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> L.agents.agentStatusUi.pro
     "max" -> L.agents.agentStatusUi.max
@@ -535,8 +583,9 @@ fun AgentStatusIndicator(
     val claude = entries.find { it.agent == AgentKind.CLAUDE }
     val openCode = entries.find { it.agent == AgentKind.OPENCODE }
     val codex = entries.find { it.agent == AgentKind.CODEX }
+    val dsh = entries.find { it.agent == AgentKind.DSH }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, dsh).map { it.color }
     Box(
         modifier = modifier
             .a11yMinTouchTarget(talkBackOn)

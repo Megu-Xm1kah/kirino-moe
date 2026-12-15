@@ -35,7 +35,8 @@ class DshPreferences(context: Context) {
     private val _remoteUrl = MutableStateFlow(prefs.getString(KEY_REMOTE_URL, "").orEmpty())
     /**
      * Base URL of the remote dsh-bridge, e.g. `https://xxx.instabox…/?_token=abc` (instabox-port embeds its
-     * access token as a query parameter, preserved on every request) or `http://127.0.0.1:4196`. Blank = not set up.
+     * access token as a query parameter; it is sent as `Authorization: Bearer`, never in the request URL — see
+     * `dshApplyAuth`) or `http://127.0.0.1:4196`. Blank = not set up.
      */
     val remoteUrl: StateFlow<String> = _remoteUrl.asStateFlow()
 

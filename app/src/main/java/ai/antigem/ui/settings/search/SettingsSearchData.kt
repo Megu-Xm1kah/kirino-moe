@@ -9,7 +9,7 @@ internal object SettingsSearchData {
     /** Not pages to open from search: the main page, notices, and pages that need a choice first (their sub-pages are in). */
     private val NOT_PAGES = setOf(
         SettingsSection.MAIN, SettingsSection.TERMUX_ONLY, SettingsSection.LANGUAGE_TEXTS,
-        SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE,
+        SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE, SettingsSection.DSH_PAGE,
     )
 
     /** The sub-page enums' titles and subtitles: (name, title, subtitle). */
@@ -17,6 +17,7 @@ internal object SettingsSearchData {
         SettingsSection.CLAUDE_PAGE -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.OPENCODE_PAGE -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.CODEX_PAGE -> ai.antigem.ui.codex.CodexSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
+        SettingsSection.DSH_PAGE -> ai.antigem.ui.dsh.DshSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         else -> emptyList()
     }
 
@@ -59,7 +60,7 @@ internal object SettingsSearchData {
             if (s in NOT_PAGES || !available(s)) continue
             out += SettingsIndexEntry("page:${s.name}", s, null, s.title, s.subtitle, "", Kind.PAGE, path(s, null, includeSelf = false))
         }
-        for (s in listOf(SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE)) {
+        for (s in listOf(SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE, SettingsSection.DSH_PAGE)) {
             if (!available(s)) continue
             for ((name, title, subtitle) in subPages(s)) {
                 out += SettingsIndexEntry("page:${s.name}:$name", s, name, title, subtitle, "", Kind.PAGE, path(s, null, includeSelf = false))

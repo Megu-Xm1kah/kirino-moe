@@ -160,6 +160,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.CLAUDE -> Icons.Outlined.AutoAwesome to ai.antigem.ui.components.ClaudeAccent
         SettingsSection.OPENCODE -> Icons.Outlined.Code to ai.antigem.ui.components.OpenCodeAccent
         SettingsSection.CODEX -> Icons.Outlined.Terminal to ai.antigem.ui.components.CodexAccent
+        SettingsSection.DSH -> Icons.Outlined.Terminal to ai.antigem.ui.components.DshAccent
         SettingsSection.LOCAL -> Icons.Outlined.Memory to ai.antigem.ui.components.LocalAccent
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo
         SettingsSection.MEMBERS -> Icons.Outlined.People to c.accentPink

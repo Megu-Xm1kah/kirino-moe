@@ -396,8 +396,11 @@ internal fun dshRemoteBaseUrl(raw: String): HttpUrl? = raw.trim().toHttpUrlOrNul
 
 /**
  * Builds the remote URL for [routePath] under [base]: the base path (if any) is kept as a prefix, and every query
- * parameter of the base URL (instabox-port's `?_token=…` above all) is merged in — except names the route itself
- * sets (`since`, `session`, `name`…), which win. Shared with [DshMcpRelayClient] and [DshTranscript].
+ * parameter of the base URL is merged in — except names the route itself sets (`since`, `session`, `name`…), which
+ * win, and instabox-port's `_token`, which is stripped here and sent as a header instead ([dshApplyAuth]): live
+ * testing against `instabox-port publish --private` showed `?_token=` in the query answers `303`, which breaks
+ * POSTs and WebSocket upgrades, while `Authorization: Bearer <_token>` passes its gate. Shared with
+ * [DshMcpRelayClient] and [DshTranscript].
  */
 internal fun dshRemoteUrl(base: HttpUrl, routePath: String, routeQuery: List<Pair<String, String>> = emptyList()): HttpUrl {
     val prefix = base.encodedPath.trimEnd('/')
@@ -407,11 +410,30 @@ internal fun dshRemoteUrl(base: HttpUrl, routePath: String, routeQuery: List<Pai
         .query(null)
         .fragment(null)
     for (name in base.queryParameterNames()) {
-        if (name in routeNames) continue
+        if (name == "_token" || name in routeNames) continue
         for (value in base.queryParameterValues(name)) builder.addQueryParameter(name, value)
     }
     for ((name, value) in routeQuery) builder.addQueryParameter(name, value)
     return builder.build()
+}
+
+/** instabox-port's private-port token embedded in the configured URL's query, or "" when there is none. */
+internal fun dshInstaboxToken(base: HttpUrl): String = base.queryParameter("_token")?.trim().orEmpty()
+
+/**
+ * The two headers every remote call and socket needs (live-verified against instabox-port `--private`):
+ * with an instabox `_token` in the URL, `Authorization: Bearer <_token>` passes InstaBox's gate and
+ * `X-Dsh-Token: <remoteToken>` authenticates with dsh-bridge; without one (LAN/Tailscale/public), the bridge
+ * token goes in both headers.
+ */
+internal fun dshApplyAuth(builder: Request.Builder, base: HttpUrl, remoteToken: String): Request.Builder {
+    val instabox = dshInstaboxToken(base)
+    val token = remoteToken.trim()
+    return if (instabox.isNotBlank()) {
+        builder.header("Authorization", "Bearer $instabox").header("X-Dsh-Token", token)
+    } else {
+        builder.header("Authorization", "Bearer $token").header("X-Dsh-Token", token)
+    }
 }
 
 /** Splits a route string (`/transcript?session=x&tail=2`, as built by the callers below) into path and query pairs. */
@@ -478,9 +500,9 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         return dshRemoteUrl(remoteBase(), routePath, routeQuery).toString()
     }
 
-    /** A request to the remote bridge: merged URL plus the Bearer token every call and socket needs. */
+    /** A request to the remote bridge: merged URL (instabox `_token` stripped) plus the auth headers (see [dshApplyAuth]). */
     private fun authBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).header("Authorization", "Bearer ${requireToken()}")
+        dshApplyAuth(Request.Builder().url(url), remoteBase(), requireToken())
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { resp ->

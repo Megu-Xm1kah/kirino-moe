@@ -128,6 +128,8 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
     val codexState by vm.codexBackend.chatState.collectAsState()
     val codexStatus by vm.codexBackend.status.collectAsState()
     val codexAccount by vm.codexBackend.account.collectAsState()
+    val dshState by vm.dshBackend.state.collectAsState()
+    val dshStatus by vm.dshBackend.status.collectAsState()
     var isInitialGracePeriod by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(3500)
@@ -224,6 +226,19 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
             onStop = { vm.codexBackend.stopServer() }
         )
     } else null
+    val dshEntry = if (AgentKind.DSH in enabledAgents) {
+        ai.antigem.ui.agents.dshStatusEntry(
+            state = dshState,
+            status = dshStatus,
+            serverRestarting = serverRestarting,
+            onSetup = { onOpenSettingsSection("DSH") },
+            onRestartServer = restartLocalServer,
+            onRetry = { vm.dshBackend.retryConnections() },
+            onStart = { vm.dshBackend.restartServer() },
+            onRestart = { vm.dshBackend.restartServer() },
+            onStop = { vm.dshBackend.stopServer() }
+        )
+    } else null
     var showDialog by remember { mutableStateOf(false) }
     ai.antigem.ui.agents.AccountsButton(
         agy = agyEntry,
@@ -233,7 +248,8 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
         onClick = { showDialog = true },
         openCode = openCodeEntry,
         codex = codexEntry,
-        codexEmail = codexAccount?.email
+        codexEmail = codexAccount?.email,
+        dsh = dshEntry
     )
     if (showDialog) {
         ai.antigem.ui.agents.AccountsDialog(
@@ -257,7 +273,13 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
                 codexStatus?.version?.let { "CLI $it" }
             ),
             onCodexSignOut = { vm.codexBackend.logout() },
-            onCodexSettings = { onOpenSettingsSection("CODEX") }
+            onCodexSettings = { onOpenSettingsSection("CODEX") },
+            dsh = dshEntry,
+            dshFacts = listOfNotNull(
+                dshStatus?.version?.takeIf { it.isNotBlank() }?.let { "dsh $it" },
+                dshStatus?.route?.takeIf { it.isNotBlank() }
+            ),
+            onDshSettings = { onOpenSettingsSection("DSH") }
         )
     }
 }

@@ -1098,8 +1098,9 @@ class DshTranscript(var sessionId: String = "") {
 
         /**
          * The bridge address of a picture sent in a chat (`sha256:<hex>`): the remote bridge's URL with the base
-         * query merged in (instabox `_token`), plus the bridge token as a `token` query parameter when the base
-         * URL carries none — picture loading sends no `Authorization` header. Falls back to the local bridge
+         * query merged in. Picture loading sends no headers, so the gate credential rides the query here (a GET
+         * follows instabox-port's 303; POSTs and sockets use headers instead — see `dshApplyAuth`): the instabox
+         * `_token` when the base URL carries one, else the bridge token as `token`. Falls back to the local bridge
          * address when no remote bridge is configured.
          */
         fun attachmentUrl(sha256: String): String {
@@ -1108,8 +1109,12 @@ class DshTranscript(var sessionId: String = "") {
             val base = remoteUrl.trim().toHttpUrlOrNull()
             if (base != null) {
                 var url = dshRemoteUrl(base, "/api/dsh/attachment", listOf("sha256" to hex))
-                if (token.isNotBlank() && url.queryParameter("token") == null && url.queryParameter("_token") == null) {
-                    url = url.newBuilder().addQueryParameter("token", token).build()
+                val instabox = dshInstaboxToken(base)
+                url = when {
+                    instabox.isNotBlank() -> url.newBuilder().addQueryParameter("_token", instabox).build()
+                    token.isNotBlank() && url.queryParameter("token") == null ->
+                        url.newBuilder().addQueryParameter("token", token).build()
+                    else -> url
                 }
                 return url.toString()
             }

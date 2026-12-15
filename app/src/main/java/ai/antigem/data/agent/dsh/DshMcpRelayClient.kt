@@ -215,11 +215,10 @@ object DshMcpRelayClient {
             _state.value = RelayState.Error("Remote DeepSeek Harness URL '$url' is not a valid http(s) URL")
             return
         }
-        val wsUrl = dshRemoteUrl(base, "/api/dsh/mcp-relay").toString().replaceFirst("http", "ws")
         var backoffMs = 1_000L
         while (isActive) {
             _state.value = RelayState.Connecting
-            val outcome = runConnection(wsUrl, token)
+            val outcome = runConnection(base, token)
             if (!isActive) break
             _state.value = outcome.error?.let { RelayState.Error(it) } ?: RelayState.Disconnected
             if (outcome.opened) {
@@ -237,7 +236,9 @@ object DshMcpRelayClient {
      * One socket's life: dials, reports frames to handlers (each on its own child, so a slow local call never
      * blocks the reader or a protocol pong), and suspends until the socket closes or this job is cancelled.
      */
-    private suspend fun runConnection(wsUrl: String, token: String): ConnectionOutcome {
+    private suspend fun runConnection(base: okhttp3.HttpUrl, token: String): ConnectionOutcome {
+        // merged URL (instabox `_token` stripped into headers by dshApplyAuth below — a 303 would break the upgrade)
+        val wsUrl = dshRemoteUrl(base, "/api/dsh/mcp-relay").toString().replaceFirst("http", "ws")
         val messages = Channel<String>(Channel.UNLIMITED)
         var opened = false
         return suspendCancellableCoroutine { cont ->
@@ -265,9 +266,7 @@ object DshMcpRelayClient {
                     }
                 }
             }
-            val request = Request.Builder().url(wsUrl)
-                .header("Authorization", "Bearer ${token.trim()}")
-                .build()
+            val request = dshApplyAuth(Request.Builder().url(wsUrl), base, token).build()
             val webSocket = wsClient.newWebSocket(request, listener)
             synchronized(lock) { socket = webSocket }
             cont.invokeOnCancellation {
