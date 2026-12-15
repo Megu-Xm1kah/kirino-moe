@@ -1,0 +1,376 @@
+package ai.antigem.data.agent.dsh
+
+import android.content.Context
+import android.util.Base64
+import android.util.Log
+import ai.antigem.data.remote.AndroidLocalBridgeServer
+import ai.antigem.data.remote.KirinoMcpAccess
+import ai.antigem.data.remote.LocalServerAuth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+/** Where the reverse MCP relay connection is in its life (see [DshMcpRelayClient.state]). */
+sealed interface RelayState {
+    /** Relay switched off, or no remote bridge URL/token configured. */
+    data object Disabled : RelayState
+    /** Dialing (or redialing after a backoff). */
+    data object Connecting : RelayState
+    /** The phone socket to the remote bridge is up; local MCP calls are forwarded. */
+    data object Connected : RelayState
+    /** The socket dropped; a redial follows after a backoff. */
+    data object Disconnected : RelayState
+    /** Dialing failed (bad URL, rejected token, …); a redial follows after a backoff. */
+    data class Error(val message: String) : RelayState
+}
+
+/** One request frame, daemon → phone (`http_req` in `cmd/dsh-bridge/mcp_relay.go`). */
+@Serializable
+private data class RelayRequestFrame(
+    val type: String = "",
+    val id: String = "",
+    val method: String = "",
+    val path: String = "",
+    val query: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val body_b64: String = ""
+)
+
+/** One answer frame, phone → daemon (`http_res` / `http_err` / `pong`). */
+@Serializable
+private data class RelayResponseFrame(
+    val type: String = "",
+    val id: String = "",
+    val status: Int = 0,
+    val headers: Map<String, String> = emptyMap(),
+    val body_b64: String = "",
+    val error: String = ""
+)
+
+/**
+ * Normalizes a relay path the way the daemon's allowlist check does: collapses `.`/`..`/empty segments, so
+ * `/kirino/../etc` can never smuggle a disallowed path past either side.
+ */
+internal fun normalizeRelayPath(raw: String): String {
+    val parts = mutableListOf<String>()
+    for (segment in raw.split('/')) {
+        when {
+            segment.isEmpty() || segment == "." -> Unit
+            segment == ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+            else -> parts.add(segment)
+        }
+    }
+    return "/" + parts.joinToString("/")
+}
+
+/** The only paths dsh on the remote host may reach on this phone (same allowlist as the daemon's listener). */
+internal fun relayPathAllowed(normalizedPath: String): Boolean =
+    normalizedPath == "/chat" || normalizedPath.startsWith("/chat/") ||
+        normalizedPath == "/kirino/dsh" || normalizedPath.startsWith("/kirino/")
+
+private val relayHopByHop = setOf(
+    "connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "content-length"
+)
+
+/**
+ * The phone side of the reverse MCP relay: `dsh` on the remote host calls Kirino's local MCP endpoints
+ * (`/kirino/dsh`, `/chat`) over a loopback listener on the bridge host, and the bridge forwards each call over
+ * this WebSocket (`GET /api/dsh/mcp-relay`, same remote URL/token merging and Bearer auth as
+ * [DshBridgeClient]) to be executed against [AndroidLocalBridgeServer] on this phone — no SSH tunnel needed.
+ * One socket from this phone replaces any previous one on the bridge.
+ *
+ * Local forwarding attaches the credentials the local server itself requires, read live per request:
+ * `X-Device-Id: [LocalServerAuth.key]` always, plus `X-Kirino-Mcp-Key: [KirinoMcpAccess.credential]` for the
+ * exact `/kirino/dsh` profile route, to `http://127.0.0.1:[AndroidLocalBridgeServer.boundPort]`.
+ */
+object DshMcpRelayClient {
+
+    private const val TAG = "DshMcpRelay"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _state = MutableStateFlow<RelayState>(RelayState.Disabled)
+    /** The relay connection state (see [RelayState]); reconnects happen behind it automatically. */
+    val state: StateFlow<RelayState> = _state.asStateFlow()
+
+    private val lock = Any()
+    @Volatile
+    private var appContext: Context? = null
+    private var watchJob: Job? = null
+    private var connJob: Job? = null
+    private var socket: WebSocket? = null
+
+    /** Serializes every WebSocket send (responses and pongs from concurrent local calls never interleave). */
+    private val sendMutex = Mutex()
+
+    private val wsClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Points the relay at the saved remote config and (re)starts its watcher: the connection follows
+     * [DshPreferences.remoteUrl] / [DshPreferences.remoteToken] / [DshPreferences.mcpRelayEnabled] as they
+     * change, messages arrive while enabled and configured, and the socket closes when they stop being.
+     * Idempotent; called by the chat backend when DSH starts and by Settings after a save.
+     */
+    fun syncConfig(context: Context) {
+        val ctx = context.applicationContext
+        synchronized(lock) {
+            appContext = ctx
+            if (watchJob?.isActive == true) return
+            watchJob = scope.launch { watchConfig(ctx) }
+        }
+    }
+
+    /** Starts (or keeps) the relay watcher for [context]; see [syncConfig]. */
+    fun start(context: Context) = syncConfig(context)
+
+    /** Stops watching the config and closes the phone socket. [syncConfig]/[start] bring it back. */
+    fun stop() {
+        synchronized(lock) {
+            watchJob?.cancel(); watchJob = null
+            connJob?.cancel(); connJob = null
+            socket?.close(1000, null); socket = null
+        }
+        _state.value = RelayState.Disabled
+    }
+
+    /**
+     * Follows the saved remote config by watching the `dsh_prefs` file itself: every [DshPreferences] instance
+     * writes the same file but only its own flows update, so a listener on the file sees saves made through any
+     * of them (the ViewModel's, Settings', ours).
+     */
+    private suspend fun watchConfig(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+        fun readTrip() = Triple(
+            sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
+            sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
+            sp.getBoolean(DshPreferences.KEY_MCP_RELAY, true)
+        )
+        val config = MutableStateFlow(readTrip())
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
+            if (key == DshPreferences.KEY_REMOTE_URL || key == DshPreferences.KEY_REMOTE_TOKEN ||
+                key == DshPreferences.KEY_MCP_RELAY
+            ) {
+                config.value = Triple(
+                    pref.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
+                    pref.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
+                    pref.getBoolean(DshPreferences.KEY_MCP_RELAY, true)
+                )
+            }
+        }
+        sp.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            config.collect { (url, token, enabled) ->
+                synchronized(lock) {
+                    connJob?.cancel(); connJob = null
+                    socket?.close(1000, null); socket = null
+                }
+                if (!enabled || url.isBlank() || token.isBlank()) {
+                    _state.value = RelayState.Disabled
+                } else {
+                    val job = scope.launch { connectLoop(url, token) }
+                    synchronized(lock) { connJob = job }
+                }
+            }
+        } finally {
+            sp.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    private suspend fun connectLoop(url: String, token: String) {
+        val base = dshRemoteBaseUrl(url)
+        if (base == null) {
+            _state.value = RelayState.Error("Remote DeepSeek Harness URL '$url' is not a valid http(s) URL")
+            return
+        }
+        val wsUrl = dshRemoteUrl(base, "/api/dsh/mcp-relay").toString().replaceFirst("http", "ws")
+        var backoffMs = 1_000L
+        while (isActive) {
+            _state.value = RelayState.Connecting
+            val outcome = runConnection(wsUrl, token)
+            if (!isActive) break
+            _state.value = outcome.error?.let { RelayState.Error(it) } ?: RelayState.Disconnected
+            if (outcome.opened) {
+                backoffMs = 1_000L
+            } else {
+                backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+            }
+            delay(backoffMs)
+        }
+    }
+
+    private data class ConnectionOutcome(val opened: Boolean, val error: String?)
+
+    /**
+     * One socket's life: dials, reports frames to handlers (each on its own child, so a slow local call never
+     * blocks the reader or a protocol pong), and suspends until the socket closes or this job is cancelled.
+     */
+    private suspend fun runConnection(wsUrl: String, token: String): ConnectionOutcome {
+        val messages = Channel<String>(Channel.UNLIMITED)
+        var opened = false
+        return suspendCancellableCoroutine { cont ->
+            val listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened = true
+                    synchronized(lock) { socket = webSocket }
+                    _state.value = RelayState.Connected
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    messages.trySend(text)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    messages.close()
+                    if (cont.isActive) cont.resume(ConnectionOutcome(opened, null))
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    messages.close()
+                    if (cont.isActive) {
+                        val where = response?.let { "HTTP ${it.code}" }
+                        cont.resume(ConnectionOutcome(opened, listOfNotNull(t.message, where).joinToString(" ").ifBlank { "connection failed" }))
+                    }
+                }
+            }
+            val request = Request.Builder().url(wsUrl)
+                .header("Authorization", "Bearer ${token.trim()}")
+                .build()
+            val webSocket = wsClient.newWebSocket(request, listener)
+            synchronized(lock) { socket = webSocket }
+            cont.invokeOnCancellation {
+                messages.close()
+                runCatching { webSocket.close(1000, null) }
+            }
+            // handler loop for this socket's lifetime (child of the calling coroutine via scope)
+            scope.launch {
+                for (text in messages) {
+                    launch { handleFrame(webSocket, text) }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleFrame(webSocket: WebSocket, text: String) {
+        val frame = runCatching { DshJson.decodeFromString<RelayRequestFrame>(text) }.getOrNull() ?: return
+        when (frame.type) {
+            "ping" -> sendFrame(webSocket, RelayResponseFrame(type = "pong"))
+            "http_req" -> {
+                val answer = runCatching { forwardLocal(frame) }
+                    .getOrElse { e ->
+                        if (e is CancellationException) throw e
+                        RelayResponseFrame(type = "http_err", id = frame.id, error = e.message ?: "local MCP call failed")
+                    }
+                sendFrame(webSocket, answer)
+            }
+            else -> Unit // pong and anything unknown: nothing to do
+        }
+    }
+
+    private suspend fun sendFrame(webSocket: WebSocket, frame: RelayResponseFrame) {
+        val payload = DshJson.encodeToString(RelayResponseFrame.serializer(), frame)
+        sendMutex.withLock {
+            runCatching { webSocket.send(payload) }
+        }
+    }
+
+    /**
+     * Executes one forwarded request against the local bridge server and frames its answer. The path is
+     * normalized and allowlisted again here (the daemon checks too; neither side trusts the other's word).
+     */
+    private suspend fun forwardLocal(frame: RelayRequestFrame): RelayResponseFrame {
+        fun err(message: String) = RelayResponseFrame(type = "http_err", id = frame.id, error = message)
+
+        val context = appContext ?: return err("Kirino local MCP server is not available")
+        val normalized = normalizeRelayPath(frame.path)
+        if (!relayPathAllowed(normalized)) return err("path not allowed: ${frame.path}")
+
+        val body = if (frame.body_b64.isBlank()) ByteArray(0)
+        else try {
+            Base64.decode(frame.body_b64, Base64.DEFAULT)
+        } catch (e: Exception) {
+            return err("bad body_b64: ${e.message}")
+        }
+
+        val port = AndroidLocalBridgeServer.instance.boundPort
+        val localUrl = buildString {
+            append("http://127.0.0.1:").append(port).append(normalized)
+            if (frame.query.isNotBlank()) append('?').append(frame.query)
+        }
+        val httpUrl = localUrl.toHttpUrlOrNull() ?: return err("bad local url for $normalized")
+
+        val builder = Request.Builder().url(httpUrl)
+        for ((name, value) in frame.headers) {
+            val key = name.lowercase()
+            // hop-by-hop never forwards; auth headers are replaced below with this phone's live credentials
+            if (key in relayHopByHop || key == "authorization" || key == "x-device-id" ||
+                key == KirinoMcpAccess.TOKEN_HEADER.lowercase()
+            ) continue
+            builder.header(name, value)
+        }
+        builder.header("X-Device-Id", LocalServerAuth.key(context))
+        KirinoMcpAccess.profileFor(normalized)?.let { profile ->
+            builder.header(KirinoMcpAccess.TOKEN_HEADER, KirinoMcpAccess.credential(context, profile))
+        }
+
+        val method = frame.method.uppercase().ifBlank { "GET" }
+        val requestBody = body.toRequestBody(null)
+        when (method) {
+            "GET", "HEAD" -> builder.method(method, null)
+            "POST", "PUT", "PATCH" -> builder.method(method, requestBody)
+            else -> builder.method(method, if (body.isEmpty()) null else requestBody)
+        }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                httpClient.newCall(builder.build()).execute().use { resp ->
+                    val respBody = resp.body?.bytes() ?: ByteArray(0)
+                    RelayResponseFrame(
+                        type = "http_res",
+                        id = frame.id,
+                        status = resp.code,
+                        headers = resp.headers.toMap(),
+                        body_b64 = Base64.encodeToString(respBody, Base64.NO_WRAP)
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "local MCP call to $normalized failed: ${e.message}")
+                err(e.message ?: "local MCP call failed")
+            }
+        }
+    }
+}

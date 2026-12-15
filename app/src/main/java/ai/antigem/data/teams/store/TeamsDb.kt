@@ -120,7 +120,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
         writableDatabase.delete("sessions", "memberId = ?", arrayOf(memberId))
     }
 
-    /** Null for an agent this build no longer supports (e.g. a legacy "DSH" row): it never runs as another agent. */
+    /** Null for an agent this build no longer supports: it never runs as another agent. */
     private fun sessionOf(c: Cursor): TeamSession? {
         val agent = runCatching { AgentKind.valueOf(c.str("agent")) }.getOrNull() ?: return null
         return TeamSession(

@@ -52,7 +52,7 @@ object AutomationMcp {
             "prompt" to prop("string", "The text to send (action=prompt)"),
             "command" to prop("string", "The shell command to run in Kirino's Linux environment (action=command)"),
             "chat_id" to prop("string", "The chat a prompt goes into (default: start a new background chat)"),
-            "agent" to prop("string", "For a new chat: agy, claude, opencode, codex (default opencode)"),
+            "agent" to prop("string", "For a new chat: agy, claude, opencode, codex, dsh (default opencode)"),
             "at" to prop("string", "Run once: an ISO time (2026-12-12T09:30), or \"in 10 minutes\""),
             "every" to prop("string", "Repeat: an interval such as \"30 minutes\", \"2 hours\", \"1 day\" (at least a minute)"),
             "cron" to prop("string", "Repeat: a 5-field cron, minute hour day month weekday, e.g. \"0 9 * * 1-5\""),

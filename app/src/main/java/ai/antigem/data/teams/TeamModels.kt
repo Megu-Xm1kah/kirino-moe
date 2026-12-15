@@ -80,7 +80,7 @@ data class Member(
 ) {
     /** The agent this member runs on, or null when the saved value is no longer supported (reassign it to run again). */
     val agentKindOrNull: AgentKind? get() = runCatching { AgentKind.valueOf(agent) }.getOrNull()
-    /** False for a member saved on an agent this build no longer has (e.g. a legacy "DSH"): it is disabled, never run as another agent. */
+    /** False for a member saved on an agent this build no longer has: it is disabled, never run as another agent. */
     val hasSupportedAgent: Boolean get() = agentKindOrNull != null
     /** For display, and for callers that checked [hasSupportedAgent] first. */
     val agentKind: AgentKind get() = agentKindOrNull ?: AgentKind.CLAUDE

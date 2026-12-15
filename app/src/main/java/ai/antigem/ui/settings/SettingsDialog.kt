@@ -1261,6 +1261,7 @@ private fun MainSettingsMenu(
                     ai.antigem.domain.model.AgentKind.OPENCODE -> "OpenCode"
                     ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
                     ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
+                    ai.antigem.domain.model.AgentKind.DSH -> "DSH"
                 }
             }
         claudeOn -> L.common.claudeCode

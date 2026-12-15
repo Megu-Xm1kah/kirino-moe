@@ -101,7 +101,7 @@ object ChatMcp {
                 "read-only, the model, the project and workspace, how long ago it changed, and the open approvals in " +
                 "it. Filters combine; the tree filters walk the sidebar tree, and sort changes the order.",
             emptyList(),
-            "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, local"),
+            "agent" to prop("string", "Only this agent's chats: agy, claude, opencode, codex, dsh, local"),
             "running" to prop("boolean", "Only chats that are running"),
             "pinned" to prop("boolean", "Only pinned (true) or unpinned (false) chats"),
             "parent" to prop("string", "Only the direct children of this chat id (with recursive: every descendant)"),
@@ -152,7 +152,7 @@ object ChatMcp {
             "read_only" to prop("boolean", "Mark the chat read-only (true: the user sees a compact viewer bar instead of the input, with a Take over button) or clear it (false); omitted leaves it unchanged. A read-only chat still takes prompts from you")))
         put(tool("chat_model",
             "Change one chat's model, by id (never the chat on screen by default: naming the chat is required). " +
-                "OpenCode and Codex chats switch without the screen moving; the open chat's chip updates too.",
+                "OpenCode, Codex and DSH chats switch without the screen moving; the open chat's chip updates too.",
             listOf("id", "model"),
             "id" to prop("string", "Chat id (required: no default, so another chat is never switched by accident)"),
             "model" to prop("string", "The model's id, e.g. provider/model")))
@@ -191,11 +191,11 @@ object ChatMcp {
             "pinned" to prop("boolean", "Pin (default true) or unpin (false)")))
         put(tool("chat_mode",
             "Read the chat modes a chat or harness offers and the one in use, or switch a chat's mode. Modes are the " +
-                "harness's own pills (OpenCode's agent, Codex plan, Claude plan / manual); approval and autonomy " +
+                "harness's own pills (OpenCode's agent, Codex/DSH plan, Claude plan / manual); approval and autonomy " +
                 "policies are never modes.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
-            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex) when no chat is named"),
+            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh) when no chat is named"),
             "mode" to prop("string", "Switch the chat to this mode (needs a chat: id or the one on screen)")))
         put(tool("chat_approve",
             "Approve the tool calls a chat is waiting on, optionally only one tool by name. chat_status lists " +
@@ -233,13 +233,13 @@ object ChatMcp {
                 "the list in a few seconds. Give text to prompt it right away. Every chat started this way nests " +
                 "under the chat that started it, and a tree stays at most $MAX_TREE_DEPTH levels and $MAX_TREE_DESCENDANTS chats.",
             listOf("parent"),
-            "agent" to prop("string", "agy, claude, opencode, codex (default: the agent picked for new chats)"),
+            "agent" to prop("string", "agy, claude, opencode, codex, dsh (default: the agent picked for new chats)"),
             "parent" to prop("string", "Required: the chat that started it. Pass your own chat id from the hidden line \"Your chat id: ...\" in your messages."),
             "text" to prop("string", "The first prompt (optional)"),
             "title" to prop("string", "A name for the chat, set at once instead of renaming it later (optional)"),
             "project" to prop("string", "The project folder (optional)"),
             "model" to prop("string", "The model for that chat (optional)"),
-            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
+            "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
             "read_only" to prop("boolean", "Start it read-only: the user sees a compact viewer bar instead of the input until they take it over; you can still prompt it (optional)")))
@@ -275,10 +275,10 @@ object ChatMcp {
                 .put("items", JSONObject().put("type", "string")),
             "timeout" to prop("number", "Seconds to wait (default 10, at most 20)")))
         put(tool("chat_models",
-            "The harnesses (agy, claude, opencode, codex) and the models each one currently offers, with the " +
+            "The harnesses (agy, claude, opencode, codex, dsh) and the models each one currently offers, with the " +
                 "selected model marked, so a model id can be passed to chat_new or chat_model without guessing.",
             emptyList(),
-            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex"),
+            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh"),
             "limit" to prop("number", "How many models per harness (default 40, at most 200)")))
         put(tool("chat_kv",
             "A small key-value blackboard shared by a whole chat tree: get, set, list or delete one entry. " +
@@ -334,7 +334,7 @@ object ChatMcp {
     private fun listChecked(vm: ChatViewModel, args: JSONObject): JSONObject {
         val rawAgent = args.optString("agent").trim().lowercase()
         val agent = if (rawAgent.isBlank()) null else agentOf(rawAgent)
-            ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, local.")
+            ?: return error("Unknown agent \"$rawAgent\". Agents: agy, claude, opencode, codex, dsh, local.")
         val onlyRunning = boolArg(args, "running")
         val onlyPinned = boolArg(args, "pinned")
         val parentId = args.optString("parent").trim().takeIf { it.isNotBlank() }?.let { resolveId(it) }
@@ -564,8 +564,9 @@ object ChatMcp {
                 vm.openCodeBackend.switchModelOf(conv.id, model)
             }
             AgentKind.CODEX -> vm.codexBackend.switchModelOf(conv.id, model)
+            AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
             else -> return error(
-                "chat_model switches opencode and codex chats. A ${conv.agent.name.lowercase()} chat changes its " +
+                "chat_model switches opencode, codex and dsh chats. A ${conv.agent.name.lowercase()} chat changes its " +
                     "model in the app."
             )
         }
@@ -597,10 +598,10 @@ object ChatMcp {
     private fun models(vm: ChatViewModel, args: JSONObject): JSONObject {
         val raw = args.optString("agent").trim().lowercase()
         val only = if (raw.isBlank()) null else (agentOf(raw)
-            ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex."))
-        if (only == AgentKind.LOCAL) return error("The on-device chat is not a harness. Harnesses: agy, claude, opencode, codex.")
+            ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh."))
+        if (only == AgentKind.LOCAL) return error("The on-device chat is not a harness. Harnesses: agy, claude, opencode, codex, dsh.")
         val limit = args.optInt("limit", 40).coerceIn(1, 200)
-        val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)
+        val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
         return json(JSONObject().apply {
             put("harnesses", JSONArray().apply {
                 order.filter { only == null || it == only }.forEach { kind ->
@@ -632,6 +633,7 @@ object ChatMcp {
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
+        AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.LOCAL -> vm.localBackend.availableModels.value
     }
 
@@ -640,6 +642,7 @@ object ChatMcp {
         AgentKind.CLAUDE -> vm.claudeBackend.selectedModelId.value
         AgentKind.OPENCODE -> vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> vm.codexBackend.selectedModelId.value
+        AgentKind.DSH -> vm.dshBackend.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
 
@@ -883,6 +886,7 @@ object ChatMcp {
         if (vm.listedConversations.value.none { it.id == conv.id } && conv.id !in prompted) {
             return error("That chat has no session yet, so there is nothing to copy. Send it a prompt first.")
         }
+        if (conv.agent == AgentKind.DSH) return error("DeepSeek Harness cannot copy a chat.")
         val before = vm.currentConversation.value?.id
         vm.forkConversation(conv.id)
         // the copy becomes the chat on screen: the user sees it
@@ -972,7 +976,7 @@ object ChatMcp {
         val id = resolveId(args.optString("id").trim())
         val rawAgent = args.optString("agent").trim().lowercase()
         val wanted = if (rawAgent.isBlank()) null else agentOf(rawAgent)
-            ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex.")
+            ?: return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh.")
         val rawMode = args.optString("mode").trim().takeIf { it.isNotBlank() }
         val screen = vm.currentConversation.value
         val chat = when {
@@ -1027,6 +1031,7 @@ object ChatMcp {
         AgentKind.OPENCODE -> vm.openCodeBackend.agent.value
         AgentKind.CODEX -> if (vm.codexBackend.planMode.value) "plan" else "default"
         AgentKind.CLAUDE -> vm.claudeBackend.permissionMode.value
+        AgentKind.DSH -> if (vm.dshBackend.planMode.value) "plan" else "default"
         else -> null
     }
 
@@ -1036,6 +1041,7 @@ object ChatMcp {
         AgentKind.CODEX -> ((if (onScreen) vm.codexBackend else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id))
             ?.planMode?.value ?: vm.codexPrefs.planModeOf(id))?.let { if (it) "plan" else "default" }
         AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.permissionMode?.value
+        AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
         else -> null
     }
 
@@ -1069,6 +1075,12 @@ object ChatMcp {
                 val b = if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id)
                     ?: return "That Claude chat is not open; its mode needs a running backend."
                 b.setPermissionMode(mode)
+            }
+            AgentKind.DSH -> {
+                val mode = ChatModes.resolve(AgentKind.DSH, rawMode) ?: return "No DeepSeek Harness mode \"$rawMode\". Modes: default, plan."
+                val b = if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id)
+                    ?: return "That DeepSeek Harness chat is not open; its mode needs a running backend."
+                b.setPlanMode(mode == "plan")
             }
             else -> return "${kind.name.lowercase()} has no chat mode in Kirino."
         }
@@ -1162,6 +1174,8 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CODEX -> JarvisDriver.codexOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+            conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
+                ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             else -> return error("A ${conv.agent.name.lowercase()} chat answers its questions only while it is on screen.")
@@ -1252,12 +1266,12 @@ object ChatMcp {
         watchCreated(vm)
         val raw = args.optString("agent").trim().lowercase()
         val agent = if (raw.isBlank()) vm.newChatAgent.value else agentOf(raw)
-            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, local.")
+            ?: return error("Unknown agent \"$raw\". Agents: agy, claude, opencode, codex, dsh, local.")
         if (agent !in vm.enabledAgents.value) {
             return error("Agent ${agent.name.lowercase()} is not enabled. Enabled: ${vm.enabledAgents.value.joinToString { it.name.lowercase() }}")
         }
         val effort = args.optString("effort").trim().lowercase().takeIf { it.isNotBlank() }
-        if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)) {
+        if (effort != null && agent !in setOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
             return error("effort is not supported for ${agent.name.lowercase()} chats.")
         }
         val title = args.optString("title").trim().takeIf { it.isNotBlank() }
@@ -1269,6 +1283,7 @@ object ChatMcp {
                     if (ChatModes.resolve(agent, mode) == null) {
                         return error("No ${agent.name.lowercase()} mode \"$mode\". Modes: ${ChatModes.optionsFor(agent).joinToString { it.id }}.")
                     }
+                AgentKind.DSH -> return error("Use chat_mode after creating the chat: DeepSeek Harness switches plan mode with a command in the chat.")
                 else -> return error("mode is not supported for ${agent.name.lowercase()} chats; use chat_mode after creating it.")
             }
         }
@@ -1475,6 +1490,11 @@ object ChatMcp {
             }
             AgentKind.CODEX -> {
                 val b = codexOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
+                b.compact()
+                "backend"
+            }
+            AgentKind.DSH -> {
+                val b = dshOf(vm, conv.id) ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
                 b.compact()
                 "backend"
             }
@@ -2335,11 +2355,18 @@ object ChatMcp {
         else JarvisDriver.codexOf(id) ?: JarvisTasks.codexBackendOf(id))
             ?.takeIf { it.currentConversation.value?.id == id }
 
+    private fun dshOf(vm: ChatViewModel, id: String) =
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend
+        else JarvisDriver.dshOf(id) ?: JarvisTasks.dshBackendOf(id))
+            ?.takeIf { it.currentConversation.value?.id == id }
+
     /** The live backend's context reading for [conv] (used tokens, window), when it has one. */
     private fun contextOf(vm: ChatViewModel, conv: Conversation): Pair<Long, Long>? = when (conv.agent) {
         AgentKind.OPENCODE -> openCodeOf(vm, conv.id)?.contextUsage?.value?.let { it.used to it.limit }
         AgentKind.CLAUDE -> claudeOf(vm, conv.id)?.contextUsage?.value?.let { it.totalTokens to it.maxTokens }
         AgentKind.CODEX -> codexOf(vm, conv.id)?.contextReading?.value?.let { it.used to (it.limit ?: 0L) }
+        AgentKind.DSH -> dshOf(vm, conv.id)?.contextInfo?.value?.takeIf { it.tokens > 0 || it.window > 0 }
+            ?.let { it.tokens to it.window }
         AgentKind.AGY -> if (vm.currentConversation.value?.id == conv.id) {
             vm.agyBackend.contextUsage.value?.usage?.let { it.estimated_tokens_used.toLong() to it.max_context_tokens.toLong() }
         } else null
@@ -2364,6 +2391,7 @@ object ChatMcp {
         "agy", "antigravity" -> AgentKind.AGY
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
+        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
         "local" -> AgentKind.LOCAL
         else -> null
     }

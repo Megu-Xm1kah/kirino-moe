@@ -35,13 +35,14 @@ import java.util.concurrent.TimeUnit
  * Installed versions come from where each harness already tracks them (the bridge for agy, the Claude account
  * manager, and each harness backend's status). The latest version comes from the same service each harness's own
  * installer asks: Claude's release endpoint, OpenCode's update API and Codex's GitHub release. agy has no public
- * version manifest the app can read, so it is offered as "update with agy's own updater"; DeepSeek Harness is pinned
- * by the bridge, so its status already carries the version an update installs.
+ * version manifest the app can read, so it is offered as "update with agy's own updater"; DeepSeek Harness runs
+ * on the remote dsh-bridge (external to this phone): its version is read from that bridge's status, but an
+ * update is never run from here — it is updated on the host that runs it.
  */
 object HarnessUpdateManager {
 
     /** The harnesses this menu updates, in display order. */
-    val HARNESSES: List<AgentKind> = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)
+    val HARNESSES: List<AgentKind> = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
 
     enum class Status {
         IDLE,
@@ -61,7 +62,7 @@ object HarnessUpdateManager {
         val latestVersion: String? = null,
         val status: Status = Status.IDLE,
         val message: String? = null,
-        /** False when this machine may not run the update (agy on a connected PC). */
+        /** False when this machine may not run the update (agy on a connected PC; DSH, which is remote). */
         val canUpdate: Boolean = true
     )
 
@@ -221,6 +222,7 @@ object HarnessUpdateManager {
         coroutineScope {
             launch { runCatching { viewModel.openCodeBackend.refreshStatus() } }
             launch { runCatching { viewModel.codexBackend.refreshStatus() } }
+            launch { runCatching { viewModel.dshBackend.refreshStatus() } }
         }
         withTimeoutOrNull(4_000) {
             while (BridgeInfo.agyCli.value == null || viewModel.claudeAccount.status.value == null) delay(200)
@@ -234,7 +236,8 @@ object HarnessUpdateManager {
         val present = isInstalled(kind, viewModel)
         val latestResult = runCatching { latestVersion(kind, viewModel) }
         val latest = latestResult.getOrNull()
-        val canUpdate = !(kind == AgentKind.AGY && AuthPreferences.pcOverride != null)
+        // DSH is remote/external: shown for its version, never updated from this phone (no local Termux update).
+        val canUpdate = !(kind == AgentKind.AGY && AuthPreferences.pcOverride != null) && kind != AgentKind.DSH
         val comparison = if (latest != null && installed != null) compareSemver(latest, installed) else null
         val item = when {
             present == false -> HarnessUpdateItem(status = Status.NOT_INSTALLED)
@@ -246,6 +249,7 @@ object HarnessUpdateManager {
                 installedVersion = installed,
                 latestVersion = latest,
                 status = Status.UPDATE_AVAILABLE,
+                message = remoteNote(kind),
                 canUpdate = canUpdate
             )
             comparison != null -> HarnessUpdateItem(installedVersion = installed, latestVersion = latest, status = Status.UP_TO_DATE)
@@ -253,7 +257,7 @@ object HarnessUpdateManager {
                 installedVersion = installed,
                 latestVersion = latest,
                 status = Status.CHECK_ONLY,
-                message = L.common.failed,
+                message = remoteNote(kind) ?: L.common.failed,
                 canUpdate = canUpdate
             )
             else -> HarnessUpdateItem(
@@ -277,6 +281,7 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeAccount.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.CODEX -> vm.codexBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
+        AgentKind.DSH -> vm.dshBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.LOCAL -> null
     }
 
@@ -286,6 +291,7 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeAccount.status.value?.installed
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.installed
         AgentKind.CODEX -> vm.codexBackend.status.value?.installed
+        AgentKind.DSH -> vm.dshBackend.status.value?.installed
         AgentKind.LOCAL -> null
     }
 
@@ -300,6 +306,8 @@ object HarnessUpdateManager {
             ?.removePrefix("rust-v")
             ?.removePrefix("v")
             ?.takeIf { it.isNotBlank() }
+        // the bridge pins the dsh version it supports, and its status carries that pin.
+        AgentKind.DSH -> vm.dshBackend.status.value?.pinned_version?.takeIf { it.isNotBlank() }
         AgentKind.LOCAL -> null
     }
 
@@ -327,6 +335,7 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeConfig.cliJob.value?.running == true
         AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.running == true
         AgentKind.CODEX -> vm.codexBackend.cliJob.value?.running == true
+        AgentKind.DSH -> vm.dshBackend.cliJob.value?.running == true
         AgentKind.LOCAL -> false
     }
 
@@ -340,6 +349,11 @@ object HarnessUpdateManager {
         try {
             if (kind == AgentKind.AGY && AuthPreferences.pcOverride != null) {
                 setItem(kind) { it.copy(status = Status.CHECK_ONLY, message = L.agents.agentStatusUi.agyUpdatesAreDisabledOnThisPc) }
+                return
+            }
+            if (kind == AgentKind.DSH) {
+                // remote/external: never run a (local Termux) update for DSH from this phone
+                setItem(kind) { it.copy(status = Status.CHECK_ONLY, canUpdate = false, message = remoteNote(kind)) }
                 return
             }
             if (isInstalled(kind, vm) == false) {
@@ -438,6 +452,10 @@ object HarnessUpdateManager {
                 vm.codexBackend.refreshCliJob()
                 withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
             }
+            AgentKind.DSH -> {
+                vm.dshBackend.refreshCliJob()
+                withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
+            }
             AgentKind.LOCAL -> Unit
         }
     }
@@ -447,6 +465,11 @@ object HarnessUpdateManager {
         AgentKind.CLAUDE -> vm.claudeConfig.startCliJob("update", onFinished)
         AgentKind.OPENCODE -> vm.openCodeBackend.startCliJob("update", onFinished)
         AgentKind.CODEX -> vm.codexBackend.startCliJob("update", onFinished)
+        // DSH runs on the remote bridge: no update is ever started for it from this phone (see runUpdate's guard).
+        AgentKind.DSH -> {
+            onFinished(false)
+            null
+        }
         AgentKind.LOCAL -> {
             onFinished(false)
             null
@@ -467,9 +490,14 @@ object HarnessUpdateManager {
             }
             AgentKind.OPENCODE -> runCatching { vm.openCodeBackend.refreshStatus() }
             AgentKind.CODEX -> runCatching { vm.codexBackend.refreshStatus() }
+            AgentKind.DSH -> runCatching { vm.dshBackend.refreshStatus() }
             AgentKind.LOCAL -> Unit
         }
     }
+
+    /** Why DSH shows no Update button: it runs on the remote bridge and is updated there. Null for local harnesses. */
+    private fun remoteNote(kind: AgentKind): String? =
+        if (kind == AgentKind.DSH) "Runs on the remote server: update DeepSeek Harness there, not from this phone." else null
 
     private fun setItem(kind: AgentKind, transform: (HarnessUpdateItem) -> HarnessUpdateItem) {
         _items.update { map -> map + (kind to transform(map[kind] ?: HarnessUpdateItem())) }

@@ -89,6 +89,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Local: on-device models run by the app (LiteRT-LM), plain chat without tools or app context. */
     val localBackend = ai.antigem.data.agent.local.LocalChatBackend(application, viewModelScope, store)
 
+    /** DeepSeek Harness: one remote `dsh` on the configured dsh-bridge host for all its chats (Phase 2A data layer; its UI follows in 2B). */
+    val dshPrefs = ai.antigem.data.agent.dsh.DshPreferences(application)
+    val dshBackend = ai.antigem.data.agent.dsh.DshChatBackend(application, viewModelScope, store, dshPrefs, toolPreviews = true)
+
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
     val activeAgent: StateFlow<AgentKind> = store.currentConversation
         .map { it?.agent ?: AgentKind.AGY }
@@ -118,6 +122,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val isOpenCodeActive get() = store.currentConversation.value?.agent == AgentKind.OPENCODE
     private val isCodexActive get() = store.currentConversation.value?.agent == AgentKind.CODEX
     private val isLocalActive get() = store.currentConversation.value?.agent == AgentKind.LOCAL
+    private val isDshActive get() = store.currentConversation.value?.agent == AgentKind.DSH
 
     /** Agent used for new chats, picked on the empty chat screen (remembered). */
     val newChatAgent: StateFlow<AgentKind> = claudePrefs.newChatAgent
@@ -136,6 +141,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val isOpenCodeEnabled get() = AgentKind.OPENCODE in enabledAgents.value
     private val isCodexEnabled get() = AgentKind.CODEX in enabledAgents.value
     private val isLocalEnabled get() = AgentKind.LOCAL in enabledAgents.value
+    private val isDshEnabled get() = AgentKind.DSH in enabledAgents.value
 
     /**
      * Applies an agent selection: saves it, starts / stops Claude Code in the app, leaves a chat of a disabled
@@ -156,6 +162,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (AgentKind.OPENCODE in agents) openCodeBackend.start() else openCodeBackend.stop()
         if (AgentKind.CODEX in agents) codexBackend.start() else codexBackend.stop()
         if (AgentKind.LOCAL in agents) localBackend.start() else localBackend.stop()
+        if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         val cur = store.currentConversation.value
         if (cur == null || cur.agent !in agents) startNewChat()
         if (firstChoice) {
@@ -170,8 +177,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 server.autoStartOnAppLaunch(getApplication())
             }
-        } else if (before - AgentKind.LOCAL != agents - AgentKind.LOCAL) {
-            // (the Local agent runs in the app, not on the server: turning it on or off needs no restart)
+        } else if (before - AgentKind.LOCAL - AgentKind.DSH != agents - AgentKind.LOCAL - AgentKind.DSH) {
+            // (the Local agent runs in the app, not on the server, and DSH runs on its remote bridge:
+            // turning either on or off needs no bridge restart)
             // stop the server completely, then restart the app: it starts the server again with the new agents
             viewModelScope.launch {
                 _isApplyingAgents.value = true
@@ -248,6 +256,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 mode?.let { ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, it) }
                     ?.let { codexPrefs.setPlanModeOf(id, it == "plan") }
             }
+            AgentKind.DSH -> {
+                if (model.isNotBlank()) dshBackend.switchModelOf(id, model, effort)
+            }
             AgentKind.LOCAL -> Unit
         }
         // the folder is applied only while the chat is the one on screen (or on the sending background backend)
@@ -260,6 +271,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.CLAUDE -> (claude ?: claudeBackend).setWorkspaceOfNewChat(uri)
                 AgentKind.OPENCODE -> openCodeBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.CODEX -> codexBackend.setWorkspaceOfNewChat(uri)
+                AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(uri)
                 AgentKind.LOCAL -> Unit
             }
         }
@@ -271,6 +283,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun openCodeNotSupported(action: String) {
         ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.actionIsNotAvailableInOpencode(action), ai.antigem.ui.components.ChatToastType.INFO)
+    }
+
+    private fun dshNotSupported(action: String) {
+        ai.antigem.ui.components.AppToastHelper.showToast(L.chat.viewModel.actionIsNotAvailableInDeepseek(action), ai.antigem.ui.components.ChatToastType.INFO)
     }
 
     private fun codexNotSupported(action: String) {
@@ -488,6 +504,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 openCodeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 claudeBackend.startNewChat()
             }
             AgentKind.OPENCODE -> {
@@ -495,6 +512,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 openCodeBackend.startNewChat()
             }
             AgentKind.CODEX -> {
@@ -502,6 +520,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 codexBackend.startNewChat()
             }
             AgentKind.LOCAL -> {
@@ -509,13 +528,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 codexBackend.detach()
+                dshBackend.detach()
                 localBackend.startNewChat()
+            }
+            AgentKind.DSH -> {
+                agyBackend.detach()
+                claudeBackend.detach()
+                openCodeBackend.detach()
+                codexBackend.detach()
+                localBackend.detach()
+                dshBackend.startNewChat()
             }
             AgentKind.AGY -> {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 agyBackend.startNewChat()
             }
         }
@@ -530,6 +559,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 openCodeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 claudeBackend.selectConversation(id)
             }
             AgentKind.OPENCODE -> {
@@ -537,6 +567,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 openCodeBackend.selectConversation(id)
             }
             AgentKind.CODEX -> {
@@ -544,6 +575,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 codexBackend.selectConversation(id)
             }
             AgentKind.LOCAL -> {
@@ -551,13 +583,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 codexBackend.detach()
+                dshBackend.detach()
                 localBackend.selectConversation(id)
+            }
+            AgentKind.DSH -> {
+                agyBackend.detach()
+                claudeBackend.detach()
+                openCodeBackend.detach()
+                codexBackend.detach()
+                localBackend.detach()
+                dshBackend.selectConversation(id)
             }
             AgentKind.AGY -> {
                 claudeBackend.detach()
                 openCodeBackend.detach()
                 codexBackend.detach()
                 localBackend.detach()
+                dshBackend.detach()
                 agyBackend.selectConversation(id)
             }
         }
@@ -593,6 +635,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.CLAUDE -> claudeBackend.conversations
                 AgentKind.OPENCODE -> openCodeBackend.conversations
                 AgentKind.CODEX -> codexBackend.conversations
+                AgentKind.DSH -> dshBackend.conversations
                 AgentKind.LOCAL -> localBackend.conversations
             }
             withTimeoutOrNull(if (agent == AgentKind.AGY) 20_000L else 8_000L) { list.first { it.isNotEmpty() } }
@@ -674,6 +717,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.OPENCODE -> openCodeBackend.deleteConversation(id)
             AgentKind.CODEX -> codexBackend.deleteConversation(id)
             AgentKind.LOCAL -> localBackend.deleteConversation(id)
+            AgentKind.DSH -> dshBackend.deleteConversation(id)
             AgentKind.AGY -> agyBackend.deleteConversation(id)
         }
         // files the app copied for this chat go with it (never the user's own files picked in Files)
@@ -1050,6 +1094,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (isLocalActive) localBackend.editMessage(targetMsg.id, restored)
+        else if (isDshActive) dshNotSupported(L.chat.viewModel.editingASentMessage)
         else if (isCodexActive) codexBackend.editMessage(targetMsg.id, restored)
         else if (isOpenCodeActive) openCodeBackend.editMessage(targetMsg.id, restoreCode, restored)
         else claudeBackend.editMessage(targetMsg.id, restoreCode, restored)
@@ -1065,6 +1110,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun loadCodexMessages(conversationId: String): List<ChatMessage> = codexBackend.loadMessages(conversationId)
 
     /** Sidebar export / share of a DeepSeek Harness chat that is not open. */
+    suspend fun loadDshMessages(conversationId: String): List<ChatMessage> = dshBackend.loadMessages(conversationId)
 
     /** Sidebar export / share of a Local chat that is not open. */
     suspend fun loadLocalMessages(conversationId: String): List<ChatMessage> = localBackend.loadMessages(conversationId)
@@ -1075,6 +1121,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.OPENCODE -> openCodeBackend.renameConversation(id, title)
             AgentKind.CODEX -> codexBackend.renameConversation(id, title)
             AgentKind.LOCAL -> localBackend.renameConversation(id, title)
+            AgentKind.DSH -> dshBackend.renameConversation(id, title)
             AgentKind.AGY -> agyBackend.renameConversation(id, title)
         }
     }
@@ -1086,6 +1133,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.OPENCODE -> openCodeBackend.setArchived(id, archived)
             AgentKind.CODEX -> codexBackend.setArchived(id, archived)
             AgentKind.LOCAL -> localBackend.setArchived(id, archived)
+            AgentKind.DSH -> dshBackend.setArchived(id, archived)
             AgentKind.AGY -> agyBackend.setArchived(id, archived)
         }
     }
@@ -1099,13 +1147,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isOpenCodeActive -> openCodeBackend.stopStreaming()
         isCodexActive -> codexBackend.stopStreaming()
         isLocalActive -> localBackend.stopStreaming()
+        isDshActive -> dshBackend.stopStreaming()
         else -> agyBackend.stopStreaming()
     }
 
     /** Messages sent while the agent was working, waiting to be delivered (queued-messages card). */
     val queuedMessages = byAgent(agyBackend.queuedMessages, claudeBackend.queuedMessages, noQueued, codexBackend.queuedMessages, noQueued)
-    fun sendQueuedNow(id: String) { if (isCodexActive) codexBackend.sendQueuedNow(id) else if (isClaudeActive) claudeBackend.sendQueuedNow(id) else if (!isOpenCodeActive && !isLocalActive) agyBackend.sendQueuedNow(id) }
-    fun deleteQueued(id: String) { if (isCodexActive) codexBackend.deleteQueued(id) else if (!isClaudeActive && !isOpenCodeActive && !isLocalActive) agyBackend.deleteQueued(id) }
+    fun sendQueuedNow(id: String) { if (isDshActive) dshBackend.sendQueuedNow(id) else if (isCodexActive) codexBackend.sendQueuedNow(id) else if (isClaudeActive) claudeBackend.sendQueuedNow(id) else if (!isOpenCodeActive && !isLocalActive) agyBackend.sendQueuedNow(id) }
+    fun deleteQueued(id: String) { if (isDshActive) dshBackend.deleteQueued(id) else if (isCodexActive) codexBackend.deleteQueued(id) else if (!isClaudeActive && !isOpenCodeActive && !isLocalActive) agyBackend.deleteQueued(id) }
     fun applyQuotaSummary(summary: ai.antigem.domain.model.QuotaSummaryResponse) = agyBackend.applyQuotaSummary(summary)
     fun refreshQuotas(force: Boolean = true, showToastFeedback: Boolean = false) {
         if (isLocalActive) {
@@ -1378,6 +1427,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         AgentKind.CLAUDE -> claudeBackend
         AgentKind.OPENCODE -> openCodeBackend
         AgentKind.CODEX -> codexBackend
+        AgentKind.DSH -> dshBackend
         AgentKind.LOCAL -> localBackend
         else -> agyBackend
     }
@@ -2248,6 +2298,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     AgentKind.CODEX -> codexBackend.refreshSkills()
                     AgentKind.AGY -> ai.antigem.data.remote.SlashCommandsCache.refresh()
                     AgentKind.OPENCODE -> openCodeBackend.refreshSlashCommands()
+                    AgentKind.DSH -> dshBackend.refreshSkills()
                     AgentKind.LOCAL -> {}
                 }
             }

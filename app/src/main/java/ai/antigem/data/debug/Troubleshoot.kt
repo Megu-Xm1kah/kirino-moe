@@ -53,7 +53,7 @@ import java.util.concurrent.TimeUnit
 object Troubleshoot {
     enum class Level { OK, INFO, WARN, BAD }
     enum class Action { RESTART_SERVER, STOP_AGY_PROCESSES, OPEN_SERVERS, OPEN_AGY_CLI, OPEN_AGENTS }
-    enum class Kind { SETUP, NETWORK, BRIDGE, AGY, CLAUDE, OPENCODE, CODEX, INTERNET, PROCESSES }
+    enum class Kind { SETUP, NETWORK, BRIDGE, AGY, CLAUDE, OPENCODE, CODEX, DSH, INTERNET, PROCESSES }
 
     data class Finding(
         val level: Level,
@@ -119,6 +119,7 @@ object Troubleshoot {
     // ---- run ------------------------------------------------------------------------------------------------------
 
     private class Facts {
+        var appContext: Context? = null
         var localPhone = false
         var chroot = false
         var remote = false
@@ -155,7 +156,7 @@ object Troubleshoot {
     suspend fun run(context: Context, onStep: (String) -> Unit): Result = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val started = System.currentTimeMillis()
-        val f = Facts()
+        val f = Facts().apply { appContext = app }
         val sections = mutableListOf<Section>()
         val logs = mutableListOf<Log>()
         val T = L.settings.troubleshoot
@@ -291,6 +292,7 @@ object Troubleshoot {
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> L.common.codex
         AgentKind.LOCAL -> "On-device"
+        AgentKind.DSH -> L.common.deepseekHarness
     }
 
     // ---- network --------------------------------------------------------------------------------------------------
@@ -653,9 +655,10 @@ object Troubleshoot {
         val reachable = f.healthDirect?.ok == true && f.statusCode == 200
         val client = AgyBridgeService.instance.client.newBuilder()
             .readTimeout(30, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
+        // DSH is not on the local bridge anymore: it runs on the remote dsh-bridge, probed separately below.
         val kinds = listOf(AgentKind.AGY to "/api/agy/cli", AgentKind.CLAUDE to "/api/claude/status",
             AgentKind.OPENCODE to "/api/opencode/status", AgentKind.CODEX to "/api/codex/status")
-        kinds.filter { it.first in f.agentsOn }.map { (kind, path) ->
+        val localProbed = kinds.filter { it.first in f.agentsOn }.map { (kind, path) ->
             async {
                 val on = kind in f.agentsOn
                 val json = if (on && reachable) get(client, f.bridgeUrl + path).let { (code, body) ->
@@ -663,7 +666,26 @@ object Troubleshoot {
                 } else null
                 kind to json
             }
-        }.awaitAll().onEach { (kind, json) -> f.agents[kind] = json }.map { (kind, json) ->
+        }.awaitAll()
+        localProbed.forEach { (kind, json) -> f.agents[kind] = json }
+        val dshJson: JSONObject? = if (AgentKind.DSH in f.agentsOn) {
+            val ctx = f.appContext
+            val remote = if (ctx == null) null else runCatching {
+                val st = ai.antigem.data.agent.dsh.DshBridgeClient(ai.antigem.data.agent.dsh.DshPreferences(ctx))
+                    .status().getOrThrow()
+                JSONObject().apply {
+                    put("installed", st.installed)
+                    put("version", st.version)
+                    put("running", st.running)
+                    put("starting", st.starting)
+                    st.uptime_seconds?.let { put("uptime_seconds", it) }
+                    put("logs", JSONArray(st.logs))
+                    st.error?.let { put("error", it) }
+                }
+            }.getOrElse { e -> JSONObject().put("error", e.message ?: e.javaClass.simpleName) }
+            remote?.also { f.agents[AgentKind.DSH] = it }
+        } else null
+        (localProbed + listOfNotNull(if (AgentKind.DSH in f.agentsOn) AgentKind.DSH to dshJson else null)).map { (kind, json) ->
             val rows = mutableListOf<Row>()
             if (kind !in f.agentsOn) {
                 rows += Row(T.state, T.turnedOff)
@@ -691,6 +713,7 @@ object Troubleshoot {
                 AgentKind.CLAUDE -> Kind.CLAUDE
                 AgentKind.OPENCODE -> Kind.OPENCODE
                 AgentKind.CODEX -> Kind.CODEX
+                AgentKind.DSH -> Kind.DSH
                 // (not a server agent: never in the list above)
                 AgentKind.LOCAL -> Kind.AGY
             }
@@ -874,7 +897,7 @@ object Troubleshoot {
         rep?.optJSONArray("net")?.objects()?.filter { !it.optBoolean("ok") }?.forEach { n ->
             out += Finding(Level.WARN, T.fNetTitle(n.str("name")), n.str("error"), T.fNetFix)
         }
-        for (kind in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY)) {
+        for (kind in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.AGY)) {
             if (kind !in f.agentsOn) continue
             val json = f.agents[kind] ?: continue
             val installed = json.optBoolean("installed", json.has("version"))

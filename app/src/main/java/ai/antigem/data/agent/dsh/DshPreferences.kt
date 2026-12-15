@@ -1,0 +1,116 @@
+package ai.antigem.data.agent.dsh
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * dsh choices the app remembers: the model and reasoning effort for new chats. A model is "provider/model" (provider
+ * ids never hold a "/", model ids may: "openrouter/deepseek/deepseek-v4-flash"). Blank = dsh's default route
+ * (Settings → DeepSeek Harness → Providers).
+ */
+class DshPreferences(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+
+    private val _model = MutableStateFlow(prefs.getString(KEY_MODEL, "").orEmpty())
+    val model: StateFlow<String> = _model.asStateFlow()
+
+    private val _effort = MutableStateFlow(prefs.getString(KEY_EFFORT, "").orEmpty())
+    /** Reasoning effort ("low", "high", "max"…); blank = the model's default. */
+    val effort: StateFlow<String> = _effort.asStateFlow()
+
+    fun setModel(id: String) {
+        prefs.edit().putString(KEY_MODEL, id).apply()
+        _model.value = id
+    }
+
+    fun setEffort(effort: String) {
+        prefs.edit().putString(KEY_EFFORT, effort).apply()
+        _effort.value = effort
+    }
+
+    // ---- remote dsh-bridge (Phase 2A: dsh runs on a Linux host, not in Termux) ----
+
+    private val _remoteUrl = MutableStateFlow(prefs.getString(KEY_REMOTE_URL, "").orEmpty())
+    /**
+     * Base URL of the remote dsh-bridge, e.g. `https://xxx.instabox…/?_token=abc` (instabox-port embeds its
+     * access token as a query parameter, preserved on every request) or `http://127.0.0.1:4196`. Blank = not set up.
+     */
+    val remoteUrl: StateFlow<String> = _remoteUrl.asStateFlow()
+
+    private val _remoteToken = MutableStateFlow(prefs.getString(KEY_REMOTE_TOKEN, "").orEmpty())
+    /** The `DSH_BRIDGE_TOKEN` the remote dsh-bridge requires (sent as `Authorization: Bearer …`). */
+    val remoteToken: StateFlow<String> = _remoteToken.asStateFlow()
+
+    private val _mcpRelayEnabled = MutableStateFlow(prefs.getBoolean(KEY_MCP_RELAY, true))
+    /** Whether dsh on the remote host may call this phone's MCP endpoints back over the relay WebSocket. */
+    val mcpRelayEnabled: StateFlow<Boolean> = _mcpRelayEnabled.asStateFlow()
+
+    init {
+        noteRemoteConfig(_remoteUrl.value, _remoteToken.value)
+    }
+
+    fun setRemoteUrl(url: String) {
+        val v = url.trim()
+        prefs.edit().putString(KEY_REMOTE_URL, v).apply()
+        _remoteUrl.value = v
+        noteRemoteConfig(v, _remoteToken.value)
+    }
+
+    fun setRemoteToken(token: String) {
+        val v = token.trim()
+        prefs.edit().putString(KEY_REMOTE_TOKEN, v).apply()
+        _remoteToken.value = v
+        noteRemoteConfig(_remoteUrl.value, v)
+    }
+
+    fun setMcpRelayEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MCP_RELAY, enabled).apply()
+        _mcpRelayEnabled.value = enabled
+    }
+
+    /** A remote bridge is usable only with both its URL and its token (see [DshBridgeClient]). */
+    fun isRemoteConfigured(): Boolean = _remoteUrl.value.isNotBlank() && _remoteToken.value.isNotBlank()
+
+    /** The model picker's provider chip last picked ("" = All). */
+    fun pickerProvider(): String = prefs.getString(KEY_PICKER_PROVIDER, "").orEmpty()
+
+    fun setPickerProvider(id: String) {
+        prefs.edit().putString(KEY_PICKER_PROVIDER, id).apply()
+    }
+
+    companion object {
+        private const val KEY_MODEL = "model"
+        private const val KEY_EFFORT = "effort"
+        private const val KEY_PICKER_PROVIDER = "picker_provider"
+        internal const val KEY_REMOTE_URL = "remote_url"
+        internal const val KEY_REMOTE_TOKEN = "remote_token"
+        internal const val KEY_MCP_RELAY = "mcp_relay_enabled"
+
+        /**
+         * Process-wide snapshot of the remote URL/token, kept fresh by every instance (they all read the same
+         * prefs file). [DshTranscript] builds picture URLs from it: its companion holds no prefs instance, and
+         * picture loading sends no `Authorization` header, so the URL carries the token as a query parameter.
+         */
+        @Volatile
+        private var remoteSnapshot: Pair<String, String> = "" to ""
+
+        internal fun noteRemoteConfig(url: String, token: String) {
+            remoteSnapshot = url.trim() to token.trim()
+        }
+
+        /** The last remote URL/token any [DshPreferences] instance was given ("" to "" until one is created). */
+        fun remoteSnapshot(): Pair<String, String> = remoteSnapshot
+
+        /** "provider" + "model" → "provider/model" ("" when either is missing). */
+        fun join(provider: String?, model: String?): String =
+            if (provider.isNullOrBlank() || model.isNullOrBlank()) "" else "$provider/$model"
+
+        /** "provider/model" → provider. */
+        fun providerOf(id: String): String = id.substringBefore('/', "")
+
+        /** "provider/model" → model. */
+        fun modelOf(id: String): String = id.substringAfter('/', id)
+    }
+}

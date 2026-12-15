@@ -15,6 +15,7 @@ object ChatModes {
         Option("default", "Manual"),
         Option("plan", "Plan")
     )
+    private val DSH = listOf(Option("default", "Default"), Option("plan", "Plan"))
 
     /** OpenCode's agents that always exist; its own agents are read from the backend. */
     val OPEN_CODE_FALLBACK = listOf(Option("build", "Build"), Option("plan", "Plan"))
@@ -23,6 +24,7 @@ object ChatModes {
         AgentKind.OPENCODE -> OPEN_CODE_FALLBACK
         AgentKind.CODEX -> CODEX
         AgentKind.CLAUDE -> CLAUDE
+        AgentKind.DSH -> DSH
         AgentKind.AGY, AgentKind.LOCAL -> emptyList()
     }
 
