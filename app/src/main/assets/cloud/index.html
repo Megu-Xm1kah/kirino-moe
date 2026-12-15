@@ -270,6 +270,9 @@ const K = {
  home: 0xff50, end: 0xff57, pageup: 0xff55, pagedown: 0xff56,
  left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54,
  ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, meta: 0xffeb, print: 0xff61, space: 0x0020,
+ insert: 0xff63, menu: 0xff67, capslock: 0xffe5, pause: 0xff13,
+ scrolllock: 0xff14, numlock: 0xff7f, plus: 0x002b, minus: 0x002d,
+ volup: 0x1008ff13, voldown: 0x1008ff11, mute: 0x1008ff12,
 };
 const SPECIAL = {
  Enter: K.enter, Backspace: K.backspace, Tab: K.tab, Escape: K.esc, Delete: K.delete,
@@ -738,6 +741,17 @@ function keysymForToken(token) {
  if (t === 'up' || t === 'arrowup') return K.up;
  if (t === 'right' || t === 'arrowright') return K.right;
  if (t === 'down' || t === 'arrowdown') return K.down;
+ if (t === 'insert' || t === 'ins') return K.insert;
+ if (t === 'menu' || t === 'context') return K.menu;
+ if (t === 'capslock' || t === 'caps') return K.capslock;
+ if (t === 'pause' || t === 'break') return K.pause;
+ if (t === 'scrolllock') return K.scrolllock;
+ if (t === 'numlock') return K.numlock;
+ if (t === 'plus') return K.plus;
+ if (t === 'minus') return K.minus;
+ if (t === 'volup' || t === 'volumeup') return K.volup;
+ if (t === 'voldown' || t === 'volumedown') return K.voldown;
+ if (t === 'mute' || t === 'volumemute') return K.mute;
  if (/^f([1-9]|1[0-2])$/.test(t)) return SPECIAL['F' + t.slice(1)];
  if (K[t] !== undefined) return K[t];
  if (t.length === 1 && t.codePointAt(0) < 128) return keysymForChar(t);
