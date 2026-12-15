@@ -9,16 +9,14 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76;--edge:8px}
-html,body{height:100%}
+html,body{height:100%;touch-action:none}
 body{margin:0;background:var(--bg);color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
-main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var(--ink)}
+main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var(--ink);touch-action:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 #pad{position:absolute;inset:0;overflow:hidden;background:var(--ink);touch-action:none;cursor:crosshair;-webkit-tap-highlight-color:transparent}
-#scene{position:absolute;inset:0;transform-origin:0 0}
+#scene{position:absolute;inset:0;transform-origin:0 0;touch-action:none}
 #scene canvas{display:block;pointer-events:none}
 #cursor{position:absolute;left:0;top:0;pointer-events:none;z-index:3;will-change:transform;display:none}
-#tip{position:absolute;left:0;right:0;top:max(8px,env(safe-area-inset-top));z-index:2;text-align:center;pointer-events:none;font-size:12px;text-shadow:0 1px 3px #000}
-#tip span{display:inline-block;max-width:94%;padding:5px 11px;border-radius:16px;background:#191528ba;line-height:1.5}
 #rail{position:absolute;right:max(var(--edge),env(safe-area-inset-right));bottom:max(var(--edge),env(safe-area-inset-bottom));z-index:10;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-height:calc(100% - 16px);touch-action:manipulation}
 #rail[data-side="left"]{right:auto;left:max(var(--edge),env(safe-area-inset-left));align-items:flex-start}
 #railMenu{display:flex;flex-direction:column;gap:2px;max-height:calc(100dvh - 84px);overflow-y:auto;overscroll-behavior:contain;padding:4px;border:1px solid #ffffff2e;border-radius:17px;background:#1d192df5;box-shadow:0 8px 24px #08052466;touch-action:pan-y;scrollbar-width:none}
@@ -86,7 +84,6 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
  #quickMenu{gap:1px;padding:3px;border-radius:14px;max-height:calc(100dvh - 60px)}
  #quickMenu button{height:32px;min-width:44px;border-radius:10px;font-size:11px}
  #quickHandle{width:26px;height:44px}
- #tip{display:none}
  #panel{width:min(300px,calc(100vw - 118px));max-height:calc(100% - 12px);padding:10px;gap:7px}
  #panel p{display:none}
  #keys{right:54px;bottom:max(6px,env(safe-area-inset-bottom));width:min(90vw,420px);max-width:calc(100vw - 118px)}
@@ -105,7 +102,6 @@ main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var
   <div id="scene"></div>
   <svg id="cursor" width="18" height="22" viewBox="0 0 25 30" aria-hidden="true"><path d="M2 2L22 17 13 18 9 27Z" fill="#21192f" stroke="white" stroke-width="2"/></svg>
  </article>
- <div id="tip"><span id="tipText">Watch only · Drag to pan · Pinch to zoom</span></div>
 
  <aside id="rail" data-side="right" aria-label="Desktop controls">
   <div id="railMenu">
@@ -206,11 +202,6 @@ const $ = id => document.getElementById(id);
 const app = $('app'), pad = $('pad'), scene = $('scene'), cursor = $('cursor'), rail = $('rail'), handle = $('handle'), panel = $('panel'), kbd = $('type'), keys = $('keys'), quickRail = $('quickRail'), quickMenu = $('quickMenu'), quickHandle = $('quickHandle');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const MODE_HINT = [
- 'Watch only · Drag to pan · Pinch to zoom',
- 'Drag to move · Tap to click · Hold to drag · Two fingers to scroll',
- 'Touch the desktop · Hold to drag · Two fingers to scroll · Pinch to zoom',
-];
 const MODE_NAMES = ['watch', 'trackpad', 'direct'];
 
 // The native app owns settings and passes them in the fragment; nothing is stored here.
@@ -248,7 +239,7 @@ let moveFb = null;            // pending direct-touch framebuffer target
 let padBox = null;            // cached pad rect (stable between viewport changes)
 let baseCanvas = null;        // cached unscaled canvas rect relative to pad, keyed by fb size
 let sceneKey = '', cursorKey = '';
-const PTR_INTERVAL_MS = 33;   // throttle outbound pointer moves to ~30 Hz
+const PTR_INTERVAL_MS = 25;   // throttle outbound pointer moves to ~40 Hz
 let ptrTimer = 0, ptrLast = 0, ptrPending = false, ptrPendingMask = 0;
 let zoomRaf = 0, zoomAnchor = null, zoomLatest = null; // coalesced pinch zoom frame
 let fbPaused = false, fbUpdateDeferred = false, fbWasContinuous = false;
@@ -273,7 +264,6 @@ let holdTimer = 0, gesture = '', scrollAcc = 0;
 const heldMods = new Map();   // hardware modifier code -> keysym
 const armed = new Set();      // one-shot soft modifiers
 let fnLayer = false;          // F1-F12 layer of the on-screen key strip
-let hintTimer = 0;
 
 const K = {
  backspace: 0xff08, tab: 0xff09, enter: 0xff0d, esc: 0xff1b, delete: 0xffff,
@@ -297,13 +287,7 @@ for (let i = 1; i <= 12; i++) KEY_BUTTON['f' + i] = [SPECIAL['F' + i]];
 function fbReady() { return live && r && r._sock && r._fbWidth > 0 && r._fbHeight > 0; }
 function canInput() { return fbReady() && mode !== 0; }
 function keyboardActive() { return document.activeElement === kbd; }
-function modeHint() { return MODE_HINT[mode]; }
-
-function hint(text) {
- $('tipText').textContent = text;
- clearTimeout(hintTimer);
- if (text !== modeHint()) hintTimer = setTimeout(() => hint(modeHint()), 1600);
-}
+function hint() {}
 function setState(text, color) {
  $('state').textContent = text;
  const dot = $('dot');
@@ -466,7 +450,10 @@ function flushMove() {
   px = fb.x; py = fb.y;
  } else {
   if (!dx && !dy) return;
-  px += dx * speed; py += dy * speed;
+  const b = canvasRect();
+  const sx = b ? r._fbWidth / Math.max(1, b.width) : 1;
+  const sy = b ? r._fbHeight / Math.max(1, b.height) : 1;
+  px += dx * sx * speed; py += dy * sy * speed;
  }
  placeCursor();
  sendPtr(dragging ? 1 : 0);
@@ -556,12 +543,13 @@ function keepCursorVisible() {
 /* ---------- pointer gestures ---------- */
 
 pad.addEventListener('contextmenu', e => e.preventDefault());
+pad.addEventListener('touchstart', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+pad.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 
 pad.addEventListener('pointerdown', e => {
  if (!panel.hidden) { panel.hidden = true; return; }
  if (!fbReady()) return;
  flushMove();
- try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
  const p = pos(e);
  points.set(e.pointerId, p);
  if (points.size > 1) {
@@ -594,7 +582,7 @@ function directTo(e) {
  return f.inside;
 }
 
-pad.addEventListener('pointermove', e => {
+function handlePointerMove(e) {
  if (!points.has(e.pointerId)) return;
  const p = pos(e);
  points.set(e.pointerId, p);
@@ -640,9 +628,20 @@ pad.addEventListener('pointermove', e => {
  if (!f.inside) { muted = true; queuePan(dx, dy); return; }
  muted = false;
  queueDirect(f.x, f.y);
+}
+
+window.addEventListener('pointermove', e => {
+ if (!points.has(e.pointerId)) return;
+ if (e.pointerType === 'mouse' && e.buttons === 0) { cancelPointers(); return; }
+ if (e.cancelable) e.preventDefault();
+ let evs = [e];
+ if (e.getCoalescedEvents) {
+  try { const list = e.getCoalescedEvents(); if (list && list.length) evs = list; } catch (err) { /* ignore */ }
+ }
+ for (const ev of evs) handlePointerMove(ev);
 });
 
-pad.addEventListener('pointerup', e => {
+window.addEventListener('pointerup', e => {
  if (!points.delete(e.pointerId)) return;
  if (points.size) return;
 
@@ -680,8 +679,8 @@ function cancelPointers() {
  multi = false; moved = false; gesture = '';
  render();
 }
-pad.addEventListener('pointercancel', cancelPointers);
-pad.addEventListener('lostpointercapture', e => { if (points.has(e.pointerId)) cancelPointers(); });
+window.addEventListener('pointercancel', e => { if (points.has(e.pointerId)) cancelPointers(); });
+window.addEventListener('blur', () => { if (points.size || dragging) cancelPointers(); });
 
 pad.addEventListener('wheel', e => {
  e.preventDefault();
@@ -926,7 +925,6 @@ function setMode(m) {
  if (mode === 0) { kbd.blur(); showKeys(false); }
  $('kbd').disabled = mode === 0;
  syncPanel();
- hint(modeHint());
  panel.hidden = true;
  $('settings').setAttribute('aria-expanded', 'false');
  render();
@@ -1309,7 +1307,6 @@ window.addEventListener('pagehide', () => {
 $('kbd').disabled = mode === 0;
 syncPanel();
 syncArmed();
-hint(modeHint());
 restoreView();
 renderQuickKeys();
 setSide(rail.dataset.side, false);
