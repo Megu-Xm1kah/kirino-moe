@@ -62,6 +62,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
@@ -402,6 +403,13 @@ private fun SetupScreen(onClose: () -> Unit) {
     var colabStatusLoading by remember { mutableStateOf(false) }
     var colabBooting by remember { mutableStateOf(false) }
     var colabStopping by remember { mutableStateOf(false) }
+    var colabRepairing by remember { mutableStateOf(false) }
+    var colabConnecting by remember { mutableStateOf(false) }
+    var colabProgress by remember { mutableStateOf<String?>(null) }
+    // Boot/stop busy derives from its own flags; repair/connect are tracked separately
+    // above so settle/resume effects can never clear a manual repair mid-flight.
+    val colabBusy = colabBooting || colabStopping
+    val colabAnyBusy = colabBusy || colabRepairing || colabConnecting
     var colabBootStatus by remember { mutableStateOf<String?>(null) }
     var colabError by remember { mutableStateOf<String?>(null) }
     var confirmStopColabVm by remember { mutableStateOf<String?>(null) }
@@ -511,6 +519,38 @@ private fun SetupScreen(onClose: () -> Unit) {
         }
     }
 
+    fun repairColabTunnel() {
+        if (!saveColabPrefs()) return
+        colabError = null
+        colabRepairing = true
+        colabProgress = "Repairing VNC tunnel..."
+        val target = colabSessionName.trim().ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    ColabDesktopBridge.repairTunnel(context, target) { msg ->
+                        scope.launch { colabProgress = msg }
+                    }
+                }
+            }
+            colabRepairing = false
+            colabProgress = null
+            result
+                .onSuccess {
+                    // Repair rotated the tunnel token/URL: tear down any running viewer
+                    // backend so the next start rebuilds with the fresh credentials.
+                    if (ColabDesktopSessionManager.state != CloudViewerState.Idle) {
+                        ColabDesktopSessionManager.stop()
+                    }
+                    refreshColabStatus()
+                }
+                .onFailure { e ->
+                    colabError = e.message ?: "Tunnel repair failed."
+                    refreshColabStatus()
+                }
+        }
+    }
+
     // Fetch the server status when a tab opens (and on first composition).
     LaunchedEffect(tab) {
         if (tab == 0 && hasKey) refreshServerStatus()
@@ -543,6 +583,12 @@ private fun SetupScreen(onClose: () -> Unit) {
                 colabHighMem = CloudDesktopPrefs.colabHighMem(context)
                 colabPortText = CloudDesktopPrefs.colabPort(context).toString()
                 colabCustomUrl = CloudDesktopPrefs.colabCustomUrl(context)
+                // A connect finished (or was abandoned) while setup was away. Manual
+                // repair is never cleared here — it ends only when its own call returns.
+                if (ColabDesktopSessionManager.state != CloudViewerState.Starting) {
+                    colabConnecting = false
+                    if (!colabRepairing) colabProgress = null
+                }
                 if (tab == 1) refreshColabStatus()
             }
             if (event == Lifecycle.Event.ON_PAUSE) {
@@ -555,6 +601,20 @@ private fun SetupScreen(onClose: () -> Unit) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Backend build/repair progress from the session worker thread lands here.
+    DisposableEffect(Unit) {
+        val callback: (String) -> Unit = { msg ->
+            colabProgress = msg
+            colabConnecting = true
+        }
+        ColabDesktopSessionManager.backendProgressCallback = callback
+        onDispose {
+            if (ColabDesktopSessionManager.backendProgressCallback === callback) {
+                ColabDesktopSessionManager.backendProgressCallback = null
+            }
+        }
     }
 
     // The key field and the desktop are outside Android's autofill.
@@ -654,6 +714,16 @@ private fun SetupScreen(onClose: () -> Unit) {
             val colabMuted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
             val snapshot = colabStatus
             val colabSessionInfo = snapshot?.session
+            // Auto-connect busy ends when the desktop settles; refresh so a repaired
+            // tunnel shows Ready in Files & Info right away. Manual repair is separate
+            // and is never cleared by this effect.
+            LaunchedEffect(colabDesktopState) {
+                if (colabConnecting && colabDesktopState != CloudViewerState.Starting) {
+                    colabConnecting = false
+                    if (!colabRepairing) colabProgress = null
+                    refreshColabStatus()
+                }
+            }
             val colabRuntimeText = when {
                 colabStatusLoading && snapshot == null -> "Checking\u2026"
                 snapshot == null -> "Not checked"
@@ -710,13 +780,13 @@ private fun SetupScreen(onClose: () -> Unit) {
                             modifier = Modifier.padding(start = 30.dp)
                         )
                     }
-                    if (colabBooting) {
+                    if (colabBooting || colabProgress != null) {
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                colabBootStatus ?: "Booting Colab\u2026",
+                                colabProgress ?: colabBootStatus ?: "Booting Colab\u2026",
                                 fontSize = 12.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                                 modifier = Modifier.weight(1f)
@@ -726,10 +796,10 @@ private fun SetupScreen(onClose: () -> Unit) {
                     Spacer(Modifier.height(14.dp))
                     Button(
                         enabled = when {
-                            colabDesktopRunning -> true
+                            colabDesktopRunning -> !colabAnyBusy
                             colabSessionInfo != null || colabCustomUrl.isNotBlank() ->
-                                !colabBooting && !colabStopping
-                            else -> snapshot?.loggedIn == true && !colabBooting && !colabStopping
+                                !colabAnyBusy
+                            else -> snapshot?.loggedIn == true && !colabAnyBusy
                         },
                         onClick = {
                             colabError = null
@@ -739,6 +809,10 @@ private fun SetupScreen(onClose: () -> Unit) {
                                 }
                                 colabSessionInfo != null || colabCustomUrl.isNotBlank() -> {
                                     if (saveColabPrefs()) {
+                                        // The viewer's backend build auto-repairs the tunnel
+                                        // off-main; its progress lands in colabProgress.
+                                        colabConnecting = true
+                                        colabProgress = "Connecting\u2026"
                                         context.startActivity(ColabDesktopViewerActivity.intent(context))
                                     }
                                 }
@@ -771,7 +845,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                             Spacer(Modifier.width(6.dp))
                             Text("End desktop")
                         }
-                        val stopVmEnabled = colabSessionInfo != null && !colabBooting && !colabStopping
+                        val stopVmEnabled = colabSessionInfo != null && !colabAnyBusy
                         OutlinedButton(
                             onClick = {
                                 confirmStopColabVm = colabSessionInfo?.name
@@ -789,6 +863,18 @@ private fun SetupScreen(onClose: () -> Unit) {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(if (colabStopping) "Stopping\u2026" else "Stop Colab VM")
+                        }
+                    }
+                    if (colabSessionInfo != null) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { repairColabTunnel() },
+                            enabled = !colabAnyBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.Build, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Repair tunnel")
                         }
                     }
                 }
@@ -825,7 +911,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     Text("Runtime", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
-                    val runtimeLocked = colabSessionInfo != null || colabBooting
+                    val runtimeLocked = colabSessionInfo != null || colabBooting || colabAnyBusy
                     // Normalize the running VM's accelerator onto a chip key (null = unknown).
                     val activeAccelKey: String? = colabSessionInfo?.let { info ->
                         val g = info.gpu.trim()
@@ -2191,6 +2277,27 @@ open class CloudDesktopSessionHolder(
         synchronized(lock) { viewerFinishes.remove(finish) }
     }
 
+    /** Optional setup-side sink for backend build/repair progress (worker → main thread). */
+    @Volatile
+    var backendProgressCallback: ((String) -> Unit)? = null
+
+    fun currentGeneration(): Int = synchronized(lock) { generation }
+
+    /**
+     * Forwards one backend progress line captured during connection [generation] to the UI,
+     * but only while that generation is still current — checked both before posting and
+     * again inside the main-thread callback, so late progress from a stopped/superseded
+     * connection can never resurrect connecting/busy state in setup.
+     */
+    fun publishBackendProgress(generation: Int, message: String) {
+        if (!isCurrent(generation)) return
+        val callback = backendProgressCallback ?: return
+        main.post {
+            if (!isCurrent(generation)) return@post
+            runCatching { callback(message) }
+        }
+    }
+
     fun start(context: Context) {
         if (state == CloudViewerState.Starting || state == CloudViewerState.Ready) return
         val app = context.applicationContext
@@ -2289,7 +2396,18 @@ object CloudDesktopSessionManager : CloudDesktopSessionHolder("cloud-desktop-ins
 
 /** The Colab session: the same holder behaviour with Colab's authenticated VNC proxy backend. */
 object ColabDesktopSessionManager : CloudDesktopSessionHolder("cloud-desktop-colab", { app ->
-    CloudDesktopServer(app, ColabDesktopBridge.buildBackend(app, CloudDesktopPrefs.colabSession(app), CloudDesktopPrefs.colabPort(app), CloudDesktopPrefs.colabCustomUrl(app)))
+    val gen = ColabDesktopSessionManager.currentGeneration()
+    CloudDesktopServer(
+        app,
+        ColabDesktopBridge.buildBackend(
+            app,
+            CloudDesktopPrefs.colabSession(app),
+            CloudDesktopPrefs.colabPort(app),
+            CloudDesktopPrefs.colabCustomUrl(app),
+            autoRepairTunnel = true,
+            onProgress = { msg -> ColabDesktopSessionManager.publishBackendProgress(gen, msg) }
+        )
+    )
 })
 
 // ------------------------------------------------------------------------------------ helpers

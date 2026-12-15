@@ -81,7 +81,7 @@ object ColabDesktopBridge {
                 }
             }
             .joinToString("")
-        val safe = cleaned.ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val safe = cleaned.trim('.').ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
         val dir = File(homeDir(context), ".config/colab-cli")
         return File(dir, "vnc-$safe.json")
     }
@@ -176,7 +176,9 @@ object ColabDesktopBridge {
         context: Context,
         sessionName: String,
         port: Int,
-        customUrl: String
+        customUrl: String,
+        autoRepairTunnel: Boolean = true,
+        onProgress: (String) -> Unit = {}
     ): CloudDesktopBackend.DirectWebSocket {
         val custom = customUrl.trim()
         if (custom.isNotEmpty()) {
@@ -199,18 +201,26 @@ object ColabDesktopBridge {
             ?: throw CloudException(
                 "No active Colab session '$name'. Boot a Colab VM first or enter a custom VNC URL."
             )
-        val tunnel = readTunnel(app, name)
+        var tunnel = readTunnel(app, name)
+        val stale = tunnel != null && session.endpoint.isNotBlank() &&
+            tunnel.endpoint != session.endpoint
+        if ((tunnel == null || stale) && autoRepairTunnel) {
+            onProgress("Repairing VNC tunnel...")
+            repairTunnel(app, name, onProgress)
+            tunnel = readTunnel(app, name)
+        }
+        val currentTunnel = tunnel
             ?: throw CloudException(
                 "No VNC tunnel found for '$name'. Reboot the Colab VM to create one, or enter a custom VNC URL."
             )
-        if (session.endpoint.isNotBlank() && tunnel.endpoint != session.endpoint) {
+        if (session.endpoint.isNotBlank() && currentTunnel.endpoint != session.endpoint) {
             throw CloudException(
                 "Saved VNC tunnel is from an older Colab VM. Reboot the Colab VM or enter a custom VNC URL."
             )
         }
         return CloudDesktopBackend.DirectWebSocket(
-            tunnel.url,
-            mapOf("X-Kirino-Vnc-Token" to tunnel.token)
+            currentTunnel.url,
+            mapOf("X-Kirino-Vnc-Token" to currentTunnel.token)
         )
     }
 
@@ -359,6 +369,33 @@ object ColabDesktopBridge {
             !containsSecretMarker(line)
 
     /**
+     * The shared boot/tunnel progress callback: only allowlisted milestone lines reach
+     * [onProgress], and tunnel milestones are reworded to fixed strings so a tunnel URL
+     * (on the VNC_TUNNEL_OK line) can never leak into the UI.
+     */
+    private fun allowlistedProgress(onProgress: (String) -> Unit): (String) -> Unit = { line ->
+        val clean = stripAnsi(line).trim()
+        when {
+            "VNC_TUNNEL_CF_RETRY" in clean -> onProgress("Retrying Cloudflare tunnel...")
+            "VNC_TUNNEL_FALLBACK" in clean -> onProgress("Switching to fallback tunnel...")
+            "VNC_TUNNEL_OK" in clean -> onProgress("VNC tunnel ready")
+            "TUNNEL_ONLY_DONE" in clean -> onProgress("Tunnel ready")
+            clean.startsWith("==") || BOOT_PROGRESS_MARKERS.any { it in clean } -> {
+                if (!containsSecretMarker(clean)) onProgress(clean)
+            }
+        }
+    }
+
+    /** Last allowlisted boot diagnostic in [lines] (secret-free), or null when none is safe. */
+    private fun bootErrorDetail(lines: List<String>): String? =
+        lines.asReversed()
+            .firstNotNullOfOrNull { raw ->
+                val clean = stripAnsi(raw).replace(Regex("\\s+"), " ").trim()
+                clean.takeIf { it.isNotBlank() && isSafeBootDiagnostic(it) }
+            }
+            ?.take(140)
+
+    /**
      * Boots the Colab XFCE desktop (Kirino's boot_xfce.py) and returns the session it saved.
      * Milestone lines are forwarded to [onProgress]. Blocking; call off-main.
      */
@@ -391,14 +428,7 @@ object ColabDesktopBridge {
             args += "--high-mem"
         }
         val result = try {
-            runCommand(app, args, timeoutSec = 1020) { line ->
-                val clean = stripAnsi(line).trim()
-                val milestone = clean.startsWith("==") ||
-                    BOOT_PROGRESS_MARKERS.any { it in clean }
-                if (milestone && !containsSecretMarker(clean)) {
-                    onProgress(clean)
-                }
-            }
+            runCommand(app, args, timeoutSec = 1020, onLine = allowlistedProgress(onProgress))
         } catch (_: Throwable) {
             throw CloudException("Colab boot failed to start.")
         }
@@ -407,12 +437,7 @@ object ColabDesktopBridge {
             // Strict allowlist: only known boot_xfce.py / colab-launch-all.sh diagnostic
             // lines (last one wins), still secret-free, may reach the UI; anything else
             // falls back to the generic message so no credential can leak through.
-            val detail = result.lines.asReversed()
-                .firstNotNullOfOrNull { raw ->
-                    val clean = stripAnsi(raw).replace(Regex("\\s+"), " ").trim()
-                    clean.takeIf { it.isNotBlank() && isSafeBootDiagnostic(it) }
-                }
-                ?.take(140)
+            val detail = bootErrorDetail(result.lines)
             if (detail.isNullOrBlank()) {
                 throw CloudException("Colab boot failed (exit ${result.exitCode}).")
             }
@@ -422,6 +447,49 @@ object ColabDesktopBridge {
             ?: throw CloudException(
                 "Colab boot finished but no session was saved. Check colab sessions in Terminal."
             )
+    }
+
+    /**
+     * Recreates only the VNC tunnel for [sessionName] (`boot_xfce.py --tunnel-only`): the VM
+     * itself is not rebooted. Milestone lines are forwarded reworded (see
+     * [allowlistedProgress]); the tunnel URL/token never reach [onProgress] or an exception.
+     * Blocking; call off-main.
+     */
+    fun repairTunnel(
+        context: Context,
+        sessionName: String,
+        onProgress: (String) -> Unit = {}
+    ) {
+        val app = context.applicationContext
+        val bootScript = File(homeDir(app), "projects/shots/boot_xfce.py")
+        if (!bootScript.isFile) {
+            throw CloudException("Missing ~/projects/shots/boot_xfce.py.")
+        }
+        val python = File(prefixDir(app), "bin/python3")
+        if (!python.isFile) {
+            throw CloudException("Missing python3 in Kirino's Termux prefix.")
+        }
+        val name = sessionName.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val result = try {
+            runCommand(
+                app,
+                listOf(python.absolutePath, bootScript.absolutePath, "--tunnel-only", "-s", name),
+                timeoutSec = 450,
+                onLine = allowlistedProgress(onProgress)
+            )
+        } catch (_: Throwable) {
+            throw CloudException("Colab tunnel repair failed to start.")
+        }
+        if (result.timedOut) throw CloudException("Colab tunnel repair timed out.")
+        if (result.exitCode != 0) {
+            // Same strict allowlist as bootDesktop: only known diagnostic lines
+            // (last one wins), still secret-free, may reach the UI.
+            val detail = bootErrorDetail(result.lines)
+            if (detail.isNullOrBlank()) {
+                throw CloudException("Colab tunnel repair failed (exit ${result.exitCode}).")
+            }
+            throw CloudException("Colab tunnel repair failed (exit ${result.exitCode}): $detail")
+        }
     }
 
     /** Stops the VM behind [sessionName] (`colab stop`). Blocking; call off-main. */
