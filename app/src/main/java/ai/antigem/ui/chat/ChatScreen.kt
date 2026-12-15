@@ -18,6 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -2979,6 +2980,70 @@ fun ChatScreen(
                                     }
                                 }
 
+                                // Fresh OpenCode/Codex chat: where it runs (this phone or the remote host), shown only
+                                // here on the empty chat; an existing chat carries no indicator (the drawer marks it).
+                                if (isFreshNewChat && (isOpenCodeChat || isCodexChat) && isRemoteBoxConfigured) {
+                                    val agentAccent = if (isOpenCodeChat) ai.antigem.ui.components.OpenCodeAccent else ai.antigem.ui.components.CodexAccent
+                                    val phoneSelected = !newChatBoxTarget
+                                    val phoneBg by animateColorAsState(if (phoneSelected) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
+                                    val phoneContent by animateColorAsState(if (phoneSelected) agentAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                                    val cloudBg by animateColorAsState(if (newChatBoxTarget) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
+                                    val cloudContent by animateColorAsState(if (newChatBoxTarget) agentAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                        modifier = Modifier.padding(top = 20.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = phoneBg,
+                                                border = if (phoneSelected) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
+                                                modifier = Modifier.selectable(selected = phoneSelected, role = Role.RadioButton) { viewModel.setNewChatRemoteTarget(false) }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Outlined.Smartphone, contentDescription = null, tint = phoneContent, modifier = Modifier.size(15.dp))
+                                                    Text(
+                                                        L.chat.remoteTarget.phone,
+                                                        color = phoneContent,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (phoneSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = cloudBg,
+                                                border = if (newChatBoxTarget) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
+                                                modifier = Modifier.selectable(selected = newChatBoxTarget, role = Role.RadioButton) { viewModel.setNewChatRemoteTarget(true) }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Icon(Icons.Outlined.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.dp))
+                                                    Text(
+                                                        L.chat.remoteTarget.cloud,
+                                                        color = cloudContent,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (newChatBoxTarget) FontWeight.SemiBold else FontWeight.Medium
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 // the last slot (CenteredAbovePinnedLast puts it at the bottom): the new chat's agent picker
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (isFreshNewChat) {
@@ -3760,54 +3825,6 @@ fun ChatScreen(
                             // like a conversation:// link: Back returns to this chat
                             onOpenSubagent = { id -> fileLinkHandler.onOpenConversation(id) }
                         )
-                    }
-                    // Phone / Box target (OpenCode/Codex on the remote host): a toggle on a fresh chat, a
-                    // read-only Box badge on a chat that already runs there. Hidden without a remote host.
-                    if ((isOpenCodeChat || isCodexChat) && isRemoteBoxConfigured) {
-                        if (isFreshNewChat) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (!newChatBoxTarget) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable { viewModel.setNewChatRemoteTarget(false) }
-                                ) {
-                                    Text(
-                                        L.chat.remoteTarget.phone,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (newChatBoxTarget) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable { viewModel.setNewChatRemoteTarget(true) }
-                                ) {
-                                    Text(
-                                        L.chat.remoteTarget.box,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        } else if (activeRemoteTarget) {
-                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        L.chat.remoteTarget.box,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
                     }
                     if (isOpenCodeChat) {
                         ai.antigem.ui.opencode.OpenCodeControlsStrip(openCodeBackend)

@@ -252,7 +252,7 @@ object LocalServerManager {
     }
 
     /** The command that starts this phone's bridge (also shown, token hidden, on Settings → Troubleshoot). */
-    internal fun resolveServerCommand(context: Context): String? {
+    internal fun resolveServerCommand(context: Context, forAutoStart: Boolean = false): String? {
         val authPrefs = AuthPreferences(context)
         // the chroot is a plain Linux system with its own agent paths (Where agents run → Agent paths); blank = where
         // each agent's own installer puts it in the chroot's home
@@ -283,9 +283,16 @@ object LocalServerManager {
         } else {
             ""
         }
+        // an automatic launch runs only the harnesses selected for auto-start; a manual start runs every enabled one
+        val effectiveAgents = if (forAutoStart) {
+            ai.antigem.data.agent.AgentPreferences.enabledSync(context)
+                .intersect(ai.antigem.data.agent.AgentPreferences.autoStartHarnessesSync(context))
+        } else {
+            ai.antigem.data.agent.AgentPreferences.enabledSync(context)
+        }
         val claudeCmd = if (isChroot) authPrefs.getChrootClaudeBinSync().trim().ifBlank { ai.antigem.data.remote.RemoteServerManager.DEFAULT_CLAUDE_BIN }
             else authPrefs.getClaudeBinaryPathSync().trim()
-        val claudeBinParam = if (claudeCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.CLAUDE in ai.antigem.data.agent.AgentPreferences.enabledSync(context)) {
+        val claudeBinParam = if (claudeCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.CLAUDE in effectiveAgents) {
             " --claude-bin \"$claudeCmd\""
         } else {
             ""
@@ -293,7 +300,7 @@ object LocalServerManager {
 
         val openCodeCmd = if (isChroot) authPrefs.getChrootOpenCodeBinSync().trim().ifBlank { ai.antigem.data.remote.RemoteServerManager.DEFAULT_OPENCODE_BIN }
             else authPrefs.getOpenCodeBinaryPathSync().trim()
-        val openCodeBinParam = if (openCodeCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.OPENCODE in ai.antigem.data.agent.AgentPreferences.enabledSync(context)) {
+        val openCodeBinParam = if (openCodeCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.OPENCODE in effectiveAgents) {
             " --opencode-bin \"$openCodeCmd\""
         } else {
             ""
@@ -301,14 +308,15 @@ object LocalServerManager {
 
         val codexCmd = if (isChroot) authPrefs.getChrootCodexBinSync().trim().ifBlank { ai.antigem.data.remote.RemoteServerManager.DEFAULT_CODEX_BIN }
             else authPrefs.getCodexBinaryPathSync().trim()
-        val codexBinParam = if (codexCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.CODEX in ai.antigem.data.agent.AgentPreferences.enabledSync(context)) {
+        val codexBinParam = if (codexCmd.isNotBlank() && ai.antigem.domain.model.AgentKind.CODEX in effectiveAgents) {
             " --codex-bin \"$codexCmd\""
         } else {
             ""
         }
 
-        // agents switched off in the app never run (no AGY hub / no Claude Code endpoints)
-        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context)
+        // agents switched off in the app never run (no AGY hub / no Claude Code endpoints); on an automatic
+        // launch the harnesses not selected for auto-start stay out too, on a manual start they run
+        val agentFlags = ai.antigem.data.agent.AgentPreferences.bridgeFlags(context, forAutoStart)
 
         // --no-proxy-headers: on the phone every app reaches the bridge on loopback, so X-Forwarded-For can't be trusted
         // (it would let them get around the failure limit); an older bridge ignores the flag
@@ -368,6 +376,11 @@ object LocalServerManager {
         _stoppedByUser.value = isStoppedByUser(context)
         // the user stopped the server: it stays stopped until they start it
         if (_stoppedByUser.value) return
+        // auto-start on launch is off: open Kirino without starting any local harness (manual Start still works)
+        if (!ai.antigem.data.agent.AgentPreferences.autoStartOnLaunchSync(context)) {
+            Log.d(TAG, "[ServerManager] Auto-start on launch is off, not starting the server")
+            return
+        }
         if (AuthPreferences.currentRemoteMode) {
             // The server is another machine managed over SSH: no local bootstrap needed
             if (hasInitialAutoStarted) return
@@ -396,11 +409,24 @@ object LocalServerManager {
             Log.d(TAG, "[ServerManager] Agents not chosen yet, deferring auto-start until the choice is made")
             return
         }
+        // no enabled local harness is selected for auto-start: don't start the local server on launch either
+        // (DSH is remote and never counts here; manual Start is unaffected)
+        val autoSet = ai.antigem.data.agent.AgentPreferences.autoStartHarnessesSync(context)
+            .intersect(ai.antigem.data.agent.AgentPreferences.enabledSync(context).filter { it != ai.antigem.domain.model.AgentKind.DSH }.toSet())
+        if (autoSet.isEmpty()) {
+            Log.d(TAG, "[ServerManager] No local harness selected for auto-start, skipping autoStartOnAppLaunch")
+            return
+        }
         hasInitialAutoStarted = true
-        startServer(context, forceRestart = false)
+        startServer(context, forceRestart = false, forAutoStart = true)
     }
 
-    fun startServer(context: Context, forceRestart: Boolean = false) {
+    /**
+     * Starts the server. [forAutoStart] is only for the automatic launch ([autoStartOnAppLaunch]): it leaves
+     * out the local harnesses not selected for auto-start. A manual start (the default) runs every enabled
+     * harness, whatever the auto-start selection is.
+     */
+    fun startServer(context: Context, forceRestart: Boolean = false, forAutoStart: Boolean = false) {
         setStoppedByUser(context, false)
         if (AuthPreferences.currentRemoteMode) {
             hasInitialAutoStarted = true
@@ -412,11 +438,11 @@ object LocalServerManager {
         }
         activeJob?.cancel()
         activeJob = managerScope.launch {
-            startServerInternal(context, forceRestart)
+            startServerInternal(context, forceRestart, forAutoStart)
         }
     }
 
-    private suspend fun startServerInternal(context: Context, forceRestart: Boolean) {
+    private suspend fun startServerInternal(context: Context, forceRestart: Boolean, forAutoStart: Boolean = false) {
         val current = _status.value
         var existingSession = _serverSession.value
 
@@ -438,7 +464,7 @@ object LocalServerManager {
 
         val appContext = context.applicationContext
         if (ChrootManager.isActive(appContext)) {
-            startChrootServer(appContext, forceRestart, existingSession)
+            startChrootServer(appContext, forceRestart, existingSession, forAutoStart)
             return
         }
 
@@ -456,7 +482,7 @@ object LocalServerManager {
         LocalEnvironmentManager.ensureTermuxApiDispatcher(appContext)
         LocalEnvironmentManager.ensureDefaultPackages(appContext)
 
-        val command = resolveServerCommand(appContext)
+        val command = resolveServerCommand(appContext, forAutoStart)
         if (command == null) {
             Log.d(TAG, "[ServerManager] No start or server executable found in home directory")
             return
@@ -515,7 +541,7 @@ object LocalServerManager {
      * "Keep running") is kept when it is this app's bridge, so agents at work are not interrupted.
      * The Server Runner terminal follows the bridge's log.
      */
-    private suspend fun startChrootServer(context: Context, forceRestart: Boolean, existingSession: LocalPtySession?) {
+    private suspend fun startChrootServer(context: Context, forceRestart: Boolean, existingSession: LocalPtySession?, forAutoStart: Boolean = false) {
         _status.value = LocalServerStatus.Starting
         chrootContext = context
         val start = ChrootManager.start(context, withBridge = true)
@@ -529,7 +555,7 @@ object LocalServerManager {
         // the chroot's own ports (an install from before they existed still had the Termux defaults; set ones stay)
         AuthPreferences(context).applyLocalRuntimeUrls(chroot = true)
         val healthUrl = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/health"
-        val command = resolveServerCommand(context)
+        val command = resolveServerCommand(context, forAutoStart)
         if (command == null) {
             _status.value = LocalServerStatus.Error("No bridge command")
             return

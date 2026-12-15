@@ -32,6 +32,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.RocketLaunch
@@ -46,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,11 +73,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.data.agent.AgentPreferences
 import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
 import ai.antigem.data.agents.HarnessUpdateManager
+import ai.antigem.data.local.LocalServerManager
+import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
@@ -484,6 +492,15 @@ fun AgentStatusRow(
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.agent.label(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                if (entry.agent == AgentKind.DSH) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Outlined.Cloud,
+                        contentDescription = L.chat.remoteTarget.cloud,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 Spacer(Modifier.width(6.dp))
                 Text(entry.label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = entry.color, maxLines = 1)
             }
@@ -622,6 +639,16 @@ fun AgentStatusMenu(
     viewModel: ChatViewModel? = null
 ) {
     var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
+    var showStopAllConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // the view model keeps its AgentPreferences private, so this menu reads its own instance of the same prefs
+    val agentPrefs = remember(context) { AgentPreferences(context) }
+    val serverStatus by LocalServerManager.status.collectAsState()
+    val localEntries = entries.filter { it.agent in AgentPreferences.LOCAL_LAUNCH_HARNESSES }
+    val serverRunning = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
+    val runningCount = entries.count { it.running }
+    val showStopAllAction = localEntries.any { it.running } || serverRunning
+    val showStartAllAction = !showStopAllAction && localEntries.any { it.onStart != null || it.onRestart != null }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -629,68 +656,129 @@ fun AgentStatusMenu(
         containerColor = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)),
         shadowElevation = 8.dp,
-        modifier = Modifier.width(300.dp)
+        modifier = Modifier.width(312.dp).heightIn(max = 520.dp)
     ) {
-        Text(
-            L.agents.agentStatusUi.agents,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-            modifier = Modifier
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp)
-                .semantics { heading() }
-        )
-        Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            entries.forEach {
-                AgentStatusRow(it, onActionDone = { onDismiss() }, onStopRequest = { e ->
-                    onDismiss()
-                    stopEntry = e
-                })
-            }
-        }
-        HorizontalDivider(
-            Modifier.padding(top = 12.dp),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-        )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable(role = Role.Button) {
-                    onDismiss()
-                    onOpenServerLogs()
+        Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    L.agents.agentStatusUi.agents,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    modifier = Modifier.weight(1f).semantics { heading() }
+                )
+                if (entries.isNotEmpty()) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
+                        Text(
+                            "$runningCount/${entries.size}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
                 }
-                .padding(horizontal = 16.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(L.common.serverLogs, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-        }
-        if (onRestartServer != null) {
+                when {
+                    showStopAllAction -> AgentActionPill(
+                        text = L.agents.agentStatusUi.stopAll,
+                        color = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onDismiss()
+                            showStopAllConfirm = true
+                        },
+                        spokenLabel = L.agents.agentStatusUi.stopAll
+                    )
+
+                    showStartAllAction -> AgentActionPill(
+                        text = L.agents.agentStatusUi.startAll,
+                        color = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            onDismiss()
+                            if (onRestartServer != null) onRestartServer() else LocalServerManager.startServer(context)
+                        },
+                        spokenLabel = L.agents.agentStatusUi.startAll
+                    )
+                }
+            }
+            Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                entries.forEach {
+                    AgentStatusRow(it, onActionDone = { onDismiss() }, onStopRequest = { e ->
+                        onDismiss()
+                        stopEntry = e
+                    })
+                }
+            }
+            HorizontalDivider(
+                Modifier.padding(top = 12.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
                     .clickable(role = Role.Button) {
                         onDismiss()
-                        onRestartServer()
+                        onOpenServerLogs()
                     }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.RestartAlt, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Text(L.common.serverLogs, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
             }
-        }
-        if (viewModel != null) {
+            if (onRestartServer != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            onDismiss()
+                            onRestartServer()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.RestartAlt, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                }
+            }
             HorizontalDivider(
                 Modifier.padding(top = 4.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
             )
-            HarnessUpdateSection(viewModel)
+            StartupOnLaunchSection(agentPrefs)
+            if (viewModel != null) {
+                HorizontalDivider(
+                    Modifier.padding(top = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                )
+                HarnessUpdateSection(viewModel)
+            }
         }
+    }
+    if (showStopAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showStopAllConfirm = false },
+            title = { Text(L.agents.agentStatusUi.stopAllTitle) },
+            text = { Text(L.agents.agentStatusUi.stopAllText) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStopAllConfirm = false
+                    // stop each running harness first (it can still be asked while the bridge is up), then the server
+                    localEntries.filter { it.running }.forEach { it.onStop?.invoke() }
+                    LocalServerManager.stopServer(context)
+                }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopAllConfirm = false }) { Text(L.common.cancel) }
+            }
+        )
     }
     stopEntry?.let { e ->
         AlertDialog(
@@ -715,6 +803,125 @@ fun AgentStatusMenu(
                 TextButton(onClick = { stopEntry = null }) { Text(L.common.cancel) }
             }
         )
+    }
+}
+
+/**
+ * Collapsible "Start on launch" section of the agents menu: the auto-start master toggle (off = open Kirino
+ * without starting any local harness; manual Start still works) and, while it is on, one toggle per enabled
+ * local harness. The header pill summarises the selection: Off (manual), All, or N of M.
+ */
+@Composable
+private fun StartupOnLaunchSection(agentPrefs: AgentPreferences) {
+    val master by agentPrefs.autoStartOnLaunch.collectAsState()
+    val autoSet by agentPrefs.autoStartHarnesses.collectAsState()
+    val enabled by agentPrefs.enabled.collectAsState()
+    var expanded by remember { mutableStateOf(false) }
+    val enabledLocal = AgentPreferences.LOCAL_LAUNCH_HARNESSES.filter { it in enabled }
+    val autoLocal = enabledLocal.filter { it in autoSet }
+    val summary = when {
+        !master || autoLocal.isEmpty() -> L.agents.agentStatusUi.startOnLaunchOff
+        autoLocal.size == enabledLocal.size -> L.agents.agentStatusUi.startOnLaunchAll
+        else -> L.agents.agentStatusUi.startOnLaunchCount(autoLocal.size, enabledLocal.size)
+    }
+    val summaryOn = master && autoLocal.isNotEmpty()
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { expanded = !expanded }
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.PowerSettingsNew, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            L.agents.agentStatusUi.startOnLaunch,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (summaryOn) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        ) {
+            Text(
+                summary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (summaryOn) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+            contentDescription = if (expanded) L.common.collapse else L.common.expand,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+
+    if (expanded) {
+        Column(Modifier.padding(horizontal = 14.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Switch) { agentPrefs.setAutoStartOnLaunch(!master) }
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        L.agents.agentStatusUi.autoStartHarnessesWhenOpening,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        L.agents.agentStatusUi.autoStartOffNote,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(checked = master, onCheckedChange = null)
+            }
+            if (master) {
+                if (enabledLocal.isEmpty()) {
+                    Text(
+                        L.agents.agentStatusUi.noEnabledLocalHarness,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
+                enabledLocal.forEach { kind ->
+                    val on = kind in autoSet
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Switch) { agentPrefs.setAutoStartHarness(kind, !on) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            kind.label(),
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Switch(checked = on, onCheckedChange = null)
+                    }
+                }
+            }
+        }
     }
 }
 

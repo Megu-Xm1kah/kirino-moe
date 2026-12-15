@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Public
 import ai.antigem.ui.components.AppToastHelper
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -233,6 +235,7 @@ fun ChatHistoryDrawer(
     val onNewChatWithMember = drawerFilters.onNewChatWithMember
     val onAddMember = drawerFilters.onAddMember
     var searchQuery by remember { mutableStateOf("") }
+    var showCloudOnly by rememberSaveable { mutableStateOf(false) }
     var isSearchActive by remember { mutableStateOf(false) }
     var showFullSearchDialog by remember { mutableStateOf(false) }
     var instanceToTerminate by remember {
@@ -260,7 +263,7 @@ fun ChatHistoryDrawer(
     // pinned chats (app level, by conversation id) sit at the top of the list
     remember { ai.antigem.data.preferences.PinnedChats.init(context) }
     val pinnedIds by ai.antigem.data.preferences.PinnedChats.ids.collectAsState()
-    // Box (remote host) OpenCode/Codex chats carry a small Box tag in their row
+    // Box (remote host) OpenCode/Codex chats: ids of the chats that live on the cloud box
     val boxOpenCodeIds by ai.antigem.data.agent.dsh.DshPreferences.boxOpenCodeIdsSnapshot.collectAsState()
     val boxCodexIds by ai.antigem.data.agent.dsh.DshPreferences.boxCodexIdsSnapshot.collectAsState()
     // cross-harness summons (display only): a chat started by another chat nests under it
@@ -332,11 +335,15 @@ fun ChatHistoryDrawer(
         }
         byId.values.filter(::isArchived).map { it.id }.toSet()
     }
-    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds) {
+    // Cloud chats live on the remote box: DSH always does, Box OpenCode/Codex chats do too.
+    fun isCloudConv(c: Conversation): Boolean =
+        c.agent == ai.antigem.domain.model.AgentKind.DSH || c.id in boxOpenCodeIds || c.id in boxCodexIds
+    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, showCloudOnly, boxOpenCodeIds, boxCodexIds) {
         val byAgent = (if (filterState.jarvis) jarvisConversations
         else if (filterState.teams) emptyList()
         else filterState.agent?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
             .filter { (it.id in archivedIds) == showArchived }
+            .filter { !showCloudOnly || isCloudConv(it) }
         if (searchQuery.isBlank()) byAgent
         else byAgent.filter {
             it.title.contains(searchQuery, ignoreCase = true) ||
@@ -397,10 +404,10 @@ fun ChatHistoryDrawer(
         }.keys
     }
 
-    // On a harness tab, a matching chat can have ancestors the tab hides: count them so the row
-    // can stack one arrow per hidden level instead of showing ghost parent rows.
-    val hiddenAncestorsById = remember(filtered, allFilteredIds, effectiveParentById, filterState.agent) {
-        if (filterState.agent == null) emptyMap() else filtered.associate { conv ->
+    // On a harness tab (or the cloud filter), a matching chat can have ancestors the filter hides:
+    // count them so the row can stack one arrow per hidden level instead of showing ghost parent rows.
+    val hiddenAncestorsById = remember(filtered, allFilteredIds, effectiveParentById, filterState.agent, showCloudOnly) {
+        if (filterState.agent == null && !showCloudOnly) emptyMap() else filtered.associate { conv ->
             var hops = 0
             var parent = effectiveParentById[conv.id]
             val seen = mutableSetOf<String>()
@@ -869,10 +876,10 @@ fun ChatHistoryDrawer(
                 }
 
 
-                // ⋮: search, workspace grouping, archive. Tinted while grouping or the archive is on (both hidden in it)
+                // ⋮: search, workspace grouping, archive, cloud chats. Tinted while grouping, the archive or the cloud filter is on
                 Box {
                     var headerMenu by remember { mutableStateOf(false) }
-                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived) { headerMenu = true }
+                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived || showCloudOnly) { headerMenu = true }
                     DropdownMenu(
                         expanded = headerMenu,
                         onDismissRequest = { headerMenu = false },
@@ -907,6 +914,11 @@ fun ChatHistoryDrawer(
                             if (showArchived) L.drawer.chatHistoryDrawer.showChats else L.drawer.chatHistoryDrawer.showArchivedChats,
                             active = showArchived
                         ) { onToggleShowArchived(!showArchived) }
+                        MenuItem(
+                            if (showCloudOnly) Icons.Filled.Cloud else Icons.Outlined.Cloud,
+                            L.drawer.chatHistoryDrawer.cloudChats,
+                            active = showCloudOnly
+                        ) { showCloudOnly = !showCloudOnly }
                         MenuItem(
                             Icons.Outlined.Tune,
                             L.drawer.chatHistoryDrawer.filterTabs,
@@ -1178,6 +1190,40 @@ fun ChatHistoryDrawer(
                 }
             }
 
+            // cloud chats view: say so (like the archive view above), or the list looks trimmed
+            if (showCloudOnly) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Cloud,
+                        contentDescription = null,
+                        tint = ClaudeTerracotta,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${L.drawer.chatHistoryDrawer.cloudChats} (${topLevelChats.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ClaudeTerracotta,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = L.drawer.chatHistoryDrawer.backToChats,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showCloudOnly = false }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
             // the Jarvis tab: start a Jarvis text chat (a command center that leads teams of agents)
             if (jarvisEnabled && filterState.jarvis && onNewJarvisChat != null && !showArchived) {
                 JarvisNewChatRow(agents = visibleAgents, onNew = onNewJarvisChat)
@@ -1356,7 +1402,7 @@ fun ChatHistoryDrawer(
                                         },
                                         onForkConversation = onForkConversation,
                                         onRequestDelete = { conversationToDelete = it },
-                                        isPinned = item.depth == 0 && conv.id in pinnedIds, isBoxChat = conv.id in boxOpenCodeIds || conv.id in boxCodexIds,
+                                        isPinned = item.depth == 0 && conv.id in pinnedIds, isCloudChat = isCloudConv(conv),
                                         onTogglePin = if (item.depth == 0) {
                                             { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
                                         } else null,
@@ -1507,7 +1553,7 @@ fun ChatHistoryDrawer(
                                             },
                                             onForkConversation = onForkConversation,
                                             onRequestDelete = { conversationToDelete = it },
-                                            isPinned = item.depth == 0 && conv.id in pinnedIds, isBoxChat = conv.id in boxOpenCodeIds || conv.id in boxCodexIds,
+                                            isPinned = item.depth == 0 && conv.id in pinnedIds, isCloudChat = isCloudConv(conv),
                                             onTogglePin = if (item.depth == 0) {
                                                 { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
                                             } else null,
@@ -2202,8 +2248,8 @@ private fun ChatHistoryItemRow(
     onTerminateInstance: (ai.antigem.data.remote.AgyActiveInstance, String) -> Unit,
     /** Pinned to the top of the list: a small pin shows next to the time. */
     isPinned: Boolean = false,
-    /** A Box (remote host) OpenCode/Codex chat: a small Box tag shows next to the time. */
-    isBoxChat: Boolean = false,
+    /** A cloud chat (DSH, or a Box OpenCode/Codex chat): a small cloud icon shows after the title. */
+    isCloudChat: Boolean = false,
     /** Pins / unpins from the ⋮ menu; null (sub-agent rows) hides the item. */
     onTogglePin: (() -> Unit)? = null,
     claudeActions: ClaudeDrawerActions? = null
@@ -2353,15 +2399,29 @@ private fun ChatHistoryItemRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = if (member != null) "${member.name} · $displayName" else displayName,
-                fontSize = if (isSubagent) 12.8.sp else 13.5.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else if (isSubagent) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (isSubagent && isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f, fill = false)
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (member != null) "${member.name} · $displayName" else displayName,
+                    fontSize = if (isSubagent) 12.8.sp else 13.5.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else if (isSubagent) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (isSubagent && isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isCloudChat) {
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.Cloud,
+                        contentDescription = L.chat.remoteTarget.cloud,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
+                        modifier = Modifier.size(13.5.dp)
+                    )
+                }
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2403,25 +2463,6 @@ private fun ChatHistoryItemRow(
                     }
                 }
 
-                if (isBoxChat) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                    ) {
-                        Text(
-                            text = L.chat.remoteTarget.box,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
                 if (isPinned) {
                     Icon(
                         imageVector = Icons.Outlined.PushPin,
