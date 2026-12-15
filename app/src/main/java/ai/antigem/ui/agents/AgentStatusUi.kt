@@ -59,7 +59,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +87,7 @@ import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.chat.ChatViewModel
+import androidx.lifecycle.viewModelScope
 import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
@@ -101,6 +101,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -650,21 +651,32 @@ fun AgentStatusMenu(
     val agentPrefs = remember(context) { AgentPreferences(context) }
     val enabledAgents by agentPrefs.enabled.collectAsState()
     val serverStatus by LocalServerManager.status.collectAsState()
-    val bulkScope = rememberCoroutineScope()
     // Bulk Stop all / Start all act on this phone's harnesses only: never on the routed (cloud) OpenCode/Codex
     // entries ChatScreen passes during a cloud chat (their callbacks are the remote backends'), and never in
     // SSH (remote-mode) operation, where the "server" is another machine. The explicitly local backends on
     // the view model are used instead of entry callbacks.
     val localBulkActions = !AuthPreferences.currentRemoteMode
     val serverRunning = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
+    // The bridge hosts AGY/OpenCode/Codex (and spawns Claude): once the local server itself is stopped or
+    // offline they are not running, whatever their cached status flows still report after a Stop all.
+    // The server's explicit state outranks those cached bridge-hosted statuses, or Start all stays hidden.
+    val serverStoppedOrOffline = serverStatus is LocalServerStatus.Stopped ||
+        serverStatus is LocalServerStatus.Idle || serverStatus is LocalServerStatus.Error
     val runningCount = entries.count { it.running }
-    val localHarnessRunning = serverRunning ||
-        entries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
+    val anyHarnessRunning = entries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
         viewModel?.openCodeBackend?.status?.value?.running == true ||
         viewModel?.codexBackend?.status?.value?.running == true
+    val localHarnessRunning = !serverStoppedOrOffline && (serverRunning || anyHarnessRunning)
+    val anyLatched = entries.any {
+        (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.stoppedByUser
+    } ||
+        viewModel?.claudeAccount?.status?.value?.stopped_by_user == true ||
+        viewModel?.openCodeBackend?.status?.value?.stopped_by_user == true ||
+        viewModel?.codexBackend?.status?.value?.stopped_by_user == true
     val showStopAllAction = localBulkActions && localHarnessRunning
     val showStartAllAction = localBulkActions && !showStopAllAction && viewModel != null &&
-        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES }
+        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
+        (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -719,38 +731,38 @@ fun AgentStatusMenu(
                             if (vm == null) {
                                 LocalServerManager.startServer(context)
                             } else {
-                                // Latched (stopped-by-user) flags, captured before the restart: the status
-                                // flows go stale while the bridge is down, and restarting the bridge alone
-                                // leaves a latched harness stopped (persistent stop marker on the bridge).
+                                // Latched flags captured before the restart are only a fallback: the decision
+                                // below uses each harness's fresh bridge response (restarting the bridge alone
+                                // leaves a latched harness stopped — persistent stop marker on the bridge).
                                 val claudeLatched = vm.claudeAccount.status.value?.stopped_by_user == true
                                 val openCodeLatched = vm.openCodeBackend.status.value?.stopped_by_user == true
                                 val codexLatched = vm.codexBackend.status.value?.stopped_by_user == true
+                                val enabledSnapshot = enabledAgents
                                 // startServer also clears the manager's own stopped-by-user marker
                                 LocalServerManager.startServer(context)
-                                bulkScope.launch {
+                                // In the view-model scope, not a composition scope: this outlives the menu
+                                // being dismissed (onDismiss above) and keeps polling after it closes.
+                                vm.viewModelScope.launch {
+                                    // Running here only means the session was spawned; the bridge HTTP
+                                    // endpoint may not accept requests yet, so readiness is verified per
+                                    // harness below before any stop marker is cleared.
                                     withTimeoutOrNull(20_000L) {
                                         LocalServerManager.status.first { it is LocalServerStatus.Running }
                                     }
-                                    if (AgentKind.CLAUDE in enabledAgents) {
-                                        vm.claudeAccount.refreshStatus()
-                                        runCatching {
-                                            withTimeoutOrNull(5_000L) { vm.claudeAccount.status.first { it != null } }
-                                        }
-                                        if (claudeLatched || vm.claudeAccount.status.value?.stopped_by_user == true) {
-                                            vm.claudeAccount.startServer()
-                                        }
+                                    if (AgentKind.CLAUDE in enabledSnapshot &&
+                                        (freshClaudeStoppedByUser(vm) ?: claudeLatched)
+                                    ) {
+                                        vm.claudeAccount.startServer()
                                     }
-                                    if (AgentKind.OPENCODE in enabledAgents) {
-                                        runCatching { vm.openCodeBackend.refreshStatus() }
-                                        if (openCodeLatched || vm.openCodeBackend.status.value?.stopped_by_user == true) {
-                                            vm.openCodeBackend.restartServer()
-                                        }
+                                    if (AgentKind.OPENCODE in enabledSnapshot &&
+                                        (freshOpenCodeStoppedByUser(vm) ?: openCodeLatched)
+                                    ) {
+                                        vm.openCodeBackend.restartServer()
                                     }
-                                    if (AgentKind.CODEX in enabledAgents) {
-                                        runCatching { vm.codexBackend.refreshStatus() }
-                                        if (codexLatched || vm.codexBackend.status.value?.stopped_by_user == true) {
-                                            vm.codexBackend.restartServer()
-                                        }
+                                    if (AgentKind.CODEX in enabledSnapshot &&
+                                        (freshCodexStoppedByUser(vm) ?: codexLatched)
+                                    ) {
+                                        vm.codexBackend.restartServer()
                                     }
                                 }
                             }
@@ -827,15 +839,25 @@ fun AgentStatusMenu(
                     // Local phone only (the pill is hidden in SSH mode): stopping the local bridge ends AGY,
                     // OpenCode and Codex cleanly, so no per-harness stop requests are fired at the bridge
                     // being torn down — and the routed cloud OpenCode/Codex entries are never touched.
-                    // Claude gets its own stop first so its running chats end (and latch stopped) cleanly.
-                    val claudeStatus = viewModel?.claudeAccount?.status?.value
+                    val vm = viewModel
+                    val claudeStatus = vm?.claudeAccount?.status?.value
                     val claudeRunning = claudeStatus != null && claudeStatus.installed && !claudeStatus.stopped_by_user
-                    if (AgentKind.CLAUDE in enabledAgents &&
+                    val stopClaudeFirst = vm != null && AgentKind.CLAUDE in enabledAgents &&
                         (claudeRunning || entries.any { it.agent == AgentKind.CLAUDE && it.running })
-                    ) {
-                        viewModel?.claudeAccount?.stopServer()
+                    if (vm != null && stopClaudeFirst) {
+                        // Claude's stop is async (HTTP stop, then a status refresh): wait until it reports
+                        // stopped (bounded) before tearing the bridge down, or the request is cut off
+                        // mid-flight. Runs in the view-model scope so dismissing the menu cannot cancel it.
+                        vm.viewModelScope.launch {
+                            vm.claudeAccount.stopServer()
+                            withTimeoutOrNull(5_000L) {
+                                vm.claudeAccount.status.first { it?.stopped_by_user == true }
+                            }
+                            LocalServerManager.stopServer(context)
+                        }
+                    } else {
+                        LocalServerManager.stopServer(context)
                     }
-                    LocalServerManager.stopServer(context)
                 }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -866,6 +888,52 @@ fun AgentStatusMenu(
                 TextButton(onClick = { stopEntry = null }) { Text(L.common.cancel) }
             }
         )
+    }
+}
+
+/**
+ * Polls Claude's status until the bridge answers fresh (status present, no error), at most ~20 s, and returns
+ * whether that fresh response says Claude is stopped by the user. Null when the bridge never answered in time.
+ * `refreshStatus()` is re-issued each round (its internal retry only covers the app-start grace window; after
+ * a restart it answers once and reports offline), with a short pause for its async result to land.
+ */
+private suspend fun freshClaudeStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
+    while (true) {
+        vm.claudeAccount.refreshStatus()
+        delay(700)
+        val st = vm.claudeAccount.status.value
+        if (st != null && vm.claudeAccount.statusError.value == null) {
+            return@withTimeoutOrNull st.stopped_by_user
+        }
+        delay(300)
+    }
+}
+
+/**
+ * Polls OpenCode's status until the bridge answers fresh (a completed refresh in any state but OFFLINE or
+ * CHECKING), at most ~20 s, and returns whether that fresh response says OpenCode is stopped by the user.
+ * Null when the bridge never answered in time.
+ */
+private suspend fun freshOpenCodeStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
+    while (true) {
+        runCatching { vm.openCodeBackend.refreshStatus() }
+        val state = vm.openCodeBackend.state.value
+        if (state != OpenCodeState.OFFLINE && state != OpenCodeState.CHECKING) {
+            return@withTimeoutOrNull vm.openCodeBackend.status.value?.stopped_by_user == true
+        }
+        delay(400)
+    }
+}
+
+/** Codex counterpart of [freshOpenCodeStoppedByUser]. */
+private suspend fun freshCodexStoppedByUser(vm: ChatViewModel): Boolean? = withTimeoutOrNull(20_000L) {
+    while (true) {
+        runCatching { vm.codexBackend.refreshStatus() }
+        val state = vm.codexBackend.state.value
+        if (state != CodexState.OFFLINE && state != CodexState.CHECKING) {
+            return@withTimeoutOrNull vm.codexBackend.status.value?.stopped_by_user == true
+        }
+        delay(400)
     }
 }
 
