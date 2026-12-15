@@ -51,7 +51,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
                         req.url.encodedPath == base.encodedPath.trimEnd('/') + "/api/dsh/attachment"
                 }
                 val bridge = ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl.toHttpUrlOrNull()
-                val sameServer = bridge != null && req.url.host == bridge.host && req.url.port == bridge.port
+                val sameServer = bridge != null &&
+                    req.url.scheme == bridge.scheme && req.url.host == bridge.host && req.url.port == bridge.port
                 chain.proceed(
                     when {
                         dshBase != null -> {
