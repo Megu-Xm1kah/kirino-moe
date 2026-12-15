@@ -1,7 +1,6 @@
 package ai.antigem.ui.cloud
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import java.io.File
 import java.util.Collections
@@ -14,7 +13,27 @@ data class ColabSessionInfo(
     val name: String,
     val url: String,
     val token: String,
-    val gpu: String
+    val gpu: String,
+    val endpoint: String = ""
+)
+
+/** The VNC tunnel boot wrote for a session: websockify URL, its token and owning endpoint. */
+data class ColabTunnelInfo(
+    val url: String,
+    val token: String,
+    val endpoint: String
+)
+
+/** Which Colab-side files exist and whether the saved tunnel belongs to the active VM. */
+data class ColabDiagnostics(
+    val loginExists: Boolean,
+    val sessionsFileExists: Boolean,
+    val tunnelFileExists: Boolean,
+    val tunnelMatchesSession: Boolean,
+    val bootScriptExists: Boolean,
+    val cliExists: Boolean,
+    val tunnelFileName: String,
+    val activeEndpoint: String?
 )
 
 /** Everything the Colab tab needs to render: login state, session, balance and any error. */
@@ -22,7 +41,8 @@ data class ColabStatusSnapshot(
     val loggedIn: Boolean,
     val session: ColabSessionInfo?,
     val balanceText: String?,
-    val error: String?
+    val error: String?,
+    val diagnostics: ColabDiagnostics
 )
 
 /**
@@ -42,6 +62,46 @@ object ColabDesktopBridge {
     fun hasLogin(context: Context): Boolean {
         val loginVault = File(homeDir(context), ".local/share/colab-cli/.login")
         return loginVault.isFile && loginVault.length() > 0
+    }
+
+    /** The per-session VNC tunnel file; the session name is sanitized so it cannot traverse. */
+    private fun tunnelFile(context: Context, sessionName: String): File {
+        val cleaned = sessionName.trim()
+            .ifEmpty { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+            .map { c ->
+                if (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' ||
+                    c == '_' || c == '.' || c == '-'
+                ) {
+                    c
+                } else {
+                    '_'
+                }
+            }
+            .joinToString("")
+        val safe = cleaned.ifBlank { CloudDesktopPrefs.DEFAULT_COLAB_SESSION }
+        val dir = File(homeDir(context), ".config/colab-cli")
+        return File(dir, "vnc-$safe.json")
+    }
+
+    /** The saved VNC tunnel for a session, or null when missing/invalid/not a ws URL. */
+    fun readTunnel(context: Context, sessionName: String): ColabTunnelInfo? {
+        val file = tunnelFile(context, sessionName)
+        if (!file.isFile) return null
+        val entry = try {
+            JSONObject(file.readText())
+        } catch (_: Throwable) {
+            return null
+        }
+        val url = entry.optString("url").trim()
+        val token = entry.optString("token").trim()
+        if (url.isEmpty() || token.isEmpty()) return null
+        // wss only: the tunnel token must never travel over plaintext ws://.
+        if (!url.startsWith("wss://")) return null
+        return ColabTunnelInfo(
+            url = url,
+            token = token,
+            endpoint = entry.optString("endpoint").trim()
+        )
     }
 
     /**
@@ -72,7 +132,8 @@ object ColabDesktopBridge {
             name = entry.optString("name").ifBlank { selected.key },
             url = url,
             token = token,
-            gpu = gpu
+            gpu = gpu,
+            endpoint = entry.optString("endpoint").trim()
         )
     }
 
@@ -104,8 +165,8 @@ object ColabDesktopBridge {
     }
 
     /**
-     * The websockify backend for a Colab session: the VM's runtime proxy URL (port route
-     * plus the session token) with the token also sent as a header. A custom URL wins.
+     * The websockify backend for a Colab session: the VNC tunnel boot saved for it, with its
+     * token sent as a header. A custom URL wins; a tunnel from an older VM is refused.
      */
     fun buildBackend(
         context: Context,
@@ -134,15 +195,19 @@ object ColabDesktopBridge {
             ?: throw CloudException(
                 "No active Colab session '$name'. Boot a Colab VM first or enter a custom VNC URL."
             )
-        val base = session.url.trimEnd('/')
-        val cleanPort = port.coerceIn(1, 65535)
-        val wsUrl = "$base/proxy/$cleanPort/websockify" +
-            "?colab-runtime-proxy-token=${Uri.encode(session.token)}"
-        val headers = mapOf(
-            "X-Colab-Runtime-Proxy-Token" to session.token,
-            "X-Colab-Client-Agent" to "colab-cli"
+        val tunnel = readTunnel(app, name)
+            ?: throw CloudException(
+                "No VNC tunnel found for '$name'. Reboot the Colab VM to create one, or enter a custom VNC URL."
+            )
+        if (session.endpoint.isNotBlank() && tunnel.endpoint != session.endpoint) {
+            throw CloudException(
+                "Saved VNC tunnel is from an older Colab VM. Reboot the Colab VM or enter a custom VNC URL."
+            )
+        }
+        return CloudDesktopBackend.DirectWebSocket(
+            tunnel.url,
+            mapOf("X-Kirino-Vnc-Token" to tunnel.token)
         )
-        return CloudDesktopBackend.DirectWebSocket(wsUrl, headers)
     }
 
     /**
@@ -167,22 +232,46 @@ object ColabDesktopBridge {
         // Soft refresh: a stale/failed refresh here still falls back to the saved session.
         if (loggedIn && colabBin(app).isFile) refreshSessionsViaCli(app)
         val session = readSession(app, sessionName)
+        val tunnel = readTunnel(app, sessionName)
+        val tFile = tunnelFile(app, sessionName)
+        val diagnostics = ColabDiagnostics(
+            loginExists = loggedIn,
+            sessionsFileExists = File(homeDir(app), ".config/colab-cli/sessions.json").isFile,
+            tunnelFileExists = tFile.isFile,
+            tunnelMatchesSession = tunnel != null && session != null &&
+                tunnel.endpoint.isNotBlank() && session.endpoint.isNotBlank() &&
+                tunnel.endpoint == session.endpoint,
+            bootScriptExists = File(homeDir(app), "projects/shots/boot_xfce.py").isFile,
+            cliExists = colabBin(app).isFile,
+            tunnelFileName = tFile.name,
+            activeEndpoint = session?.endpoint?.ifBlank { null }
+        )
         if (!loggedIn) {
-            return ColabStatusSnapshot(false, session, null, "Not signed in to Colab.")
+            return ColabStatusSnapshot(
+                false, session, null, "Not signed in to Colab.", diagnostics = diagnostics
+            )
         }
         val bin = colabBin(app)
         if (!bin.isFile) {
-            return ColabStatusSnapshot(true, session, null, "colab-cli not found.")
+            return ColabStatusSnapshot(
+                true, session, null, "colab-cli not found.", diagnostics = diagnostics
+            )
         }
         val result = try {
             runCommand(app, listOf(bin.absolutePath, "usage"), timeoutSec = 25)
         } catch (_: Throwable) {
-            return ColabStatusSnapshot(true, session, null, "Couldn't read Colab usage.")
+            return ColabStatusSnapshot(
+                true, session, null, "Couldn't read Colab usage.", diagnostics = diagnostics
+            )
         }
         if (result.timedOut || result.exitCode != 0) {
-            return ColabStatusSnapshot(true, session, null, "Couldn't read Colab usage.")
+            return ColabStatusSnapshot(
+                true, session, null, "Couldn't read Colab usage.", diagnostics = diagnostics
+            )
         }
-        return ColabStatusSnapshot(true, session, extractBalance(result.lines), null)
+        return ColabStatusSnapshot(
+            true, session, extractBalance(result.lines), null, diagnostics = diagnostics
+        )
     }
 
     /** One concise balance line from `colab usage` output, or null when none is recognisable. */
@@ -255,6 +344,10 @@ object ColabDesktopBridge {
         if (result.exitCode != 0) {
             throw CloudException("Could not stop the Colab VM (exit ${result.exitCode}).")
         }
+        // Best-effort: a stopped VM's tunnel is stale by definition.
+        try {
+            tunnelFile(app, name).delete()
+        } catch (_: Throwable) { /* cleanup only */ }
     }
 
     private data class CommandResult(

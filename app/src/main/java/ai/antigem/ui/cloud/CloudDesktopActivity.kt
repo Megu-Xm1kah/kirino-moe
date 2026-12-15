@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -818,12 +819,19 @@ private fun SetupScreen(onClose: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     Text("Runtime", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(6.dp))
+                    val runtimeLocked = colabSessionInfo != null || colabBooting
+                    val runningIsCpu = colabSessionInfo != null &&
+                        (colabSessionInfo.gpu.isBlank() ||
+                            colabSessionInfo.gpu.equals("NONE", ignoreCase = true))
+                    val runningIsT4 = colabSessionInfo != null &&
+                        colabSessionInfo.gpu.contains("T4", ignoreCase = true)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
-                            selected = colabGpu.isBlank(),
+                            selected = if (colabSessionInfo != null) runningIsCpu else colabGpu.isBlank(),
+                            enabled = !runtimeLocked,
                             onClick = {
                                 colabGpu = ""
                                 CloudDesktopPrefs.setColabGpu(context, "")
@@ -831,12 +839,21 @@ private fun SetupScreen(onClose: () -> Unit) {
                             label = { Text("CPU Standard (~0.08 CU/hr)") }
                         )
                         FilterChip(
-                            selected = colabGpu == "T4",
+                            selected = if (colabSessionInfo != null) runningIsT4 else colabGpu == "T4",
+                            enabled = !runtimeLocked,
                             onClick = {
                                 colabGpu = "T4"
                                 CloudDesktopPrefs.setColabGpu(context, "T4")
                             },
                             label = { Text("T4 GPU (~1.32 CU/hr)") }
+                        )
+                    }
+                    if (runtimeLocked) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Runtime cannot be changed while the VM is running. Stop Colab VM to switch.",
+                            fontSize = 12.sp,
+                            color = colabMuted
                         )
                     }
                     Spacer(Modifier.height(10.dp))
@@ -876,7 +893,7 @@ private fun SetupScreen(onClose: () -> Unit) {
                                 if (colabCustomUrlInvalid) {
                                     "Invalid or unsafe URL: use a plain wss:// URL with no embedded credentials."
                                 } else {
-                                    "Blank uses Colab's built-in authenticated proxy."
+                                    "Blank uses the token-protected VNC tunnel created on boot."
                                 }
                             )
                         },
@@ -1418,6 +1435,111 @@ private fun SetupScreen(onClose: () -> Unit) {
                 modifier = Modifier.weight(1f)
             ) { Text("Reset defaults") }
         }
+            }
+        }
+
+        if (tab == 1) {
+            Spacer(Modifier.height(14.dp))
+            val diag = colabStatus?.diagnostics
+            val activeSession = colabStatus?.session
+            val diagMuted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            KirinoCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    KirinoSectionHeader(Icons.Outlined.Info, "Colab Files & Info")
+                    Spacer(Modifier.height(8.dp))
+                    ColabFileRow(
+                        label = "Login vault",
+                        path = "~/.local/share/colab-cli/.login",
+                        status = when (diag?.loginExists) {
+                            true -> "Found"
+                            false -> "Missing"
+                            null -> "Not checked"
+                        },
+                        color = when (diag?.loginExists) {
+                            true -> StatusGreen
+                            false -> StatusRed
+                            null -> diagMuted
+                        }
+                    )
+                    ColabFileRow(
+                        label = "Sessions file",
+                        path = "~/.config/colab-cli/sessions.json",
+                        status = when (diag?.sessionsFileExists) {
+                            true -> "Found"
+                            false -> "Missing"
+                            null -> "Not checked"
+                        },
+                        color = when (diag?.sessionsFileExists) {
+                            true -> StatusGreen
+                            false -> StatusRed
+                            null -> diagMuted
+                        }
+                    )
+                    ColabFileRow(
+                        label = "VNC tunnel",
+                        path = "~/.config/colab-cli/${diag?.tunnelFileName ?: "vnc-<session>.json"}",
+                        status = when {
+                            diag == null -> "Not checked"
+                            !diag.tunnelFileExists -> "Missing"
+                            diag.tunnelMatchesSession -> "Ready"
+                            else -> "Stale"
+                        },
+                        color = when {
+                            diag == null -> diagMuted
+                            !diag.tunnelFileExists -> StatusRed
+                            diag.tunnelMatchesSession -> StatusGreen
+                            else -> StatusAmber
+                        }
+                    )
+                    ColabFileRow(
+                        label = "Boot script",
+                        path = "~/projects/shots/boot_xfce.py",
+                        status = when (diag?.bootScriptExists) {
+                            true -> "Found"
+                            false -> "Missing"
+                            null -> "Not checked"
+                        },
+                        color = when (diag?.bootScriptExists) {
+                            true -> StatusGreen
+                            false -> StatusRed
+                            null -> diagMuted
+                        }
+                    )
+                    ColabFileRow(
+                        label = "Colab CLI",
+                        path = "~/.local/bin/colab",
+                        status = when (diag?.cliExists) {
+                            true -> "Found"
+                            false -> "Missing"
+                            null -> "Not checked"
+                        },
+                        color = when (diag?.cliExists) {
+                            true -> StatusGreen
+                            false -> StatusRed
+                            null -> diagMuted
+                        }
+                    )
+                    diag?.activeEndpoint?.let { endpoint ->
+                        val accel = activeSession?.gpu
+                            ?.takeIf { it.isNotBlank() && !it.equals("NONE", ignoreCase = true) }
+                            ?: "CPU"
+                        ColabFileRow(
+                            label = "Active VM",
+                            path = endpoint,
+                            status = accel,
+                            color = StatusGreen
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Colab VMs are ephemeral — stopping terminates the VM. Boot scripts in " +
+                            "~/projects/shots/ reinstall XFCE, Chromium, and the VNC tunnel each boot.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
             }
         }
 
@@ -2126,6 +2248,28 @@ private fun StatusPill(text: String, color: Color) {
             Spacer(Modifier.width(6.dp))
             Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
+}
+
+/** One diagnostics row in the Colab Files & Info card: dot, label + path, status word. */
+@Composable
+private fun ColabFileRow(label: String, path: String, status: String, color: Color) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = 13.sp)
+            Text(
+                path,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            )
+        }
+        Text(status, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

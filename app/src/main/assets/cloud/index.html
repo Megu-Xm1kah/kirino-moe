@@ -230,6 +230,7 @@ const quickKeys = params.has('quick') ? parseQuickKeys(params.get('quick')) : DE
 
 let mode = 0;                 // 0 watch, 1 trackpad, 2 direct touch
 let r = null, live = false, generation = 0, retryTimer = 0, retryCount = 0, manualClose = false;
+let hasDisconnected = false;
 let z = 1, tx = 0, ty = 0;     // local zoom and pan
 let px = 0, py = 0;            // remote pointer in framebuffer pixels
 let moveRaf = 0;              // coalesces pointer movement to one frame
@@ -1200,7 +1201,7 @@ function connect() {
  teardown();
  manualClose = false;
  setState('Connecting…', '#f8bd76');
- $('retry').hidden = true;
+ $('retry').hidden = !hasDisconnected;
  const rfb = new RFB(scene, wsUrl(), { shared: true });
  r = rfb;
  rfb.viewOnly = true;
@@ -1213,7 +1214,7 @@ function connect() {
 
  rfb.addEventListener('connect', () => {
   if (gen !== generation) return;
-  live = true; retryCount = 0;
+  live = true; retryCount = 0; hasDisconnected = false;
   setState('Live', '#70dfc0');
   $('retry').hidden = true;
   px = rfb._fbWidth / 2;
@@ -1240,6 +1241,7 @@ function connect() {
   invalidateLayout();
   render();
   setState('Offline', '#f8bd76');
+  hasDisconnected = true;
   $('retry').hidden = false;
   if (!manualClose && reconnect && !document.hidden && retryCount < 6) {
    const delay = Math.min(8000, 500 * 2 ** retryCount);
