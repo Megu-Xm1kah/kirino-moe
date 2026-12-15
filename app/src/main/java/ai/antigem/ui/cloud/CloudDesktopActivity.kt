@@ -1558,16 +1558,18 @@ private fun SetupScreen(onClose: () -> Unit) {
                         label = "VNC tunnel",
                         path = "~/.config/colab-cli/${diag?.tunnelFileName ?: "vnc-<session>.json"}",
                         status = when {
-                            diag == null -> "Not checked"
-                            !diag.tunnelFileExists -> "Missing"
-                            diag.tunnelMatchesSession -> "Ready"
-                            else -> "Stale"
+                            diag?.tunnelFileExists == true && diag.tunnelMatchesSession -> "Ready"
+                            diag?.tunnelFileExists == true && activeSession != null -> "Stale"
+                            colabBooting -> "Pending"
+                            activeSession == null -> "None"
+                            else -> "Missing"
                         },
                         color = when {
-                            diag == null -> diagMuted
-                            !diag.tunnelFileExists -> StatusRed
-                            diag.tunnelMatchesSession -> StatusGreen
-                            else -> StatusAmber
+                            diag?.tunnelFileExists == true && diag.tunnelMatchesSession -> StatusGreen
+                            diag?.tunnelFileExists == true && activeSession != null -> StatusAmber
+                            colabBooting -> StatusAmber
+                            activeSession == null -> diagMuted
+                            else -> StatusRed
                         }
                     )
                     ColabFileRow(

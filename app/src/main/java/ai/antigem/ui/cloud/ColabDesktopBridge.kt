@@ -5,6 +5,8 @@ import android.os.Build
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -231,8 +233,27 @@ object ColabDesktopBridge {
     fun fetchStatus(context: Context, sessionName: String): ColabStatusSnapshot {
         val app = context.applicationContext
         val loggedIn = hasLogin(app)
-        // Soft refresh: a stale/failed refresh here still falls back to the saved session.
-        if (loggedIn && colabBin(app).isFile) refreshSessionsViaCli(app)
+        val bin = colabBin(app)
+        // Run `colab usage` on a daemon thread concurrently with the sessions refresh
+        // below: both CLI calls take seconds, so serializing them doubled the latency.
+        val usageResult = AtomicReference<CommandResult?>(null)
+        val usageFailed = AtomicBoolean(false)
+        var usageThread: Thread? = null
+        if (loggedIn && bin.isFile) {
+            val binPath = bin.absolutePath
+            usageThread = Thread({
+                try {
+                    usageResult.set(runCommand(app, listOf(binPath, "usage"), timeoutSec = 25))
+                } catch (_: Throwable) {
+                    usageFailed.set(true)
+                }
+            }, "colab-usage").apply {
+                isDaemon = true
+                start()
+            }
+            // Soft refresh: a stale/failed refresh here still falls back to the saved session.
+            refreshSessionsViaCli(app)
+        }
         val session = readSession(app, sessionName)
         val tunnel = readTunnel(app, sessionName)
         val tFile = tunnelFile(app, sessionName)
@@ -253,19 +274,25 @@ object ColabDesktopBridge {
                 false, session, null, "Not signed in to Colab.", diagnostics = diagnostics
             )
         }
-        val bin = colabBin(app)
         if (!bin.isFile) {
             return ColabStatusSnapshot(
                 true, session, null, "colab-cli not found.", diagnostics = diagnostics
             )
         }
-        val result = try {
-            runCommand(app, listOf(bin.absolutePath, "usage"), timeoutSec = 25)
-        } catch (_: Throwable) {
+        // Collect the concurrent usage run (its own 25s timeout bounds it from within).
+        try {
+            usageThread?.join(27_000)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        if (usageFailed.get()) {
             return ColabStatusSnapshot(
                 true, session, null, "Couldn't read Colab usage.", diagnostics = diagnostics
             )
         }
+        val result = usageResult.get() ?: return ColabStatusSnapshot(
+            true, session, null, "Couldn't read Colab usage.", diagnostics = diagnostics
+        )
         if (result.timedOut || result.exitCode != 0) {
             return ColabStatusSnapshot(
                 true, session, null, "Couldn't read Colab usage.", diagnostics = diagnostics
@@ -364,7 +391,7 @@ object ColabDesktopBridge {
             args += "--high-mem"
         }
         val result = try {
-            runCommand(app, args, timeoutSec = 600) { line ->
+            runCommand(app, args, timeoutSec = 1020) { line ->
                 val clean = stripAnsi(line).trim()
                 val milestone = clean.startsWith("==") ||
                     BOOT_PROGRESS_MARKERS.any { it in clean }
