@@ -932,7 +932,7 @@ func cloudPullHandler() http.HandlerFunc {
 			return
 		}
 		defer func() { _ = root.Close() }()
-		f, err := root.Open(rel)
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			writeUploadJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
@@ -943,8 +943,8 @@ func cloudPullHandler() http.HandlerFunc {
 			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		if fi.IsDir() {
-			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path names a folder, not a file"})
+		if !fi.Mode().IsRegular() {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path is not a regular file"})
 			return
 		}
 		h := sha256.New()

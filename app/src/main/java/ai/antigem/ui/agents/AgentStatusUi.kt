@@ -1377,7 +1377,7 @@ private fun InstaBoxStatusBar(
         status = null
     }
     // fetch on open, and refresh after Sleep/Wake or a cooldown expiry; the cooldown of the answer is recorded too
-    LaunchedEffect(machine, refreshToken) {
+    LaunchedEffect(hostKey, machine, refreshToken) {
         error = null
         try {
             val fetched = withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }

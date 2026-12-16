@@ -72,21 +72,29 @@ object CloudCooldownTracker {
     fun currentHostKey(): String = hostKeyFor(DshPreferences.remoteSnapshot().first)
 
     /** Points the tracker at [hostKey]; switching machine/host drops any cooldown left from the previous one. */
+    private val deadlines = HashMap<String, Long>()
+
     @Synchronized
     fun switchScope(hostKey: String) {
         if (_scopeKey.value != hostKey) {
             _scopeKey.value = hostKey
-            _cooldownUntilMs.value = null
+            val now = System.currentTimeMillis()
+            val stored = deadlines[hostKey]
+            if (stored != null && stored > now) {
+                _cooldownUntilMs.value = stored
+            } else {
+                deadlines.remove(hostKey)
+                _cooldownUntilMs.value = null
+            }
         }
     }
 
     /**
      * Records the cooldown timestamp from an error body/message mentioning machine_cooldown or
-     * "cooling down until". A non-null [hostKey] first switches the scope, so another host's
-     * cooldown is never carried over.
+     * "cooling down until". Stored per [hostKey] without switching the active scope, so a late
+     * callback from a previous host never erases the current host's cooldown.
      */
     fun recordFromError(text: String?, hostKey: String? = null) {
-        if (hostKey != null) switchScope(hostKey)
         if (text.isNullOrBlank()) return
         val lower = text.lowercase()
         if ("machine_cooldown" !in lower && "cooling down until" !in lower) return
@@ -94,35 +102,38 @@ object CloudCooldownTracker {
         recordUntilIso(iso, hostKey)
     }
 
-    /** Records an ISO-8601 cooldown deadline (ignored when in the past or unparsable). */
+    /** Records an ISO-8601 cooldown deadline for [hostKey] (ignored when in the past or unparsable). */
     @Synchronized
     fun recordUntilIso(iso: String?, hostKey: String? = null) {
-        if (hostKey != null) switchScope(hostKey)
         if (iso.isNullOrBlank()) return
         val ms = parseMillis(iso.trim()) ?: return
-        if (ms > System.currentTimeMillis()) {
-            _cooldownUntilMs.value = maxOf(_cooldownUntilMs.value ?: 0L, ms)
-        }
+        if (ms <= System.currentTimeMillis()) return
+        val key = hostKey ?: _scopeKey.value
+        val next = maxOf(deadlines[key] ?: 0L, ms)
+        deadlines[key] = next
+        if (_scopeKey.value.isEmpty() && key.isNotEmpty()) _scopeKey.value = key
+        if (key == _scopeKey.value) _cooldownUntilMs.value = next
     }
 
-    /** Clears the active cooldown; with [hostKey] the scope is switched first. */
+    /** Clears the cooldown for [hostKey] without disturbing other hosts. */
     @Synchronized
     fun clear(hostKey: String? = null) {
-        if (hostKey != null) switchScope(hostKey)
-        _cooldownUntilMs.value = null
+        val key = hostKey ?: _scopeKey.value
+        deadlines.remove(key)
+        if (key == _scopeKey.value) _cooldownUntilMs.value = null
     }
 
     /**
      * Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed.
-     * A [hostKey] that differs from the stored scope reports 0 (that host has no known cooldown).
      */
     @Synchronized
     fun remainingMs(hostKey: String? = null): Long {
-        if (hostKey != null && hostKey != _scopeKey.value) return 0L
-        val until = _cooldownUntilMs.value ?: return 0L
+        val key = hostKey ?: _scopeKey.value
+        val until = deadlines[key] ?: return 0L
         val left = until - System.currentTimeMillis()
         if (left <= 0L) {
-            _cooldownUntilMs.value = null
+            deadlines.remove(key)
+            if (key == _scopeKey.value) _cooldownUntilMs.value = null
             return 0L
         }
         return left
