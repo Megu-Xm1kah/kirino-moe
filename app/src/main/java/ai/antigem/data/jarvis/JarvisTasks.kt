@@ -163,14 +163,17 @@ object JarvisTasks {
      * A backend for one OpenCode task chat. It never changes the user's OpenCode defaults, and OpenCode's question form
      * is denied: nobody sees a task's chat, so the agent asks in its reply instead (Jarvis reads that out).
      */
-    private fun newOpenCodeBackend() = ai.antigem.data.agent.opencode.OpenCodeChatBackend(
-        app, scope, ChatSessionStore(), vm.openCodePrefs, ai.antigem.data.agent.opencode.OpenCodeBridgeClient(),
+    private fun newOpenCodeBackend(remote: Boolean = false) = ai.antigem.data.agent.opencode.OpenCodeChatBackend(
+        app, scope, ChatSessionStore(), vm.openCodePrefs,
+        ai.antigem.data.agent.opencode.OpenCodeBridgeClient(remote = remote, remotePrefs = if (remote) vm.dshPrefs else null),
         rememberChoices = false,
         extraRules = listOf(kotlinx.serialization.json.buildJsonObject {
             put("action", kotlinx.serialization.json.JsonPrimitive("question"))
             put("resource", kotlinx.serialization.json.JsonPrimitive("*"))
             put("effect", kotlinx.serialization.json.JsonPrimitive("deny"))
-        })
+        }),
+        onRemoteChatCreated = if (remote) ({ id -> vm.dshPrefs.addBoxOpenCodeId(id) }) else null,
+        onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxOpenCodeId(id) }) else null
     ).also { it.start() }
 
     /**
@@ -181,7 +184,9 @@ object JarvisTasks {
         agent: AgentKind, goal: String, title: String?, modelId: String?, projectPath: String?,
         owner: String = JarvisManagers.VOICE, team: String = "", brief: String? = null,
         /** Reasoning effort for Claude Code / Codex (already checked against the model); null = the model's default. */
-        effort: String? = null
+        effort: String? = null,
+        /** OpenCode/Codex only: run the task chat on the remote (Box) host instead of this phone. */
+        remote: Boolean = false
     ): Task {
         val text = goal.trim()
         require(text.isNotEmpty()) { "The task needs a goal." }
@@ -211,18 +216,19 @@ object JarvisTasks {
                 id
             }
             AgentKind.CODEX -> {
-                val b = newCodexBackend()
+                val b = newCodexBackend(remote)
                 if (b.state.value.isBlocking) b.refreshStatus()
                 if (b.state.value.isBlocking) { b.stop(); error("Codex is not available: ${b.state.value.label}.") }
                 // Codex gives the chat its id when it is created: create it now so the task knows it
                 val id = runCatching { b.createChatNow(projectPath, modelId) }.getOrElse { b.stop(); throw it }
+                if (remote) vm.dshPrefs.addBoxCodexId(id)
                 effort?.let { b.selectEffort(it) }
                 b.sendMessage(prompt)
                 codexBackends[id] = b
                 attachedAt[id] = System.currentTimeMillis()
                 scope.launch {
                     delay(4000)
-                    runCatching { vm.codexBackend.refreshThreads() }
+                    runCatching { if (remote) vm.remoteCodexBackend.refreshThreads() else vm.codexBackend.refreshThreads() }
                     if (!title.isNullOrBlank()) {
                         delay(4000)
                         runCatching { b.renameConversation(id, title.trim().take(60)) }
@@ -231,12 +237,13 @@ object JarvisTasks {
                 id
             }
             AgentKind.OPENCODE -> {
-                val b = newOpenCodeBackend()
+                val b = newOpenCodeBackend(remote)
                 if (b.state.value.isBlocking) b.refreshStatus()
                 if (b.state.value.isBlocking) { b.stop(); error("OpenCode is not available: ${b.state.value.label}.") }
                 b.startNewChat()
                 delay(150)
                 val id = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                if (remote) vm.dshPrefs.addBoxOpenCodeId(id)
                 projectPath?.let { b.setWorkspaceOfNewChat(it) }
                 modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
                 b.sendMessage(prompt)
@@ -244,7 +251,7 @@ object JarvisTasks {
                 attachedAt[id] = System.currentTimeMillis()
                 scope.launch {
                     delay(4000)
-                    runCatching { vm.openCodeBackend.refreshSessions() }
+                    runCatching { if (remote) vm.remoteOpenCodeBackend.refreshSessions() else vm.openCodeBackend.refreshSessions() }
                     if (!title.isNullOrBlank()) {
                         delay(4000)
                         runCatching { b.renameConversation(id, title.trim().take(60)) }
@@ -353,7 +360,7 @@ object JarvisTasks {
             }
             AgentKind.OPENCODE -> {
                 if (vm.currentConversation.value?.id == t.id) {
-                    vm.openCodeBackend.sendMessage(outgoing)
+                    vm.openCodeBackendFor(t.id).sendMessage(outgoing)
                 } else {
                     val b = ensureOpenCodeBackend(t.id)
                     if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
@@ -362,7 +369,7 @@ object JarvisTasks {
             }
             AgentKind.CODEX -> {
                 if (vm.currentConversation.value?.id == t.id) {
-                    vm.codexBackend.sendMessage(outgoing)
+                    vm.codexBackendFor(t.id).sendMessage(outgoing)
                 } else {
                     val b = ensureCodexBackend(t.id)
                     if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
@@ -387,8 +394,8 @@ object JarvisTasks {
                 else ensureBackend(t.id).stopStreaming()
             }
             AgentKind.AGY -> hub.cancelCascadeInvocation(t.id).onFailure { return "Could not stop: ${it.message}" }
-            AgentKind.OPENCODE -> (openCodeBackends[t.id] ?: vm.openCodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
-            AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.OPENCODE -> (openCodeBackends[t.id] ?: vm.openCodeBackendFor(t.id)).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackendFor(t.id)).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
         return "Stopped."
@@ -477,14 +484,20 @@ object JarvisTasks {
      * A backend for one Codex task chat. It never changes the user's Codex defaults, and Codex's questions are answered
      * empty: nobody sees a task's chat, so the agent asks in its reply instead (Jarvis reads that out).
      */
-    private fun newCodexBackend() = ai.antigem.data.agent.codex.CodexChatBackend(
-        app, scope, ChatSessionStore(), vm.codexPrefs, ai.antigem.data.agent.codex.CodexBridgeClient(),
-        rememberChoices = false, skipQuestions = true
+    private fun newCodexBackend(remote: Boolean = false) = ai.antigem.data.agent.codex.CodexChatBackend(
+        app, scope, ChatSessionStore(), vm.codexPrefs,
+        ai.antigem.data.agent.codex.CodexBridgeClient(remote = remote, remotePrefs = if (remote) vm.dshPrefs else null),
+        rememberChoices = false, skipQuestions = true,
+        onRemoteChatCreated = if (remote) ({ newId, oldId ->
+            vm.dshPrefs.addBoxCodexId(newId)
+            if (oldId != null && oldId != newId) vm.dshPrefs.removeBoxCodexId(oldId)
+        }) else null,
+        onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxCodexId(id) }) else null
     ).also { it.start() }
 
     private fun ensureCodexBackend(id: String): ai.antigem.data.agent.codex.CodexChatBackend = codexBackends.getOrPut(id) {
         attachedAt[id] = System.currentTimeMillis()
-        newCodexBackend().also { it.selectConversation(id) }
+        newCodexBackend(vm.isBoxChatId(id, AgentKind.CODEX)).also { it.selectConversation(id) }
     }
 
     /**
@@ -508,7 +521,7 @@ object JarvisTasks {
 
     private fun ensureOpenCodeBackend(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend = openCodeBackends.getOrPut(id) {
         attachedAt[id] = System.currentTimeMillis()
-        newOpenCodeBackend().also { it.selectConversation(id) }
+        newOpenCodeBackend(vm.isBoxChatId(id, AgentKind.OPENCODE)).also { it.selectConversation(id) }
     }
 
     private fun release(id: String) {
@@ -530,11 +543,11 @@ object JarvisTasks {
             (vm.currentConversation.value?.id == t.id && vm.claudeBackend.isCurrentChatActivelyRunning.value)
         AgentKind.AGY -> agyBusy(t.id)
         AgentKind.OPENCODE -> openCodeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
-            (vm.currentConversation.value?.id == t.id && vm.openCodeBackend.isCurrentChatActivelyRunning.value) ||
-            vm.openCodeBackend.conversations.value.any { it.id == t.id && it.isRunning }
+            (vm.currentConversation.value?.id == t.id && vm.openCodeBackendFor(t.id).isCurrentChatActivelyRunning.value) ||
+            vm.openCodeBackendFor(t.id).conversations.value.any { it.id == t.id && it.isRunning }
         AgentKind.CODEX -> codexBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
-            (vm.currentConversation.value?.id == t.id && vm.codexBackend.isCurrentChatActivelyRunning.value) ||
-            vm.codexBackend.conversations.value.any { it.id == t.id && it.isRunning }
+            (vm.currentConversation.value?.id == t.id && vm.codexBackendFor(t.id).isCurrentChatActivelyRunning.value) ||
+            vm.codexBackendFor(t.id).conversations.value.any { it.id == t.id && it.isRunning }
     }
 
     private fun agyBusy(id: String): Boolean {

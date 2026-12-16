@@ -118,7 +118,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         onRemoteChatDeleted = { id -> dshPrefs.removeBoxCodexId(id) }
     )
 
-    private fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
+    fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
         AgentKind.OPENCODE -> id in dshPrefs.boxOpenCodeIds.value
         AgentKind.CODEX -> id in dshPrefs.boxCodexIds.value
         else -> false
@@ -159,7 +159,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ensureRemoteBackendStarted(newChatAgent.value)
     }
 
+    /** True when a remote (Box) host is configured: its URL and bridge token are both set. */
+    fun isRemoteBoxConfigured(): Boolean =
+        dshPrefs.remoteUrl.value.isNotBlank() && dshPrefs.remoteToken.value.isNotBlank()
+
     /** Starts a Box backend on demand (no-op when no remote host is configured or its agent is turned off). */
+    fun ensureRemoteHarnessStarted(agent: AgentKind) = ensureRemoteBackendStarted(agent)
+
     private fun ensureRemoteBackendStarted(agent: AgentKind) {
         if (!dshPrefs.isRemoteConfigured()) return
         when (agent) {
@@ -177,10 +183,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val routedCodexBackend: ai.antigem.data.agent.codex.CodexChatBackend
         get() = if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.CODEX) remoteCodexBackend else codexBackend
 
-    private fun openCodeBackendFor(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend =
+    fun openCodeBackendFor(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend =
         if (id in dshPrefs.boxOpenCodeIds.value) remoteOpenCodeBackend else openCodeBackend
 
-    private fun codexBackendFor(id: String): ai.antigem.data.agent.codex.CodexChatBackend =
+    fun codexBackendFor(id: String): ai.antigem.data.agent.codex.CodexChatBackend =
         if (id in dshPrefs.boxCodexIds.value) remoteCodexBackend else codexBackend
 
     /** OpenCode chats of both hosts (the Box list is empty while its backend never started). */

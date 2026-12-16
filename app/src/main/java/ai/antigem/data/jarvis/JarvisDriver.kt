@@ -53,9 +53,9 @@ object JarvisDriver {
             AgentKind.CLAUDE -> claude[id]?.isCurrentChatActivelyRunning?.value == true ||
                 vm.claudeBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.OPENCODE -> openCode[id]?.isCurrentChatActivelyRunning?.value == true ||
-                vm.openCodeBackend.conversations.value.any { it.id == id && it.isRunning }
+                vm.openCodeBackendFor(id).conversations.value.any { it.id == id && it.isRunning }
             AgentKind.CODEX -> codex[id]?.isCurrentChatActivelyRunning?.value == true ||
-                vm.codexBackend.conversations.value.any { it.id == id && it.isRunning }
+                vm.codexBackendFor(id).conversations.value.any { it.id == id && it.isRunning }
             AgentKind.AGY -> {
                 val c = vm.agyBackend.conversations.value.find { it.id == id }
                 c != null && vm.systemConnectionState.value.isHubOnline && (c.isRunning || c.notFullyIdle)
@@ -70,8 +70,8 @@ object JarvisDriver {
             AgentKind.LOCAL -> Unit
             AgentKind.DSH -> dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
             AgentKind.CLAUDE -> claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
-            AgentKind.OPENCODE -> openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
-            AgentKind.CODEX -> codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
+            AgentKind.OPENCODE -> openCode.getOrPut(id) { newOpenCode(vm.isBoxChatId(id, AgentKind.OPENCODE)).also { it.selectConversation(id) } }
+            AgentKind.CODEX -> codex.getOrPut(id) { newCodex(vm.isBoxChatId(id, AgentKind.CODEX)).also { it.selectConversation(id) } }
             AgentKind.AGY -> Unit
         }
     }
@@ -100,14 +100,23 @@ object JarvisDriver {
 
     private fun newClaude() = ClaudeChatBackend(JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.claudePrefs, ClaudeBridgeClient())
 
-    private fun newOpenCode() = OpenCodeChatBackend(
-        JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.openCodePrefs, OpenCodeBridgeClient(),
-        rememberChoices = false
+    private fun newOpenCode(remote: Boolean = false) = OpenCodeChatBackend(
+        JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.openCodePrefs,
+        OpenCodeBridgeClient(remote = remote, remotePrefs = if (remote) vm.dshPrefs else null),
+        rememberChoices = false,
+        onRemoteChatCreated = if (remote) ({ id -> vm.dshPrefs.addBoxOpenCodeId(id) }) else null,
+        onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxOpenCodeId(id) }) else null
     ).also { it.start() }
 
-    private fun newCodex() = ai.antigem.data.agent.codex.CodexChatBackend(
+    private fun newCodex(remote: Boolean = false) = ai.antigem.data.agent.codex.CodexChatBackend(
         JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.codexPrefs,
-        ai.antigem.data.agent.codex.CodexBridgeClient(), rememberChoices = false
+        ai.antigem.data.agent.codex.CodexBridgeClient(remote = remote, remotePrefs = if (remote) vm.dshPrefs else null),
+        rememberChoices = false,
+        onRemoteChatCreated = if (remote) ({ newId, oldId ->
+            vm.dshPrefs.addBoxCodexId(newId)
+            if (oldId != null && oldId != newId) vm.dshPrefs.removeBoxCodexId(oldId)
+        }) else null,
+        onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxCodexId(id) }) else null
     ).also { it.start() }
 
     private fun newDsh() = ai.antigem.data.agent.dsh.DshChatBackend(
@@ -176,11 +185,11 @@ object JarvisDriver {
                 deliver(b)
             }
             AgentKind.OPENCODE -> if (screenFree) {
-                beforeSend?.invoke(vm.openCodeBackend)
-                deliver(vm.openCodeBackend)
+                beforeSend?.invoke(vm.openCodeBackendFor(id))
+                deliver(vm.openCodeBackendFor(id))
             } else {
                 val fresh = !openCode.containsKey(id)
-                val b = openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
+                val b = openCode.getOrPut(id) { newOpenCode(vm.isBoxChatId(id, AgentKind.OPENCODE)).also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
                 beforeSend?.invoke(b)
                 deliver(b)
@@ -191,11 +200,11 @@ object JarvisDriver {
                 else hub.sendUserPrompt(id, prompt, enum).getOrThrow()
             }
             AgentKind.CODEX -> if (screenFree) {
-                beforeSend?.invoke(vm.codexBackend)
-                deliver(vm.codexBackend)
+                beforeSend?.invoke(vm.codexBackendFor(id))
+                deliver(vm.codexBackendFor(id))
             } else {
                 val fresh = !codex.containsKey(id)
-                val b = codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
+                val b = codex.getOrPut(id) { newCodex(vm.isBoxChatId(id, AgentKind.CODEX)).also { it.selectConversation(id) } }
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
                 beforeSend?.invoke(b)
                 deliver(b)
@@ -210,12 +219,12 @@ object JarvisDriver {
      * [title] names it before the first turn (so auto-titling keeps it), [mode] starts it in a chat mode (OpenCode
      * agent, Codex plan, Claude plan), and the backend is released after it has been idle for a while.
      */
-    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null): String {
+    suspend fun create(agent: AgentKind, prompt: String? = null, project: String? = null, model: String? = null, effort: String? = null, title: String? = null, mode: String? = null, remote: Boolean = false): String {
         val level = effort?.trim()?.takeIf { it.isNotBlank() }
         val name = title?.trim()?.takeIf { it.isNotBlank() }
         val chatMode = mode?.trim()?.takeIf { it.isNotBlank() }
         // refused before anything starts, not after a backend was made
-        validateSetup(agent, model, level, chatMode)?.let { throw IllegalArgumentException(it) }
+        validateSetup(agent, model, level, chatMode, remote)?.let { throw IllegalArgumentException(it) }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
             AgentKind.AGY -> {
@@ -268,10 +277,11 @@ object JarvisDriver {
                 chatId
             }
             AgentKind.OPENCODE -> {
-                val b = newOpenCode()
+                val b = newOpenCode(remote)
                 b.startNewChat()
                 delay(150)
                 val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                if (remote) vm.dshPrefs.addBoxOpenCodeId(chatId)
                 project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
                 model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
                 withBackend({ b.stop() }) {
@@ -293,13 +303,14 @@ object JarvisDriver {
                 openCode[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
-                    runCatching { vm.openCodeBackend.refreshSessions() }
+                    runCatching { if (remote) vm.remoteOpenCodeBackend.refreshSessions() else vm.openCodeBackend.refreshSessions() }
                 }
                 chatId
             }
             AgentKind.CODEX -> {
-                val b = newCodex()
+                val b = newCodex(remote)
                 val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
+                if (remote) vm.dshPrefs.addBoxCodexId(chatId)
                 withBackend({ b.stop() }) {
                     level?.let { l ->
                         val levels = b.effortsOf(model?.takeIf { it.isNotBlank() } ?: b.selectedModelId.value)
@@ -320,7 +331,7 @@ object JarvisDriver {
                 codex[chatId] = b
                 JarvisController.scopeForDrivers.launch {
                     delay(4000)
-                    runCatching { vm.codexBackend.refreshThreads() }
+                    runCatching { if (remote) vm.remoteCodexBackend.refreshThreads() else vm.codexBackend.refreshThreads() }
                 }
                 chatId
             }
@@ -369,7 +380,7 @@ object JarvisDriver {
     }
 
     /** Why [agent] cannot start with this effort or mode (null: it can), read from the backends before one is made. */
-    private fun validateSetup(agent: AgentKind, model: String?, level: String?, mode: String?): String? {
+    private fun validateSetup(agent: AgentKind, model: String?, level: String?, mode: String?, remote: Boolean = false): String? {
         if (level != null) {
             when (agent) {
                 AgentKind.AGY -> vm.agyBackend.modelAtLevel(
@@ -382,15 +393,17 @@ object JarvisDriver {
                     if (level !in levels) return "No effort \"$level\" for this Claude model. It supports: ${levels.joinToString()}."
                 }
                 AgentKind.OPENCODE -> {
-                    val m = model?.takeIf { it.isNotBlank() } ?: vm.openCodeBackend.selectedModelId.value
-                    val variants = vm.openCodeBackend.variantsOf(m)
+                    val ocBackend = if (remote) vm.remoteOpenCodeBackend else vm.openCodeBackend
+                    val m = model?.takeIf { it.isNotBlank() } ?: ocBackend.selectedModelId.value
+                    val variants = ocBackend.variantsOf(m)
                     if (variants.isNotEmpty() && level !in variants) {
                         return "No thinking level \"$level\" for this OpenCode model. It supports: ${variants.joinToString()}."
                     }
                 }
                 AgentKind.CODEX -> {
-                    val m = model?.takeIf { it.isNotBlank() } ?: vm.codexBackend.selectedModelId.value
-                    val levels = vm.codexBackend.effortsOf(m)
+                    val cxBackend = if (remote) vm.remoteCodexBackend else vm.codexBackend
+                    val m = model?.takeIf { it.isNotBlank() } ?: cxBackend.selectedModelId.value
+                    val levels = cxBackend.effortsOf(m)
                     if (levels.isNotEmpty() && level !in levels) return "No effort \"$level\" for this Codex model. It supports: ${levels.joinToString()}."
                 }
                 AgentKind.DSH -> {
@@ -406,7 +419,7 @@ object JarvisDriver {
         if (mode != null) {
             when (agent) {
                 AgentKind.OPENCODE -> {
-                    val known = vm.openCodeBackend.agents.value.map { it.id }
+                    val known = (if (remote) vm.remoteOpenCodeBackend else vm.openCodeBackend).agents.value.map { it.id }
                     if (known.isNotEmpty() && mode !in known) return "No OpenCode agent \"$mode\". It has: ${known.joinToString()}."
                 }
                 AgentKind.CLAUDE, AgentKind.CODEX ->
@@ -433,8 +446,8 @@ object JarvisDriver {
                     b.stopStreaming()
                 }
             }
-            AgentKind.OPENCODE -> (openCode[id] ?: vm.openCodeBackend).interrupt(id)
-            AgentKind.CODEX -> (codex[id] ?: vm.codexBackend).interrupt(id)
+            AgentKind.OPENCODE -> (openCode[id] ?: vm.openCodeBackendFor(id)).interrupt(id)
+            AgentKind.CODEX -> (codex[id] ?: vm.codexBackendFor(id)).interrupt(id)
             AgentKind.AGY -> hub.cancelCascadeInvocation(id)
         }
     }
@@ -444,8 +457,8 @@ object JarvisDriver {
         AgentKind.LOCAL -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.LOCAL) vm.localBackend.messages.value else null
         AgentKind.DSH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend.messages.value else dsh[id]?.messages?.value
         AgentKind.CLAUDE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CLAUDE) vm.claudeBackend.messages.value else claude[id]?.messages?.value
-        AgentKind.OPENCODE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackend.messages.value else openCode[id]?.messages?.value
-        AgentKind.CODEX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackend.messages.value else codex[id]?.messages?.value
+        AgentKind.OPENCODE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackendFor(id).messages.value else openCode[id]?.messages?.value
+        AgentKind.CODEX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackendFor(id).messages.value else codex[id]?.messages?.value
         AgentKind.AGY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AGY) vm.messages.value else null
     }
 

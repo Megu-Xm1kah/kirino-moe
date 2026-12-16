@@ -242,6 +242,7 @@ object ChatMcp {
             "effort" to prop("string", "Reasoning effort for the new chat: codex (low, medium, high, xhigh…), claude, dsh, opencode (its thinking variants), or an Antigravity thinking level (agy picks that level's model) (optional)"),
             "mode" to prop("string", "Chat mode for the new chat: OpenCode agent (build, plan…), Codex plan or default, Claude plan or default (DeepSeek Harness: use chat_mode after creating it) (optional)"),
             "reply_to" to prop("string", "Chat id to call back once the new chat settles; needs text, since a chat with no turn has nothing to watch (optional)"),
+            "target" to prop("string", "Where to run opencode or codex: phone or cloud (optional; defaults to cloud when parent is a cloud chat and the remote host is configured, otherwise phone; dsh always runs on cloud)"),
             "read_only" to prop("boolean", "Start it read-only: the user sees a compact viewer bar instead of the input until they take it over; you can still prompt it (optional)")))
         put(tool("chat_reparent",
             "Move an existing chat under another chat in the sidebar tree, or detach it back to a root. " +
@@ -279,6 +280,7 @@ object ChatMcp {
                 "selected model marked, so a model id can be passed to chat_new or chat_model without guessing.",
             emptyList(),
             "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh"),
+            "target" to prop("string", "Where to read opencode/codex models from: phone or cloud (optional; default phone, cloud reads the remote host's opencode/codex models)"),
             "limit" to prop("number", "How many models per harness (default 40, at most 200)")))
         put(tool("chat_kv",
             "A small key-value blackboard shared by a whole chat tree: get, set, list or delete one entry. " +
@@ -374,6 +376,12 @@ object ChatMcp {
             return error("Unknown sort \"$rawSort\". Valid: recent, oldest, pinned, running, title.")
         }
         val tree = chatTree(vm)
+        // cloud OpenCode/Codex chats list from the remote host even when the local phone server is stopped:
+        // starting their backends on demand is a no-op unless a remote host is configured and harnesses enabled
+        if (vm.isRemoteBoxConfigured()) {
+            vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
+            vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
+        }
         // pending approvals once for the whole list, with their keys so a hub item is never counted twice
         val pending = JarvisController.allPending()
         val pendingKeysByChat = pending.groupBy { it.chatId }
@@ -469,7 +477,7 @@ object ChatMcp {
         val listed = vm.listedConversations.value.any { it.id == conv.id }
         val pending = JarvisController.allPending().filter { it.chatId == conv.id }
         // choice questions are not approvals: they wait in the messages, so they are read from there
-        val questions = if (listed) waitingQuestions(JarvisController.readChat(conv.id)) else emptyList()
+        val questions = if (listed) waitingQuestions(chatMessagesFor(vm, conv)) else emptyList()
         return json(row(vm, conv).apply {
             put("busy", listed && JarvisDriver.isBusy(conv.id))
             put("older_loaded", listed && !vm.hasOlderMessages(conv.id))
@@ -500,7 +508,7 @@ object ChatMcp {
             return error("That chat has no session yet, so it has no messages. Send it a prompt first.")
         }
         val onScreen = conv.id == vm.currentConversation.value?.id && !vm.hasOlderMessages(conv.id)
-        var msgs = if (onScreen) vm.messages.value else JarvisController.readChat(conv.id)
+        var msgs = chatMessagesFor(vm, conv)
         val role = args.optString("role", "all").lowercase()
         if (role != "all") msgs = msgs.filter { roleName(it) == role }
         msgs = msgs.filter { it.content.isNotBlank() || it.toolCalls.isNotEmpty() }
@@ -539,7 +547,16 @@ object ChatMcp {
         val conv = resolve(vm, args) ?: return error("No chat with that id. chat_list gives the ids.")
         // a chat that is not working is left alone: the agent is told, instead of a stop that did nothing
         val wasRunning = JarvisDriver.isBusy(conv.id) || conv.isRunning || conv.notFullyIdle
-        val result = if (wasRunning) JarvisController.stopChat(conv.id) else "was not running"
+        val result = if (!wasRunning) "was not running" else when {
+            // a task stops through its own backend (JarvisTasks.stop, remote-aware); a cloud chat stops
+            // through the routed remote backend, never the local phone one
+            ai.antigem.data.jarvis.JarvisTasks.isTask(conv.id) -> JarvisController.stopChat(conv.id)
+            conv.agent == AgentKind.OPENCODE && vm.isBoxChatId(conv.id, conv.agent) ->
+                vm.openCodeBackendFor(conv.id).interrupt(conv.id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            conv.agent == AgentKind.CODEX && vm.isBoxChatId(conv.id, conv.agent) ->
+                vm.codexBackendFor(conv.id).interrupt(conv.id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            else -> JarvisController.stopChat(conv.id)
+        }
         return json(row(vm, conv).apply {
             put("was_running", wasRunning)
             put("result", result)
@@ -561,9 +578,9 @@ object ChatMcp {
                 vm.selectModel(model)
                 null
             } else {
-                vm.openCodeBackend.switchModelOf(conv.id, model)
+                vm.openCodeBackendFor(conv.id).switchModelOf(conv.id, model)
             }
-            AgentKind.CODEX -> vm.codexBackend.switchModelOf(conv.id, model)
+            AgentKind.CODEX -> vm.codexBackendFor(conv.id).switchModelOf(conv.id, model)
             AgentKind.DSH -> vm.dshBackend.switchModelOf(conv.id, model)
             else -> return error(
                 "chat_model switches opencode, codex and dsh chats. A ${conv.agent.name.lowercase()} chat changes its " +
@@ -600,15 +617,24 @@ object ChatMcp {
         val only = if (raw.isBlank()) null else (agentOf(raw)
             ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh."))
         if (only == AgentKind.LOCAL) return error("The on-device chat is not a harness. Harnesses: agy, claude, opencode, codex, dsh.")
+        val rawTarget = args.optString("target").trim().lowercase()
+        val cloud = rawTarget in setOf("cloud", "box")
+        if (rawTarget.isNotBlank() && !cloud && rawTarget !in setOf("phone", "local")) {
+            return error("Unknown target \"$rawTarget\". Valid: phone, cloud.")
+        }
+        if (cloud && only != null && only !in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
+            return error("target=\"cloud\" is only supported for dsh, opencode and codex; ${only.name.lowercase()} chats always run on this phone.")
+        }
         val limit = args.optInt("limit", 40).coerceIn(1, 200)
         val order = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
         return json(JSONObject().apply {
             put("harnesses", JSONArray().apply {
                 order.filter { only == null || it == only }.forEach { kind ->
-                    val all = modelsOf(vm, kind)
-                    val selected = selectedModelOf(vm, kind)
+                    val all = modelsOf(vm, kind, cloud)
+                    val selected = selectedModelOf(vm, kind, cloud)
                     put(JSONObject().apply {
                         put("agent", kind.name.lowercase())
+                        put("target", if (kind == AgentKind.DSH || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
                         put("enabled", kind in vm.enabledAgents.value)
                         if (selected.isNotBlank()) put("selected", selected)
                         put("count", all.size)
@@ -628,20 +654,32 @@ object ChatMcp {
         })
     }
 
-    private fun modelsOf(vm: ChatViewModel, agent: AgentKind): List<AiModel> = when (agent) {
+    private fun modelsOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): List<AiModel> = when (agent) {
         AgentKind.AGY -> vm.agyBackend.enabledModels.value.ifEmpty { vm.agyBackend.availableModels.value }
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
-        AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
-        AgentKind.CODEX -> vm.codexBackend.availableModels.value
+        AgentKind.OPENCODE -> if (cloud) {
+            vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
+            vm.remoteOpenCodeBackend.availableModels.value.ifEmpty {
+                vm.remoteOpenCodeBackend.refreshModels()
+                vm.remoteOpenCodeBackend.availableModels.value
+            }
+        } else vm.openCodeBackend.availableModels.value
+        AgentKind.CODEX -> if (cloud) {
+            vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
+            vm.remoteCodexBackend.availableModels.value.ifEmpty {
+                vm.remoteCodexBackend.refreshModels()
+                vm.remoteCodexBackend.availableModels.value
+            }
+        } else vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.LOCAL -> vm.localBackend.availableModels.value
     }
 
-    private fun selectedModelOf(vm: ChatViewModel, agent: AgentKind): String = when (agent) {
+    private fun selectedModelOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): String = when (agent) {
         AgentKind.AGY -> vm.agyBackend.selectedModelId.value
         AgentKind.CLAUDE -> vm.claudeBackend.selectedModelId.value
-        AgentKind.OPENCODE -> vm.openCodeBackend.selectedModelId.value
-        AgentKind.CODEX -> vm.codexBackend.selectedModelId.value
+        AgentKind.OPENCODE -> if (cloud) vm.remoteOpenCodeBackend.selectedModelId.value else vm.openCodeBackend.selectedModelId.value
+        AgentKind.CODEX -> if (cloud) vm.remoteCodexBackend.selectedModelId.value else vm.codexBackend.selectedModelId.value
         AgentKind.DSH -> vm.dshBackend.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
@@ -1020,7 +1058,7 @@ object ChatMcp {
     /** OpenCode's agents (Build, Plan, the user's own), or the fixed modes of the other harnesses. */
     private fun modesOf(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): List<ChatModes.Option> = when (kind) {
         AgentKind.OPENCODE -> {
-            val agents = (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.agents?.value.orEmpty()
+            val agents = (if (onScreen) vm.openCodeBackendFor(id) else JarvisDriver.openCodeOf(id) ?: JarvisTasks.openCodeBackendOf(id))?.agents?.value.orEmpty()
             if (agents.isEmpty()) ChatModes.OPEN_CODE_FALLBACK
             else agents.map { ChatModes.Option(it.id, it.name.ifBlank { it.id }, it.description) }
         }
@@ -1036,9 +1074,9 @@ object ChatMcp {
     }
 
     private fun currentMode(vm: ChatViewModel, id: String, kind: AgentKind, onScreen: Boolean): String? = when (kind) {
-        AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id))?.agent?.value
+        AgentKind.OPENCODE -> (if (onScreen) vm.openCodeBackendFor(id) else JarvisDriver.openCodeOf(id) ?: JarvisTasks.openCodeBackendOf(id))?.agent?.value
         // an idle chat has no backend: the mode saved for its thread is what it will run with
-        AgentKind.CODEX -> ((if (onScreen) vm.codexBackend else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id))
+        AgentKind.CODEX -> ((if (onScreen) vm.codexBackendFor(id) else JarvisTasks.codexBackendOf(id) ?: JarvisDriver.codexOf(id))
             ?.planMode?.value ?: vm.codexPrefs.planModeOf(id))?.let { if (it) "plan" else "default" }
         AgentKind.CLAUDE -> (if (onScreen) vm.claudeBackend else JarvisDriver.claudeOf(id))?.permissionMode?.value
         AgentKind.DSH -> (if (onScreen) vm.dshBackend else JarvisDriver.dshOf(id))?.planMode?.value?.let { if (it) "plan" else "default" }
@@ -1049,7 +1087,7 @@ object ChatMcp {
     private suspend fun setMode(vm: ChatViewModel, id: String, kind: AgentKind, rawMode: String, onScreen: Boolean): String? {
         when (kind) {
             AgentKind.OPENCODE -> {
-                val b = (if (onScreen) vm.openCodeBackend else JarvisDriver.openCodeOf(id)) ?: vm.openCodeBackend
+                val b = (if (onScreen) vm.openCodeBackendFor(id) else JarvisDriver.openCodeOf(id) ?: JarvisTasks.openCodeBackendOf(id)) ?: vm.openCodeBackendFor(id)
                 val known = b.agents.value.map { it.id }
                 if (known.isNotEmpty() && rawMode !in known) return "No OpenCode agent \"$rawMode\". It has: ${known.joinToString()}."
                 b.setAgentOf(id, rawMode).exceptionOrNull()
@@ -1059,7 +1097,7 @@ object ChatMcp {
                 val mode = ChatModes.resolve(AgentKind.CODEX, rawMode) ?: return "No Codex mode \"$rawMode\". Modes: default, plan."
                 // every backend attached to this thread gets it: a stale one would send its next turn in the old mode
                 val backends = buildList {
-                    if (onScreen) add(vm.codexBackend)
+                    if (onScreen) add(vm.codexBackendFor(id))
                     JarvisTasks.codexBackendOf(id)?.let { add(it) }
                     JarvisDriver.codexOf(id)?.let { add(it) }
                     if (JarvisPreferences.currentChatId.value == id &&
@@ -1170,9 +1208,11 @@ object ChatMcp {
             conv.agent == AgentKind.AGY -> vm.agyBackend.answerChoicesOf(conv.id, pending.toolCall, pending.messageId, responses, summary)
                 .exceptionOrNull()?.let { return error("Could not answer: ${it.message ?: it.javaClass.simpleName}") }
             onScreen -> vm.submitUserChoices(pending.toolCall, pending.messageId, responses, summary)
-            conv.agent == AgentKind.OPENCODE -> JarvisDriver.openCodeOf(conv.id)?.submitChoices(pending.toolCall, responses)
+            conv.agent == AgentKind.OPENCODE -> (JarvisDriver.openCodeOf(conv.id) ?: JarvisTasks.openCodeBackendOf(conv.id)
+                ?: vm.openCodeBackendFor(conv.id).takeIf { vm.isBoxChatId(conv.id, AgentKind.OPENCODE) })?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
-            conv.agent == AgentKind.CODEX -> JarvisDriver.codexOf(conv.id)?.submitChoices(pending.toolCall, responses)
+            conv.agent == AgentKind.CODEX -> (JarvisDriver.codexOf(conv.id) ?: JarvisTasks.codexBackendOf(conv.id)
+                ?: vm.codexBackendFor(conv.id).takeIf { vm.isBoxChatId(conv.id, AgentKind.CODEX) })?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
@@ -1300,6 +1340,29 @@ object ChatMcp {
         if (!knownParent) {
             return error("No chat with id \"$parentId\": parent must be your own chat id from the hidden line in your messages.")
         }
+        // where the new OpenCode/Codex chat runs: explicit target wins; omitted inherits a cloud parent
+        // (DSH or a pinned Box chat) when the remote host is configured, and is Phone otherwise
+        val rawTarget = args.optString("target").trim().lowercase()
+        val explicitCloud = rawTarget in setOf("cloud", "box")
+        val explicitPhone = rawTarget in setOf("phone", "local")
+        if (rawTarget.isNotBlank() && !explicitCloud && !explicitPhone) {
+            return error("Unknown target \"$rawTarget\". Valid: phone, cloud.")
+        }
+        val parentConv = knownChat(vm, parentId)
+        val remote = when {
+            explicitCloud -> true
+            explicitPhone -> false
+            parentConv != null && (parentConv.agent == AgentKind.DSH || vm.isBoxChatId(parentConv.id, parentConv.agent)) &&
+                vm.isRemoteBoxConfigured() -> true
+            else -> false
+        }
+        if (explicitCloud && agent !in setOf(AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX)) {
+            return error("target=\"cloud\" is only supported for dsh, opencode and codex; ${agent.name.lowercase()} chats always run on this phone.")
+        }
+        if (explicitCloud && agent != AgentKind.DSH && !vm.isRemoteBoxConfigured()) {
+            return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
+        }
+        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -1318,9 +1381,12 @@ object ChatMcp {
                     model = args.optString("model").trim().takeIf { it.isNotBlank() },
                     effort = effort,
                     title = title,
-                    mode = mode
+                    mode = mode,
+                    remote = remote
                 )
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
+            if (remote && agent == AgentKind.OPENCODE) vm.dshPrefs.addBoxOpenCodeId(chatId)
+            if (remote && agent == AgentKind.CODEX) vm.dshPrefs.addBoxCodexId(chatId)
             // a chat started in viewer mode: its id may be temporary (Codex remaps it), and the mark moves with it
             if (args.has("read_only")) {
                 ChatReadOnly.init(vm.getApplication())
@@ -2155,6 +2221,7 @@ object ChatMcp {
         put("id", c.id)
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
+        put("target", if (c.agent == AgentKind.DSH || vm.isBoxChatId(c.id, c.agent)) "cloud" else "phone")
         put("running", c.isRunning)
         if (c.workspaceUri.isNotBlank()) {
             val workspace = workspacePath(c.workspaceUri)
@@ -2228,6 +2295,17 @@ object ChatMcp {
     private fun isPinned(vm: ChatViewModel, id: String): Boolean {
         ai.antigem.data.preferences.PinnedChats.init(vm.getApplication())
         return ai.antigem.data.preferences.PinnedChats.isPinned(id)
+    }
+
+    /**
+     * A chat's messages from wherever it runs: the screen's routed feed when it is on screen fully loaded,
+     * the routed backend for a cloud OpenCode/Codex chat (never the local phone backend), else the shared reader.
+     */
+    private suspend fun chatMessagesFor(vm: ChatViewModel, conv: Conversation): List<ChatMessage> = when {
+        vm.currentConversation.value?.id == conv.id && !vm.hasOlderMessages(conv.id) -> vm.messages.value
+        conv.agent == AgentKind.OPENCODE && vm.isBoxChatId(conv.id, conv.agent) -> vm.loadOpenCodeMessages(conv.id)
+        conv.agent == AgentKind.CODEX && vm.isBoxChatId(conv.id, conv.agent) -> vm.loadCodexMessages(conv.id)
+        else -> JarvisController.readChat(conv.id)
     }
 
     /** A chat's messages if they are already in memory: on screen, or a live backend's. No agent load. */
@@ -2346,12 +2424,12 @@ object ChatMcp {
             ?.takeIf { it.currentConversation.value?.id == id }
 
     private fun openCodeOf(vm: ChatViewModel, id: String) =
-        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackend
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackendFor(id)
         else JarvisDriver.openCodeOf(id) ?: JarvisTasks.openCodeBackendOf(id))
             ?.takeIf { it.currentConversation.value?.id == id }
 
     private fun codexOf(vm: ChatViewModel, id: String) =
-        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackend
+        (if (vm.currentConversation.value?.id == id && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackendFor(id)
         else JarvisDriver.codexOf(id) ?: JarvisTasks.codexBackendOf(id))
             ?.takeIf { it.currentConversation.value?.id == id }
 
