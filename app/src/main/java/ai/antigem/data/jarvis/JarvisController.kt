@@ -1834,7 +1834,7 @@ object JarvisController {
                 if (b == null) {
                     // no live backend: the thread itself keeps the effort for its next turn
                     if (level != null) {
-                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, level)
+                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, level, vm.codexBackendFor(id).client)
                             .onFailure { return "Could not set the effort: ${it.message ?: it.javaClass.simpleName}" }
                         return null
                     }
@@ -1951,8 +1951,8 @@ object JarvisController {
                 "Stopped."
             }
             AgentKind.AGY -> hub.cancelCascadeInvocation(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
-            AgentKind.OPENCODE -> vm.openCodeBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
-            AgentKind.CODEX -> vm.codexBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            AgentKind.OPENCODE -> vm.openCodeBackendFor(id).interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            AgentKind.CODEX -> vm.codexBackendFor(id).interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.LOCAL -> { if (vm.currentConversation.value?.id == id) vm.localBackend.stopStreaming(); "Stopped." }
             AgentKind.DSH -> vm.dshBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
         }
@@ -1970,8 +1970,8 @@ object JarvisController {
         suspend fun load(agent: AgentKind): List<ChatMessage> = runCatching {
             when (agent) {
                 AgentKind.CLAUDE -> vm.claudeBackend.loadMessages(id)
-                AgentKind.OPENCODE -> vm.openCodeBackend.loadMessages(id)
-                AgentKind.CODEX -> vm.codexBackend.loadMessages(id)
+                AgentKind.OPENCODE -> vm.openCodeBackendFor(id).loadMessages(id)
+                AgentKind.CODEX -> vm.codexBackendFor(id).loadMessages(id)
                 AgentKind.LOCAL -> vm.localBackend.loadMessages(id)
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
                 AgentKind.AGY -> {
@@ -2408,10 +2408,17 @@ object JarvisController {
             JarvisDriver.dshOf(id)?.let { add(dshPerms(it, "manager")) }
             if (JarvisDriver.agentOf(id) == AgentKind.AGY) add(agyOffscreenPerms(id, "manager"))
         }
+        // the ViewModel's own OpenCode/Codex backends of both hosts: a cloud chat's approvals wait on the
+        // remote backend, a phone chat's on the local one (add() dedupes by request key, tasks/managers added
+        // above keep precedence, and the routed screen list below dedupes against these)
+        add(openCodePerms(vm.openCodeBackend, "screen"))
+        add(openCodePerms(vm.remoteOpenCodeBackend, "screen"))
+        add(codexPerms(vm.codexBackend, "screen"))
+        add(codexPerms(vm.remoteCodexBackend, "screen"))
         val screenList = when (onScreen?.agent) {
             AgentKind.CLAUDE -> claudePerms(vm.claudeBackend, "screen")
-            AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackend, "screen")
-            AgentKind.CODEX -> codexPerms(vm.codexBackend, "screen")
+            AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackendFor(onScreen?.id.orEmpty()), "screen")
+            AgentKind.CODEX -> codexPerms(vm.codexBackendFor(onScreen?.id.orEmpty()), "screen")
             AgentKind.DSH -> dshPerms(vm.dshBackend, "screen")
             else -> agyPerms()
         }

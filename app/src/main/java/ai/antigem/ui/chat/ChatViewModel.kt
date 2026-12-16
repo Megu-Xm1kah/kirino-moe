@@ -389,7 +389,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             AgentKind.CODEX -> {
                 if (model.isNotBlank()) codexBackendFor(id).switchModelOf(id, model)
-                effort?.let { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, it) }
+                effort?.let { ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(id, it, codexBackendFor(id).client) }
                 mode?.let { ai.antigem.data.agent.ChatModes.resolve(AgentKind.CODEX, it) }
                     ?.let { codexPrefs.setPlanModeOf(id, it == "plan") }
             }

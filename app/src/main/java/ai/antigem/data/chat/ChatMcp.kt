@@ -612,7 +612,7 @@ object ChatMcp {
     }
 
     /** The harnesses and the models each one offers now, so a caller never has to guess a model id. */
-    private fun models(vm: ChatViewModel, args: JSONObject): JSONObject {
+    private suspend fun models(vm: ChatViewModel, args: JSONObject): JSONObject {
         val raw = args.optString("agent").trim().lowercase()
         val only = if (raw.isBlank()) null else (agentOf(raw)
             ?: return error("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh."))
@@ -621,6 +621,9 @@ object ChatMcp {
         val cloud = rawTarget in setOf("cloud", "box")
         if (rawTarget.isNotBlank() && !cloud && rawTarget !in setOf("phone", "local")) {
             return error("Unknown target \"$rawTarget\". Valid: phone, cloud.")
+        }
+        if (cloud && !vm.isRemoteBoxConfigured()) {
+            return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
         }
         if (cloud && only != null && only !in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)) {
             return error("target=\"cloud\" is only supported for dsh, opencode and codex; ${only.name.lowercase()} chats always run on this phone.")
@@ -654,22 +657,28 @@ object ChatMcp {
         })
     }
 
-    private fun modelsOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): List<AiModel> = when (agent) {
+    private suspend fun modelsOf(vm: ChatViewModel, agent: AgentKind, cloud: Boolean = false): List<AiModel> = when (agent) {
         AgentKind.AGY -> vm.agyBackend.enabledModels.value.ifEmpty { vm.agyBackend.availableModels.value }
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> if (cloud) {
             vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
-            vm.remoteOpenCodeBackend.availableModels.value.ifEmpty {
+            if (vm.remoteOpenCodeBackend.availableModels.value.isEmpty()) {
                 vm.remoteOpenCodeBackend.refreshModels()
-                vm.remoteOpenCodeBackend.availableModels.value
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    while (vm.remoteOpenCodeBackend.availableModels.value.isEmpty()) kotlinx.coroutines.delay(200)
+                }
             }
+            vm.remoteOpenCodeBackend.availableModels.value
         } else vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> if (cloud) {
             vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
-            vm.remoteCodexBackend.availableModels.value.ifEmpty {
+            if (vm.remoteCodexBackend.availableModels.value.isEmpty()) {
                 vm.remoteCodexBackend.refreshModels()
-                vm.remoteCodexBackend.availableModels.value
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    while (vm.remoteCodexBackend.availableModels.value.isEmpty()) kotlinx.coroutines.delay(200)
+                }
             }
+            vm.remoteCodexBackend.availableModels.value
         } else vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.LOCAL -> vm.localBackend.availableModels.value

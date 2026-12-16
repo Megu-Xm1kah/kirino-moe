@@ -114,7 +114,11 @@ object JarvisDriver {
         rememberChoices = false,
         onRemoteChatCreated = if (remote) ({ newId, oldId ->
             vm.dshPrefs.addBoxCodexId(newId)
-            if (oldId != null && oldId != newId) vm.dshPrefs.removeBoxCodexId(oldId)
+            if (oldId != null && oldId != newId) {
+                vm.dshPrefs.removeBoxCodexId(oldId)
+                // the background driver follows the replacement id, so follow-up calls to newId find it live
+                synchronized(codex) { codex.remove(oldId)?.let { codex[newId] = it } }
+            }
         }) else null,
         onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxCodexId(id) }) else null
     ).also { it.start() }
@@ -317,7 +321,7 @@ object JarvisDriver {
                         require(levels.isEmpty() || l in levels) { "No effort \"$l\" for this Codex model. It supports: ${levels.joinToString()}." }
                         b.selectEffort(l)
                         // keep it with the thread too, so it survives this backend being released before the first turn
-                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l)
+                        ai.antigem.data.agent.codex.CodexChatBackend.setEffortOfThread(chatId, l, b.client)
                             .onFailure { error("Could not save the reasoning effort on the Codex thread: ${it.message ?: it.javaClass.simpleName}") }
                     }
                     name?.let { b.renameConversation(chatId, it) }

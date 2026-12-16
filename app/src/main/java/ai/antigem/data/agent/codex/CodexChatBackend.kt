@@ -2305,8 +2305,8 @@ class CodexChatBackend(
          * Sets the reasoning effort of any Codex thread, open or not (the app-server keeps it with the thread):
          * applies to its next turn. Works without a local backend, for a chat the app does not have open.
          */
-        suspend fun setEffortOfThread(threadId: String, effort: String): Result<Unit> =
-            CodexBridgeClient().rpc("thread/settings/update", buildJsonObject {
+        suspend fun setEffortOfThread(threadId: String, effort: String, client: CodexBridgeClient = CodexBridgeClient()): Result<Unit> =
+            client.rpc("thread/settings/update", buildJsonObject {
                 put("threadId", threadId)
                 put("effort", JsonPrimitive(effort))
             }).map { }

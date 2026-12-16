@@ -490,7 +490,20 @@ object JarvisTasks {
         rememberChoices = false, skipQuestions = true,
         onRemoteChatCreated = if (remote) ({ newId, oldId ->
             vm.dshPrefs.addBoxCodexId(newId)
-            if (oldId != null && oldId != newId) vm.dshPrefs.removeBoxCodexId(oldId)
+            if (oldId != null && oldId != newId) {
+                vm.dshPrefs.removeBoxCodexId(oldId)
+                // the task's backend and record follow the replacement id together, so follow-up calls
+                // to newId find the live task (and its backend) instead of a dead oldId
+                synchronized(codexBackends) {
+                    codexBackends.remove(oldId)?.let { codexBackends[newId] = it }
+                    attachedAt.remove(oldId)?.let { attachedAt[newId] = it }
+                    progressSig.remove(oldId)?.let { progressSig[newId] = it }
+                    if (_tasks.value.any { it.id == oldId }) {
+                        _tasks.value = _tasks.value.map { if (it.id == oldId) it.copy(id = newId) else it }
+                        save()
+                    }
+                }
+            }
         }) else null,
         onRemoteChatDeleted = if (remote) ({ id -> vm.dshPrefs.removeBoxCodexId(id) }) else null
     ).also { it.start() }
