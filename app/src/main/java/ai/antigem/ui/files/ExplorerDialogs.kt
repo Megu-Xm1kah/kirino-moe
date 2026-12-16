@@ -9,8 +9,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -27,6 +29,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -45,6 +49,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.WebView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 // ---------------- places ----------------
 
@@ -276,9 +284,17 @@ internal fun EntryActionsSheet(
 internal data class OpenOption(val choice: OpenChoice, val icon: ImageVector, val title: String, val subtitle: String, val recommended: Boolean, val warn: Boolean = false)
 
 /** [contentIsText]: what the file's bytes say, when known; otherwise the extension decides. */
-internal fun openOptionsFor(entry: ExplorerEntry, ideAvailable: Boolean, contentIsText: Boolean? = null, allowPreview: Boolean = true): List<OpenOption> {
+internal fun openOptionsFor(entry: ExplorerEntry, ideAvailable: Boolean, contentIsText: Boolean? = null, allowPreview: Boolean = true, cloudText: Boolean = false): List<OpenOption> {
     val k = entry.kind
     val textual = contentIsText ?: k.isTextual
+    // Cloud text/code: the built-in viewer/editor is the primary option (rides the PREVIEW slot; no new OpenChoice)
+    val cloudEdit = if (cloudText && !entry.isDir) {
+        OpenOption(
+            OpenChoice.PREVIEW, Icons.Outlined.Code, "View / Edit",
+            if (FileKinds.extOf(entry.name) == "html" || FileKinds.extOf(entry.name) == "htm") "Preview & edit in Kirino" else "Edit in Kirino",
+            recommended = true
+        )
+    } else null
     val ide = if (!ideAvailable) null else when {
         textual -> OpenOption(OpenChoice.IDE, Icons.Outlined.Code, L.files.explorerDialogs.codeEditor, L.files.explorerDialogs.editInTheIde, recommended = true)
         // pictures and videos have AntiGem's own viewer and player
@@ -309,7 +325,7 @@ internal fun openOptionsFor(entry: ExplorerEntry, ideAvailable: Boolean, content
         if (agapp) L.files.explorerDialogs.checkTheDevelopersSignatureThenInstall else L.files.explorerDialogs.pickAnyAppInstalledOnThis,
         recommended = !textual
     )
-    val preview = when {
+    val preview = if (cloudEdit != null) cloudEdit else when {
         !allowPreview -> null
         k == FileKind.MARKDOWN -> OpenOption(OpenChoice.PREVIEW, Icons.Outlined.Visibility, L.common.preview, L.files.explorerDialogs.renderedMarkdown, recommended = false)
         k == FileKind.VIDEO -> OpenOption(OpenChoice.PREVIEW, Icons.Outlined.SmartDisplay, L.files.explorerDialogs.playInAntigem, L.files.explorerDialogs.builtInPlayerFullScreenSeek, recommended = true)
@@ -333,9 +349,11 @@ internal fun OpenWithSheet(
     onChoose: (OpenChoice, Boolean) -> Unit,
     onDismiss: () -> Unit,
     contentIsText: Boolean? = null,
-    allowPreview: Boolean = true
+    allowPreview: Boolean = true,
+    /** Cloud text/code: offer the in-app viewer/editor as the primary option. */
+    cloudText: Boolean = false
 ) {
-    val options = remember(entry, ideAvailable, contentIsText, allowPreview) { openOptionsFor(entry, ideAvailable, contentIsText, allowPreview) }
+    val options = remember(entry, ideAvailable, contentIsText, allowPreview, cloudText) { openOptionsFor(entry, ideAvailable, contentIsText, allowPreview, cloudText) }
     val ext = FileKinds.extOf(entry.name)
     var remember by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -790,6 +808,155 @@ private fun SwitchRow(title: String, checked: Boolean, subtitle: String? = null,
             if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.mergedIntoRow())
+    }
+}
+
+// ---------------- cloud text viewer / editor ----------------
+
+/**
+ * In-app viewer/editor for a Cloud (Box) text or code file: scrollable monospace read view with selectable
+ * text, an edit mode with Save, and (for HTML files) a sandboxed offline preview rendered in a WebView.
+ */
+@Composable
+internal fun CloudTextEditorDialog(
+    name: String,
+    path: String,
+    initialText: String,
+    isHtml: Boolean,
+    onSave: suspend (String) -> FsResult,
+    onDismiss: () -> Unit
+) {
+    var savedText by remember { mutableStateOf(initialText) }
+    var text by remember { mutableStateOf(initialText) }
+    var viewing by remember { mutableStateOf(true) }
+    var editing by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val dirty = text != savedText
+    val scope = rememberCoroutineScope()
+
+    fun tryClose() {
+        if (dirty) confirmDiscard = true else onDismiss()
+    }
+
+    Dialog(
+        onDismissRequest = { tryClose() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // clean top bar: filename + remote path, mode toggles and Save
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { tryClose() }) {
+                        Icon(Icons.Outlined.Close, contentDescription = L.common.close)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                        Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(path, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    }
+                    if (isHtml) {
+                        TextButton(onClick = {
+                            previewing = !previewing
+                            if (previewing) editing = false
+                        }) {
+                            Text(if (previewing) L.common.edit else L.common.preview, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (!previewing) {
+                        TextButton(onClick = {
+                            if (dirty) editing = true else { editing = !editing; notice = null }
+                        }) {
+                            Text(if (editing) "View" else L.common.edit, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (editing && !previewing) {
+                        TextButton(
+                            enabled = dirty && !saving,
+                            onClick = {
+                                scope.launch {
+                                    saving = true; error = null; notice = null
+                                    val r = onSave(text)
+                                    saving = false
+                                    if (r.ok) { savedText = text; editing = false; notice = "Saved" }
+                                    else error = r.error ?: "Save failed"
+                                }
+                            }
+                        ) {
+                            if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Text(L.common.save, color = if (dirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (error != null || notice != null) {
+                    Text(
+                        error ?: notice ?: "",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        fontSize = 12.5.sp,
+                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    when {
+                        previewing && isHtml -> AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = false
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.domStorageEnabled = false
+                                }
+                            },
+                            update = { wv ->
+                                wv.settings.javaScriptEnabled = false
+                                wv.settings.allowFileAccess = false
+                                wv.settings.allowContentAccess = false
+                                wv.loadDataWithBaseURL(null, text, "text/html", "utf-8", null)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        editing -> BasicTextField(
+                            value = text,
+                            onValueChange = { text = it; notice = null },
+                            textStyle = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxSize().padding(12.dp)
+                        )
+                        else -> SelectionContainer {
+                            Text(
+                                text = text,
+                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Unsaved changes", fontWeight = FontWeight.SemiBold) },
+            text = { Text("Discard your edits to \"$name\"?") },
+            confirmButton = { TextButton(onClick = { confirmDiscard = false; onDismiss() }) { Text("Discard", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text(L.common.cancel) } }
+        )
     }
 }
 

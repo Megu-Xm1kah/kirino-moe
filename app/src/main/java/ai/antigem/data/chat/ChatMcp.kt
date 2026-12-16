@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import ai.antigem.data.agent.ChatModes
+import ai.antigem.data.files.FileExplorerApi
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
 import ai.antigem.data.jarvis.JarvisPreferences
@@ -29,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * chat_mcp: the app's chats as an MCP surface, without the page.
@@ -290,6 +292,13 @@ object ChatMcp {
             "key" to prop("string", "The entry's name (required except for list)"),
             "value" to prop("string", "What to store (set only): text; JSON text is read back parsed"),
             "root" to prop("string", "Any chat id in the tree (default: the chat on screen); its root scopes the store")))
+        put(tool("cloud_pull_file",
+            "Pull a file (an APK, a log, a build output…) from the Cloud box onto this phone's Downloads folder. " +
+                "remote_path must be an absolute path under /data/ with no \"..\" segments; the file is saved in " +
+                "/sdcard/Download/ and its local path, size and sha256 are returned.",
+            listOf("remote_path"),
+            "remote_path" to prop("string", "Absolute path of the file on the Cloud box (must start with /data/)"),
+            "dest_name" to prop("string", "File name inside /sdcard/Download/ (optional; defaults to the remote file's name)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -322,6 +331,7 @@ object ChatMcp {
             "chat_wait" -> wait(vm, args)
             "chat_models" -> models(vm, args)
             "chat_kv" -> kv(context, vm, args)
+            "cloud_pull_file" -> pullCloudFile(args)
             else -> error("Unknown chat tool \"$name\".")
         }
     }
@@ -477,8 +487,25 @@ object ChatMcp {
         val listed = vm.listedConversations.value.any { it.id == conv.id }
         val pending = JarvisController.allPending().filter { it.chatId == conv.id }
         // choice questions are not approvals: they wait in the messages, so they are read from there
-        val questions = if (listed) waitingQuestions(chatMessagesFor(vm, conv)) else emptyList()
+        val msgs = if (listed) chatMessagesFor(vm, conv) else emptyList()
+        val questions = waitingQuestions(msgs)
+        // the latest failure a caller can act on (quota / cooldown / auth / offline), from the chat's error
+        // or its newest assistant message, so an orchestrator can fail over without parsing prose
+        val lastAssistant = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+        val errorCandidate = listOfNotNull(
+            vm.conversationError.value?.takeIf { conv.id == vm.currentConversation.value?.id },
+            openCodeOf(vm, conv.id)?.conversationError?.value,
+            codexOf(vm, conv.id)?.conversationError?.value,
+            dshOf(vm, conv.id)?.conversationError?.value,
+            claudeOf(vm, conv.id)?.conversationError?.value,
+            lastAssistant?.let { JarvisText.report(it) }
+        ).firstOrNull { classifyChatError(it) != null }
+        val errorKind = classifyChatError(errorCandidate)
         return json(row(vm, conv).apply {
+            if (errorKind != null) {
+                put("error_kind", errorKind)
+                errorCandidate?.takeIf { it.isNotBlank() }?.let { put("error", it.trim().take(300)) }
+            }
             put("busy", listed && JarvisDriver.isBusy(conv.id))
             put("older_loaded", listed && !vm.hasOlderMessages(conv.id))
             if (!listed) put("note", "That chat has no session yet: it joins the list after its first turn.")
@@ -1372,6 +1399,11 @@ object ChatMcp {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
         }
         if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
+        // a Cloud box asleep in InstaBox: fail fast on its cooldown, wake it when suspended, and otherwise
+        // fall through silently when InstaBox prefs/status are unavailable
+        if (explicitCloud || remote) {
+            cloudBoxGate(vm.getApplication())?.let { return it }
+        }
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -2049,6 +2081,8 @@ object ChatMcp {
             if (reply.isNotBlank()) {
                 append("\nlatest reply: ").append(replyPreview(reply))
             }
+            // a failure an orchestrator can act on without parsing the reply prose
+            classifyChatError(reply)?.let { append("\nerror_kind: ").append(it) }
             append("\nDetails: chat_status with id ").append(target)
             // a cut reply says where the rest is, so a short callback is never mistaken for a short turn
             if (reply.length > CALLBACK_REPLY_CHARS) {
@@ -2470,6 +2504,115 @@ object ChatMcp {
             kotlinx.coroutines.delay(100)
         }
         return done()
+    }
+
+    /**
+     * The chat's failure kind when [text] (an error or the latest reply) names an actionable one, or null.
+     * An Orchestrator reads this to fail over at once: quota (free usage limit / rate limit), cooldown
+     * (InstaBox machine_cooldown), auth (401 / unauthorized / sign in), offline (server down / unreachable).
+     */
+    internal fun classifyChatError(text: String?): String? {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val lower = raw.lowercase()
+        return when {
+            listOf(
+                "free usage limit", "usage limit reached", "quotaexceeded", "quota exceeded",
+                "rate limit", "insufficient_quota"
+            ).any { it in lower } -> "quota"
+            "machine_cooldown" in lower || "cooling down until" in lower -> "cooldown"
+            listOf("401", "unauthorized", "sign in", "rejected the token").any { it in lower } -> "auth"
+            listOf("server is not running", "connection refused", "failed to connect", "bridge_offline")
+                .any { it in lower } -> "offline"
+            else -> null
+        }
+    }
+
+    /**
+     * Pulls one file from the Cloud box into the phone's public Downloads folder: remote_path must be an
+     * absolute /data/ path without ".." segments; the destination is a sanitized single file name. Returns
+     * the local path, byte length, SHA-256 hex digest and a markdown link (or a structured error JSON).
+     */
+    private suspend fun pullCloudFile(args: JSONObject): JSONObject {
+        val remote = args.optString("remote_path").trim()
+        val invalid = when {
+            remote.isBlank() -> "remote_path is required."
+            !remote.startsWith("/data/") -> "remote_path must be an absolute path under /data/ (got \"$remote\")."
+            remote.split('/').any { it == ".." } -> "remote_path must not contain \"..\" segments."
+            else -> null
+        }
+        if (invalid != null) return json(JSONObject().put("error", invalid))
+        val rawName = args.optString("dest_name").trim().ifBlank { remote.substringAfterLast('/') }
+        val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
+        val nameOk = safeName.isNotBlank() && safeName != "." && safeName != ".." &&
+            !safeName.contains('/') && !safeName.contains('\\') && !safeName.contains("..")
+        if (!nameOk) return json(JSONObject().put("error", "dest_name must be a plain file name (no slashes or \"..\")."))
+        val downloads = pullDownloadsDir()
+        val destFile = File(downloads, safeName)
+        val res = withContext(Dispatchers.IO) {
+            FileExplorerApi.cloud.download(remote, destFile)
+        }
+        if (!res.ok) return json(JSONObject().put("error", res.error ?: "Could not download the file from the Cloud box."))
+        val sha = withContext(Dispatchers.IO) {
+            runCatching {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                destFile.inputStream().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }
+        return json(JSONObject().apply {
+            put("ok", true)
+            put("path", destFile.absolutePath)
+            put("bytes", destFile.length())
+            if (sha != null) put("sha256", sha)
+            put("markdown_link", "[$safeName](${destFile.absolutePath})")
+        })
+    }
+
+    /** The public Downloads folder on this phone (falling back to the app's own folder when unavailable). */
+    private fun pullDownloadsDir(): File {
+        val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        if (dir.isDirectory || dir.mkdirs()) return dir
+        return File(android.os.Environment.getExternalStorageDirectory(), android.os.Environment.DIRECTORY_DOWNLOADS).also { it.mkdirs() }
+    }
+
+    /**
+     * Before starting a Cloud chat: checks the InstaBox machine in CloudDesktopPrefs. A machine still in
+     * cooldown answers a structured cooldown error (never waits or fails slowly); a suspended machine is
+     * resumed so the chat starts on a live box; any other outcome (prefs unset, transient fetch error)
+     * returns null and the normal flow proceeds.
+     */
+    private suspend fun cloudBoxGate(context: Context): JSONObject? {
+        val machine = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.machine(context) }.getOrNull().orEmpty()
+        val apiKey = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.loadKey(context) }.getOrNull().orEmpty()
+        if (machine.isBlank() || apiKey.isBlank()) return null
+        val status = withContext(Dispatchers.IO) {
+            runCatching { ai.antigem.ui.cloud.CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
+        } ?: return null
+        val cooldown = status.cooldownUntil?.trim().orEmpty()
+        if (cooldown.isNotBlank()) {
+            val untilMs = runCatching { java.time.Instant.parse(cooldown).toEpochMilli() }.getOrNull()
+            if (untilMs != null && untilMs > System.currentTimeMillis()) {
+                return json(JSONObject().apply {
+                    put("error", "Cloud box is cooling down until $cooldown")
+                    put("error_kind", "cooldown")
+                    put("cooldown_until", cooldown)
+                })
+            }
+        }
+        if (status.state.equals("suspended", ignoreCase = true)) {
+            withContext(Dispatchers.IO) {
+                runCatching { ai.antigem.ui.cloud.CloudDesktopServer.resumeMachine(machine, apiKey) }
+            }
+        }
+        return null
     }
 
     /** The agent an argument names (null: no agent goes by that name). */

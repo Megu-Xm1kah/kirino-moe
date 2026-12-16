@@ -218,6 +218,16 @@ object DshMcpRelayClient {
         }
         var backoffMs = 1_000L
         while (currentCoroutineContext().isActive) {
+            // An InstaBox machine cooldown: don't dial the gateway at all until it expires (the
+            // chunked cancellable sleep keeps stop()/config changes responsive; capped so a wrong
+            // gateway clock can't stall reconnects forever, then re-checks and dials again).
+            while (currentCoroutineContext().isActive) {
+                val cooldown = CloudCooldownTracker.remainingMs()
+                if (cooldown <= 0L) break
+                _state.value = RelayState.Error("Machine is cooling down until ${CloudCooldownTracker.formattedUntilLocal() ?: "soon"}")
+                delay(minOf(cooldown + 250L, 60_000L))
+            }
+            if (!currentCoroutineContext().isActive) break
             _state.value = RelayState.Connecting
             val outcome = runConnection(base, token)
             if (!currentCoroutineContext().isActive) break
@@ -227,6 +237,8 @@ object DshMcpRelayClient {
             } else {
                 backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
             }
+            // if the failed upgrade reported a cooldown, loop straight into the cooldown wait
+            if (CloudCooldownTracker.remainingMs() > 0L) continue
             delay(backoffMs)
         }
     }
@@ -246,6 +258,7 @@ object DshMcpRelayClient {
             val listener = object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     opened = true
+                    CloudCooldownTracker.clear()
                     synchronized(lock) { socket = webSocket }
                     _state.value = RelayState.Connected
                 }
@@ -261,6 +274,14 @@ object DshMcpRelayClient {
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     messages.close()
+                    if (response != null && !response.isSuccessful) {
+                        // a rejected upgrade often carries the gateway's machine_cooldown body
+                        runCatching { CloudCooldownTracker.recordFromError(response.peekBody(4096).string()) }
+                        val cooldown = CloudCooldownTracker.formattedUntilLocal()
+                        if (cooldown != null) {
+                            _state.value = RelayState.Error("Machine is cooling down until $cooldown")
+                        }
+                    }
                     if (cont.isActive) {
                         val where = response?.let { "HTTP ${it.code}" }
                         cont.resume(ConnectionOutcome(opened, listOfNotNull(t.message, where).joinToString(" ").ifBlank { "connection failed" }))

@@ -133,6 +133,20 @@ private enum class DestOp { COPY, MOVE, EXTRACT }
 
 private data class DestRequest(val op: DestOp, val entries: List<ExplorerEntry>, val side: ExplorerSide = ExplorerSide.BRIDGE)
 
+/** Text/code/HTML files the in-app Cloud viewer/editor can open (and edit, up to 2 MB). */
+private fun isCloudTextPreviewable(e: ExplorerEntry): Boolean {
+    if (e.isDir) return false
+    if (e.kind == FileKind.CODE || e.kind == FileKind.TEXT || e.kind == FileKind.DATA) return true
+    val name = e.name.lowercase()
+    if (name == ".env" || name == ".gitignore") return true
+    val ext = name.substringAfterLast('.', "")
+    return ext in setOf(
+        "json", "jsonc", "toml", "yaml", "yml", "sh", "log", "txt", "env", "gitignore",
+        "conf", "ini", "kt", "java", "go", "py", "js", "ts", "tsx", "jsx", "css",
+        "xml", "sql", "gradle", "kts", "html", "htm", "md", "c", "h", "cpp", "rs"
+    )
+}
+
 /** One file/folder of a cloud cross-side transfer plan, path relative to the destination folder. */
 private data class CloudTransferItem(val src: String, val rel: String, val isDir: Boolean, val size: Long)
 
@@ -290,6 +304,8 @@ fun FileExplorer(
     var markdownDoc by remember { mutableStateOf<Pair<String, String>?>(null) }
     var imageView by remember { mutableStateOf<ExplorerEntry?>(null) }
     var confirmOverwrite by remember { mutableStateOf<String?>(null) }
+    // Cloud text/code/HTML in-app viewer/editor: (name, path, content)
+    var cloudTextDoc by remember { mutableStateOf<Triple<String, String, String>?>(null) }
 
     fun snack(msg: String) {
         scope.launch {
@@ -525,7 +541,30 @@ fun FileExplorer(
         }
     }
 
+    /** Opens a Cloud text/code/HTML file in the in-app viewer/editor (downloads it first; 2 MB cap). */
+    fun openCloudText(e: ExplorerEntry) {
+        if (e.size > 2L * 1024 * 1024) {
+            snack("File too large to edit in-app (>2 MB); use Open externally")
+            return
+        }
+        if (busy != null) return
+        scope.launch {
+            busy = "Opening ${e.name}…"
+            busyProgress = null
+            val f = downloadCloud(e)
+            val text = if (f != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+            } else null
+            busy = null
+            if (text == null) snack(L.files.fileExplorer.cannotReadName(e.name)) else cloudTextDoc = Triple(e.name, e.path, text)
+        }
+    }
+
     fun preview(e: ExplorerEntry) {
+        if (side == ExplorerSide.CLOUD && isCloudTextPreviewable(e)) {
+            openCloudText(e)
+            return
+        }
         if (e.kind == FileKind.VIDEO) {
             // a Cloud file has no phone path: download it to the cache first, like a remote bridge file
             if (side == ExplorerSide.CLOUD) {

@@ -43,8 +43,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
-/** A machine as InstaBox reports it: its [id], display [name] and lowercased [state]. */
-data class MachineStatus(val id: String, val name: String, val state: String)
+/**
+ * A machine as InstaBox reports it: its [id], display [name], lowercased [state], and the optional
+ * cooldown / run-window fields (ISO-8601 UTC strings, [maxRunMinutes] in minutes) when present.
+ */
+data class MachineStatus(
+    val id: String,
+    val name: String,
+    val state: String,
+    val cooldownUntil: String? = null,
+    val runStartedAt: String? = null,
+    val maxRunMinutes: Int? = null
+)
 
 /**
  * Where the viewer's WebSocket tunnel goes: an InstaBox machine's VNC port (looked up and resumed
@@ -223,7 +233,12 @@ class CloudDesktopServer(
                 return MachineStatus(
                     id = id,
                     name = json.optString("name"),
-                    state = json.optString("state").trim().lowercase(Locale.ROOT)
+                    state = json.optString("state").trim().lowercase(Locale.ROOT),
+                    cooldownUntil = json.optString("cooldownUntil").takeIf { it.isNotBlank() },
+                    runStartedAt = json.optString("runStartedAt").takeIf { it.isNotBlank() },
+                    maxRunMinutes = if (json.has("maxRunMinutes") && !json.isNull("maxRunMinutes")) {
+                        json.optInt("maxRunMinutes").takeIf { it > 0 }
+                    } else null
                 )
             }
         }
@@ -252,6 +267,32 @@ class CloudDesktopServer(
                 }
             }
             return status.copy(state = "suspended")
+        }
+
+        /**
+         * Resumes (wakes) a suspended [machine] in InstaBox with one resume request and returns its
+         * refreshed status. Blocks: call it off the main thread. Every failure is a [CloudException].
+         */
+        fun resumeMachine(machine: String, apiKey: String): MachineStatus {
+            val status = fetchMachineStatus(machine, apiKey)
+            if (status.state == "running") return status
+            val request = Request.Builder()
+                .url(machineApiUrl(status.id, "resume"))
+                .header("X-API-Key", apiKey)
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .post("{}".toRequestBody(JSON))
+                .build()
+            val response = try {
+                statusClient.newCall(request).execute()
+            } catch (_: IOException) {
+                throw CloudException("Could not reach InstaBox")
+            }
+            response.use {
+                if (!it.isSuccessful) {
+                    throw CloudException("InstaBox could not resume the machine (HTTP ${it.code})")
+                }
+            }
+            return runCatching { fetchMachineStatus(machine, apiKey) }.getOrElse { status.copy(state = "starting") }
         }
     }
 

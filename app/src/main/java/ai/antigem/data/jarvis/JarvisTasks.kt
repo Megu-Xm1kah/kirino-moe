@@ -689,7 +689,13 @@ object JarvisTasks {
                 else -> null
             }
             put(t.copy(reported = true))
-            if (kind != null) JarvisController.onTaskEvent(t, kind, if (kind == "failed") error.orEmpty() else t.result)
+            if (kind != null) {
+                val detail = if (kind == "failed") error.orEmpty() else t.result
+                // an actionable failure (quota / cooldown / auth / offline) is named on its own line so an
+                // Orchestrator reading the task news fails over without parsing the reply prose
+                val kindTag = ai.antigem.data.chat.ChatMcp.classifyChatError(detail)?.let { "\nerror_kind: $it" }.orEmpty()
+                JarvisController.onTaskEvent(t, kind, detail + kindTag)
+            }
             if (!t.state.active) {
                 // keep the chat readable, but stop listening to it
                 scope.launch {

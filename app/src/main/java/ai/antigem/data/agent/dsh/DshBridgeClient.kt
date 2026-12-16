@@ -33,8 +33,72 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import ai.antigem.i18n.L
+
+/**
+ * Tracks an InstaBox machine cooldown ("machine_cooldown" / "cooling down until <iso>") reported by the
+ * remote gateway, so status UIs and reconnect loops back off instead of hammering it until it expires.
+ */
+object CloudCooldownTracker {
+    private val _cooldownUntilMs = MutableStateFlow<Long?>(null)
+    /** The cooldown's end in epoch milliseconds, or null when none is known/active. */
+    val cooldownUntilMs: StateFlow<Long?> = _cooldownUntilMs.asStateFlow()
+
+    private val ISO = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})""")
+    private val LOCAL_TIME = DateTimeFormatter.ofPattern("HH:mm")
+
+    /** Records the cooldown timestamp from an error body/message mentioning machine_cooldown or "cooling down until". */
+    fun recordFromError(text: String?) {
+        if (text.isNullOrBlank()) return
+        val lower = text.lowercase()
+        if ("machine_cooldown" !in lower && "cooling down until" !in lower) return
+        val iso = ISO.find(text)?.value ?: return
+        recordUntilIso(iso)
+    }
+
+    /** Records an ISO-8601 cooldown deadline (ignored when in the past or unparsable). */
+    fun recordUntilIso(iso: String?) {
+        if (iso.isNullOrBlank()) return
+        val ms = parseMillis(iso.trim()) ?: return
+        if (ms > System.currentTimeMillis()) {
+            _cooldownUntilMs.value = maxOf(_cooldownUntilMs.value ?: 0L, ms)
+        }
+    }
+
+    fun clear() {
+        _cooldownUntilMs.value = null
+    }
+
+    /** Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed. */
+    fun remainingMs(): Long {
+        val until = _cooldownUntilMs.value ?: return 0L
+        val left = until - System.currentTimeMillis()
+        if (left <= 0L) {
+            _cooldownUntilMs.value = null
+            return 0L
+        }
+        return left
+    }
+
+    /** The cooldown's end as device-local "HH:mm" when one is active, else null. */
+    fun formattedUntilLocal(): String? {
+        val until = _cooldownUntilMs.value?.takeIf { it > System.currentTimeMillis() } ?: return null
+        return LOCAL_TIME.format(Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault()))
+    }
+
+    private fun parseMillis(iso: String): Long? =
+        runCatching { Instant.parse(iso).toEpochMilli() }
+            .recoverCatching { OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
+            .getOrNull()
+}
 
 /** (A Go nil slice or map comes as null: [coerceInputValues] reads it as the field's default.) */
 val DshJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; isLenient = true; coerceInputValues = true }
@@ -526,11 +590,13 @@ class DshBridgeClient(private val prefs: DshPreferences) {
                 throw DshUnavailableException("The server was started with DeepSeek Harness turned off. Restart it to use it.", disabled = true)
             }
             if (!resp.isSuccessful) {
+                CloudCooldownTracker.recordFromError(text)
                 val msg = runCatching { DshJson.parseToJsonElement(text).obj() }.getOrNull()
                     ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
                     ?: text.trim().take(200)
                 error(msg.ifBlank { "HTTP ${resp.code}" })
             }
+            CloudCooldownTracker.clear()
             text
         }
     }
@@ -630,6 +696,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
+                if (response != null && !response.isSuccessful) CloudCooldownTracker.recordFromError(body)
                 trySend(
                     DshSocketEvent.Closed(
                         t.message ?: L.agent.dshBridgeClient.connectionFailed,
