@@ -59,6 +59,18 @@ object CloudCooldownTracker {
     private val ISO = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})""")
     private val LOCAL_TIME = DateTimeFormatter.ofPattern("HH:mm")
 
+    /**
+     * The normalized host identity of a remote bridge URL: `scheme://host:port` (the port is the
+     * scheme default when absent). Blank when the URL is unparsable, so every caller shares one key.
+     */
+    fun hostKeyFor(url: String?): String {
+        val u = dshRemoteBaseUrl(url.orEmpty()) ?: return ""
+        return "${u.scheme}://${u.host}:${u.port}"
+    }
+
+    /** The host identity of the configured remote bridge (the same key every caller uses). */
+    fun currentHostKey(): String = hostKeyFor(DshPreferences.remoteSnapshot().first)
+
     /** Points the tracker at [hostKey]; switching machine/host drops any cooldown left from the previous one. */
     @Synchronized
     fun switchScope(hostKey: String) {
@@ -605,8 +617,8 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         dshApplyAuth(Request.Builder().url(url), remoteBase(), requireToken())
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        // the tracker is scoped to this bridge's host, so switching servers never carries a cooldown over
-        val hostKey = prefs.remoteUrl.value.trim()
+        // the tracker is scoped to this bridge's normalized host, so switching servers never carries a cooldown over
+        val hostKey = CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value)
         client.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
@@ -712,7 +724,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         val wsUrl = url("/ws?since=$since").replaceFirst("http", "ws")
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                CloudCooldownTracker.clear(prefs.remoteUrl.value.trim())
+                CloudCooldownTracker.clear(CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value))
                 trySend(DshSocketEvent.Opened)
             }
 
@@ -728,7 +740,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
                 if (response != null && !response.isSuccessful) {
-                    CloudCooldownTracker.recordFromError(body, prefs.remoteUrl.value.trim())
+                    CloudCooldownTracker.recordFromError(body, CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value))
                 }
                 trySend(
                     DshSocketEvent.Closed(

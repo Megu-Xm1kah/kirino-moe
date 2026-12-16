@@ -1005,6 +1005,7 @@ fun AgentStatusMenu(
             if (onCloudTab && vm != null) {
                 InstaBoxStatusBar(
                     machine = remember(context) { CloudDesktopPrefs.machine(context) },
+                    hostKey = CloudCooldownTracker.hostKeyFor(dshRemoteUrl),
                     apiKey = remember(context) { CloudDesktopPrefs.loadKey(context) },
                     scope = vm.viewModelScope
                 )
@@ -1344,6 +1345,7 @@ private suspend fun awaitMachineSettled(
 @Composable
 private fun InstaBoxStatusBar(
     machine: String,
+    hostKey: String,
     apiKey: String?,
     scope: kotlinx.coroutines.CoroutineScope
 ) {
@@ -1360,14 +1362,16 @@ private fun InstaBoxStatusBar(
 
     fun applyStatus(fetched: MachineStatus) {
         val ms = fetched.cooldownUntil?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
-        CloudCooldownTracker.recordUntilIso(fetched.cooldownUntil, machine)
+        // the same normalized remote host key the bridge and relay clients use
+        CloudCooldownTracker.recordUntilIso(fetched.cooldownUntil, hostKey)
         localCooldownMs = ms
         status = fetched
     }
 
-    // look only at this machine: switching boxes drops any previous machine's cooldown/status
-    LaunchedEffect(machine) {
-        CloudCooldownTracker.switchScope(machine)
+    // scope to the configured remote host (not the machine name): a host/box switch drops a previous
+    // host's cooldown and its stale status
+    LaunchedEffect(hostKey, machine) {
+        CloudCooldownTracker.switchScope(hostKey)
         localCooldownMs = null
         error = null
         status = null

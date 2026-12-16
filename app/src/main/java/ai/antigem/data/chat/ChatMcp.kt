@@ -4,6 +4,10 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import ai.antigem.data.agent.ChatModes
+import ai.antigem.data.agent.dsh.DshPreferences
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
+import ai.antigem.data.agent.dsh.dshRemoteUrl
 import ai.antigem.data.files.FileExplorerApi
 import ai.antigem.data.jarvis.JarvisController
 import ai.antigem.data.jarvis.JarvisDriver
@@ -28,9 +32,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 
 /**
  * chat_mcp: the app's chats as an MCP surface, without the page.
@@ -2593,35 +2603,96 @@ object ChatMcp {
         }
         val downloads = pullDownloadsDir()
         val destFile = File(downloads, safeName)
-        if (destFile.exists() && !args.optBoolean("overwrite", false)) {
+        val overwrite = args.optBoolean("overwrite", false)
+        if (destFile.exists() && !overwrite) {
             return json(JSONObject().put("error", "Destination file already exists; pass overwrite=true or choose another dest_name"))
         }
-        val res = withContext(Dispatchers.IO) {
-            FileExplorerApi.cloud.download(remote, destFile)
+        // the single-use verified route on the box: streams with X-Content-Sha256 so the phone can prove the bytes
+        val (remoteUrlRaw, remoteTokenRaw) = DshPreferences.remoteSnapshot()
+        val base = dshRemoteBaseUrl(remoteUrlRaw)
+        val token = remoteTokenRaw.trim()
+        if (base == null || token.isBlank()) {
+            return json(JSONObject().put("error", "Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first."))
         }
-        if (!res.ok) return json(JSONObject().put("error", res.error ?: "Could not download the file from the Cloud box."))
-        val sha = withContext(Dispatchers.IO) {
-            runCatching {
-                val md = java.security.MessageDigest.getInstance("SHA-256")
-                destFile.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        md.update(buf, 0, n)
+        val url = dshRemoteUrl(base, "/api/cloud-pull", listOf("path" to remote)).toString()
+        val request = dshApplyAuth(Request.Builder().url(url), base, token).get().build()
+        var staged: File? = null
+        var committed = false
+        try {
+            val outcome = withContext(Dispatchers.IO) {
+                try {
+                    cloudPullClient.newCall(request).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            val text = resp.body?.string().orEmpty()
+                            return@withContext Result.failure<Pair<String, Long>>(
+                                Exception(text.takeIf { it.isNotBlank() }?.take(200) ?: "HTTP ${resp.code}")
+                            )
+                        }
+                        val expected = resp.header("X-Content-Sha256")?.trim()?.lowercase().orEmpty()
+                        if (expected.isEmpty()) {
+                            return@withContext Result.failure(Exception("Cloud box did not send X-Content-Sha256; update dsh-bridge."))
+                        }
+                        val body = resp.body ?: return@withContext Result.failure(Exception("Empty response from the Cloud box."))
+                        val tmp = File.createTempFile(".kirino-pull-", ".tmp", downloads)
+                        staged = tmp
+                        body.byteStream().use { input -> tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) } }
+                        val bytes = tmp.length()
+                        val actual = pullSha256(tmp)
+                            ?: return@withContext Result.failure(Exception("Could not compute the SHA-256 digest of the downloaded file."))
+                        if (!actual.equals(expected, ignoreCase = true)) {
+                            return@withContext Result.failure(Exception("Downloaded file failed SHA-256 verification (expected $expected, got $actual)."))
+                        }
+                        try {
+                            if (overwrite) Files.move(tmp.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                            else Files.move(tmp.toPath(), destFile.toPath())
+                            committed = true
+                            Result.success(actual to bytes)
+                        } catch (e: FileAlreadyExistsException) {
+                            Result.failure(Exception("Destination file already exists; pass overwrite=true or choose another dest_name"))
+                        } catch (e: Exception) {
+                            Result.failure(Exception("Could not save the downloaded file: ${e.message ?: e.javaClass.simpleName}"))
+                        }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(Exception(e.message ?: "Could not download the file from the Cloud box."))
                 }
-                md.digest().joinToString("") { "%02x".format(it) }
-            }.getOrNull()
-        } ?: return json(JSONObject().put("error", "Could not compute the SHA-256 digest of ${destFile.absolutePath}."))
-        return json(JSONObject().apply {
-            put("ok", true)
-            put("path", destFile.absolutePath)
-            put("bytes", destFile.length())
-            put("sha256", sha)
-            put("markdown_link", "[$safeName](${destFile.absolutePath})")
-        })
+            }
+            val (sha, bytes) = outcome.getOrElse { return json(JSONObject().put("error", it.message ?: "Could not download the file from the Cloud box.")) }
+            return json(JSONObject().apply {
+                put("ok", true)
+                put("path", destFile.absolutePath)
+                put("bytes", bytes)
+                put("sha256", sha)
+                put("markdown_link", "[$safeName](${destFile.absolutePath})")
+            })
+        } finally {
+            if (!committed) staged?.let { runCatching { it.delete() } }
+        }
     }
+
+    /** Streams a large pulled file: generous read timeout, no body buffering in memory. */
+    private val cloudPullClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.MINUTES)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun pullSha256(file: File): String? = runCatching {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     /** The public Downloads folder on this phone (falling back to the app's own folder when unavailable). */
     private fun pullDownloadsDir(): File {

@@ -1435,7 +1435,7 @@ fun FileExplorer(
             onSave = { newText ->
                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val bytes = newText.toByteArray(Charsets.UTF_8)
-                    val up = FileExplorerApi.cloud.upload(bytes.inputStream(), bytes.size.toLong(), docPath, conflict = "overwrite")
+                    val up = FileExplorerApi.cloud.upload({ bytes.inputStream() }, bytes.size.toLong(), docPath, conflict = "overwrite")
                     if (up.ok) {
                         // drop the cached copy keyed by this path so re-opening reads the saved version
                         val host = FileExplorerApi.cloud.hostKey()

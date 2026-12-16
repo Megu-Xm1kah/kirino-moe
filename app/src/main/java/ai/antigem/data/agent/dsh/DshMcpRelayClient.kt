@@ -216,20 +216,22 @@ object DshMcpRelayClient {
             _state.value = RelayState.Error("Remote DeepSeek Harness URL '$url' is not a valid http(s) URL")
             return
         }
+        // the same normalized host key DshBridgeClient and the Cloud tab use
+        val hostKey = CloudCooldownTracker.hostKeyFor(url)
         var backoffMs = 1_000L
         while (currentCoroutineContext().isActive) {
             // An InstaBox machine cooldown: don't dial the gateway at all until it expires (the
             // chunked cancellable sleep keeps stop()/config changes responsive; capped so a wrong
             // gateway clock can't stall reconnects forever, then re-checks and dials again).
             while (currentCoroutineContext().isActive) {
-                val cooldown = CloudCooldownTracker.remainingMs()
+                val cooldown = CloudCooldownTracker.remainingMs(hostKey)
                 if (cooldown <= 0L) break
                 _state.value = RelayState.Error("Machine is cooling down until ${CloudCooldownTracker.formattedUntilLocal() ?: "soon"}")
                 delay(minOf(cooldown + 250L, 60_000L))
             }
             if (!currentCoroutineContext().isActive) break
             _state.value = RelayState.Connecting
-            val outcome = runConnection(base, token)
+            val outcome = runConnection(base, token, hostKey)
             if (!currentCoroutineContext().isActive) break
             _state.value = outcome.error?.let { RelayState.Error(it) } ?: RelayState.Disconnected
             if (outcome.opened) {
@@ -238,7 +240,7 @@ object DshMcpRelayClient {
                 backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
             }
             // if the failed upgrade reported a cooldown, loop straight into the cooldown wait
-            if (CloudCooldownTracker.remainingMs() > 0L) continue
+            if (CloudCooldownTracker.remainingMs(hostKey) > 0L) continue
             delay(backoffMs)
         }
     }
@@ -249,7 +251,7 @@ object DshMcpRelayClient {
      * One socket's life: dials, reports frames to handlers (each on its own child, so a slow local call never
      * blocks the reader or a protocol pong), and suspends until the socket closes or this job is cancelled.
      */
-    private suspend fun runConnection(base: okhttp3.HttpUrl, token: String): ConnectionOutcome {
+    private suspend fun runConnection(base: okhttp3.HttpUrl, token: String, hostKey: String): ConnectionOutcome {
         // merged URL (instabox `_token` stripped into headers by dshApplyAuth below — a 303 would break the upgrade)
         val wsUrl = dshRemoteUrl(base, "/api/dsh/mcp-relay").toString().replaceFirst("http", "ws")
         val messages = Channel<String>(Channel.UNLIMITED)
@@ -258,7 +260,7 @@ object DshMcpRelayClient {
             val listener = object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     opened = true
-                    CloudCooldownTracker.clear()
+                    CloudCooldownTracker.clear(hostKey)
                     synchronized(lock) { socket = webSocket }
                     _state.value = RelayState.Connected
                 }
@@ -276,7 +278,7 @@ object DshMcpRelayClient {
                     messages.close()
                     if (response != null && !response.isSuccessful) {
                         // a rejected upgrade often carries the gateway's machine_cooldown body
-                        runCatching { CloudCooldownTracker.recordFromError(response.peekBody(4096).string()) }
+                        runCatching { CloudCooldownTracker.recordFromError(response.peekBody(4096).string(), hostKey) }
                         val cooldown = CloudCooldownTracker.formattedUntilLocal()
                         if (cooldown != null) {
                             _state.value = RelayState.Error("Machine is cooling down until $cooldown")

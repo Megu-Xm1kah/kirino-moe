@@ -14,8 +14,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -815,6 +817,8 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
+	// agent file delivery: stream a file under /data/ (confined with os.OpenRoot) with its SHA-256 in a header
+	mux.Handle("/api/cloud-pull", authMiddleware(cfg.token, cloudPullHandler()))
 	// the Files screen's /api/fs/* explorer (the phone bridge's handlers, on this host's home/workspace):
 	// the fs handlers resolve "~"/defaults through os.UserHomeDir, so align $HOME with the daemon's home
 	if cfg.home != "" {
@@ -893,6 +897,70 @@ func workspacesHandler(workspace string) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "workspace": workspace, "directories": directories})
+	}
+}
+
+// cloudPullHandler is GET /api/cloud-pull?path=<remote_path> (authenticated): streams one regular file from
+// under /data/ to the caller. The path is resolved through os.OpenRoot("/data"), so "..", absolute escapes
+// and symlinks pointing outside /data are refused by the root itself; folders are refused too. The body's
+// SHA-256 is computed first and sent as X-Content-Sha256 so the client can verify what it stored.
+func cloudPullHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeUploadJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+			return
+		}
+		p := strings.TrimSpace(r.URL.Query().Get("path"))
+		if !strings.HasPrefix(p, "/data/") {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path must be an absolute path under /data/"})
+			return
+		}
+		rel := strings.TrimPrefix(p, "/data/")
+		if rel == "" {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path names a folder, not a file"})
+			return
+		}
+		for _, seg := range strings.Split(rel, "/") {
+			if seg == ".." {
+				writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path must not contain \"..\" segments"})
+				return
+			}
+		}
+		root, err := os.OpenRoot("/data")
+		if err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		defer func() { _ = root.Close() }()
+		f, err := root.Open(rel)
+		if err != nil {
+			writeUploadJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		defer func() { _ = f.Close() }()
+		fi, err := f.Stat()
+		if err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if fi.IsDir() {
+			writeUploadJSON(w, http.StatusBadRequest, map[string]string{"error": "path names a folder, not a file"})
+			return
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			writeUploadJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		w.Header().Set("X-Content-Sha256", hex.EncodeToString(h.Sum(nil)))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, f)
 	}
 }
 
