@@ -810,6 +810,40 @@ fun ChatScreen(
     // Per-agent health for the status dot, accounts, new-chat picker and empty chat (only enabled agents)
     val enabledAgents by viewModel.enabledAgents.collectAsState()
     val isApplyingAgents by viewModel.isApplyingAgents.collectAsState()
+    // Fresh-chat Phone | Cloud mode: Phone offers every harness except DSH (cloud-only), Cloud only the
+    // remote-capable ones. Without a configured remote host the mode toggle is hidden, so the picker stays
+    // unfiltered (a stale Cloud pref must not hide phone harnesses with no way back).
+    val phoneAgents = enabledAgents.filter { it != ai.antigem.domain.model.AgentKind.DSH }
+    val cloudAgents = enabledAgents.filter {
+        it == ai.antigem.domain.model.AgentKind.OPENCODE || it == ai.antigem.domain.model.AgentKind.CODEX ||
+            it == ai.antigem.domain.model.AgentKind.DSH
+    }
+    val newChatPickerAgents = if (!isRemoteBoxConfigured) enabledAgents else if (newChatBoxTarget) cloudAgents else phoneAgents
+    val preferredPhoneAgent = listOf(
+        ai.antigem.domain.model.AgentKind.AGY,
+        ai.antigem.domain.model.AgentKind.OPENCODE,
+        ai.antigem.domain.model.AgentKind.CODEX
+    ).firstOrNull { it in phoneAgents } ?: phoneAgents.firstOrNull()
+    val preferredCloudAgent = listOf(
+        ai.antigem.domain.model.AgentKind.OPENCODE,
+        ai.antigem.domain.model.AgentKind.CODEX,
+        ai.antigem.domain.model.AgentKind.DSH
+    ).firstOrNull { it in cloudAgents } ?: cloudAgents.firstOrNull()
+    // Keep the fresh chat's harness inside the selected mode (also covers a restored mode/agent pair).
+    LaunchedEffect(isFreshNewChat, isRemoteBoxConfigured, newChatBoxTarget, newChatAgent, currentConv?.agent, enabledAgents) {
+        if (!isFreshNewChat || !isRemoteBoxConfigured) return@LaunchedEffect
+        val shownAgent = currentConv?.agent ?: newChatAgent
+        if (newChatBoxTarget) {
+            if (shownAgent !in cloudAgents) {
+                preferredCloudAgent?.let {
+                    pickAgent(it)
+                    viewModel.ensureRemoteHarnessStarted(it)
+                }
+            }
+        } else if (shownAgent == ai.antigem.domain.model.AgentKind.DSH) {
+            preferredPhoneAgent?.let { pickAgent(it) }
+        }
+    }
     val claudeStartup by claudeBackend.startupStatus.collectAsState()
     val claudeModelList by claudeBackend.availableModels.collectAsState()
     val claudeModelsError by claudeBackend.modelsError.collectAsState()
@@ -2268,13 +2302,16 @@ fun ChatScreen(
                         }
 
                         val isChatStarted = messages.isNotEmpty()
-                        val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects) {
+                        val isCloudChat = ai.antigem.ui.dsh.isDshChatOnScreen() || activeRemoteTarget
+                        val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects, isCloudChat) {
                             val convUri = currentConv?.workspaceUri
                             if (currentConv?.isCloud == true) {
                                 // an Antigravity cloud chat: its cloud project
                                 "☁ " + (ai.antigem.data.agent.agy.AgyCloud.projectName(currentConv?.cloudProjectId) ?: L.chat.screen.cloud)
                             } else if (!convUri.isNullOrBlank()) {
-                                ai.antigem.data.remote.HostFileUri.name(convUri).ifBlank { L.common.workspace }
+                                val workspaceName = ai.antigem.data.remote.HostFileUri.name(convUri).ifBlank { L.common.workspace }
+                                // on a cloud chat the root projects folder is the remote workspace folder, not "projects"
+                                if (isCloudChat && ai.antigem.data.remote.HostFileUri.toPath(convUri).trimEnd('/').endsWith("/home/projects")) "workspace" else workspaceName
                             } else {
                                 if (isChatStarted) L.chat.screen.outside else L.chat.screen.selectProject
                             }
@@ -2311,14 +2348,26 @@ fun ChatScreen(
                                     if (canPinTitle) onLongClick(label = L.common.addToHomeScreen) { titleMenuOpen = true; true }
                                 }
                             ) { chatTitle ->
-                                Text(
-                                    text = chatTitle,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (isCloudChat) {
+                                        Icon(
+                                            Icons.Filled.Cloud,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = chatTitle,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
                             }
                             DropdownMenu(expanded = titleMenuOpen, onDismissRequest = { titleMenuOpen = false }) {
                                 DropdownMenuItem(
@@ -2751,7 +2800,7 @@ fun ChatScreen(
                                                 selected = currentConv?.agent ?: newChatAgent,
                                                 onSelect = pickAgent,
                                                 modifier = Modifier.padding(top = 16.dp),
-                                                agents = enabledAgents,
+                                                agents = newChatPickerAgents,
                                                 statusColors = agentEntries.associate { it.agent to it.color },
                                                 statusLabels = agentEntries.associate { it.agent to it.label },
                                                 stoppedAgents = stoppedAgents
@@ -2786,7 +2835,7 @@ fun ChatScreen(
                                         selected = currentConv?.agent ?: newChatAgent,
                                         onSelect = pickAgent,
                                         modifier = Modifier.padding(top = 16.dp),
-                                        agents = enabledAgents,
+                                        agents = newChatPickerAgents,
                                         statusColors = agentEntries.associate { it.agent to it.color },
                                         statusLabels = agentEntries.associate { it.agent to it.label },
                                         stoppedAgents = stoppedAgents
@@ -2980,10 +3029,17 @@ fun ChatScreen(
                                     }
                                 }
 
-                                // Fresh OpenCode/Codex chat: where it runs (this phone or the remote host), shown only
-                                // here on the empty chat; an existing chat carries no indicator (the drawer marks it).
-                                if (isFreshNewChat && (isOpenCodeChat || isCodexChat) && isRemoteBoxConfigured) {
-                                    val agentAccent = if (isOpenCodeChat) ai.antigem.ui.components.OpenCodeAccent else ai.antigem.ui.components.CodexAccent
+                                // Fresh new chat: where the next chat runs (this phone or the remote host); picking a
+                                // mode also filters the agent picker below to that mode's harnesses.
+                                if (isFreshNewChat && isRemoteBoxConfigured) {
+                                    val agentAccent = when (currentConv?.agent ?: newChatAgent) {
+                                        ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
+                                        ai.antigem.domain.model.AgentKind.CODEX -> ai.antigem.ui.components.CodexAccent
+                                        ai.antigem.domain.model.AgentKind.DSH -> ai.antigem.ui.components.DshAccent
+                                        ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
+                                        ai.antigem.domain.model.AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
+                                        else -> ai.antigem.ui.components.AgyAccent
+                                    }
                                     val phoneSelected = !newChatBoxTarget
                                     val phoneBg by animateColorAsState(if (phoneSelected) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
                                     val phoneContent by animateColorAsState(if (phoneSelected) agentAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
@@ -3004,7 +3060,12 @@ fun ChatScreen(
                                                 shape = RoundedCornerShape(50),
                                                 color = phoneBg,
                                                 border = if (phoneSelected) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
-                                                modifier = Modifier.selectable(selected = phoneSelected, role = Role.RadioButton) { viewModel.setNewChatRemoteTarget(false) }
+                                                modifier = Modifier.selectable(selected = phoneSelected, role = Role.RadioButton) {
+                                                    viewModel.setNewChatRemoteTarget(false)
+                                                    if ((currentConv?.agent ?: newChatAgent) == ai.antigem.domain.model.AgentKind.DSH) {
+                                                        preferredPhoneAgent?.let { pickAgent(it) }
+                                                    }
+                                                }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -3024,14 +3085,22 @@ fun ChatScreen(
                                                 shape = RoundedCornerShape(50),
                                                 color = cloudBg,
                                                 border = if (newChatBoxTarget) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
-                                                modifier = Modifier.selectable(selected = newChatBoxTarget, role = Role.RadioButton) { viewModel.setNewChatRemoteTarget(true) }
+                                                modifier = Modifier.selectable(selected = newChatBoxTarget, role = Role.RadioButton) {
+                                                    viewModel.setNewChatRemoteTarget(true)
+                                                    val shownAgent = currentConv?.agent ?: newChatAgent
+                                                    val nextAgent = if (shownAgent in cloudAgents) shownAgent else preferredCloudAgent
+                                                    if (nextAgent != null) {
+                                                        if (nextAgent != shownAgent) pickAgent(nextAgent)
+                                                        viewModel.ensureRemoteHarnessStarted(nextAgent)
+                                                    }
+                                                }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Icon(Icons.Outlined.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.dp))
+                                                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.5.dp))
                                                     Text(
                                                         L.chat.remoteTarget.cloud,
                                                         color = cloudContent,
@@ -3052,7 +3121,7 @@ fun ChatScreen(
                                                 selected = currentConv?.agent ?: newChatAgent,
                                                 onSelect = pickAgent,
                                                 modifier = Modifier.padding(top = 16.dp),
-                                                agents = enabledAgents,
+                                                agents = newChatPickerAgents,
                                                 statusColors = agentEntries.associate { it.agent to it.color },
                                                 statusLabels = agentEntries.associate { it.agent to it.label },
                                                 stoppedAgents = stoppedAgents

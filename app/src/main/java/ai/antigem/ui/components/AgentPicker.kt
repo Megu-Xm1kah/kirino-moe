@@ -140,16 +140,6 @@ val CenteredAbovePinnedLast: Arrangement.Vertical = object : Arrangement.Vertica
     }
 }
 
-/** The letters on an agent's badge; On-device has a phone instead (no brand name to shorten). */
-private fun AgentKind.badgeLetters(): String? = when (this) {
-    AgentKind.AGY -> "AGY"
-    AgentKind.CLAUDE -> "CC"
-    AgentKind.OPENCODE -> "OC"
-    AgentKind.CODEX -> "CX"
-    AgentKind.LOCAL -> null
-    AgentKind.DSH -> "DS"
-}
-
 @Composable
 private fun AgentBadge(
     agent: AgentKind,
@@ -251,15 +241,10 @@ fun HarnessStoppedCard(agent: AgentKind, onStart: () -> Unit, modifier: Modifier
     }
 }
 
-/** Small badge marking a Claude Code conversation in lists. */
+/** Small badge marking a Claude Code conversation in lists: the harness mark itself. */
 @Composable
 fun ClaudeBadge(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(ClaudeAccent.copy(alpha = 0.16f))
-            .padding(horizontal = 5.dp, vertical = 1.dp)
-    ) {
-        Text(text = L.common.claude, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = ClaudeAccent)
+    Box(modifier) {
+        AgentMark(AgentKind.CLAUDE, size = 18.dp)
     }
 }

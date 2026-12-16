@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -94,12 +93,11 @@ fun ConfirmSignOutDialog(agentName: String, account: String?, onConfirm: () -> U
     )
 }
 
-/** Account avatar: the profile picture or initial when signed in, a sign-in glyph otherwise; status badge corner. */
+/** Account avatar: the profile picture when signed in (the harness mark while it loads), the harness mark otherwise. */
 @Composable
 private fun AccountAvatar(
     agent: AgentKind,
     entry: AgentStatusEntry,
-    initial: Char?,
     pictureUrl: String? = null,
     size: Dp = 26.dp,
     // false when the card already shows a Ready / Stopped badge next to the name
@@ -121,8 +119,8 @@ private fun AccountAvatar(
                 contentDescription = null,
                 modifier = ring,
                 contentScale = ContentScale.Crop,
-                loading = { InitialCircle(initial, accent, size) },
-                error = { InitialCircle(initial, accent, size) }
+                loading = { AgentMark(agent, size = size) },
+                error = { AgentMark(agent, size = size) }
             )
             else -> Box(ring) { AgentMark(agent, size = size) }
         }
@@ -139,13 +137,6 @@ private fun AccountAvatar(
                     .background(entry.color)
             )
         }
-    }
-}
-
-@Composable
-private fun InitialCircle(initial: Char?, accent: Color, size: Dp) {
-    Box(Modifier.fillMaxSize().background(accent), contentAlignment = Alignment.Center) {
-        Text((initial?.uppercaseChar() ?: '•').toString(), fontSize = (size.value * 0.44f).sp, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
 
@@ -178,11 +169,11 @@ fun AccountsButton(
     ) {
         Row(Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
-                agy?.let { AccountAvatar(AgentKind.AGY, it, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { u -> u.isNotBlank() }) }
-                claude?.let { AccountAvatar(AgentKind.CLAUDE, it, claudeStatus?.auth?.email?.firstOrNull()) }
-                openCode?.let { AccountAvatar(AgentKind.OPENCODE, it, null) }
-                codex?.let { AccountAvatar(AgentKind.CODEX, it, codexEmail?.firstOrNull()) }
-                dsh?.let { AccountAvatar(AgentKind.DSH, it, null) }
+                agy?.let { AccountAvatar(AgentKind.AGY, it, agyAuth.profilePictureUrl?.takeIf { u -> u.isNotBlank() }) }
+                claude?.let { AccountAvatar(AgentKind.CLAUDE, it) }
+                openCode?.let { AccountAvatar(AgentKind.OPENCODE, it) }
+                codex?.let { AccountAvatar(AgentKind.CODEX, it) }
+                dsh?.let { AccountAvatar(AgentKind.DSH, it) }
             }
             Spacer(Modifier.width(7.dp))
             val text = when {
@@ -266,7 +257,7 @@ fun AccountsDialog(
                 agy?.let { entry ->
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.AGY, entry, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }, size = 44.dp, showStatusDot = false) },
+                        avatar = { AccountAvatar(AgentKind.AGY, entry, agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }, size = 44.dp, showStatusDot = false) },
                         title = if (entry.isReady) agyAuth.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
                         subtitle = agyAuth.email.ifBlank { null }?.takeIf { entry.isReady },
                         facts = if (entry.isReady) listOfNotNull(
@@ -308,7 +299,7 @@ fun AccountsDialog(
                     val auth = claudeStatus?.auth
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 44.dp, showStatusDot = false) },
+                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, size = 44.dp, showStatusDot = false) },
                         title = AgentKind.CLAUDE.label(),
                         subtitle = if (entry.isReady) auth?.email else null,
                         facts = if (entry.isReady) listOfNotNull(
@@ -399,7 +390,7 @@ private fun CodexAccountSection(
 ) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 44.dp, showStatusDot = false) },
+        avatar = { AccountAvatar(AgentKind.CODEX, entry, size = 44.dp, showStatusDot = false) },
         title = AgentKind.CODEX.label(),
         subtitle = if (entry.isReady) email else null,
         facts = facts
@@ -425,7 +416,7 @@ private fun CodexAccountSection(
 private fun DshAccountSection(entry: AgentStatusEntry, facts: List<String>, onSettings: () -> Unit, onDismiss: () -> Unit) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 44.dp, showStatusDot = false) },
+        avatar = { AccountAvatar(AgentKind.DSH, entry, size = 44.dp, showStatusDot = false) },
         title = AgentKind.DSH.label(),
         subtitle = null,
         facts = facts
@@ -447,7 +438,7 @@ private fun DshAccountSection(entry: AgentStatusEntry, facts: List<String>, onSe
 private fun OpenCodeAccountSection(entry: AgentStatusEntry, facts: List<String>, onSettings: () -> Unit, onDismiss: () -> Unit) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 44.dp, showStatusDot = false) },
+        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, size = 44.dp, showStatusDot = false) },
         title = AgentKind.OPENCODE.label(),
         subtitle = null,
         facts = facts

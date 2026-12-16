@@ -30,16 +30,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.RocketLaunch
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
@@ -63,7 +61,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -106,6 +112,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** One agent's health: drives the split status dot, its popup, the accounts dialog and the new-chat picker. */
 data class AgentStatusEntry(
@@ -452,23 +460,23 @@ fun AgentStatusDot(colors: List<Color>, modifier: Modifier = Modifier, size: Dp 
     }
 }
 
-/** Round agent mark (tinted with the agent's color) with an optional status badge. */
+/**
+ * Round agent mark (tinted with the agent's color) with an optional status badge. The glyph inside is a
+ * custom vector mark per harness (see [AgentGlyph]), scaled with [size] so it stays crisp from the
+ * 18dp sidebar badges to the 44dp picker/account marks.
+ */
 @Composable
 fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp, statusColor: Color? = null) {
     val accent = agent.accent()
+    val compact = size <= 20.dp
     Box(modifier.size(size)) {
         Box(
-            Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.15f)).clearAndSetSemantics { },
+            Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.14f))
+                .border(if (compact) 0.8.dp else 1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                .clearAndSetSemantics { },
             contentAlignment = Alignment.Center
         ) {
-            when (agent) {
-                AgentKind.AGY -> Icon(Icons.Outlined.RocketLaunch, null, tint = accent, modifier = Modifier.size(size * 0.52f))
-                AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
-                AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
-                AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
-                AgentKind.LOCAL -> Icon(androidx.compose.material.icons.Icons.Outlined.Memory, null, tint = accent, modifier = Modifier.size(size * 0.52f))
-                AgentKind.DSH -> Text("DS", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
-            }
+            AgentGlyph(agent, accent, if (compact) size * 0.64f else size * 0.58f)
         }
         if (statusColor != null) {
             Box(
@@ -481,6 +489,118 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                     .clip(CircleShape)
                     .background(statusColor)
             )
+        }
+    }
+}
+
+/**
+ * The harness's own vector glyph, drawn on a square canvas of [glyphSize] with every coordinate relative
+ * to its centre and the shorter side, so the stroke proportions are identical at any size.
+ */
+@Composable
+private fun AgentGlyph(agent: AgentKind, accent: Color, glyphSize: Dp) {
+    val surface = MaterialTheme.colorScheme.surface
+    Canvas(Modifier.size(glyphSize)) {
+        val u = size.minDimension
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val sw = u * 0.09f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun x(v: Float) = cx + v * u
+        fun y(v: Float) = cy + v * u
+        when (agent) {
+            // Antigravity: a sleek A delta-arch with an orbital arc and its satellite dot over the apex.
+            AgentKind.AGY -> {
+                val a = Path().apply {
+                    moveTo(x(0f), y(-0.40f))
+                    lineTo(x(-0.33f), y(0.36f))
+                    moveTo(x(0f), y(-0.40f))
+                    lineTo(x(0.33f), y(0.36f))
+                }
+                drawPath(a, accent, style = stroke)
+                drawLine(
+                    accent, Offset(x(-0.165f), y(0.09f)), Offset(x(0.165f), y(0.09f)),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
+                drawArc(
+                    accent.copy(alpha = 0.75f), startAngle = 205f, sweepAngle = 135f, useCenter = false,
+                    topLeft = Offset(x(-0.42f), y(-0.47f)), size = Size(0.84f * u, 0.94f * u),
+                    style = Stroke(width = sw * 0.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawCircle(accent, radius = 0.055f * u, center = Offset(x(0.40f), y(-0.17f)))
+            }
+            // OpenCode: the layered nested-frame mark, a filled square inside an open double frame.
+            AgentKind.OPENCODE -> {
+                drawRoundRect(
+                    accent, topLeft = Offset(x(-0.37f), y(-0.37f)), size = Size(0.74f * u, 0.74f * u),
+                    cornerRadius = CornerRadius(0.15f * u, 0.15f * u),
+                    style = Stroke(width = sw * 1.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawRoundRect(
+                    accent, topLeft = Offset(x(-0.16f), y(-0.16f)), size = Size(0.32f * u, 0.32f * u),
+                    cornerRadius = CornerRadius(0.07f * u, 0.07f * u)
+                )
+            }
+            // Codex: six interlocking petals rotated around the centre, the hexagonal knot rosette.
+            AgentKind.CODEX -> {
+                for (i in 0 until 6) {
+                    rotate(i * 60f, pivot = Offset(cx, cy)) {
+                        drawOval(
+                            accent, topLeft = Offset(x(-0.14f), y(-0.45f)), size = Size(0.28f * u, 0.48f * u),
+                            style = stroke
+                        )
+                    }
+                }
+            }
+            // DeepSeek Harness: the whale silhouette, head to the left and the fluked tail to the right.
+            AgentKind.DSH -> {
+                val whale = Path().apply {
+                    moveTo(x(-0.42f), y(0.04f))
+                    cubicTo(x(-0.36f), y(-0.26f), x(-0.02f), y(-0.36f), x(0.26f), y(-0.22f))
+                    lineTo(x(0.45f), y(-0.36f))
+                    lineTo(x(0.34f), y(-0.08f))
+                    lineTo(x(0.45f), y(0.12f))
+                    cubicTo(x(0.30f), y(0.24f), x(0.05f), y(0.30f), x(-0.18f), y(0.24f))
+                    cubicTo(x(-0.32f), y(0.20f), x(-0.42f), y(0.14f), x(-0.42f), y(0.04f))
+                    close()
+                }
+                drawPath(whale, accent)
+                val fin = Path().apply {
+                    moveTo(x(-0.04f), y(0.22f))
+                    lineTo(x(0.08f), y(0.38f))
+                    lineTo(x(0.16f), y(0.20f))
+                    close()
+                }
+                drawPath(fin, accent.copy(alpha = 0.8f))
+                drawCircle(surface, radius = 0.045f * u, center = Offset(x(-0.25f), y(-0.03f)))
+            }
+            // Claude Code: the eight-ray sunburst with a solid centre.
+            AgentKind.CLAUDE -> {
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians((i * 45 - 90).toDouble()).toFloat()
+                    val c = cos(rad)
+                    val s = sin(rad)
+                    drawLine(
+                        accent,
+                        Offset(cx + c * 0.13f * u, cy + s * 0.13f * u),
+                        Offset(cx + c * 0.42f * u, cy + s * 0.42f * u),
+                        strokeWidth = sw * 1.3f, cap = StrokeCap.Round
+                    )
+                }
+                drawCircle(accent, radius = 0.085f * u, center = Offset(cx, cy))
+            }
+            // On-device: a smartphone outline with speaker slit and home dot.
+            AgentKind.LOCAL -> {
+                drawRoundRect(
+                    accent, topLeft = Offset(x(-0.20f), y(-0.38f)), size = Size(0.40f * u, 0.76f * u),
+                    cornerRadius = CornerRadius(0.09f * u, 0.09f * u), style = stroke
+                )
+                drawLine(
+                    accent, Offset(x(-0.07f), y(-0.26f)), Offset(x(0.07f), y(-0.26f)),
+                    strokeWidth = sw * 0.85f, cap = StrokeCap.Round
+                )
+                drawCircle(accent, radius = 0.04f * u, center = Offset(x(0f), y(0.27f)))
+            }
         }
     }
 }
@@ -502,7 +622,7 @@ fun AgentStatusRow(
                 if (entry.agent == AgentKind.DSH) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
-                        Icons.Outlined.Cloud,
+                        Icons.Filled.Cloud,
                         contentDescription = L.chat.remoteTarget.cloud,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                         modifier = Modifier.size(14.dp)

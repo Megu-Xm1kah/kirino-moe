@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Kirino · Cloud Desktop</title>
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{--bg:#151321;--ink:#100f17;--panel:#221e34;--accent:#d9c7ff;--live:#70dfc0;--warn:#f8bd76;--edge:8px}
-html,body{height:100%;touch-action:none}
+html,body{height:100%;touch-action:none;overflow:hidden}
 body{margin:0;background:var(--bg);color:#fff;font:14px system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
 main{position:relative;height:100vh;height:100dvh;overflow:hidden;background:var(--ink);touch-action:none}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
@@ -363,6 +363,11 @@ function cursorPadPos() {
  };
 }
 function invalidateLayout() { padBox = null; baseCanvas = null; }
+// The page is a fixed canvas: native WebView scroll on keyboard focus/resize
+// must never offset it (native pinch-out is disabled in the viewer settings).
+function resetNativeViewport() {
+ if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+}
 
 function applyScene() {
  const pr = padRect();
@@ -400,7 +405,7 @@ function scale(n, a, b, c = a, d = b) {
  z = n;
  render();
 }
-function fit() { z = 1; tx = 0; ty = 0; render(); saveView(); }
+function fit() { z = 1; tx = 0; ty = 0; render(); resetNativeViewport(); saveView(); }
 function zoomToggle() {
  if (z > 1.01) { fit(); return; }
  const p = padRect();
@@ -719,7 +724,8 @@ function handlePointerMove(e) {
   const travel = Math.hypot(q.x - prevPair.x, q.y - prevPair.y);
   if (!gesture) {
    if (Math.max(spread, travel) < 6) return;
-   gesture = (mode === 0 || spread > travel) ? 'zoom' : 'scroll';
+   // Pinch-out often drifts sideways as fingers close; only a clear drag scrolls.
+   gesture = (mode === 0 || spread > travel * 0.5) ? 'zoom' : 'scroll';
    moved = true;
   }
   if (gesture === 'zoom') {
@@ -768,6 +774,13 @@ window.addEventListener('pointermove', e => {
 
 window.addEventListener('pointerup', e => {
  if (!points.delete(e.pointerId)) return;
+ // A third finger lifting leaves a valid pair: re-baseline instead of
+ // measuring the next pinch from the stale pre-third-finger pair.
+ if (points.size === 2 && multi) {
+  prevPair = pair(); gesture = '';
+  zoomAnchor = zoomLatest = null;
+  if (zoomRaf) { cancelAnimationFrame(zoomRaf); zoomRaf = 0; }
+ }
  if (points.size) return;
 
  if (multi) {
@@ -805,7 +818,11 @@ function cancelPointers() {
  render();
 }
 window.addEventListener('pointercancel', e => { if (points.has(e.pointerId)) cancelPointers(); });
-window.addEventListener('blur', () => { if (points.size || dragging) cancelPointers(); });
+// Some WebView paths deliver touchcancel/touchend without a matching
+// pointerup; a leftover entry here would wedge pinch (size !== 2) forever.
+window.addEventListener('touchcancel', () => { if (points.size || dragging) cancelPointers(); });
+window.addEventListener('touchend', e => { if (!e.touches.length && (points.size || dragging)) cancelPointers(); }, { passive: true });
+window.addEventListener('blur', () => { if (points.size || dragging) cancelPointers(); resetNativeViewport(); });
 
 pad.addEventListener('wheel', e => {
  e.preventDefault();
@@ -978,10 +995,11 @@ kbd.addEventListener('beforeinput', e => {
 kbd.addEventListener('input', e => { if (!e.isComposing) drainKbd(); });
 kbd.addEventListener('compositionend', () => setTimeout(drainKbd, 0));
 let kbdFocusW = window.innerWidth; // width when the IME opened, for blur resize guard
-kbd.addEventListener('focus', () => { kbdFocusW = window.innerWidth; showKeys(true); });
+kbd.addEventListener('focus', () => { kbdFocusW = window.innerWidth; cancelPointers(); resetNativeViewport(); showKeys(true); });
 kbd.addEventListener('blur', () => setTimeout(() => {
  if (keyboardActive()) return;
  showKeys(false);
+ resetNativeViewport();
  // Height-only restore after the IME closes needs no remote resize.
  if (window.innerWidth !== kbdFocusW || !desktopMatches()) scheduleRemoteResize(300);
 }, 60));
@@ -1306,6 +1324,11 @@ function onViewportChange() {
  const widthChanged = w !== lastW;
  lastW = w; lastH = h;
  invalidateLayout();
+ // An IME/resize interrupting a touch can strand pointer ids; end the gesture
+ // (zoom/pan state itself is kept and re-clamped by render) and un-offset the page.
+ if (points.size || dragging) cancelPointers();
+ if (scrollPtrId !== null) cancelScroll();
+ resetNativeViewport();
  clearTimeout(fitTimer);
  fitTimer = setTimeout(render, 120);
  // Height-only changes while the IME is up (keyboard show/hide animation)

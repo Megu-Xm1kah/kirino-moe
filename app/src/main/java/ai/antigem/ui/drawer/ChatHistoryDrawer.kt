@@ -61,7 +61,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Public
@@ -109,6 +108,7 @@ import ai.antigem.ui.components.ConversationExportHelper
 import ai.antigem.ui.components.ConversationShareHelper
 import ai.antigem.ui.components.DrawerEngineWarmingUpView
 import ai.antigem.ui.components.SidebarChatListSkeleton
+import ai.antigem.ui.agents.AgentMark
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -2332,22 +2332,8 @@ private fun ChatHistoryItemRow(
     ) {
         if (isSubagent) {
             // One harness icon per worker: the tree rail already shows the nesting, so no branch arrow.
-            val agentAccent = when (conv.agent) {
-                ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
-                ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
-                ai.antigem.domain.model.AgentKind.CODEX -> ai.antigem.ui.components.CodexAccent
-                ai.antigem.domain.model.AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
-                ai.antigem.domain.model.AgentKind.DSH -> ai.antigem.ui.components.DshAccent
-                else -> MaterialTheme.colorScheme.onSurface
-            }
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = L.drawer.chatHistoryDrawer.subagent,
-                    // the harness colour; a cross-harness chat keeps it at full strength
-                    tint = agentAccent.copy(alpha = if (isSelected || isCrossHarness) 1f else 0.8f),
-                    modifier = Modifier.size(17.dp)
-                )
+                AgentMark(conv.agent, size = 16.dp)
                 if (statusDotColor != null) {
                     Box(
                         modifier = Modifier
@@ -2361,33 +2347,22 @@ private fun ChatHistoryItemRow(
             Spacer(modifier = Modifier.width(10.dp))
         } else {
             Box(contentAlignment = Alignment.Center) {
-                // Claude chats are marked by an orange chat icon (instead of a "Claude" text badge)
-                val isClaudeChat = conv.agent == ai.antigem.domain.model.AgentKind.CLAUDE
-                val isOpenCodeChat = conv.agent == ai.antigem.domain.model.AgentKind.OPENCODE
-                val isCodexChat = conv.agent == ai.antigem.domain.model.AgentKind.CODEX
-                val isLocalChat = conv.agent == ai.antigem.domain.model.AgentKind.LOCAL
-                val isDshChat = conv.agent == ai.antigem.domain.model.AgentKind.DSH
+                // each harness shows its own mark (instead of a generic chat bubble or a text badge)
                 if (member != null) {
                     ai.antigem.ui.teams.MemberFace(member, 19.dp)
                 } else if (isJarvis) {
                     Icon(Icons.Outlined.SmartToy, null, tint = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isSelected) 1f else 0.85f), modifier = Modifier.size(19.dp))
-                } else Icon(
-                    // an Antigravity cloud chat (Remote Agents) shows a cloud
-                    imageVector = if (conv.isCloud) Icons.Outlined.Cloud else Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = if (conv.isCloud) L.drawer.chatHistoryDrawer.cloudChat else if (isClaudeChat) L.drawer.chatHistoryDrawer.claudeCodeChat else if (isOpenCodeChat) L.drawer.chatHistoryDrawer.opencodeChat else if (isCodexChat) L.drawer.chatHistoryDrawer.codexChat else null,
-                    tint = when {
-                        conv.isCloud -> ai.antigem.theme.GeminiBlue.copy(alpha = if (isSelected) 1f else 0.85f)
-                        isClaudeChat -> ai.antigem.ui.components.ClaudeAccent.copy(alpha = if (isSelected) 1f else 0.85f)
-                        isOpenCodeChat -> ai.antigem.ui.components.OpenCodeAccent.copy(alpha = if (isSelected) 1f else 0.85f)
-                        isCodexChat -> ai.antigem.ui.components.CodexAccent.copy(alpha = if (isSelected) 1f else 0.85f)
-                        isLocalChat -> ai.antigem.ui.components.LocalAccent.copy(alpha = if (isSelected) 1f else 0.85f)
-                        isDshChat -> ai.antigem.ui.components.DshAccent.copy(alpha = if (isSelected) 1f else 0.85f)
-                        // an Antigravity chat stays white when selected (the theme accent read as another agent's colour)
-                        isSelected -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    },
-                    modifier = Modifier.size(17.dp)
-                )
+                } else if (conv.isCloud) {
+                    // an Antigravity cloud chat (Remote Agents) keeps its cloud leading mark
+                    Icon(
+                        imageVector = Icons.Filled.Cloud,
+                        contentDescription = L.drawer.chatHistoryDrawer.cloudChat,
+                        tint = ai.antigem.theme.GeminiBlue.copy(alpha = if (isSelected) 1f else 0.85f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    AgentMark(conv.agent, size = 18.dp)
+                }
                 if (statusDotColor != null) {
                     Box(
                         modifier = Modifier
@@ -2422,10 +2397,10 @@ private fun ChatHistoryItemRow(
                 if (isCloudChat) {
                     Spacer(modifier = Modifier.width(5.dp))
                     Icon(
-                        imageVector = Icons.Outlined.Cloud,
+                        imageVector = Icons.Filled.Cloud,
                         contentDescription = L.chat.remoteTarget.cloud,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
-                        modifier = Modifier.size(13.5.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(14.5.dp)
                     )
                 }
             }
@@ -3251,7 +3226,7 @@ fun SearchChatsDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                imageVector = Icons.Default.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
                                 modifier = Modifier.size(40.dp)
