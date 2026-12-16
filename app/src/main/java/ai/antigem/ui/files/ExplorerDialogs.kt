@@ -881,9 +881,11 @@ internal fun CloudTextEditorDialog(
                             onClick = {
                                 scope.launch {
                                     saving = true; error = null; notice = null
-                                    val r = onSave(text)
+                                    // capture what was sent: edits typed while saving stay marked unsaved
+                                    val submitted = text
+                                    val r = onSave(submitted)
                                     saving = false
-                                    if (r.ok) { savedText = text; editing = false; notice = "Saved" }
+                                    if (r.ok) { savedText = submitted; editing = false; notice = "Saved" }
                                     else error = r.error ?: "Save failed"
                                 }
                             }

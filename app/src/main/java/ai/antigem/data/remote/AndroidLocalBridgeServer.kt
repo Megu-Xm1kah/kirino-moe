@@ -729,7 +729,7 @@ class AndroidLocalBridgeServer private constructor() {
     private suspend fun executeMcpToolCall(toolName: String, args: JSONObject): JSONObject {
         if (toolName.startsWith("notes_")) return ai.antigem.data.notes.NotesMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("app_")) return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("chat_")) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
+        if (toolName == "cloud_pull_file" || toolName.startsWith("chat_")) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("agent_") || toolName.startsWith("model_")) return ai.antigem.data.agents.AgentsMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("schedule_") || toolName.startsWith("routine_") || toolName.startsWith("attention_")) return ai.antigem.data.automation.AutomationMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("checkpoint_") || toolName.startsWith("file_diff_")) return ai.antigem.data.files.FilesMcp.call(appContext!!, toolName, args)

@@ -692,8 +692,14 @@ object JarvisTasks {
             if (kind != null) {
                 val detail = if (kind == "failed") error.orEmpty() else t.result
                 // an actionable failure (quota / cooldown / auth / offline) is named on its own line so an
-                // Orchestrator reading the task news fails over without parsing the reply prose
-                val kindTag = ai.antigem.data.chat.ChatMcp.classifyChatError(detail)?.let { "\nerror_kind: $it" }.orEmpty()
+                // Orchestrator reading the task news fails over without parsing the reply prose. Only an
+                // explicit error signal is classified: the failed state, a backend error field, or the
+                // "Error: …" line JarvisText.report puts on a reply that ended with an error card. Ordinary
+                // assistant prose discussing "401" or "rate limit" is never classified.
+                val explicitError = kind == "failed" || error != null ||
+                    detail.startsWith("Error: ") || detail.contains("\n\nError: ")
+                val kindTag = ai.antigem.data.chat.ChatMcp.classifyChatError(detail, explicitError = explicitError)
+                    ?.let { "\nerror_kind: $it" }.orEmpty()
                 JarvisController.onTaskEvent(t, kind, detail + kindTag)
             }
             if (!t.state.active) {

@@ -298,7 +298,8 @@ object ChatMcp {
                 "/sdcard/Download/ and its local path, size and sha256 are returned.",
             listOf("remote_path"),
             "remote_path" to prop("string", "Absolute path of the file on the Cloud box (must start with /data/)"),
-            "dest_name" to prop("string", "File name inside /sdcard/Download/ (optional; defaults to the remote file's name)")))
+            "dest_name" to prop("string", "File name inside /sdcard/Download/ (optional; defaults to the remote file's name)"),
+            "overwrite" to prop("boolean", "Overwrite an existing file in /sdcard/Download/ (default false)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -489,18 +490,23 @@ object ChatMcp {
         // choice questions are not approvals: they wait in the messages, so they are read from there
         val msgs = if (listed) chatMessagesFor(vm, conv) else emptyList()
         val questions = waitingQuestions(msgs)
-        // the latest failure a caller can act on (quota / cooldown / auth / offline), from the chat's error
-        // or its newest assistant message, so an orchestrator can fail over without parsing prose
+        // the latest failure a caller can act on (quota / cooldown / auth / offline): explicit error fields
+        // first, then only the newest assistant reply when it carries an explicit error signal (never ordinary
+        // assistant prose that merely discusses "401" or "rate limit")
         val lastAssistant = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
-        val errorCandidate = listOfNotNull(
+        val lastReply = lastAssistant?.let { JarvisText.reply(it) }
+        val errorFields = listOfNotNull(
             vm.conversationError.value?.takeIf { conv.id == vm.currentConversation.value?.id },
             openCodeOf(vm, conv.id)?.conversationError?.value,
             codexOf(vm, conv.id)?.conversationError?.value,
             dshOf(vm, conv.id)?.conversationError?.value,
             claudeOf(vm, conv.id)?.conversationError?.value,
-            lastAssistant?.let { JarvisText.report(it) }
-        ).firstOrNull { classifyChatError(it) != null }
-        val errorKind = classifyChatError(errorCandidate)
+            lastReply?.error
+        )
+        val explicitKind = errorFields.firstNotNullOfOrNull { classifyChatError(it, explicitError = true) }
+        val errorCandidate = errorFields.firstOrNull { classifyChatError(it, explicitError = true) != null }
+            ?: lastReply?.text?.takeIf { classifyChatError(it) != null }
+        val errorKind = explicitKind ?: lastReply?.text?.let { classifyChatError(it) }
         return json(row(vm, conv).apply {
             if (errorKind != null) {
                 put("error_kind", errorKind)
@@ -1398,12 +1404,12 @@ object ChatMcp {
         if (explicitCloud && agent != AgentKind.DSH && !vm.isRemoteBoxConfigured()) {
             return error("Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
         }
-        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
-        // a Cloud box asleep in InstaBox: fail fast on its cooldown, wake it when suspended, and otherwise
-        // fall through silently when InstaBox prefs/status are unavailable
+        // the Cloud box must be awake first: check its cooldown and wake it (polling until running) BEFORE the
+        // remote harnesses start, so a sleeping or cooling-down box never gets an early, doomed start
         if (explicitCloud || remote) {
             cloudBoxGate(vm.getApplication())?.let { return it }
         }
+        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -2081,8 +2087,12 @@ object ChatMcp {
             if (reply.isNotBlank()) {
                 append("\nlatest reply: ").append(replyPreview(reply))
             }
-            // a failure an orchestrator can act on without parsing the reply prose
-            classifyChatError(reply)?.let { append("\nerror_kind: ").append(it) }
+            // a failure an orchestrator can act on without parsing the reply prose: the card's explicit
+            // error field, or the reply text only when it starts with a known error prefix
+            val parsed = JarvisText.reply(raw)
+            val errorKind = parsed.error?.let { classifyChatError(it, explicitError = true) }
+                ?: parsed.text.takeIf { it.isNotBlank() }?.let { classifyChatError(it) }
+            errorKind?.let { append("\nerror_kind: ").append(it) }
             append("\nDetails: chat_status with id ").append(target)
             // a cut reply says where the rest is, so a short callback is never mistaken for a short turn
             if (reply.length > CALLBACK_REPLY_CHARS) {
@@ -2507,13 +2517,16 @@ object ChatMcp {
     }
 
     /**
-     * The chat's failure kind when [text] (an error or the latest reply) names an actionable one, or null.
-     * An Orchestrator reads this to fail over at once: quota (free usage limit / rate limit), cooldown
-     * (InstaBox machine_cooldown), auth (401 / unauthorized / sign in), offline (server down / unreachable).
+     * The chat's failure kind when [text] (an error field or a reply that carries an explicit error signal)
+     * names an actionable one, or null. Ordinary assistant prose is never classified: only text with an
+     * explicit error field or starting with a known error prefix counts (an error card's extracted line
+     * from [JarvisText.reply] is one). An Orchestrator reads this to fail over at once: quota (free usage
+     * limit / rate limit), cooldown (InstaBox machine_cooldown), auth (401 / unauthorized / sign in), offline.
      */
-    internal fun classifyChatError(text: String?): String? {
+    internal fun classifyChatError(text: String?, explicitError: Boolean = false): String? {
         val raw = text?.trim().orEmpty()
         if (raw.isEmpty()) return null
+        if (!explicitError && !hasErrorSignal(raw)) return null
         val lower = raw.lowercase()
         return when {
             listOf(
@@ -2528,10 +2541,23 @@ object ChatMcp {
         }
     }
 
+    /** Whether [raw] starts with one of the known error prefixes or carries an error card marker. */
+    private fun hasErrorSignal(raw: String): Boolean {
+        if (raw.contains("<!-- error")) return true
+        return ERROR_PREFIXES.any { raw.startsWith(it, ignoreCase = true) }
+    }
+
+    private val ERROR_PREFIXES = listOf(
+        "Error:", "Provider error", "Could not ", "Failed ", "{\"error\":",
+        "HTTP 401", "HTTP 409", "HTTP 429", "HTTP 50"
+    )
+
     /**
-     * Pulls one file from the Cloud box into the phone's public Downloads folder: remote_path must be an
-     * absolute /data/ path without ".." segments; the destination is a sanitized single file name. Returns
-     * the local path, byte length, SHA-256 hex digest and a markdown link (or a structured error JSON).
+     * Pulls one file from the Cloud box into the phone's public Downloads folder. remote_path must be an
+     * absolute /data/ path without ".." segments, and must stat as a regular file on the box (not a folder,
+     * and not a symlink resolving outside /data/). dest_name is rejected (not silently stripped) when it is
+     * not a plain file name. An existing destination is only overwritten with overwrite=true. Returns the
+     * local path, byte length, verified SHA-256 hex digest and a markdown link, or a structured error.
      */
     private suspend fun pullCloudFile(args: JSONObject): JSONObject {
         val remote = args.optString("remote_path").trim()
@@ -2539,16 +2565,37 @@ object ChatMcp {
             remote.isBlank() -> "remote_path is required."
             !remote.startsWith("/data/") -> "remote_path must be an absolute path under /data/ (got \"$remote\")."
             remote.split('/').any { it == ".." } -> "remote_path must not contain \"..\" segments."
+            remote.any { it == '\u0000' || it.isISOControl() } -> "remote_path must not contain control characters."
             else -> null
         }
         if (invalid != null) return json(JSONObject().put("error", invalid))
         val rawName = args.optString("dest_name").trim().ifBlank { remote.substringAfterLast('/') }
-        val safeName = rawName.substringAfterLast('/').substringAfterLast('\\')
-        val nameOk = safeName.isNotBlank() && safeName != "." && safeName != ".." &&
-            !safeName.contains('/') && !safeName.contains('\\') && !safeName.contains("..")
-        if (!nameOk) return json(JSONObject().put("error", "dest_name must be a plain file name (no slashes or \"..\")."))
+        val nameInvalid = when {
+            rawName.isBlank() -> "dest_name must not be blank."
+            rawName.contains('/') || rawName.contains('\\') -> "dest_name must be a plain file name (it must not contain '/' or '\\')."
+            rawName.contains("..") || rawName == "." -> "dest_name must not contain \"..\"."
+            rawName.any { it == '\u0000' || it.isISOControl() } -> "dest_name must not contain control characters."
+            else -> null
+        }
+        if (nameInvalid != null) return json(JSONObject().put("error", nameInvalid))
+        val safeName = rawName
+        // stat first: a folder, an unreadable file or a symlink escaping /data/ is never downloaded
+        val statRes = withContext(Dispatchers.IO) { FileExplorerApi.cloud.stat(remote) }
+        val stat = statRes.getOrElse { return json(JSONObject().put("error", "Could not inspect the remote file: ${it.message ?: "stat failed"}.")) }
+        if (stat.isDir) return json(JSONObject().put("error", "remote_path is a folder; cloud_pull_file only downloads files."))
+        val target = stat.symlinkTarget.trim()
+        if (target.isNotBlank()) {
+            val resolved = if (target.startsWith("/")) target else remote.substringBeforeLast('/', "") + "/" + target
+            val cleaned = java.io.File(resolved).normalize().path
+            if (cleaned != "/data" && !cleaned.startsWith("/data/")) {
+                return json(JSONObject().put("error", "remote_path is a symlink resolving outside /data/."))
+            }
+        }
         val downloads = pullDownloadsDir()
         val destFile = File(downloads, safeName)
+        if (destFile.exists() && !args.optBoolean("overwrite", false)) {
+            return json(JSONObject().put("error", "Destination file already exists; pass overwrite=true or choose another dest_name"))
+        }
         val res = withContext(Dispatchers.IO) {
             FileExplorerApi.cloud.download(remote, destFile)
         }
@@ -2566,12 +2613,12 @@ object ChatMcp {
                 }
                 md.digest().joinToString("") { "%02x".format(it) }
             }.getOrNull()
-        }
+        } ?: return json(JSONObject().put("error", "Could not compute the SHA-256 digest of ${destFile.absolutePath}."))
         return json(JSONObject().apply {
             put("ok", true)
             put("path", destFile.absolutePath)
             put("bytes", destFile.length())
-            if (sha != null) put("sha256", sha)
+            put("sha256", sha)
             put("markdown_link", "[$safeName](${destFile.absolutePath})")
         })
     }
@@ -2586,33 +2633,59 @@ object ChatMcp {
     /**
      * Before starting a Cloud chat: checks the InstaBox machine in CloudDesktopPrefs. A machine still in
      * cooldown answers a structured cooldown error (never waits or fails slowly); a suspended machine is
-     * resumed so the chat starts on a live box; any other outcome (prefs unset, transient fetch error)
-     * returns null and the normal flow proceeds.
+     * resumed (a resume failure is a structured error, never swallowed) and its status is then polled
+     * until it reports running (failing cleanly on cooldown or timeout) so the chat starts on a live box.
+     * Prefs unset or an unreachable InstaBox falls through to the normal flow.
      */
     private suspend fun cloudBoxGate(context: Context): JSONObject? {
         val machine = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.machine(context) }.getOrNull().orEmpty()
         val apiKey = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.loadKey(context) }.getOrNull().orEmpty()
         if (machine.isBlank() || apiKey.isBlank()) return null
+        fun cooldownError(until: String) = json(JSONObject().apply {
+            put("error", "Cloud box is cooling down until $until")
+            put("error_kind", "cooldown")
+            put("cooldown_until", until)
+        })
+        fun isFuture(until: String): Boolean {
+            val untilMs = runCatching { java.time.Instant.parse(until).toEpochMilli() }.getOrNull()
+            return untilMs != null && untilMs > System.currentTimeMillis()
+        }
         val status = withContext(Dispatchers.IO) {
             runCatching { ai.antigem.ui.cloud.CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
         } ?: return null
         val cooldown = status.cooldownUntil?.trim().orEmpty()
-        if (cooldown.isNotBlank()) {
-            val untilMs = runCatching { java.time.Instant.parse(cooldown).toEpochMilli() }.getOrNull()
-            if (untilMs != null && untilMs > System.currentTimeMillis()) {
+        if (cooldown.isNotBlank() && isFuture(cooldown)) return cooldownError(cooldown)
+        if (status.state.equals("running", ignoreCase = true)) return null
+        if (status.state.equals("suspended", ignoreCase = true)) {
+            val wake = withContext(Dispatchers.IO) {
+                runCatching { ai.antigem.ui.cloud.CloudDesktopServer.resumeMachine(machine, apiKey) }
+            }
+            wake.exceptionOrNull()?.let { e ->
                 return json(JSONObject().apply {
-                    put("error", "Cloud box is cooling down until $cooldown")
-                    put("error_kind", "cooldown")
-                    put("cooldown_until", cooldown)
+                    put("error", "Could not wake the Cloud box: ${e.message ?: e.javaClass.simpleName}")
+                    put("error_kind", "offline")
                 })
             }
         }
-        if (status.state.equals("suspended", ignoreCase = true)) {
-            withContext(Dispatchers.IO) {
-                runCatching { ai.antigem.ui.cloud.CloudDesktopServer.resumeMachine(machine, apiKey) }
+        // wait for the machine to actually come up (at most ~30s; 1500ms between checks)
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (System.currentTimeMillis() < deadline) {
+            val now = withContext(Dispatchers.IO) {
+                runCatching { ai.antigem.ui.cloud.CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
             }
+            if (now == null) {
+                delay(1_500)
+                continue
+            }
+            val cd = now.cooldownUntil?.trim().orEmpty()
+            if (cd.isNotBlank() && isFuture(cd)) return cooldownError(cd)
+            if (now.state.equals("running", ignoreCase = true)) return null
+            delay(1_500)
         }
-        return null
+        return json(JSONObject().apply {
+            put("error", "Cloud box did not become ready in time (state: ${status.state.ifBlank { "unknown" }}).")
+            put("error_kind", "offline")
+        })
     }
 
     /** The agent an argument names (null: no agent goes by that name). */

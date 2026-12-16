@@ -552,11 +552,30 @@ fun FileExplorer(
             busy = "Opening ${e.name}…"
             busyProgress = null
             val f = downloadCloud(e)
-            val text = if (f != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
-            } else null
+            if (f == null) {
+                busy = null
+                snack(L.files.fileExplorer.cannotReadName(e.name))
+                return@launch
+            }
+            // the listing's size can be 0/stale: check the downloaded file itself before reading it
+            if (f.length() > 2L * 1024 * 1024) {
+                busy = null
+                snack("File too large to edit in-app (>2 MB); use Open externally")
+                return@launch
+            }
+            // strict UTF-8: a binary file must fail decoding, not be silently corrupted into replacement chars
+            val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                        .decode(java.nio.ByteBuffer.wrap(f.readBytes()))
+                        .toString()
+                }
+            }
             busy = null
-            if (text == null) snack(L.files.fileExplorer.cannotReadName(e.name)) else cloudTextDoc = Triple(e.name, e.path, text)
+            decoded.onSuccess { cloudTextDoc = Triple(e.name, e.path, it) }
+                .onFailure { snack("Not a valid UTF-8 text file; use Open externally") }
         }
     }
 
@@ -1402,7 +1421,33 @@ fun FileExplorer(
                 }
                 perform(e, choice)
             },
-            onDismiss = { openWithFor = null }
+            onDismiss = { openWithFor = null },
+            cloudText = (side == ExplorerSide.CLOUD && isCloudTextPreviewable(e))
+        )
+    }
+
+    cloudTextDoc?.let { (name, docPath, content) ->
+        CloudTextEditorDialog(
+            name = name,
+            path = docPath,
+            initialText = content,
+            isHtml = name.substringAfterLast('.', "").lowercase() == "html" || name.substringAfterLast('.', "").lowercase() == "htm",
+            onSave = { newText ->
+                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = newText.toByteArray(Charsets.UTF_8)
+                    val up = FileExplorerApi.cloud.upload(bytes.inputStream(), bytes.size.toLong(), docPath, conflict = "overwrite")
+                    if (up.ok) {
+                        // drop the cached copy keyed by this path so re-opening reads the saved version
+                        val host = FileExplorerApi.cloud.hostKey()
+                        val dir = java.io.File(context.cacheDir, "explorer_open/${Integer.toHexString(("CLOUD|" + host + "|" + docPath).hashCode())}")
+                        dir.listFiles()?.forEach { runCatching { it.delete() } }
+                    }
+                    up
+                }
+                if (r.ok) reload(silent = true)
+                r
+            },
+            onDismiss = { cloudTextDoc = null }
         )
     }
 

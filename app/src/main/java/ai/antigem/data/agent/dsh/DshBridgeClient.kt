@@ -52,20 +52,40 @@ object CloudCooldownTracker {
     /** The cooldown's end in epoch milliseconds, or null when none is known/active. */
     val cooldownUntilMs: StateFlow<Long?> = _cooldownUntilMs.asStateFlow()
 
+    private val _scopeKey = MutableStateFlow("")
+    /** The host/machine the stored cooldown belongs to; a new scope clears the previous host's cooldown. */
+    val scopeKey: StateFlow<String> = _scopeKey.asStateFlow()
+
     private val ISO = Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})""")
     private val LOCAL_TIME = DateTimeFormatter.ofPattern("HH:mm")
 
-    /** Records the cooldown timestamp from an error body/message mentioning machine_cooldown or "cooling down until". */
-    fun recordFromError(text: String?) {
+    /** Points the tracker at [hostKey]; switching machine/host drops any cooldown left from the previous one. */
+    @Synchronized
+    fun switchScope(hostKey: String) {
+        if (_scopeKey.value != hostKey) {
+            _scopeKey.value = hostKey
+            _cooldownUntilMs.value = null
+        }
+    }
+
+    /**
+     * Records the cooldown timestamp from an error body/message mentioning machine_cooldown or
+     * "cooling down until". A non-null [hostKey] first switches the scope, so another host's
+     * cooldown is never carried over.
+     */
+    fun recordFromError(text: String?, hostKey: String? = null) {
+        if (hostKey != null) switchScope(hostKey)
         if (text.isNullOrBlank()) return
         val lower = text.lowercase()
         if ("machine_cooldown" !in lower && "cooling down until" !in lower) return
         val iso = ISO.find(text)?.value ?: return
-        recordUntilIso(iso)
+        recordUntilIso(iso, hostKey)
     }
 
     /** Records an ISO-8601 cooldown deadline (ignored when in the past or unparsable). */
-    fun recordUntilIso(iso: String?) {
+    @Synchronized
+    fun recordUntilIso(iso: String?, hostKey: String? = null) {
+        if (hostKey != null) switchScope(hostKey)
         if (iso.isNullOrBlank()) return
         val ms = parseMillis(iso.trim()) ?: return
         if (ms > System.currentTimeMillis()) {
@@ -73,12 +93,20 @@ object CloudCooldownTracker {
         }
     }
 
-    fun clear() {
+    /** Clears the active cooldown; with [hostKey] the scope is switched first. */
+    @Synchronized
+    fun clear(hostKey: String? = null) {
+        if (hostKey != null) switchScope(hostKey)
         _cooldownUntilMs.value = null
     }
 
-    /** Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed. */
-    fun remainingMs(): Long {
+    /**
+     * Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed.
+     * A [hostKey] that differs from the stored scope reports 0 (that host has no known cooldown).
+     */
+    @Synchronized
+    fun remainingMs(hostKey: String? = null): Long {
+        if (hostKey != null && hostKey != _scopeKey.value) return 0L
         val until = _cooldownUntilMs.value ?: return 0L
         val left = until - System.currentTimeMillis()
         if (left <= 0L) {
@@ -577,6 +605,8 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         dshApplyAuth(Request.Builder().url(url), remoteBase(), requireToken())
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+        // the tracker is scoped to this bridge's host, so switching servers never carries a cooldown over
+        val hostKey = prefs.remoteUrl.value.trim()
         client.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
@@ -590,13 +620,13 @@ class DshBridgeClient(private val prefs: DshPreferences) {
                 throw DshUnavailableException("The server was started with DeepSeek Harness turned off. Restart it to use it.", disabled = true)
             }
             if (!resp.isSuccessful) {
-                CloudCooldownTracker.recordFromError(text)
+                CloudCooldownTracker.recordFromError(text, hostKey)
                 val msg = runCatching { DshJson.parseToJsonElement(text).obj() }.getOrNull()
                     ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
                     ?: text.trim().take(200)
                 error(msg.ifBlank { "HTTP ${resp.code}" })
             }
-            CloudCooldownTracker.clear()
+            CloudCooldownTracker.clear(hostKey)
             text
         }
     }
@@ -682,6 +712,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         val wsUrl = url("/ws?since=$since").replaceFirst("http", "ws")
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                CloudCooldownTracker.clear(prefs.remoteUrl.value.trim())
                 trySend(DshSocketEvent.Opened)
             }
 
@@ -696,7 +727,9 @@ class DshBridgeClient(private val prefs: DshPreferences) {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
-                if (response != null && !response.isSuccessful) CloudCooldownTracker.recordFromError(body)
+                if (response != null && !response.isSuccessful) {
+                    CloudCooldownTracker.recordFromError(body, prefs.remoteUrl.value.trim())
+                }
                 trySend(
                     DshSocketEvent.Closed(
                         t.message ?: L.agent.dshBridgeClient.connectionFailed,

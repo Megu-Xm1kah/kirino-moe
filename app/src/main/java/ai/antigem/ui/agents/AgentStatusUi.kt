@@ -124,7 +124,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1308,6 +1310,33 @@ fun AgentStatusMenu(
 }
 
 /**
+ * After Wake/Sleep comes back in a transitional state (starting / resuming / suspending / stopping /
+ * pending), poll the machine every 1500 ms (at most 20 rounds, ~30 s) until it settles into a steady
+ * state (running / suspended / stopped / error) or the coroutine is cancelled. Returns the last known
+ * status; each fresh answer is handed to [onProgress] so the bar stays live while it settles.
+ */
+private suspend fun awaitMachineSettled(
+    machine: String,
+    apiKey: String,
+    initial: MachineStatus,
+    onProgress: (MachineStatus) -> Unit
+): MachineStatus {
+    val transitional = setOf("starting", "resuming", "suspending", "stopping", "pending")
+    var current = initial
+    var rounds = 0
+    while (current.state.lowercase() in transitional && rounds < 20 && currentCoroutineContext().isActive) {
+        delay(1_500L)
+        rounds++
+        val next = runCatching {
+            withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }
+        }.getOrNull() ?: continue
+        current = next
+        onProgress(next)
+    }
+    return current
+}
+
+/**
  * Compact InstaBox status bar of the Cloud tab: the saved machine's name and live state (Running,
  * Suspended, or Cooling down until HH:mm), with a one-tap Sleep pill while running and a Wake pill
  * while suspended (disabled until an active cooldown expires). All network work runs on Dispatchers.IO.
@@ -1329,16 +1358,26 @@ private fun InstaBoxStatusBar(
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var refreshToken by remember { mutableStateOf(0) }
 
-    // fetch on open, and refresh after Sleep/Wake; the cooldown of the answer is recorded too
+    fun applyStatus(fetched: MachineStatus) {
+        val ms = fetched.cooldownUntil?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+        CloudCooldownTracker.recordUntilIso(fetched.cooldownUntil, machine)
+        localCooldownMs = ms
+        status = fetched
+    }
+
+    // look only at this machine: switching boxes drops any previous machine's cooldown/status
+    LaunchedEffect(machine) {
+        CloudCooldownTracker.switchScope(machine)
+        localCooldownMs = null
+        error = null
+        status = null
+    }
+    // fetch on open, and refresh after Sleep/Wake or a cooldown expiry; the cooldown of the answer is recorded too
     LaunchedEffect(machine, refreshToken) {
         error = null
         try {
             val fetched = withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }
-            val iso = fetched.cooldownUntil
-            val ms = iso?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
-            CloudCooldownTracker.recordUntilIso(iso)
-            localCooldownMs = ms
-            status = fetched
+            applyStatus(fetched)
         } catch (e: Exception) {
             error = e.message ?: "InstaBox unreachable"
         }
@@ -1417,10 +1456,10 @@ private fun InstaBoxStatusBar(
                                     withContext(Dispatchers.IO) { CloudDesktopServer.resumeMachine(machine, apiKey) }
                                 }
                                 result.onSuccess { fresh ->
-                                    CloudCooldownTracker.recordUntilIso(fresh.cooldownUntil)
-                                    localCooldownMs = fresh.cooldownUntil?.let { iso -> runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull() }
-                                    status = fresh
-                                    refreshToken++
+                                    applyStatus(fresh)
+                                    // a transitional state (starting/resuming/pending) settles asynchronously:
+                                    // poll until it reaches a steady state before offering Sleep again
+                                    applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
                                 }.onFailure { error = it.message ?: "Could not wake the machine" }
                                 busy = false
                             }
@@ -1440,10 +1479,8 @@ private fun InstaBoxStatusBar(
                                     withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, apiKey) }
                                 }
                                 result.onSuccess { fresh ->
-                                    CloudCooldownTracker.recordUntilIso(fresh.cooldownUntil)
-                                    localCooldownMs = fresh.cooldownUntil?.let { iso -> runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull() }
-                                    status = fresh
-                                    refreshToken++
+                                    applyStatus(fresh)
+                                    applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
                                 }.onFailure { error = it.message ?: "Could not sleep the machine" }
                                 busy = false
                             }
