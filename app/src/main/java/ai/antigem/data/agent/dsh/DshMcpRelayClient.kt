@@ -174,34 +174,32 @@ object DshMcpRelayClient {
      */
     private suspend fun watchConfig(context: Context) {
         val sp = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
-        fun readTrip() = Triple(
-            sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
-            sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
-            sp.getBoolean(DshPreferences.KEY_MCP_RELAY, true)
+        fun readConfig() = RelayConfig(
+            url = sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
+            token = sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
+            relayEnabled = sp.getBoolean(DshPreferences.KEY_MCP_RELAY, true),
+            autoConnect = sp.getBoolean(DshPreferences.KEY_AUTO_CONNECT_CLOUD, true)
         )
-        val config = MutableStateFlow(readTrip())
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
+        val config = MutableStateFlow(readConfig())
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == DshPreferences.KEY_REMOTE_URL || key == DshPreferences.KEY_REMOTE_TOKEN ||
-                key == DshPreferences.KEY_MCP_RELAY
+                key == DshPreferences.KEY_MCP_RELAY || key == DshPreferences.KEY_AUTO_CONNECT_CLOUD
             ) {
-                config.value = Triple(
-                    pref.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
-                    pref.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
-                    pref.getBoolean(DshPreferences.KEY_MCP_RELAY, true)
-                )
+                config.value = readConfig()
             }
         }
         sp.registerOnSharedPreferenceChangeListener(listener)
         try {
-            config.collect { (url, token, enabled) ->
+            config.collect { cfg ->
                 synchronized(lock) {
                     connJob?.cancel(); connJob = null
                     socket?.close(1000, null); socket = null
                 }
-                if (!enabled || url.isBlank() || token.isBlank()) {
+                if (!cfg.relayEnabled || !cfg.autoConnect || cfg.url.isBlank() || cfg.token.isBlank()) {
+                    // autoConnectCloud off: close the relay cleanly and stay idle (no background reconnects)
                     _state.value = RelayState.Disabled
                 } else {
-                    val job = scope.launch { connectLoop(url, token) }
+                    val job = scope.launch { connectLoop(cfg.url, cfg.token) }
                     synchronized(lock) { connJob = job }
                 }
             }
@@ -209,6 +207,13 @@ object DshMcpRelayClient {
             sp.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }
+
+    private data class RelayConfig(
+        val url: String,
+        val token: String,
+        val relayEnabled: Boolean,
+        val autoConnect: Boolean
+    )
 
     private suspend fun connectLoop(url: String, token: String) {
         val base = dshRemoteBaseUrl(url)
@@ -220,6 +225,13 @@ object DshMcpRelayClient {
         val hostKey = CloudCooldownTracker.hostKeyFor(url)
         var backoffMs = 1_000L
         while (currentCoroutineContext().isActive) {
+            // autoConnectCloud can be turned off without the watcher cancelling us yet (or before the
+            // preference listener runs): never dial the remote host behind the user's back
+            val ctx = appContext
+            if (ctx != null && !DshPreferences.isAutoConnectCloud(ctx)) {
+                _state.value = RelayState.Disabled
+                return
+            }
             // An InstaBox machine cooldown: don't dial the gateway at all until it expires (the
             // chunked cancellable sleep keeps stop()/config changes responsive; capped so a wrong
             // gateway clock can't stall reconnects forever, then re-checks and dials again).

@@ -48,6 +48,19 @@ class DshPreferences(context: Context) {
     /** Whether dsh on the remote host may call this phone's MCP endpoints back over the relay WebSocket. */
     val mcpRelayEnabled: StateFlow<Boolean> = _mcpRelayEnabled.asStateFlow()
 
+    private val _autoConnectCloud = MutableStateFlow(prefs.getBoolean(KEY_AUTO_CONNECT_CLOUD, true))
+    /**
+     * Whether the app may connect to the Cloud host in the background on its own (the relay WebSocket
+     * and Cloud status pings). Off = stay idle until the user turns this back on.
+     */
+    val autoConnectCloud: StateFlow<Boolean> = _autoConnectCloud.asStateFlow()
+
+    fun setAutoConnectCloud(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CONNECT_CLOUD, enabled).apply()
+        _autoConnectCloud.value = enabled
+        noteAutoConnectCloud(enabled)
+    }
+
     // ---- remote Box (OpenCode / Codex on the same dsh-bridge host) ----
 
     private val _boxOpenCodeIds = MutableStateFlow(loadIdSet(KEY_BOX_OPENCODE_IDS))
@@ -65,6 +78,7 @@ class DshPreferences(context: Context) {
     init {
         noteRemoteConfig(_remoteUrl.value, _remoteToken.value)
         noteBoxConfig(_boxOpenCodeIds.value, _boxCodexIds.value)
+        noteAutoConnectCloud(_autoConnectCloud.value)
     }
 
     // Every add/remove below re-reads the persisted sets inside boxIdsLock, so a background discovery on
@@ -194,6 +208,7 @@ class DshPreferences(context: Context) {
         internal const val KEY_REMOTE_URL = "remote_url"
         internal const val KEY_REMOTE_TOKEN = "remote_token"
         internal const val KEY_MCP_RELAY = "mcp_relay_enabled"
+        internal const val KEY_AUTO_CONNECT_CLOUD = "auto_connect_cloud"
         private const val KEY_BOX_OPENCODE_IDS = "box_opencode_ids"
         private const val KEY_BOX_CODEX_IDS = "box_codex_ids"
         private const val KEY_NEW_CHAT_BOX_TARGET = "new_chat_box_target"
@@ -215,6 +230,23 @@ class DshPreferences(context: Context) {
 
         /** The last remote URL/token any [DshPreferences] instance was given ("" to "" until one is created). */
         fun remoteSnapshot(): Pair<String, String> = remoteSnapshot
+
+        @Volatile
+        private var autoConnectCloudSnapshot: Boolean? = null
+
+        private fun noteAutoConnectCloud(enabled: Boolean) {
+            autoConnectCloudSnapshot = enabled
+        }
+
+        /**
+         * Auto-connect Cloud, read synchronously by background callers (the relay watcher has no prefs
+         * instance): the snapshot kept fresh by every instance/setter, or the saved value when none was
+         * created yet.
+         */
+        fun isAutoConnectCloud(context: Context): Boolean =
+            autoConnectCloudSnapshot ?: context.applicationContext
+                .getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO_CONNECT_CLOUD, true)
 
         private val _boxOpenCodeIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
         private val _boxCodexIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())

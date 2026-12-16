@@ -1,5 +1,6 @@
 package ai.antigem.ui.agents
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -54,6 +55,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -632,7 +634,9 @@ fun AgentStatusRow(
     onActionDone: () -> Unit = {},
     onStopRequest: (AgentStatusEntry) -> Unit = {},
     // the cloud badge next to DeepSeek Harness (omitted on the Cloud tab, where every row is cloud)
-    showCloudBadge: Boolean = true
+    showCloudBadge: Boolean = true,
+    // one-line detail (the Cloud tab when the box is suspended/cooling: no multi-line error wall)
+    singleLineDetail: Boolean = false
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AgentMark(entry.agent, size = 34.dp, statusColor = entry.color)
@@ -655,10 +659,10 @@ fun AgentStatusRow(
             entry.detail?.let {
                 Text(
                     it,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
+                    fontSize = if (singleLineDetail) 11.sp else 11.5.sp,
+                    lineHeight = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                    maxLines = 3,
+                    maxLines = if (singleLineDetail) 1 else 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -812,12 +816,18 @@ fun AgentStatusMenu(
     var showStopAllConfirm by remember { mutableStateOf(false) }
     var showStopAllCloudConfirm by remember { mutableStateOf(false) }
     var codexSignInBackend by remember { mutableStateOf<ai.antigem.data.agent.codex.CodexChatBackend?>(null) }
+    // the Cloud box's live state, lifted from InstaBoxStatusBar: drives row detail suppression and
+    // is reset on a host/machine switch
+    var cloudMachineState by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val vm = viewModel
     // Prefer the view model's own preference flows so this menu never drifts from the app's state;
     // own instances only as a fallback when there is no view model.
     val agentPrefs = remember(context) { AgentPreferences(context) }
     val dshPrefs = remember(context) { DshPreferences(context) }
+    val cloudMachineName = remember(context) { CloudDesktopPrefs.machine(context) }
+    val cloudHostKey = remember(context) { CloudCooldownTracker.hostKeyFor((vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).value) }
+    LaunchedEffect(cloudMachineName, cloudHostKey) { cloudMachineState = null }
     val enabledAgents by (vm?.enabledAgents ?: agentPrefs.enabled).collectAsState()
     val dshRemoteUrl by (vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).collectAsState()
     val dshRemoteToken by (vm?.dshPrefs?.remoteToken ?: dshPrefs.remoteToken).collectAsState()
@@ -956,7 +966,25 @@ fun AgentStatusMenu(
             ) else null
         )
     }
-    val activeEntries = if (onCloudTab) cloudEntries else phoneEntries
+    // When the Cloud box is suspended or cooling down, the remote backends all answer with the same
+    // long raw error ("Sandbox offline: it is paused…", "machine is cooling down…"). Replace those
+    // walls with one clean muted status per row and keep the Cloud rows compact.
+    val cloudCooldownUntil by CloudCooldownTracker.cooldownUntilMs.collectAsState()
+    val cloudCooling = cloudCooldownUntil != null && CloudCooldownTracker.remainingMs(cloudHostKey) > 0L
+    val cloudSuspended = cloudMachineState?.lowercase() == "suspended"
+    val cloudPausedDetail = when {
+        cloudSuspended -> "Box suspended"
+        cloudCooling -> "Cooling down"
+        else -> null
+    }
+    val activeCloudEntries = if (cloudPausedDetail != null) {
+        cloudEntries.map { e ->
+            if (e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH) {
+                e.copy(detail = cloudPausedDetail)
+            } else e
+        }
+    } else cloudEntries
+    val activeEntries = if (onCloudTab) activeCloudEntries else phoneEntries
     // Bulk Stop all / Start all act on this phone's harnesses only: never on the routed (cloud) OpenCode/Codex
     // entries ChatScreen passes during a cloud chat (their callbacks are the remote backends'), and never in
     // SSH (remote-mode) operation, where the "server" is another machine. The explicitly local backends on
@@ -998,20 +1026,31 @@ fun AgentStatusMenu(
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
             if (showTabs) {
-                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)) {
+                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 1.dp)) {
                     PhoneCloudTabs(cloudSelected = cloudTab, onSelect = { cloudTab = it })
                 }
             }
             if (onCloudTab && vm != null) {
                 InstaBoxStatusBar(
-                    machine = remember(context) { CloudDesktopPrefs.machine(context) },
-                    hostKey = CloudCooldownTracker.hostKeyFor(dshRemoteUrl),
+                    machine = cloudMachineName,
+                    hostKey = cloudHostKey,
                     apiKey = remember(context) { CloudDesktopPrefs.loadKey(context) },
-                    scope = vm.viewModelScope
+                    scope = vm.viewModelScope,
+                    onMachineStateChanged = { cloudMachineState = it },
+                    onWakeComplete = {
+                        // the box just came up: refresh the Cloud agent rows so they stop showing the paused error
+                        vm.viewModelScope.launch {
+                            if (AgentKind.OPENCODE in enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
+                            if (AgentKind.CODEX in enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
+                            if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
+                        }
+                    }
                 )
+            } else if (!onCloudTab && vm != null) {
+                PhoneStatusHeader()
             }
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -1118,7 +1157,10 @@ fun AgentStatusMenu(
                     )
                 }
             }
-            Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                Modifier.padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (onCloudTab && cloudPausedDetail != null) 8.dp else 12.dp)
+            ) {
                 activeEntries.forEach {
                     AgentStatusRow(
                         it,
@@ -1127,7 +1169,8 @@ fun AgentStatusMenu(
                             onDismiss()
                             stopEntry = e
                         },
-                        showCloudBadge = !onCloudTab
+                        showCloudBadge = !onCloudTab,
+                        singleLineDetail = onCloudTab && cloudPausedDetail != null
                     )
                 }
             }
@@ -1173,6 +1216,7 @@ fun AgentStatusMenu(
                 )
                 StartupOnLaunchSection(agentPrefs)
             } else {
+                CloudAutoConnectRow(vm?.dshPrefs ?: dshPrefs, context)
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1191,7 +1235,7 @@ fun AgentStatusMenu(
                                 }
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Outlined.Refresh, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
@@ -1205,7 +1249,7 @@ fun AgentStatusMenu(
                             onDismiss()
                             ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER)
                         }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Filled.Cloud, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(17.dp))
@@ -1338,16 +1382,19 @@ private suspend fun awaitMachineSettled(
 }
 
 /**
- * Compact InstaBox status bar of the Cloud tab: the saved machine's name and live state (Running,
- * Suspended, or Cooling down until HH:mm), with a one-tap Sleep pill while running and a Wake pill
- * while suspended (disabled until an active cooldown expires). All network work runs on Dispatchers.IO.
+ * Compact InstaBox status card of the Cloud tab: the saved machine's name and live state (Running
+ * with ticking uptime / session cap and a thin progress bar, Suspended, or Cooling down with a live
+ * countdown), with a one-tap Sleep pill while running and a Wake pill while suspended (disabled
+ * until an active cooldown expires). All network work runs on Dispatchers.IO.
  */
 @Composable
 private fun InstaBoxStatusBar(
     machine: String,
     hostKey: String,
     apiKey: String?,
-    scope: kotlinx.coroutines.CoroutineScope
+    scope: kotlinx.coroutines.CoroutineScope,
+    onMachineStateChanged: (String?) -> Unit = {},
+    onWakeComplete: () -> Unit = {}
 ) {
     if (machine.isBlank() || apiKey.isNullOrBlank()) return
     var status by remember(machine) { mutableStateOf<MachineStatus?>(null) }
@@ -1366,6 +1413,7 @@ private fun InstaBoxStatusBar(
         CloudCooldownTracker.recordUntilIso(fetched.cooldownUntil, hostKey)
         localCooldownMs = ms
         status = fetched
+        onMachineStateChanged(fetched.state.lowercase())
     }
 
     // scope to the configured remote host (not the machine name): a host/box switch drops a previous
@@ -1375,6 +1423,7 @@ private fun InstaBoxStatusBar(
         localCooldownMs = null
         error = null
         status = null
+        onMachineStateChanged(null)
     }
     // fetch on open, and refresh after Sleep/Wake or a cooldown expiry; the cooldown of the answer is recorded too
     LaunchedEffect(hostKey, machine, refreshToken) {
@@ -1397,113 +1446,251 @@ private fun InstaBoxStatusBar(
             refreshToken++
         }
     }
-    // never let a stale "cooling down" cover the live state: pick whichever the tracker/status reports
+    // live ticking while a cooldown countdown or a running uptime is on screen (every second for the
+    // countdown's minute roll-over, 30 s for uptime is plenty; cheap either way)
+    val state = status?.state?.lowercase()
     val cooldownLeftMs = effectiveCooldownMs?.let { (it - now).coerceAtLeast(0L) } ?: 0L
     val cooling = cooldownLeftMs > 0L
+    LaunchedEffect(cooling, state == "running") {
+        if (!cooling && state != "running") return@LaunchedEffect
+        while (currentCoroutineContext().isActive) {
+            delay(if (cooling) 15_000L else 30_000L)
+            now = System.currentTimeMillis()
+        }
+    }
     val coolingLabel = effectiveCooldownMs?.takeIf { cooling }?.let { until ->
         java.time.Instant.ofEpochMilli(until).atZone(java.time.ZoneId.systemDefault())
             .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
     }
-    val state = status?.state?.lowercase()
+    val cooldownLeftLabel = if (cooling) {
+        val mins = ((cooldownLeftMs + 59_999L) / 60_000L)
+        "${mins}m left"
+    } else null
+    // running uptime since runStartedAt (ISO-8601 UTC) and the session cap (maxRunMinutes)
+    val runStartMs = status?.runStartedAt?.let { iso ->
+        runCatching { java.time.Instant.parse(iso).toEpochMilli() }
+            .recoverCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
+            .getOrNull()
+    }
+    val capMinutes = status?.maxRunMinutes?.takeIf { it > 0 }
+    val elapsedMs = if (state == "running" && runStartMs != null) (now - runStartMs).coerceAtLeast(0L) else 0L
+    val elapsedMinutes = elapsedMs / 60_000L
+    fun formatMinutes(total: Long): String =
+        if (total >= 60) "${total / 60}h${(total % 60).toString().padStart(2, '0')}" else "${total}m"
+    val usageFraction = if (capMinutes != null) (elapsedMs.toFloat() / (capMinutes * 60_000f)).coerceIn(0f, 1f) else 0f
+    val capWarn = capMinutes != null && usageFraction >= 0.8f
     val stateColor = when {
         cooling -> Color(0xFFF59E0B)
+        state == "running" && capWarn -> Color(0xFFF59E0B)
         state == "running" -> ai.antigem.theme.AppColors.success
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     }
     val stateLabel = when {
-        cooling -> "Cooling down until ${coolingLabel ?: "soon"}"
+        cooling -> "Cooling down · ${cooldownLeftLabel ?: "0m left"}${coolingLabel?.let { " · until $it" } ?: ""}"
+        state == "running" && capMinutes != null ->
+            "Running · ${formatMinutes(elapsedMinutes)} / ${formatMinutes(capMinutes.toLong())}"
         state == "running" -> "Running"
         state == "suspended" -> "Suspended"
         state != null && state.isNotBlank() -> state.replaceFirstChar { it.uppercase() }
         error != null -> error!!
         else -> "Checking…"
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Memory, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    machine,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(stateColor))
-                    Spacer(Modifier.width(5.dp))
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Memory, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        stateLabel,
-                        fontSize = 11.sp,
-                        color = if (error != null && status == null && !cooling) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        machine,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(stateColor))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            stateLabel,
+                            fontSize = 11.sp,
+                            color = if (error != null && status == null && !cooling) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF38BDF8))
+                    Spacer(Modifier.width(8.dp))
+                }
+                when {
+                    state == "suspended" -> AgentActionPill(
+                        text = "Wake",
+                        color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else ai.antigem.theme.AppColors.success,
+                        onClick = {
+                            if (!cooling && !busy) {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) { CloudDesktopServer.resumeMachine(machine, apiKey) }
+                                    }
+                                    result.onSuccess { fresh ->
+                                        applyStatus(fresh)
+                                        // a transitional state (starting/resuming/pending) settles asynchronously:
+                                        // poll until it reaches a steady state before offering Sleep again
+                                        val settled = awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) }
+                                        applyStatus(settled)
+                                        if (settled.state.lowercase() == "running") onWakeComplete()
+                                    }.onFailure { error = it.message ?: "Could not wake the machine" }
+                                    busy = false
+                                }
+                            }
+                        },
+                        spokenLabel = "Wake $machine"
+                    )
+                    state == "running" -> AgentActionPill(
+                        text = "Sleep",
+                        // Sleep is the quiet/destructive action: amber, distinct from the green Wake pill
+                        color = Color(0xFFF59E0B),
+                        onClick = {
+                            if (!busy) {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, apiKey) }
+                                    }
+                                    result.onSuccess { fresh ->
+                                        applyStatus(fresh)
+                                        applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
+                                    }.onFailure { error = it.message ?: "Could not sleep the machine" }
+                                    busy = false
+                                }
+                            }
+                        },
+                        spokenLabel = "Sleep $machine"
+                    )
                 }
             }
-            if (busy) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF38BDF8))
-                Spacer(Modifier.width(8.dp))
-            }
-            when {
-                state == "suspended" -> AgentActionPill(
-                    text = "Wake",
-                    color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else ai.antigem.theme.AppColors.success,
-                    onClick = {
-                        if (!cooling && !busy) {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                val result = runCatching {
-                                    withContext(Dispatchers.IO) { CloudDesktopServer.resumeMachine(machine, apiKey) }
-                                }
-                                result.onSuccess { fresh ->
-                                    applyStatus(fresh)
-                                    // a transitional state (starting/resuming/pending) settles asynchronously:
-                                    // poll until it reaches a steady state before offering Sleep again
-                                    applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
-                                }.onFailure { error = it.message ?: "Could not wake the machine" }
-                                busy = false
-                            }
-                        }
-                    },
-                    spokenLabel = "Wake $machine"
+            // thin session-cap bar while running and a cap is known
+            if (state == "running" && capMinutes != null) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { usageFraction },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                    color = if (capWarn) Color(0xFFF59E0B) else ai.antigem.theme.AppColors.success,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                    drawStopIndicator = {}
                 )
-                state == "running" -> AgentActionPill(
-                    text = "Sleep",
-                    color = ai.antigem.theme.AppColors.success,
-                    onClick = {
-                        if (!busy) {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                val result = runCatching {
-                                    withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, apiKey) }
-                                }
-                                result.onSuccess { fresh ->
-                                    applyStatus(fresh)
-                                    applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
-                                }.onFailure { error = it.message ?: "Could not sleep the machine" }
-                                busy = false
-                            }
-                        }
-                    },
-                    spokenLabel = "Sleep $machine"
+            }
+            if (error != null && status != null) {
+                Text(
+                    error!!,
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
         }
-        if (error != null && status != null) {
-            Text(
-                error!!,
-                fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 4.dp)
+    }
+}
+
+/**
+ * Compact Phone-tab status card: whether the local bridge is up, plus the device's live memory use
+ * (RAM · free / total) read from ActivityManager on open.
+ */
+@Composable
+private fun PhoneStatusHeader() {
+    val context = LocalContext.current
+    val serverStatus by LocalServerManager.status.collectAsState()
+    val active = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
+    val (freeText, totalText, usedFraction) = remember(serverStatus) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        runCatching { am?.getMemoryInfo(mi) }.getOrNull()
+        val total = mi.totalMem
+        val avail = mi.availMem
+        if (total > 0L) {
+            fun gb(v: Long) = String.format(java.util.Locale.US, "%.1f", v / 1_073_741_824.0)
+            Triple(gb(avail), gb(total), ((total - avail).toFloat() / total).coerceIn(0f, 1f))
+        } else Triple("–", "–", 0f)
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Smartphone, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(
+                    if (active) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                ))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (active) "Bridge active" else "Bridge offline",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "RAM · $freeText / $totalText GB free",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { usedFraction },
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                color = if (usedFraction >= 0.85f) Color(0xFFF59E0B) else Color(0xFF38BDF8),
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                drawStopIndicator = {}
             )
         }
+    }
+}
+
+/** Compact single-row Cloud auto-connect toggle: pauses background relay/status pings when off. */
+@Composable
+private fun CloudAutoConnectRow(prefs: DshPreferences, context: Context) {
+    val enabled by prefs.autoConnectCloud.collectAsState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Switch) {
+                prefs.setAutoConnectCloud(!enabled)
+                ai.antigem.data.agent.dsh.DshMcpRelayClient.syncConfig(context)
+            }
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Auto-connect Cloud", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Pause background pings when off",
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = enabled, onCheckedChange = null, modifier = Modifier.height(30.dp))
     }
 }
 
@@ -1987,9 +2174,9 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+            Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
                 .clickable(role = Role.Button) { HarnessUpdateManager.checkForUpdates(context, viewModel) }
-                .padding(horizontal = 6.dp, vertical = 10.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -2001,7 +2188,7 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
-        IconButton(onClick = { showSelector = !showSelector }, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { showSelector = !showSelector }, modifier = Modifier.size(40.dp)) {
             Icon(
                 Icons.Outlined.Settings,
                 contentDescription = L.agents.agentStatusUi.chooseHarnesses,
@@ -2021,7 +2208,7 @@ private fun HarnessUpdateSection(viewModel: ChatViewModel) {
                             role = Role.Checkbox,
                             onValueChange = { HarnessUpdateManager.toggleHarness(context, kind) }
                         )
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     HarnessCheck(kind in selected)

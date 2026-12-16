@@ -51,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
@@ -178,6 +179,7 @@ internal fun KirinoMcpPicker(
     var failure by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var retry by remember { mutableStateOf(0) }
+    var compactMode by remember(profile) { mutableStateOf(KirinoMcpAccess.isCompactMode(context, profile)) }
 
     LaunchedEffect(profile, retry) {
         failure = null
@@ -249,6 +251,31 @@ internal fun KirinoMcpPicker(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                     modifier = Modifier.padding(top = 2.dp)
                 )
+                // Compact MCP mode: expose 3 meta-tools (search / call / batch) instead of every full schema.
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .toggleable(compactMode, enabled = !saving, role = Role.Switch) { on ->
+                            compactMode = on
+                            KirinoMcpAccess.setCompactMode(context, profile, on)
+                        }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Compact mode (search + batch)",
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Expose 3 meta-tools instead of all schemas (best for OpenCode & Cloud DSH)",
+                            fontSize = 11.sp, lineHeight = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = compactMode, onCheckedChange = null, enabled = !saving)
+                }
                 failure?.let {
                     Text(
                         it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,

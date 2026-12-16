@@ -59,6 +59,19 @@ internal object KirinoMcpAccess {
         prefs(context).edit().putStringSet("${profile.route}_tools", tools.toSet()).apply()
     }
 
+    /** Compact MCP mode: the 3 meta-tools exposed instead of every full schema. */
+    const val COMPACT_SEARCH = "kirino_search"
+    const val COMPACT_CALL = "kirino_call"
+    const val COMPACT_BATCH = "kirino_batch"
+
+    /** Whether this profile's aggregated endpoint lists only the 3 compact meta-tools (default false). */
+    fun isCompactMode(context: Context, profile: Profile): Boolean =
+        prefs(context).getBoolean("${profile.route}_compact", false)
+
+    fun setCompactMode(context: Context, profile: Profile, enabled: Boolean) {
+        prefs(context).edit().putBoolean("${profile.route}_compact", enabled).apply()
+    }
+
     /** Tools that only read, by name: their schema says so too (annotations.readOnlyHint). */
     private val READ_ONLY_TOOLS = setOf(
         "app_screen", "app_state", "app_wait", "app_ui_snapshot", "app_ui_find", "app_ui_wait",

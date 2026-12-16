@@ -420,42 +420,279 @@ class AndroidLocalBridgeServer private constructor() {
         fun response(result: JSONObject) = JSONObject().put("jsonrpc", "2.0").put("id", id ?: JSONObject.NULL).put("result", result)
         val method = request.optString("method")
         val allowed = KirinoMcpAccess.allowed(context, profile)
+        val compact = KirinoMcpAccess.isCompactMode(context, profile)
+        // a compact meta-tool call answers as a normal tool result (text content), so every MCP client reads it
+        fun toolTextPayload(obj: JSONObject): JSONObject = JSONObject().apply {
+            put("content", JSONArray().put(JSONObject().put("type", "text").put("text", obj.toString(2))))
+            if (obj.optBoolean("ok") == false) put("isError", true)
+        }
         return when (method) {
             "initialize" -> response(JSONObject()
                 .put("protocolVersion", "2024-11-05")
                 .put("serverInfo", JSONObject().put("name", KirinoMcpAccess.MCP_NAME).put("version", "1.0.0"))
                 .put("capabilities", JSONObject().put("tools", JSONObject())))
             "ping" -> response(JSONObject())
-            "tools/list" -> {
-                val tools = JSONArray()
-                val names = mutableSetOf<String>()
-                fun append(server: String, entries: List<JSONObject>) {
-                    for (entry in entries) {
-                        val name = entry.optString("name")
-                        if ("$server/$name" in allowed && names.add(name)) tools.put(entry)
-                    }
-                }
-                // One broken group must not empty the whole list: its tools are skipped, the rest still load.
-                for (endpoint in McpEndpoint.entries) {
-                    if (allowed.any { it.startsWith("${endpoint.serverName}/") }) {
-                        runCatching { getMcpToolsList(endpoint) }
-                            .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
-                            .getOrNull()?.let { append(endpoint.serverName, it.objects()) }
-                    }
-                }
-                response(JSONObject().put("tools", tools))
-            }
+            "tools/list" -> response(JSONObject().put("tools", if (compact) compactToolsList() else fullToolsList(allowed)))
             "tools/call" -> {
-                val name = request.optJSONObject("params")?.optString("name").orEmpty()
-                val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$name" in allowed }
-                when {
-                    endpoint != null -> runMcpRequest(request, endpoint)
-                    else -> jsonRpcError(id, -32601, "Tool '$name' is not enabled in Kirino MCP")
+                val params = request.optJSONObject("params") ?: JSONObject()
+                val name = params.optString("name").orEmpty()
+                val args = params.optJSONObject("arguments") ?: JSONObject()
+                if (compact) {
+                    when (name) {
+                        KirinoMcpAccess.COMPACT_SEARCH -> response(toolTextPayload(kirinoSearch(allowed, args)))
+                        KirinoMcpAccess.COMPACT_CALL -> response(toolTextPayload(kirinoCall(request, id, allowed, args)))
+                        KirinoMcpAccess.COMPACT_BATCH -> response(toolTextPayload(kirinoBatch(request, id, allowed, args)))
+                        else -> directToolCall(request, id, allowed, name)
+                    }
+                } else {
+                    directToolCall(request, id, allowed, name)
                 }
             }
             else -> jsonRpcError(id, -32601, "Method not found: $method")
         }
     }
+
+    /** Every allowed full tool schema (the classic, non-compact list). */
+    private suspend fun fullToolsList(allowed: Set<String>): JSONArray {
+        val tools = JSONArray()
+        val names = mutableSetOf<String>()
+        fun append(server: String, entries: List<JSONObject>) {
+            for (entry in entries) {
+                val name = entry.optString("name")
+                if ("$server/$name" in allowed && names.add(name)) tools.put(entry)
+            }
+        }
+        // One broken group must not empty the whole list: its tools are skipped, the rest still load.
+        for (endpoint in McpEndpoint.entries) {
+            if (allowed.any { it.startsWith("${endpoint.serverName}/") }) {
+                runCatching { getMcpToolsList(endpoint) }
+                    .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
+                    .getOrNull()?.let { append(endpoint.serverName, it.objects()) }
+            }
+        }
+        return tools
+    }
+
+    /** Direct tools/call for an allowed full tool name (the non-compact path, also a compact-mode fallback). */
+    private suspend fun directToolCall(request: JSONObject, id: Any?, allowed: Set<String>, name: String): JSONObject {
+        val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$name" in allowed }
+        return if (endpoint != null) runMcpRequest(request, endpoint)
+        else jsonRpcError(id, -32601, "Tool '$name' is not enabled in Kirino MCP")
+    }
+
+    /** The 3 compact meta-tools exposed when this profile's compact mode is on. */
+    private fun compactToolsList(): JSONArray = JSONArray().apply {
+        put(JSONObject().apply {
+            put("name", KirinoMcpAccess.COMPACT_SEARCH)
+            put("description", "Search the tools this device grants you by name, group or description. Without a query, lists " +
+                "the enabled groups and tool names compactly (inputSchema only with include_schema=true).")
+            put("inputSchema", JSONObject().apply {
+                put("type", "object")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().put("type", "string").put("description", "Text to match (case-insensitive) in tool names, groups and descriptions"))
+                    put("group", JSONObject().put("type", "string").put("description", "Only this group (server name, e.g. chat_mcp)"))
+                    put("include_schema", JSONObject().put("type", "boolean").put("description", "Include each match's inputSchema (default true)"))
+                    put("limit", JSONObject().put("type", "integer").put("description", "How many tools to return (default 15, max 40)"))
+                })
+            })
+            put("annotations", JSONObject().put("readOnlyHint", true))
+            put("x-kirino-surface", "app")
+        })
+        put(JSONObject().apply {
+            put("name", KirinoMcpAccess.COMPACT_CALL)
+            put("description", "Call one tool this device grants you, by its exact tool name, with its arguments.")
+            put("inputSchema", JSONObject().apply {
+                put("type", "object")
+                put("properties", JSONObject().apply {
+                    put("tool", JSONObject().put("type", "string").put("description", "Exact tool name from kirino_search"))
+                    put("arguments", JSONObject().put("type", "object").put("description", "The tool's arguments (optional)"))
+                })
+                put("required", JSONArray().put("tool"))
+            })
+            put("x-kirino-surface", "app")
+        })
+        put(JSONObject().apply {
+            put("name", KirinoMcpAccess.COMPACT_BATCH)
+            put("description", "Run up to 12 tool calls in one request (sequentially, or in parallel with parallel=true), " +
+                "each checked against your enabled tools. Returns [{index, tool, ok, result|error}].")
+            put("inputSchema", JSONObject().apply {
+                put("type", "object")
+                put("properties", JSONObject().apply {
+                    put("calls", JSONObject().put("type", "array").put("description", "Calls: [{tool, arguments?}] (at most 12)")
+                        .put("items", JSONObject().apply {
+                            put("type", "object")
+                            put("properties", JSONObject().apply {
+                                put("tool", JSONObject().put("type", "string").put("description", "Exact tool name from kirino_search"))
+                                put("arguments", JSONObject().put("type", "object").put("description", "The tool's arguments (optional)"))
+                            })
+                            put("required", JSONArray().put("tool"))
+                        }))
+                    put("parallel", JSONObject().put("type", "boolean").put("description", "Run the calls concurrently (default false)"))
+                })
+                put("required", JSONArray().put("calls"))
+            })
+            put("x-kirino-surface", "app")
+        })
+    }
+
+    /** All allowed tools of a profile: (server, entry) pairs from the cached endpoint lists. */
+    private suspend fun allowedToolEntries(allowed: Set<String>): List<Pair<String, JSONObject>> {
+        val out = ArrayList<Pair<String, JSONObject>>()
+        for (endpoint in McpEndpoint.entries) {
+            if (!allowed.any { it.startsWith("${endpoint.serverName}/") }) continue
+            val entries = runCatching { getMcpToolsList(endpoint) }
+                .onFailure { Log.w(TAG, "${endpoint.serverName} tools unavailable: ${it.message}") }
+                .getOrNull()?.objects().orEmpty()
+            for (entry in entries) {
+                val name = entry.optString("name")
+                if ("${endpoint.serverName}/$name" in allowed) out.add(endpoint.serverName to entry)
+            }
+        }
+        return out
+    }
+
+    /** `kirino_search`: searches only the profile's allowed tools; compact group summary when no query/group. */
+    private suspend fun kirinoSearch(allowed: Set<String>, args: JSONObject): JSONObject {
+        val query = args.optString("query").trim()
+        val group = args.optString("group").trim()
+        val limit = args.optInt("limit", 15).coerceIn(1, 40)
+        val includeSchema = if (args.has("include_schema")) args.optBoolean("include_schema", true) else (query.isNotBlank() || group.isNotBlank())
+        val entries = allowedToolEntries(allowed)
+        val filtered = entries.filter { (server, entry) ->
+            val name = entry.optString("name")
+            val desc = entry.optString("description")
+            val groupOk = group.isBlank() || server.equals(group, true) || server.removeSuffix("_mcp").equals(group, true)
+            val queryOk = query.isBlank() || name.contains(query, true) || desc.contains(query, true) || server.contains(query, true)
+            groupOk && queryOk
+        }
+        val shown = filtered.take(limit)
+        return JSONObject().apply {
+            put("count", filtered.size)
+            put("returned", shown.size)
+            if (filtered.size > shown.size) put("has_more", true)
+            put("compact", true)
+            put("tools", JSONArray().apply {
+                for ((server, entry) in shown) {
+                    put(JSONObject().apply {
+                        put("name", entry.optString("name"))
+                        put("group", server)
+                        if (entry.has("description")) put("description", entry.optString("description"))
+                        if (includeSchema && entry.has("inputSchema")) put("inputSchema", entry.opt("inputSchema"))
+                        entry.optJSONObject("annotations")?.let { put("annotations", it) }
+                    })
+                }
+            })
+            if (filtered.size > shown.size) put("note", "Showing $limit of ${filtered.size}; narrow with query/group or raise limit (max 40).")
+        }
+    }
+
+    /** Compact `kirino_call` body: validate `tool` against the profile's allowed set, then dispatch it. */
+    private suspend fun kirinoCall(request: JSONObject, id: Any?, allowed: Set<String>, args: JSONObject): JSONObject {
+        val tool = args.optString("tool").trim()
+        if (tool.isEmpty()) return runResultObj(jsonRpcError(id, -32602, "kirino_call needs a tool name (see kirino_search)."))
+        val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$tool" in allowed }
+            ?: return runResultObj(jsonRpcError(id, -32601, "Tool '$tool' is not enabled in Kirino MCP"))
+        if (tool in COMPACT_META_TOOLS) return runResultObj(jsonRpcError(id, -32602, "kirino_call cannot call a compact meta-tool."))
+        val toolArgs = args.optJSONObject("arguments") ?: JSONObject()
+        val synthetic = JSONObject().apply {
+            put("jsonrpc", "2.0")
+            put("id", id ?: JSONObject.NULL)
+            put("method", "tools/call")
+            put("params", JSONObject().apply {
+                put("name", tool)
+                put("arguments", toolArgs)
+            })
+        }
+        return runResultObj(runMcpRequest(synthetic, endpoint))
+    }
+
+    /** Compact `kirino_batch` body: up to 12 allowed calls, sequential or parallel; compact per-call results. */
+    private suspend fun kirinoBatch(request: JSONObject, id: Any?, allowed: Set<String>, args: JSONObject): JSONObject {
+        val calls = args.optJSONArray("calls")
+            ?: return runResultObj(jsonRpcError(id, -32602, "kirino_batch needs calls: [{tool, arguments?}]."))
+        if (calls.length() == 0) return runResultObj(jsonRpcError(id, -32602, "kirino_batch needs at least one call."))
+        if (calls.length() > 12) return runResultObj(jsonRpcError(id, -32602, "kirino_batch accepts at most 12 calls per request (got ${calls.length()})."))
+        val parallel = args.optBoolean("parallel", false)
+        suspend fun one(index: Int, callObj: JSONObject?): JSONObject {
+            val tool = callObj?.optString("tool")?.trim().orEmpty()
+            val toolArgs = callObj?.optJSONObject("arguments") ?: JSONObject()
+            val callId = "batch-$index"
+            if (tool.isEmpty()) {
+                return JSONObject().put("index", index).put("tool", "").put("ok", false).put("error", "missing tool name")
+            }
+            val endpoint = McpEndpoint.entries.firstOrNull { "${it.serverName}/$tool" in allowed }
+            if (endpoint == null) {
+                return JSONObject().put("index", index).put("tool", tool).put("ok", false).put("error", "Tool '$tool' is not enabled in Kirino MCP")
+            }
+            if (tool in COMPACT_META_TOOLS) {
+                return JSONObject().put("index", index).put("tool", tool).put("ok", false).put("error", "kirino_batch cannot run a compact meta-tool.")
+            }
+            val synthetic = JSONObject().apply {
+                put("jsonrpc", "2.0")
+                put("id", callId)
+                put("method", "tools/call")
+                put("params", JSONObject().apply {
+                    put("name", tool)
+                    put("arguments", toolArgs)
+                })
+            }
+            val res = runMcpRequest(synthetic, endpoint)
+            return JSONObject().apply {
+                put("index", index)
+                put("tool", tool)
+                val err = res.optJSONObject("error")
+                val result = res.optJSONObject("result")
+                if (err != null) {
+                    put("ok", false)
+                    put("error", err.optString("message").ifBlank { "request failed" })
+                } else if (result != null && result.optBoolean("isError", false)) {
+                    put("ok", false)
+                    put("result", result)
+                    put("error", result.optJSONArray("content")?.optJSONObject(0)?.optString("text")?.take(400) ?: "tool reported an error")
+                } else {
+                    put("ok", true)
+                    put("result", result ?: JSONObject())
+                }
+            }
+        }
+        val results: List<JSONObject> = if (parallel) {
+            coroutineScope {
+                List(calls.length()) { i ->
+                    async { one(i, calls.optJSONObject(i)) }
+                }.awaitAll()
+            }
+        } else {
+            List(calls.length()) { i -> one(i, calls.optJSONObject(i)) }
+        }
+        return JSONObject().apply {
+            put("compact", true)
+            put("parallel", parallel)
+            put("count", results.size)
+            put("ok_count", results.count { it.optBoolean("ok") })
+            put("results", JSONArray().apply { results.forEach { put(it) } })
+        }
+    }
+
+    /** Wraps a JSON-RPC result/error object as the tool's own result payload for compact meta-tools. */
+    private fun runResultObj(rpc: JSONObject): JSONObject {
+        val err = rpc.optJSONObject("error")
+        if (err != null) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", err.optString("message").ifBlank { "request failed" })
+                put("code", err.optInt("code"))
+            }
+        }
+        val inner = rpc.optJSONObject("result")
+        return JSONObject().apply {
+            put("ok", true)
+            put("result", inner ?: JSONObject())
+        }
+    }
+
+    private val COMPACT_META_TOOLS = setOf(
+        KirinoMcpAccess.COMPACT_SEARCH, KirinoMcpAccess.COMPACT_CALL, KirinoMcpAccess.COMPACT_BATCH
+    )
 
     /** One JSON-RPC request; a failure becomes a JSON-RPC error instead of a dropped connection. */
     /**
@@ -616,7 +853,18 @@ class AndroidLocalBridgeServer private constructor() {
         return res
     }
 
+    /** Serialized tool lists per endpoint: every endpoint's list is static, so this is computed once. */
+    private val mcpToolsCache = java.util.concurrent.ConcurrentHashMap<McpEndpoint, String>()
+
+    /** Cached tool list for [endpoint]; callers get a fresh JSONArray so the cache can never be mutated. */
     private suspend fun getMcpToolsList(endpoint: McpEndpoint): JSONArray {
+        mcpToolsCache[endpoint]?.let { return JSONArray(it) }
+        val fresh = buildMcpToolsList(endpoint)
+        mcpToolsCache.putIfAbsent(endpoint, fresh.toString())
+        return fresh
+    }
+
+    private suspend fun buildMcpToolsList(endpoint: McpEndpoint): JSONArray {
         if (endpoint == McpEndpoint.NOTES) return ai.antigem.data.notes.NotesMcp.tools()
         if (endpoint == McpEndpoint.APP) return ai.antigem.data.app.KirinoAppMcp.tools()
         if (endpoint == McpEndpoint.CHAT) return ai.antigem.data.chat.ChatMcp.tools()

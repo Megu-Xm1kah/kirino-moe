@@ -19,7 +19,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonArray as KJsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -114,7 +118,8 @@ object McpManagerMcp {
                 "transport (stdio/http/sse), whether it is enabled, its live status, command/args or URL, tool count " +
                 "where the harness reports it, and redacted headers/env.",
             true, emptyList(),
-            "agent" to prop("string", "Which harness (default all).", AGENT_ENUM + "all")))
+            "agent" to prop("string", "Which harness (default all).", AGENT_ENUM + "all"),
+            "fresh" to prop("boolean", "Bypass the 15 s per-agent status cache and probe live (default false).")))
         put(tool("mcp_upsert",
             "Create or replace an MCP server on one harness. Pass command (local/stdio) or url (remote/http/sse); " +
                 "the transport is inferred when omitted. enabled=false adds it turned off. Replacing Kirino's own " +
@@ -196,17 +201,56 @@ object McpManagerMcp {
 
     // ------------------------------------------------------------------ list
 
+    /** Snapshot of one agent's successful listing: [snapshot] is the JSONArray text, parsed fresh on every read. */
+    private data class CachedAgentList(val snapshot: String, val fetchedAtMs: Long)
+
+    /** Successful lists per agent, short-lived so a repeated mcp_list does not re-probe slow harnesses. */
+    private val CACHE_TTL_MS = 15_000L
+    private val cache = ConcurrentHashMap<Agent, CachedAgentList>()
+
+    /** Drops the cached list for [agent] (or every agent when null): called on every mutation and refresh. */
+    private fun invalidateCache(agent: Agent? = null) {
+        if (agent == null) cache.clear() else cache.remove(agent)
+    }
+
     private suspend fun list(context: Context, args: JSONObject): JSONObject {
         val requested = args.optString("agent", "all").trim().lowercase().ifBlank { "all" }
         val agents = if (requested == "all") Agent.entries else listOf(Agent.parse(requested))
-        val output = JSONArray()
-        for (agent in agents) {
-            val entry = JSONObject().put("agent", agent.id)
-            runCatching { listAgent(context, agent) }
-                .onSuccess { entry.put("servers", it) }
-                .onFailure { entry.put("error", it.message ?: it.javaClass.simpleName) }
-            output.put(entry)
+        val fresh = args.optBoolean("fresh", false)
+        // every requested agent is probed concurrently; awaitAll keeps the deterministic Agent.entries order
+        val entries = coroutineScope {
+            agents.map { agent ->
+                async {
+                    val entry = JSONObject().put("agent", agent.id)
+                    val startedAt = System.currentTimeMillis()
+                    val now = startedAt
+                    val hit = if (fresh) null else cache[agent]?.takeIf { now - it.fetchedAtMs < CACHE_TTL_MS }
+                    if (hit != null) {
+                        entry.put("servers", JSONArray(hit.snapshot))
+                        entry.put("cached", true)
+                        entry.put("duration_ms", System.currentTimeMillis() - startedAt)
+                    } else {
+                        try {
+                            val servers = listAgent(context, agent)
+                            // only successful results are cached, so a recovered harness answers immediately
+                            cache[agent] = CachedAgentList(servers.toString(), System.currentTimeMillis())
+                            entry.put("servers", servers)
+                            entry.put("cached", false)
+                            entry.put("duration_ms", System.currentTimeMillis() - startedAt)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            entry.put("error", e.message ?: e.javaClass.simpleName)
+                            entry.put("cached", false)
+                            entry.put("duration_ms", System.currentTimeMillis() - startedAt)
+                        }
+                    }
+                    entry
+                }
+            }.awaitAll()
         }
+        val output = JSONArray()
+        entries.forEach { output.put(it) }
         return json(JSONObject().put("agents", output))
     }
 
@@ -505,12 +549,14 @@ object McpManagerMcp {
                     "Pass force_self=true if you really mean it."
             )
         }
-        return when (agent) {
+        val result = when (agent) {
             Agent.AGY -> agyUpsert(spec)
             Agent.OPENCODE -> openCodeUpsert(spec)
             Agent.CODEX -> codexUpsert(context, spec)
             Agent.DSH -> dshUpsert(context, spec)
         }
+        invalidateCache(agent)
+        return result
     }
 
     private suspend fun agyUpsert(spec: Spec): JSONObject {
@@ -619,7 +665,7 @@ object McpManagerMcp {
         if (!args.has("enabled")) error("enabled is required")
         val enabled = args.optBoolean("enabled")
         if (!enabled) selfGuard(name, args.optBoolean("force_self", false), "turn off")?.let { return failure(it) }
-        return when (agent) {
+        val result = when (agent) {
             Agent.AGY -> agyToggle(name, enabled)
             Agent.OPENCODE -> {
                 OpenCodeBridgeClient().setMcpEnabled(name, enabled).getOrThrow()
@@ -631,6 +677,8 @@ object McpManagerMcp {
             }
             Agent.DSH -> dshToggle(context, name, enabled)
         }
+        invalidateCache(agent)
+        return result
     }
 
     private suspend fun agyToggle(name: String, enabled: Boolean): JSONObject {
@@ -660,7 +708,7 @@ object McpManagerMcp {
         val agent = Agent.parse(args.reqString("agent"))
         val name = args.reqString("name")
         selfGuard(name, args.optBoolean("force_self", false), "delete")?.let { return failure(it) }
-        return when (agent) {
+        val result = when (agent) {
             Agent.AGY -> agyDelete(name)
             Agent.OPENCODE -> {
                 OpenCodeBridgeClient().removeMcp(name).getOrThrow()
@@ -672,6 +720,8 @@ object McpManagerMcp {
             }
             Agent.DSH -> dshDelete(context, name)
         }
+        invalidateCache(agent)
+        return result
     }
 
     private suspend fun agyDelete(name: String): JSONObject {
@@ -711,7 +761,9 @@ object McpManagerMcp {
     private suspend fun refresh(context: Context, args: JSONObject): JSONObject {
         val agent = Agent.parse(args.reqString("agent"))
         val name = args.optString("name").trim()
-        return when (agent) {
+        // drop the cached list before re-reading, and refresh it from the freshly probed result
+        invalidateCache(agent)
+        val result = when (agent) {
             Agent.AGY -> {
                 AgyHubClient().refreshMcpServers().getOrThrow()
                 delay(600)
@@ -735,6 +787,9 @@ object McpManagerMcp {
                 .put("note", "dsh reads its MCP list when it starts; changes apply on its next restart.")
                 .put("servers", dshList(context)))
         }
+        // keep the cache empty after a refresh so the next mcp_list reports the live state
+        invalidateCache(agent)
+        return result
     }
 
     // ------------------------------------------------------------------ Kirino Ultra Max grants
@@ -841,6 +896,9 @@ object McpManagerMcp {
             )
         }
         KirinoMcpAccess.save(context, profile, next)
+        // the grants can change what a profile reaches: drop that harness's cached list (or all when unmatched)
+        val routeAgent = Agent.entries.firstOrNull { it.id == profile.route }
+        if (routeAgent != null) invalidateCache(routeAgent) else invalidateCache()
         return json(JSONObject().apply {
             put("ok", true)
             put("agent", profile.route)

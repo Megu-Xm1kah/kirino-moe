@@ -59,12 +59,14 @@ fun ArtifactsDrawerContent(
     val talkBackOn = rememberTalkBackOn()
 
     var selectedImageForPreview by remember { mutableStateOf<ArtifactSnapshot?>(null) }
+    val imageArtifacts = remember(artifacts) { artifacts.filter { isImageArtifact(it) } }
+    val fileArtifacts = remember(artifacts) { artifacts.filterNot { isImageArtifact(it) } }
+    val imageRows = remember(imageArtifacts) { imageArtifacts.chunked(3) }
 
     Column(
         modifier = modifier
-            .fillMaxHeight()
+            .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         // Top Header
@@ -181,31 +183,72 @@ fun ArtifactsDrawerContent(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f, fill = false),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(artifacts, key = { it.absoluteUri.ifBlank { it.name } }) { artifact ->
-                    ArtifactCardItem(
-                        artifact = artifact,
-                        talkBackOn = talkBackOn,
-                        onOpen = {
-                            val uri = artifact.absoluteUri.ifBlank { artifact.name }
-                            if (isImageArtifact(artifact)) {
-                                selectedImageForPreview = artifact
-                            } else {
-                                fileLinkHandler.onOpenFile(uri)
+                if (imageArtifacts.isNotEmpty()) {
+                    item(key = "images_header") {
+                        Text(
+                            text = if (imageArtifacts.size == 1) "1 image" else "${imageArtifacts.size} images",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(imageRows.size, key = { "imgrow_$it" }) { rowIndex ->
+                        val row = imageRows[rowIndex]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            row.forEach { artifact ->
+                                ArtifactImageTile(
+                                    artifact = artifact,
+                                    talkBackOn = talkBackOn,
+                                    onOpen = { selectedImageForPreview = artifact },
+                                    onDownload = {
+                                        ArtifactDownloadHelper.downloadArtifact(
+                                            context = context,
+                                            artifact = artifact,
+                                            coroutineScope = coroutineScope,
+                                            snackbarHostState = snackbarHostState
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                        },
-                        onDownload = {
-                            ArtifactDownloadHelper.downloadArtifact(
-                                context = context,
-                                artifact = artifact,
-                                coroutineScope = coroutineScope,
-                                snackbarHostState = snackbarHostState
-                            )
+                            // fill the rest of a partial last row so every tile keeps its square proportions
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                    )
+                    }
+                }
+                if (fileArtifacts.isNotEmpty()) {
+                    item(key = "files_header") {
+                        Text(
+                            text = if (fileArtifacts.size == 1) "1 file" else "${fileArtifacts.size} files",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.padding(start = 2.dp, top = if (imageArtifacts.isNotEmpty()) 8.dp else 0.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(fileArtifacts, key = { "file_${it.absoluteUri.ifBlank { it.name }}" }) { artifact ->
+                        ArtifactCardItem(
+                            artifact = artifact,
+                            talkBackOn = talkBackOn,
+                            onOpen = { fileLinkHandler.onOpenFile(artifact.absoluteUri.ifBlank { artifact.name }) },
+                            onDownload = {
+                                ArtifactDownloadHelper.downloadArtifact(
+                                    context = context,
+                                    artifact = artifact,
+                                    coroutineScope = coroutineScope,
+                                    snackbarHostState = snackbarHostState
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -218,6 +261,78 @@ fun ArtifactsDrawerContent(
             title = imgArtifact.name,
             onDismiss = { selectedImageForPreview = null }
         )
+    }
+}
+
+/** One square thumbnail tile of the 3-column image grid: tap opens the full-screen preview, corner button downloads. */
+@Composable
+private fun ArtifactImageTile(
+    artifact: ArtifactSnapshot,
+    talkBackOn: Boolean,
+    onOpen: () -> Unit,
+    onDownload: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rawUri = artifact.absoluteUri.ifBlank { artifact.name }
+    val resolvedModel = if (rawUri.startsWith("file://")) File(rawUri.removePrefix("file://")) else rawUri
+    val name = artifact.name.substringAfterLast("/").ifBlank { artifact.absoluteUri.substringAfterLast("/") }
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = L.common.open) { onOpen() }
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(resolvedModel)
+                .crossfade(true)
+                .build(),
+            contentDescription = name.ifBlank { artifact.name },
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        // tiny filename overlay along the bottom, on a soft gradient so it stays readable over any image
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(24.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
+                    )
+                )
+        ) {
+            Text(
+                text = name,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+        // small download button in the corner
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.5f))
+                .clickable(role = Role.Button, onClickLabel = L.drawer.artifactsDrawer.downloadNameToDownloads(name)) { onDownload() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+        }
     }
 }
 

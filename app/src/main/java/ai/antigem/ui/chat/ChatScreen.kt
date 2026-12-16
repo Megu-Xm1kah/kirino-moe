@@ -21,6 +21,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -177,8 +180,9 @@ private fun FollowTail(
     shouldAutoScroll: () -> Boolean,
     isUserDragging: () -> Boolean
 ) {
-    // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end
-    if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState)) {
+    // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end; also never
+    // pin while a scroll/fling is in progress (an upward fling must not be snapped back mid-motion)
+    if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState) && !listState.isScrollInProgress) {
         SideEffect { listState.requestScrollToItem(rows.size) }
     }
 }
@@ -1727,6 +1731,21 @@ fun ChatScreen(
 
     var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
+    // live references for the scroll callbacks / snapshot flows (they capture once, the flags change every scroll)
+    val shouldAutoScrollNow = rememberUpdatedState(shouldAutoScroll)
+    val isUserDraggingNow = rememberUpdatedState(isUserDragging)
+    // catches an upward drag the moment it starts (even near the bottom), before FollowTail can snap back
+    val scrollAwayLatch = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // available.y > 0 scrolls the content up (finger moves down): the user is moving away from the end
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    shouldAutoScrollNow.value = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val density = LocalDensity.current
     val imeInsets = WindowInsets.imeAnimationTarget
@@ -1821,9 +1840,10 @@ fun ChatScreen(
                     ScrollDirection.DOWN
                 } else null
 
-                // ONLY disable auto-scroll if the USER is actively dragging/swiping upwards; with TalkBack on, any upward
-                // scroll is the user's (TalkBack moves the list without a drag; following the tail only scrolls down)
-                if ((isUserDragging || talkBackScrolls) && newDir == ScrollDirection.UP) {
+                // ONLY disable auto-scroll if the USER is actively dragging/swiping upwards (or a fling is already under
+                // way, since the finger-lift clears isUserDragging while the fling still runs); with TalkBack on, any
+                // upward scroll is the user's (TalkBack moves the list without a drag; following the tail only scrolls down)
+                if ((isUserDragging || talkBackScrolls || listState.isScrollInProgress) && newDir == ScrollDirection.UP) {
                     shouldAutoScroll = false
                 }
                 prevIdx = currentIndex
@@ -1832,11 +1852,14 @@ fun ChatScreen(
         }
     }
 
-    // Re-enable auto-scroll whenever the user scrolls back to the bottom. Watched as a flow, not read by the screen:
-    // a flag read here would rebuild the whole screen each time it flips while scrolling
+    // Re-enable auto-scroll only when the user has settled back at the bottom (not while still dragging/flinging, so a
+    // drag that starts near the bottom or an upward fling is never re-armed mid-gesture). Watched as a flow, not read by
+    // the screen: a flag read here would rebuild the whole screen each time it flips while scrolling
     LaunchedEffect(listState) {
-        snapshotFlow { isAtBottomState.value }.collect { atBottom ->
-            if (atBottom) {
+        snapshotFlow {
+            Triple(isAtBottomState.value, isUserDragging, listState.isScrollInProgress)
+        }.collect { (atBottom, dragging, scrolling) ->
+            if (atBottom && !dragging && !scrolling) {
                 shouldAutoScroll = true
             }
         }
@@ -1856,7 +1879,7 @@ fun ChatScreen(
             val previous = previousBottomBarHeight
             // previous > 0: the first real measurement only records the state, it never jumps a freshly opened chat
             if (previous != null && previous > 0f && barHeight > previous && (wasAtBottom || atBottom) &&
-                shouldAutoScroll && !isKeyboardAnimating) {
+                shouldAutoScroll && !isKeyboardAnimating && !isUserDraggingNow.value && !listState.isScrollInProgress) {
                 listState.scrollToItem(listState.layoutInfo.totalItemsCount)
             }
             previousBottomBarHeight = barHeight
@@ -2059,9 +2082,7 @@ fun ChatScreen(
         }
     }
 
-    BackHandler(enabled = showArtifactsDrawer) {
-        showArtifactsDrawer = false
-    }
+    // (the artifacts ModalBottomSheet handles its own Back press: no screen-level BackHandler for it)
 
     BackHandler(enabled = conversationBackStack.isNotEmpty() && !drawerState.isOpen && drawerState.targetValue != DrawerValue.Open && !showArtifactsDrawer) {
         navigateBackConversation()
@@ -3343,7 +3364,7 @@ fun ChatScreen(
                                 ) {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier),
+                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier).nestedScroll(scrollAwayLatch),
                                     contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
                                     userScrollEnabled = chatBounce.userScrollEnabled,
                                     overscrollEffect = chatBounce.overscrollEffect
@@ -4994,8 +5015,30 @@ fun ChatScreen(
         )
     }
 
-    // Right-side Artifacts Drawer Modal Overlay (Opened via topbar/message button, 0 gesture conflicts, standard LTR)
-    ArtifactsDrawerOverlay(visible = showArtifactsDrawer, artifacts = artifacts, onDismiss = { showArtifactsDrawer = false })
+    // Artifacts: a bottom sheet (its own ModalBottomSheet handles scrim tap and Back press)
+    if (showArtifactsDrawer) {
+        ModalBottomSheet(
+            onDismissRequest = { showArtifactsDrawer = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            dragHandle = {
+                Box(
+                    Modifier
+                        .padding(vertical = 10.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+                )
+            }
+        ) {
+            ArtifactsDrawerContent(
+                artifacts = artifacts,
+                onClose = { showArtifactsDrawer = false },
+                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
+            )
+        }
+    }
 
     // Bottom-Level Floating Toast Banner (Renders above all drawers, sidebar, dialogs, and scaffolds)
     AnimatedVisibility(
@@ -5258,62 +5301,6 @@ private fun feedReplyBounds(feedItems: List<ChatFeedItem>, index: Int, key: Stri
 }
 
 
-
-/** The artifacts panel: a dimmed backdrop and the drawer sliding in from the right. */
-@Composable
-private fun ArtifactsDrawerOverlay(
-    visible: Boolean,
-    artifacts: List<ai.antigem.domain.model.ArtifactSnapshot>,
-    onDismiss: () -> Unit
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(animationSpec = tween(220)),
-        exit = fadeOut(animationSpec = tween(200)),
-        modifier = Modifier
-            .fillMaxSize()
-            .zIndex(90000f)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                // a tap outside the panel closes it. A plain tap detector, not .clickable: that would fold all of the
-                // panel's text into this one TalkBack item. TalkBack gets its own "Close" item instead.
-                .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
-                .semantics {
-                    contentDescription = L.common.close
-                    onClick(label = L.common.close) { onDismiss(); true }
-                }
-        ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = slideInHorizontally(
-                    initialOffsetX = { it },
-                    animationSpec = tween(260, easing = FastOutSlowInEasing)
-                ),
-                exit = slideOutHorizontally(
-                    targetOffsetX = { it },
-                    animationSpec = tween(220, easing = FastOutSlowInEasing)
-                ),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .fillMaxWidth(0.85f)
-                    // absorbs taps so they don't reach the backdrop (no semantics: TalkBack reads the panel's items one by one)
-                    .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 16.dp
-                ) {
-                    ArtifactsDrawerContent(artifacts = artifacts, onClose = onDismiss)
-                }
-            }
-        }
-    }
-}
 
 /** Confirms stopping the running answer. */
 @Composable

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.ScheduleSend
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeadsetMic
@@ -1541,9 +1542,14 @@ fun ChatInputBar(
                             // can't send yet (signed out, offline, attachments loading): the same faint circle as the inactive
                             // Send, so the arrow (textSecondary) stays visible; it used to be textSecondary on textSecondary
                             val sendBlocked = !isAuth || !isOnline || attachmentsBusy
+                            // the agent is working and there is something to send: tapping queues it instead of
+                            // sending at once, so the button turns amber with the Queue Send icon
+                            val queuedSend = !showStop && canSend && (isStreaming || isBackgroundActive) && !sendBlocked
+                            val queuedAmber = Color(0xFFF59E0B)
                             val actionColor = when {
                                 showStop -> ClaudeTerracotta
                                 sendBlocked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                queuedSend -> queuedAmber
                                 isBackgroundActive -> ai.antigem.theme.AppColors.warning
                                 else -> ClaudeTerracotta
                             }
@@ -1585,30 +1591,39 @@ fun ChatInputBar(
                                     .size(36.dp)
                                     .semantics {
                                         // one label on the persistent button: the icons inside AnimatedContent come and go
-                                        contentDescription = if (showStop) L.common.stop else L.common.send
+                                        contentDescription = when {
+                                            showStop -> L.common.stop
+                                            queuedSend -> "Queue message"
+                                            else -> L.common.send
+                                        }
                                         if (sendStateDesc != null) stateDescription = sendStateDesc
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     AnimatedContent(
-                                        targetState = showStop,
+                                        targetState = when { showStop -> "stop"; queuedSend -> "queue"; else -> "send" },
                                         transitionSpec = {
                                             (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.82f))
                                                 .togetherWith(fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.82f))
                                         },
                                         contentAlignment = Alignment.Center,
                                         label = "sendStop"
-                                    ) { stop ->
+                                    ) { mode ->
                                         Icon(
-                                            imageVector = if (stop) Icons.Default.Stop else Icons.Default.ArrowUpward,
+                                            imageVector = when (mode) {
+                                                "stop" -> Icons.Default.Stop
+                                                "queue" -> Icons.Outlined.ScheduleSend
+                                                else -> Icons.Default.ArrowUpward
+                                            },
                                             contentDescription = null,
                                             tint = when {
-                                                stop -> Color.White
+                                                mode == "stop" -> Color.White
                                                 sendBlocked -> ai.antigem.theme.AppColors.textSecondary
+                                                mode == "queue" -> Color(0xFF1F1300)
                                                 isBackgroundActive -> ai.antigem.theme.AppColors.onBackground
                                                 else -> Color.White
                                             },
-                                            modifier = Modifier.size(if (stop) 18.dp else 19.dp)
+                                            modifier = Modifier.size(if (mode == "stop") 18.dp else 19.dp)
                                         )
                                     }
                                 }
