@@ -803,10 +803,7 @@ class MainActivity : ComponentActivity() {
                                                         ?: phoneCapable.firstOrNull { it in enabled }
                                                         ?: preferred
                                                 }
-                                                chatViewModel.startNewChat(agent)
-                                                if (cloud) {
-                                                    folder?.let { chatViewModel.selectCloudWorkspace(it) }
-                                                }
+                                                chatViewModel.startNewChat(agent, cloudWorkspace = if (cloud) folder else null)
                                                 // the draft follows the new chat's id, so the composer opens with it
                                                 val prompt = if (isDir) "About this folder: $path\n" else "About this file: $path\n"
                                                 chatViewModel.currentConversation.value?.id?.let { id ->

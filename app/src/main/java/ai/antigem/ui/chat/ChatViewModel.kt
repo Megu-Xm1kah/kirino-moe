@@ -704,7 +704,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     /** New chat with [agent] (e.g. `/clear` in a Claude chat), without changing the new-chat default. */
-    fun startNewChat(agent: AgentKind) {
+    fun startNewChat(agent: AgentKind, cloudWorkspace: String? = null) {
+        cloudWorkspace?.trim()?.takeIf { it.isNotBlank() }?.let { _selectedCloudWorkspace.value = it }
         flushMemoryWait()
         when (agent) {
             AgentKind.CLAUDE -> {
