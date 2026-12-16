@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Check
@@ -63,7 +64,11 @@ fun ProjectPickerDialog(
     cloudSection: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
     /** A cloud project is picked: no local choice shows as selected. */
     cloudSelected: Boolean = false,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Cloud workspace picker (Box/DSH): list [remoteWorkspaces] instead of the phone folders. */
+    remoteBoxMode: Boolean = false,
+    remoteWorkspaces: List<String> = emptyList(),
+    isLoadingRemoteWorkspaces: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val parentPath = WorkspacePins.parent(context).absolutePath
@@ -126,13 +131,13 @@ fun ProjectPickerDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ClaudeTerracotta.copy(alpha = 0.14f)),
+                                .background(if (remoteBoxMode) Color(0xFF38BDF8).copy(alpha = 0.14f) else ClaudeTerracotta.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.FolderSpecial,
+                                imageVector = if (remoteBoxMode) Icons.Filled.Cloud else Icons.Outlined.FolderSpecial,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = if (remoteBoxMode) Color(0xFF38BDF8) else ClaudeTerracotta,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -146,7 +151,11 @@ fun ProjectPickerDialog(
                                 modifier = Modifier.semantics { heading() }
                             )
                             Text(
-                                text = L.components.projectPickerBottom.availableWorkspaces(workspaceFolders.size),
+                                text = when {
+                                    remoteBoxMode && isLoadingRemoteWorkspaces && remoteWorkspaces.isEmpty() -> L.common.loading
+                                    remoteBoxMode -> L.components.projectPickerBottom.availableWorkspaces(remoteWorkspaces.size)
+                                    else -> L.components.projectPickerBottom.availableWorkspaces(workspaceFolders.size)
+                                },
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
@@ -385,6 +394,63 @@ fun ProjectPickerDialog(
                         }
                     }
 
+                    if (remoteBoxMode) {
+                        // Cloud workspaces live on the Box: no phone folders, shortcuts or pinning here.
+                        if (isLoadingRemoteWorkspaces && remoteWorkspaces.isEmpty()) {
+                            item(key = "remote-loading") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        } else {
+                            items(remoteWorkspaces, key = { "remote:$it" }) { dir ->
+                                val isSelected = !cloudSelected && activeProject?.path == dir
+                                val label = when {
+                                    dir == "/data/workspace" -> "workspace"
+                                    dir.startsWith("/data/workspace/") -> "workspace/" + dir.removePrefix("/data/workspace/")
+                                    else -> dir
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                    border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .semantics { selected = isSelected }
+                                        .clickable {
+                                            onSelectProject(ProjectItem(name = dir.substringAfterLast('/').ifBlank { dir }, path = dir))
+                                            onDismiss()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     // The default leads the shortcut row, and the list shows the selected root.
                     item {
                         Text(
@@ -430,11 +496,12 @@ fun ProjectPickerDialog(
                     items(workspaceFolders, key = { "folder:${it.second}" }) { folder ->
                         workspaceChoice(folder, false)
                     }
+                    }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Bottom Action: Clone a public git repository into home
-                if (onCloneRepo != null) {
+                // Bottom Action: Clone a public git repository into home (phone storage only)
+                if (onCloneRepo != null && !remoteBoxMode) {
                     OutlinedButton(
                         onClick = {
                             onDismiss()
@@ -463,7 +530,8 @@ fun ProjectPickerDialog(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                // Bottom Action: Add / Browse Folder in File Manager
+                // Bottom Action: Add / Browse Folder in File Manager (phone storage only)
+                if (!remoteBoxMode) {
                 Button(
                     onClick = {
                         onDismiss()
@@ -487,6 +555,7 @@ fun ProjectPickerDialog(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
                 }
                 }
             }

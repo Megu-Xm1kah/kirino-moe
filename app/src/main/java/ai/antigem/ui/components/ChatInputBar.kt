@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeadsetMic
@@ -258,7 +259,10 @@ fun ChatInputBar(
     onExpandedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     onToggleSlashCommands: (() -> Unit)? = null,
-    slashCommandsOpen: Boolean = false
+    slashCommandsOpen: Boolean = false,
+    /** Artifacts in this chat (the pill beside `/`); the pill shows only with a count and a handler. */
+    artifactsCount: Int = 0,
+    onShowArtifacts: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -1437,6 +1441,35 @@ fun ChatInputBar(
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (slashCommandsOpen) MaterialTheme.colorScheme.onSecondaryContainer
                                                 else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            if (onShowArtifacts != null && artifactsCount > 0) {
+                                Surface(
+                                    onClick = onShowArtifacts,
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .semantics { contentDescription = L.components.a11y.viewArtifacts(artifactsCount) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.background,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(32.dp).padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Layers,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "$artifactsCount",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }

@@ -878,4 +878,14 @@ class DshBridgeClient(private val prefs: DshPreferences) {
             .post(DshJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
         DshJson.parseToJsonElement(execute(req)).obj().str("path") ?: error("the server did not save the file")
     }
+
+    /** The remote host's workspace directories (`GET /api/workspaces`): the workspace root first, then its projects. */
+    suspend fun listWorkspaces(): Result<List<String>> = runCatching {
+        val url = dshRemoteUrl(remoteBase(), "/api/workspaces").toString()
+        val obj = DshJson.parseToJsonElement(execute(authBuilder(url).get().build())).obj()
+            ?: error("bad answer from the server")
+        (obj["directories"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(obj.str("workspace")?.takeIf { it.isNotBlank() })
+    }
 }

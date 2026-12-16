@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SelectAll
@@ -383,20 +382,6 @@ fun MessageBubble(
                                 }
                             }
 
-                            if (onShowArtifacts != null && artifactsCount > 0) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                IconButton(
-                                    onClick = onShowArtifacts,
-                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Layers,
-                                        contentDescription = L.components.a11y.viewArtifacts(artifactsCount),
-                                        tint = ClaudeTerracotta,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1028,20 +1013,6 @@ fun AssistantMessageFooter(
                 }
             }
 
-            if (onShowArtifacts != null && artifactsCount > 0) {
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(
-                    onClick = onShowArtifacts,
-                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Layers,
-                        contentDescription = L.components.a11y.viewArtifacts(artifactsCount),
-                        tint = ClaudeTerracotta,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
         }
     }
 }

@@ -581,6 +581,10 @@ fun ChatScreen(
     val dshStatus by viewModel.dshBackend.status.collectAsState()
     val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
     val isFreshNewChat = currentConv == null || currentConv?.title == "New Chat"
+    // The workspace picker speaks cloud when this chat runs on the remote host (a DSH chat or a routed box
+    // chat), or when a fresh chat is aimed there (Cloud toggle, or DSH picked as the new chat's harness).
+    val isCloudWorkspaceMode = (isDshChat || activeRemoteTarget) ||
+        (isFreshNewChat && isRemoteBoxConfigured && (newChatBoxTarget || newChatAgent == ai.antigem.domain.model.AgentKind.DSH))
     // switching the agent of a new chat starts it again under a new id: the text typed so far goes along to it (read
     // when the chat changes, see the draft effect below)
     val carryDraftToNewChat = remember { booleanArrayOf(false) }
@@ -612,6 +616,8 @@ fun ChatScreen(
         .collectAsState(initial = feedSource.value)
     val messages by remember(screenFeedState) { derivedStateOf(referentialEqualityPolicy()) { screenFeedState.value.messages } }
     val artifacts by viewModel.artifacts.collectAsState()
+    val cloudWorkspaces by viewModel.cloudWorkspaces.collectAsState()
+    val isLoadingCloudWorkspaces by viewModel.isLoadingCloudWorkspaces.collectAsState()
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
     val enabledModels by viewModel.enabledModels.collectAsState()
@@ -735,6 +741,9 @@ fun ChatScreen(
     var showAttachmentSelector by remember { mutableStateOf(false) }
     var showAttachFromFiles by remember { mutableStateOf(false) }
     var showProjectPickerDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(showProjectPickerDialog, isCloudWorkspaceMode) {
+        if (showProjectPickerDialog && isCloudWorkspaceMode) viewModel.refreshCloudWorkspaces()
+    }
     var showGitCloneDialog by remember { mutableStateOf(false) }
     var showWorkspaceFolderBrowserDialog by remember { mutableStateOf(false) }
     // the + pill in Select Workspace pins the folder picked next; "Browse" only uses it
@@ -4267,6 +4276,8 @@ fun ChatScreen(
                     onDeleteQueued = { viewModel.deleteQueued(it) },
                     onStartVoiceCall = if (isAgyChat) onStartVoiceCall else null,
                     voiceCallActive = voiceCall.active,
+                    artifactsCount = artifacts.size,
+                    onShowArtifacts = { showArtifactsDrawer = true },
                     expanded = inputExpanded,
                     onExpandedChange = { inputExpanded = it },
                     modifier = if (inputExpanded) Modifier.weight(1f) else Modifier
@@ -4870,6 +4881,9 @@ fun ChatScreen(
             // Antigravity chats can also run in Google's cloud (Remote Agents) with a cloud project's repos
             cloudSection = cloudPickerSection,
             cloudSelected = chatCloudId != null,
+            remoteBoxMode = isCloudWorkspaceMode,
+            remoteWorkspaces = cloudWorkspaces,
+            isLoadingRemoteWorkspaces = isLoadingCloudWorkspaces,
             onBrowseFolder = {
                 showProjectPickerDialog = false
                 pinPickedFolder = false
@@ -4886,8 +4900,12 @@ fun ChatScreen(
                 showGitCloneDialog = true
             },
             onRefresh = {
-                scope.launch {
-                    IdeDaemonManager.loadProjects(conversations)
+                if (isCloudWorkspaceMode) {
+                    viewModel.refreshCloudWorkspaces()
+                } else {
+                    scope.launch {
+                        IdeDaemonManager.loadProjects(conversations)
+                    }
                 }
             },
             defaultProjectPath = defaultWorkspace?.path,

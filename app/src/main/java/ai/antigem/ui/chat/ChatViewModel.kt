@@ -13,6 +13,7 @@ import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.PromptExpansion
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ArtifactSnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.Conversation
@@ -92,6 +93,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** DeepSeek Harness: one remote `dsh` on the configured dsh-bridge host for all its chats (any provider, custom ones too). */
     val dshPrefs = ai.antigem.data.agent.dsh.DshPreferences(application)
     val dshBackend = ai.antigem.data.agent.dsh.DshChatBackend(application, viewModelScope, store, dshPrefs, toolPreviews = true)
+
+    private val _cloudWorkspaces = MutableStateFlow<List<String>>(emptyList())
+    /** The remote host's workspace directories (root first), loaded on demand for the fresh-chat folder picker. */
+    val cloudWorkspaces: StateFlow<List<String>> = _cloudWorkspaces.asStateFlow()
+    private val _isLoadingCloudWorkspaces = MutableStateFlow(false)
+    val isLoadingCloudWorkspaces: StateFlow<Boolean> = _isLoadingCloudWorkspaces.asStateFlow()
 
     // ==================== REMOTE BOX (OpenCode / Codex on the dsh-bridge host) ====================
 
@@ -450,7 +457,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val speechManager = agyBackend.speechManager
     val hasReceivedInitialSync = agyBackend.hasReceivedInitialSync
     val isConversationsLoading = agyBackend.isConversationsLoading
-    val artifacts = agyBackend.artifacts
     val pendingApprovals = agyBackend.pendingApprovals
     val isStreaming = byAgent(agyBackend.isStreaming, claudeBackend.isStreaming, routedOpenCodeStreaming, routedCodexStreaming, localBackend.isStreaming, dshBackend.isStreaming)
     val availableModels = byAgent(agyBackend.availableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
@@ -1597,6 +1603,62 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** The chat on screen is loading (see [screenFeed]). */
     val isLoadingConversation: StateFlow<Boolean> =
         screenFeed.map { it.loading }.stateIn(viewModelScope, SharingStarted.Eagerly, screenFeed.value.loading)
+
+    /**
+     * Artifacts of the chat on screen for every harness: Antigravity's own list unchanged; every other
+     * agent derives its files from the messages' attachments (images, screenshots, saved files), so the
+     * artifacts drawer works in cloud chats too.
+     */
+    val artifacts: StateFlow<List<ArtifactSnapshot>> = combine(
+        agyBackend.artifacts, activeAgent, messages
+    ) { agyArtifacts, agent, msgs ->
+        if (agent == AgentKind.AGY) agyArtifacts else artifactsOf(msgs)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, agyBackend.artifacts.value)
+
+    private fun artifactsOf(msgs: List<ChatMessage>): List<ArtifactSnapshot> {
+        val seen = HashSet<String>()
+        val out = ArrayList<ArtifactSnapshot>()
+        for (m in msgs) for (att in m.attachments) {
+            val uri = artifactUriOf(att) ?: continue
+            if (!seen.add(uri)) continue
+            val base = uri.substringBefore('?').substringAfterLast('/')
+            out.add(
+                ArtifactSnapshot(
+                    name = att.name.ifBlank { base },
+                    absoluteUri = uri,
+                    summary = att.mimeType?.takeIf { it.isNotBlank() } ?: if (att.isImage) "Image" else "File"
+                )
+            )
+        }
+        return out
+    }
+
+    /** The URI the artifacts drawer opens and previews for [att]: its local copy, its path, or its URL. */
+    private fun artifactUriOf(att: ChatAttachment): String? {
+        att.localUri?.takeIf { it.isNotBlank() }?.let { return it }
+        val path = att.path.trim()
+        if (path.isNotBlank()) {
+            return when {
+                path.startsWith("http://") || path.startsWith("https://") || path.startsWith("content://") ||
+                    path.startsWith("file://") -> path
+                path.startsWith("/") -> "file://$path"
+                else -> path
+            }
+        }
+        return att.url?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Loads the remote host's workspace directories (the fresh-chat folder picker on the Box). */
+    fun refreshCloudWorkspaces() {
+        viewModelScope.launch {
+            _isLoadingCloudWorkspaces.value = true
+            try {
+                dshBackend.client.listWorkspaces().onSuccess { _cloudWorkspaces.value = it }
+            } finally {
+                _isLoadingCloudWorkspaces.value = false
+            }
+        }
+    }
 
     // ==================== PROJECT CHECKPOINTS ====================
 

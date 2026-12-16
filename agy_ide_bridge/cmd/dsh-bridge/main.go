@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -811,7 +812,57 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 	mux.Handle("/api/codex/", codexAuthed)
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
+	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
 	return mux
+}
+
+// workspacesHandler is GET /api/workspaces (authenticated): the workspace root first, then its immediate
+// non-hidden subdirectories sorted alphabetically (a symlinked directory counts only when it resolves to a
+// directory still inside the workspace, so the list never points outside it).
+func workspacesHandler(workspace string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeUploadJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+			return
+		}
+		directories := []string{workspace}
+		wsResolved, wsErr := filepath.EvalSymlinks(workspace)
+		if wsErr != nil {
+			wsResolved, _ = filepath.Abs(workspace)
+		}
+		if entries, err := os.ReadDir(workspace); err == nil {
+			var subs []string
+			for _, e := range entries {
+				name := e.Name()
+				if strings.HasPrefix(name, ".") {
+					continue
+				}
+				isDir := e.IsDir()
+				if !isDir && e.Type()&os.ModeSymlink != 0 {
+					resolved, err := filepath.EvalSymlinks(filepath.Join(workspace, name))
+					if err != nil {
+						continue
+					}
+					rel, err := filepath.Rel(wsResolved, resolved)
+					if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+						continue
+					}
+					if fi, err := os.Stat(resolved); err != nil || !fi.IsDir() {
+						continue
+					}
+					isDir = true
+				}
+				if isDir {
+					subs = append(subs, filepath.Join(workspace, name))
+				}
+			}
+			sort.Strings(subs)
+			directories = append(directories, subs...)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "workspace": workspace, "directories": directories})
+	}
 }
 
 func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
