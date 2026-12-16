@@ -18,8 +18,9 @@ import ai.antigem.i18n.L
  * Where the Files screen reads and changes files. [BRIDGE]: the bridge's machine (this phone in local mode, the server
  * or the PC in Server mode / Connect to PC). [PHONE]: this phone's own storage, read directly; the Files screen offers
  * it as a second tab while the bridge is on another machine, so files can be copied and moved between the two.
+ * [CLOUD]: the remote dsh-bridge host (kirino-lab), reached over the network like the bridge's own /api/fs/ routes.
  */
-enum class ExplorerSide { BRIDGE, PHONE }
+enum class ExplorerSide { BRIDGE, PHONE, CLOUD }
 
 interface ExplorerSource {
     val side: ExplorerSide
@@ -36,7 +37,11 @@ interface ExplorerSource {
     suspend fun search(dir: String, query: String, includeHidden: Boolean): Result<Pair<List<ExplorerEntry>, Boolean>>
 
     companion object {
-        fun of(side: ExplorerSide): ExplorerSource = if (side == ExplorerSide.PHONE) PhoneSource else BridgeSource
+        fun of(side: ExplorerSide): ExplorerSource = when (side) {
+            ExplorerSide.PHONE -> PhoneSource
+            ExplorerSide.CLOUD -> CloudSource
+            ExplorerSide.BRIDGE -> BridgeSource
+        }
     }
 }
 
@@ -55,6 +60,23 @@ object BridgeSource : ExplorerSource {
     override suspend fun extract(path: String, targetDir: String?) = FileExplorerApi.extract(path, targetDir)
     override suspend fun archiveEntries(path: String) = FileExplorerApi.archiveEntries(path)
     override suspend fun search(dir: String, query: String, includeHidden: Boolean) = FileExplorerApi.search(dir, query, includeHidden)
+}
+
+/** The remote Cloud host (dsh-bridge on kirino-lab), through its authenticated /api/fs/ routes. */
+object CloudSource : ExplorerSource {
+    override val side = ExplorerSide.CLOUD
+    override suspend fun list(dir: String) = FileExplorerApi.cloud.list(dir)
+    override suspend fun roots() = FileExplorerApi.cloud.roots()
+    override suspend fun stat(path: String) = FileExplorerApi.cloud.stat(path)
+    override suspend fun create(dir: String, name: String, isDir: Boolean) = FileExplorerApi.cloud.create(dir, name, isDir)
+    override suspend fun rename(path: String, newName: String) = FileExplorerApi.cloud.rename(path, newName)
+    override suspend fun transfer(sources: List<String>, targetDir: String, move: Boolean, conflict: ConflictPolicy) =
+        FileExplorerApi.cloud.transfer(sources, targetDir, move, conflict)
+    override suspend fun delete(paths: List<String>) = FileExplorerApi.cloud.delete(paths)
+    override suspend fun compress(sources: List<String>, target: String) = FileExplorerApi.cloud.compress(sources, target)
+    override suspend fun extract(path: String, targetDir: String?) = FileExplorerApi.cloud.extract(path, targetDir)
+    override suspend fun archiveEntries(path: String) = FileExplorerApi.cloud.archiveEntries(path)
+    override suspend fun search(dir: String, query: String, includeHidden: Boolean) = FileExplorerApi.cloud.search(dir, query, includeHidden)
 }
 
 /** This phone's storage (shared storage, SD cards, the app's own folders), read and changed directly. */
@@ -289,8 +311,9 @@ object PhoneSource : ExplorerSource {
 }
 
 /**
- * Copies / moves between the two sides of the Files screen (this phone ⇄ the bridge's machine): files stream through the
- * bridge's raw download and upload, folders are walked. A move deletes the original only after its copy worked.
+ * Copies / moves between the sides of the Files screen (this phone, the bridge's machine, the cloud host): files
+ * stream through the source side's download and the target side's upload, folders are walked. A move deletes the
+ * original only after its copy worked.
  */
 object CrossTransfer {
 
@@ -315,9 +338,30 @@ object CrossTransfer {
         return out
     }
 
+    /** Streams one file off [side] into [dest] on this phone (bridge and cloud downloads share the shape). */
+    private suspend fun downloadFrom(side: ExplorerSide, path: String, dest: File, onProgress: (Long, Long) -> Unit): FsResult =
+        when (side) {
+            ExplorerSide.CLOUD -> FileExplorerApi.cloud.download(path, dest, onProgress)
+            ExplorerSide.BRIDGE -> FileExplorerApi.download(path, dest, onProgress)
+            ExplorerSide.PHONE -> FsResult(false, error = "A phone file cannot be downloaded from the phone itself")
+        }
+
+    /** Streams one local file onto [side] at [target] (bridge and cloud uploads share the shape). */
+    private suspend fun uploadTo(
+        side: ExplorerSide,
+        input: () -> java.io.InputStream,
+        length: Long,
+        target: String,
+        onProgress: (Long) -> Unit
+    ): FsResult = when (side) {
+        ExplorerSide.CLOUD -> FileExplorerApi.cloud.upload(input, length, target, conflict = "overwrite", onProgress = onProgress)
+        ExplorerSide.BRIDGE -> FileExplorerApi.upload(input, length, target, conflict = "overwrite", onProgress = onProgress)
+        ExplorerSide.PHONE -> FsResult(false, error = "A phone file is written directly, not uploaded")
+    }
+
     /**
-     * Copies (or moves) [items] from [from] into [destDir] on the other side. Names that exist there follow [policy].
-     * [onProgress]: 0..1 by bytes.
+     * Copies (or moves) [items] from [from] into [destDir] on [to] (the other side by default). Names that exist
+     * there follow [policy]. [onProgress]: 0..1 by bytes.
      */
     suspend fun run(
         from: ExplorerSide,
@@ -325,9 +369,9 @@ object CrossTransfer {
         destDir: String,
         move: Boolean,
         policy: ConflictPolicy,
+        to: ExplorerSide = if (from == ExplorerSide.PHONE) ExplorerSide.BRIDGE else ExplorerSide.PHONE,
         onProgress: (Float) -> Unit
     ): FsResult {
-        val to = if (from == ExplorerSide.PHONE) ExplorerSide.BRIDGE else ExplorerSide.PHONE
         val existing = ExplorerSource.of(to).list(destDir).getOrElse { return FsResult(false, error = it.message ?: L.files.explorerSource.cannotOpenTheTargetFolder) }
         val destPath = existing.path
         val taken = existing.entries.map { it.name }.toMutableSet()
@@ -370,20 +414,20 @@ object CrossTransfer {
                 if (it.isDir) File(target).let { d -> d.isDirectory || d.mkdirs() }
                 else {
                     val base = sent
-                    val r = FileExplorerApi.download(it.src, File(target)) { d, _ -> onProgress(((base + d).toFloat() / total).coerceIn(0f, 1f)) }
+                    val r = downloadFrom(from, it.src, File(target)) { d, _ -> onProgress(((base + d).toFloat() / total).coerceIn(0f, 1f)) }
                     if (!r.ok) error = r.error
                     r.ok
                 }
             } else {
                 if (it.isDir) {
                     val parent = target.substringBeforeLast('/')
-                    val r = FileExplorerApi.create(parent, target.substringAfterLast('/'), isDir = true)
+                    val r = ExplorerSource.of(to).create(parent, target.substringAfterLast('/'), isDir = true)
                     // already there (overwrite into an existing folder) is fine
-                    r.ok || BridgeSource.list(target).isSuccess
+                    r.ok || ExplorerSource.of(to).list(target).isSuccess
                 } else {
                     val f = File(it.src)
                     val base = sent
-                    val r = FileExplorerApi.upload({ FileInputStream(f) }, f.length(), target, conflict = "overwrite") { d ->
+                    val r = uploadTo(to, { FileInputStream(f) }, f.length(), target) { d ->
                         onProgress(((base + d).toFloat() / total).coerceIn(0f, 1f))
                     }
                     if (!r.ok) error = r.error

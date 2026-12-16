@@ -106,11 +106,20 @@ internal fun EntryIcon(entry: ExplorerEntry, size: Dp, thumbnails: Boolean, corn
         }
         if (showThumb) {
             val context = LocalContext.current
-            // the phone tab's files are read here, not through the bridge
-            val onPhone = LocalExplorerSide.current == ai.antigem.data.files.ExplorerSide.PHONE
-            val model = remember(entry.path, entry.modTime) {
-                val src: Any = if (onPhone || FileExplorerApi.isLocallyReadable(entry.path)) File(entry.path) else FileExplorerApi.rawUrl(entry.path)
-                ImageRequest.Builder(context).data(src).size(256).crossfade(true).build()
+            // the phone tab's files are read here, not through the bridge; cloud files come from the remote
+            // host through the cloud source (with its auth headers), never as local files
+            val side = LocalExplorerSide.current
+            val onPhone = side == ai.antigem.data.files.ExplorerSide.PHONE
+            val onCloud = side == ai.antigem.data.files.ExplorerSide.CLOUD
+            val model = remember(entry.path, entry.modTime, onCloud) {
+                if (onCloud) {
+                    val builder = ImageRequest.Builder(context).data(FileExplorerApi.cloud.rawUrl(entry.path)).size(256).crossfade(true)
+                    FileExplorerApi.cloud.authHeaders().forEach { (k, v) -> builder.addHeader(k, v) }
+                    builder.build()
+                } else {
+                    val src: Any = if (onPhone || FileExplorerApi.isLocallyReadable(entry.path)) File(entry.path) else FileExplorerApi.rawUrl(entry.path)
+                    ImageRequest.Builder(context).data(src).size(256).crossfade(true).build()
+                }
             }
             SubcomposeAsyncImage(
                 model = model,

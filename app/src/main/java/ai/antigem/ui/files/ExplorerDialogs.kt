@@ -600,11 +600,13 @@ internal fun DetailsSheet(entry: ExplorerEntry, onCopyPath: (String) -> Unit, on
                 DetailRow(L.common.permissions, "${s.mode}  (${s.modeOctal})", mono = true)
                 DetailRow(L.files.explorerDialogs.access, listOfNotNull(if (s.readable) "read" else null, if (s.writable) "write" else null).joinToString(" + ").ifBlank { "none" })
                 if (s.symlinkTarget.isNotBlank()) DetailRow(L.files.explorerDialogs.linksTo, s.symlinkTarget, mono = true)
-                // the bridge's machine only (Android storage has no Unix permissions to change)
-                if (!s.isDir && side == ExplorerSide.BRIDGE) {
+                // the bridge's machine and the cloud host only (Android storage has no Unix permissions to change)
+                if (!s.isDir && (side == ExplorerSide.BRIDGE || side == ExplorerSide.CLOUD)) {
                     val onToggleExecutable: (Boolean) -> Unit = { on ->
                         scope.launch {
-                            FileExplorerApi.chmod(entry.path, if (on) "755" else "644")
+                            val mode = if (on) "755" else "644"
+                            if (side == ExplorerSide.CLOUD) FileExplorerApi.cloud.chmod(entry.path, mode)
+                            else FileExplorerApi.chmod(entry.path, mode)
                             reload++
                         }
                     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import ai.antigem.data.files.ExplorerEntry
 import ai.antigem.data.files.ExplorerPrefs
+import ai.antigem.data.files.ExplorerSide
 import ai.antigem.data.files.FileExplorerApi
 import ai.antigem.data.files.FileKind
 import ai.antigem.data.files.FileKinds
@@ -47,6 +48,31 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     internal var onOpenedInIde: () -> Unit = {}
     internal var onPreviewMarkdown: (path: String) -> Unit = {}
     internal var onShowFolder: ((path: String) -> Unit)? = null
+    /** Which side's files this opener was remembered on (the Files screen provides it; chat links default to the bridge). */
+    internal var side: ExplorerSide = ExplorerSide.BRIDGE
+
+    /** Cloud files (the cloud tab, or a remote-workspace path tapped in chat) never go through the phone bridge. */
+    private fun useCloudApi(path: String): Boolean =
+        side == ExplorerSide.CLOUD || path == "/data/workspace" || path.startsWith("/data/workspace/")
+
+    /** Downloads a cloud file into the same cache FileOpener uses, so previews and shares hand a local file over. */
+    private suspend fun cloudCacheFile(f: FileProbe.Result.Found): Result<File> {
+        val dir = File(context.cacheDir, "explorer_open/${Integer.toHexString(f.path.hashCode())}").apply { mkdirs() }
+        val dest = File(dir, f.name.ifBlank { "file" })
+        if (dest.exists() && f.size >= 0 && dest.length() == f.size) return Result.success(dest)
+        val res = FileExplorerApi.cloud.download(f.path, dest) { done, total ->
+            val t = if (total > 0) total else f.size
+            if (t > 0) progress = (done.toFloat() / t).coerceIn(0f, 1f)
+        }
+        return if (res.ok) Result.success(dest) else Result.failure(Exception(res.error ?: "Download failed"))
+    }
+
+    private suspend fun previewLocalFile(f: FileProbe.Result.Found): File? {
+        busy = "Preparing ${f.name}…"
+        progress = null
+        val r = try { cloudCacheFile(f) } finally { busy = null }
+        return r.onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }.getOrNull()
+    }
 
     internal var busy by mutableStateOf<String?>(null)
     internal var progress by mutableStateOf<Float?>(null)
@@ -117,8 +143,10 @@ class FileLinkOpener internal constructor(private val context: Context, private 
             OpenChoice.SHARE -> share(f)
             OpenChoice.PREVIEW -> when (FileKinds.of(f.name)) {
                 FileKind.MARKDOWN -> onPreviewMarkdown(f.path)
-                FileKind.VIDEO -> FullscreenVideo.play(context, f.path, f.name)
-                FileKind.IMAGE -> image = f
+                FileKind.VIDEO -> if (useCloudApi(f.path)) previewLocalFile(f)?.let { FullscreenVideo.play(context, it.absolutePath, f.name) }
+                    else FullscreenVideo.play(context, f.path, f.name)
+                FileKind.IMAGE -> if (useCloudApi(f.path)) previewLocalFile(f)?.let { image = f.copy(path = it.absolutePath) }
+                    else image = f
                 else -> archive = f
             }
         }
@@ -132,9 +160,10 @@ class FileLinkOpener internal constructor(private val context: Context, private 
             .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotShareName(f.name)) }
     }
 
-    /** A content uri other apps can read: a file on this phone directly, a bridge file copied here first. */
+    /** A content uri other apps can read: a file on this phone directly, a bridge or cloud file copied here first. */
     private suspend fun uriOf(f: FileProbe.Result.Found) =
-        if (f.local) runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(f.path)) }
+        if (useCloudApi(f.path)) cloudCacheFile(f).map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+        else if (f.local) runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(f.path)) }
         else FileOpener.uriFor(context, f.path, f.size) { progress = it }
 
     private fun launchJob(block: suspend () -> Unit) {
@@ -174,7 +203,9 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     internal fun extract(f: FileProbe.Result.Found, targetDir: String?) = launchJob {
         busy = "Extracting ${f.name}…"
         progress = null
-        val r = try { FileExplorerApi.extract(f.path, targetDir) } finally { busy = null }
+        val r = try {
+            if (useCloudApi(f.path)) FileExplorerApi.cloud.extract(f.path, targetDir) else FileExplorerApi.extract(f.path, targetDir)
+        } finally { busy = null }
         if (r.ok) {
             AppToastHelper.showToast(L.files.fileLinkOpener.extractedRcountFiles(r.count), ChatToastType.SUCCESS)
             r.path?.let { dir -> onShowFolder?.invoke(dir) }
@@ -208,6 +239,7 @@ fun rememberFileLinkOpener(
     opener.onOpenedInIde = onOpenedInIde
     opener.onPreviewMarkdown = onPreviewMarkdown
     opener.onShowFolder = onShowFolder
+    opener.side = LocalExplorerSide.current
     return opener
 }
 
@@ -240,7 +272,8 @@ fun FileLinkOpenerHost(opener: FileLinkOpener) {
             entry = entry,
             onExtractHere = { opener.archive = null; opener.extract(f, null) },
             onExtractTo = { opener.archive = null; opener.extractTo = f },
-            onDismiss = { opener.archive = null }
+            onDismiss = { opener.archive = null },
+            side = opener.side
         )
     }
 

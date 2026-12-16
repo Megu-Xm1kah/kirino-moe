@@ -34,7 +34,9 @@ import (
 	"time"
 
 	"gemini-server/pkg/codex"
+	bridgecfg "gemini-server/pkg/config"
 	"gemini-server/pkg/dsh"
+	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/opencode"
 	"gemini-server/pkg/security"
 )
@@ -813,6 +815,35 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
+	// the Files screen's /api/fs/* explorer (the phone bridge's handlers, on this host's home/workspace):
+	// the fs handlers resolve "~"/defaults through os.UserHomeDir, so align $HOME with the daemon's home
+	if cfg.home != "" {
+		_ = os.Setenv("HOME", cfg.home)
+	}
+	fsHandler := handlers.NewHandler(&bridgecfg.Config{
+		HomeDir:         cfg.home,
+		WorkspaceDir:    cfg.workspace,
+		ProjectsBaseDir: cfg.workspace,
+	}, nil)
+	for pattern, handler := range map[string]http.HandlerFunc{
+		"/api/fs/browse":       fsHandler.FsBrowseHandler,
+		"/api/fs/mkdir":        fsHandler.FsMkdirHandler,
+		"/api/fs/roots":        fsHandler.FsRootsHandler,
+		"/api/fs/stat":         fsHandler.FsStatHandler,
+		"/api/fs/new":          fsHandler.FsNewHandler,
+		"/api/fs/rename":       fsHandler.FsRenameHandler,
+		"/api/fs/chmod":        fsHandler.FsChmodHandler,
+		"/api/fs/transfer":     fsHandler.FsTransferHandler,
+		"/api/fs/delete":       fsHandler.FsDeleteHandler,
+		"/api/fs/compress":     fsHandler.FsCompressHandler,
+		"/api/fs/extract":      fsHandler.FsExtractHandler,
+		"/api/fs/archive/list": fsHandler.FsArchiveListHandler,
+		"/api/fs/search":       fsHandler.FsSearchHandler,
+		"/api/fs/raw":          fsHandler.FsRawHandler,
+		"/api/fs/upload":       fsHandler.FsUploadHandler,
+	} {
+		mux.Handle(pattern, authMiddleware(cfg.token, handler))
+	}
 	return mux
 }
 
