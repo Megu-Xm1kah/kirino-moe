@@ -183,6 +183,10 @@ class CodexChatBackend(
     /** Bumped by every login start/cancel so a late startLogin response cannot resurrect a cancelled sign-in. */
     @Volatile private var loginGeneration = 0
 
+    private val _loginError = MutableStateFlow<String?>(null)
+    /** Why the current/last sign-in failed or expired; cleared when a sign-in starts or is cancelled. */
+    val loginError: StateFlow<String?> = _loginError.asStateFlow()
+
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
@@ -596,6 +600,7 @@ class CodexChatBackend(
      */
     fun startLogin(deviceCode: Boolean) {
         val generation = ++loginGeneration
+        _loginError.value = null
         backendScope.launch {
             val params = buildJsonObject { put("type", if (deviceCode) "chatgptDeviceCode" else "chatgpt") }
             client.rpc("account/login/start", params)
@@ -605,13 +610,17 @@ class CodexChatBackend(
                     val url = o.str("verificationUrl") ?: o.str("authUrl") ?: return@onSuccess
                     if (generation == loginGeneration) _login.value = CodexLogin(id, url, o.str("userCode"))
                 }
-                .onFailure { _toasts.tryEmit("Could not start the sign-in: ${it.message}") }
+                .onFailure {
+                    if (generation == loginGeneration) _loginError.value = it.message ?: "Sign-in failed"
+                    _toasts.tryEmit("Could not start the sign-in: ${it.message}")
+                }
         }
     }
 
     fun cancelLogin() {
         // safe unconditionally: bumping the generation also drops a startLogin response still in flight
         loginGeneration++
+        _loginError.value = null
         val l = _login.value ?: return
         _login.value = null
         backendScope.launch { client.rpc("account/login/cancel", buildJsonObject { put("loginId", l.loginId) }) }
@@ -2043,11 +2052,27 @@ class CodexChatBackend(
             "account/rateLimits/updated" -> limitsOf(p.o("rateLimits"))?.let { _rateLimits.value = it }
             "account/updated" -> backendScope.launch { refreshAccount() }
             "account/login/completed" -> {
-                if (_login.value?.loginId == p.str("loginId")) _login.value = null
+                val completedId = p.str("loginId")
+                val currentLogin = _login.value?.loginId == completedId
                 if (p.str("success") == "true") {
                     _toasts.tryEmit("Signed in to Codex")
-                    backendScope.launch { refreshAccount(); refreshModels(); refreshThreads() }
-                } else p.str("error")?.takeIf { it != "Login was not completed" }?.let { _toasts.tryEmit("Codex sign-in failed: $it") }
+                    if (currentLogin) {
+                        // account first, login after: observers must never see "no login pending and
+                        // no account" on the success path (the sign-in dialog flashed Failed there)
+                        refreshAccount()
+                        if (_login.value?.loginId == completedId) _login.value = null
+                    } else {
+                        backendScope.launch { refreshAccount() }
+                    }
+                    backendScope.launch { refreshModels(); refreshThreads() }
+                } else {
+                    val err = p.str("error")
+                    if (currentLogin) {
+                        _login.value = null
+                        _loginError.value = err?.takeIf { it.isNotBlank() } ?: "Sign-in failed"
+                    }
+                    err?.takeIf { it != "Login was not completed" }?.let { _toasts.tryEmit("Codex sign-in failed: $it") }
+                }
             }
             "thread/queue/changed" -> if (tid != null && tid == attachedId) refreshQueue(tid)
             "thread/tokenUsage/updated" -> if (tid != null) {

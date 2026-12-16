@@ -1378,6 +1378,7 @@ private fun CodexSignInDialog(
 ) {
     val context = LocalContext.current
     val login by backend.login.collectAsState()
+    val loginError by backend.loginError.collectAsState()
     val account by backend.account.collectAsState()
     val status by backend.status.collectAsState()
     val accent = AgentKind.CODEX.accent()
@@ -1395,9 +1396,16 @@ private fun CodexSignInDialog(
     // signed in: the account lands and the dialog closes itself
     LaunchedEffect(account) { if (account != null) onClose() }
     LaunchedEffect(login) { if (login != null) sawLogin = true }
-    // the login vanished without an account landing (expired/failed on the bridge): stop spinning
-    LaunchedEffect(sawLogin, login, account) {
-        if (sawLogin && login == null && account == null) failedAfterLogin = true
+    // Failure is explicit now: the backend sets loginError on failure/expiry. A login that merely
+    // cleared gets a short grace for the account refresh to land before it counts as failed, so a
+    // successful sign-in never flashes Failed while its account is still being read.
+    LaunchedEffect(sawLogin, login, account, loginError) {
+        if (loginError != null) {
+            failedAfterLogin = true
+        } else if (sawLogin && login == null && account == null) {
+            delay(3_000)
+            if (login == null && account == null && loginError == null) failedAfterLogin = true
+        }
     }
     // the sign-in never started (the backend already toasted the failure): show Failed instead of spinning
     LaunchedEffect(backend) {
@@ -1414,7 +1422,8 @@ private fun CodexSignInDialog(
                 if (l == null) {
                     if (startTimedOut || failedAfterLogin) {
                         Text(
-                            status?.error?.takeIf { it.isNotBlank() } ?: L.common.failed,
+                            loginError?.takeIf { it.isNotBlank() }
+                                ?: status?.error?.takeIf { it.isNotBlank() } ?: L.common.failed,
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.error,
                             maxLines = 3,
