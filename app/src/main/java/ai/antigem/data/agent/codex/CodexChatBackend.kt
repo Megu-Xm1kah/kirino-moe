@@ -622,6 +622,7 @@ class CodexChatBackend(
     // ------------------------------------------------------------------ models, threads
 
     fun refreshModels() {
+        _modelsError.value = null
         backendScope.launch {
             _isRefreshingModels.value = true
             try {

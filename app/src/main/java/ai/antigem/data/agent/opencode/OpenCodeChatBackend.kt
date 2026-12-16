@@ -589,6 +589,7 @@ class OpenCodeChatBackend(
     // ------------------------------------------------------------------ models, agents, sessions
 
     fun refreshModels() {
+        _modelsError.value = null
         backendScope.launch {
             _isRefreshingModels.value = true
             try {

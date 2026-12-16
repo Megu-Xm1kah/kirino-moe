@@ -168,7 +168,7 @@ class OpenCodeBridgeClient(
             }
             if (!resp.isSuccessful) {
                 val msg = runCatching { OpenCodeJson.parseToJsonElement(text).obj() }.getOrNull()
-                    ?.let { it.str("error") ?: it.str("message") }
+                    ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
                     ?: text.trim().take(200)
                 error(msg.ifBlank { "HTTP ${resp.code}" })
             }

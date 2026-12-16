@@ -1,5 +1,6 @@
 package ai.antigem.ui.agents
 
+import android.content.Context
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.AgentPreferences
+import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.claude.ClaudeBridgeClient
 import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
@@ -90,6 +94,7 @@ import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient
+import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
 import ai.antigem.domain.model.AgentKind
@@ -611,7 +616,9 @@ fun AgentStatusRow(
     entry: AgentStatusEntry,
     modifier: Modifier = Modifier,
     onActionDone: () -> Unit = {},
-    onStopRequest: (AgentStatusEntry) -> Unit = {}
+    onStopRequest: (AgentStatusEntry) -> Unit = {},
+    // the cloud badge next to DeepSeek Harness (omitted on the Cloud tab, where every row is cloud)
+    showCloudBadge: Boolean = true
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AgentMark(entry.agent, size = 34.dp, statusColor = entry.color)
@@ -619,7 +626,7 @@ fun AgentStatusRow(
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(entry.agent.label(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                if (entry.agent == AgentKind.DSH) {
+                if (showCloudBadge && entry.agent == AgentKind.DSH) {
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Filled.Cloud,
@@ -647,13 +654,23 @@ fun AgentStatusRow(
         val restart = entry.onRestart
         val stop = entry.onStop
         val action = entry.action
+        // Uniform lifecycle for every harness: pending only spins; stopped/lazy-idle starts; running
+        // restarts or stops; install/sign-in/retry/offline keep their pill (wired by the entry builders).
         when {
+            entry.pending -> {
+                Spacer(Modifier.width(6.dp))
+                CircularProgressIndicator(
+                    Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = entry.agent.accent()
+                )
+            }
             // stopped by the user: one Start
             entry.stoppedByUser && start != null -> {
                 Spacer(Modifier.width(6.dp))
                 AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", start)
             }
-            // not ready for another reason (install, sign in, start): its pill
+            // not ready for another reason (install, sign in, retry, offline/disabled start): its pill
             action != null -> {
                 Spacer(Modifier.width(8.dp))
                 AgentActionPill(
@@ -671,10 +688,22 @@ fun AgentStatusRow(
                 AgentControlIcon(Icons.Outlined.RestartAlt, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), "${L.common.restart} $name", restart)
                 AgentControlIcon(Icons.Filled.Stop, MaterialTheme.colorScheme.error, "${L.common.stop} $name") { onStopRequest(entry) }
             }
+            entry.running && restart != null -> {
+                AgentControlIcon(Icons.Outlined.RestartAlt, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), "${L.common.restart} $name", restart)
+            }
+            // installed and ready but idle (lazy start on first message): start it
+            entry.isReady && start != null -> {
+                Spacer(Modifier.width(6.dp))
+                AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", start)
+            }
             // installed but not running: start it
             restart != null -> {
                 Spacer(Modifier.width(6.dp))
                 AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", restart)
+            }
+            start != null -> {
+                Spacer(Modifier.width(6.dp))
+                AgentControlIcon(Icons.Filled.PlayArrow, entry.agent.accent(), "${L.common.start} $name", start)
             }
         }
     }
@@ -767,11 +796,129 @@ fun AgentStatusMenu(
 ) {
     var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
     var showStopAllConfirm by remember { mutableStateOf(false) }
+    var showStopAllCloudConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // the view model keeps its AgentPreferences private, so this menu reads its own instance of the same prefs
     val agentPrefs = remember(context) { AgentPreferences(context) }
+    val dshPrefs = remember(context) { DshPreferences(context) }
+    val dshRemoteUrl by dshPrefs.remoteUrl.collectAsState()
+    val cloudConfigured = dshRemoteUrl.isNotBlank()
     val enabledAgents by agentPrefs.enabled.collectAsState()
     val serverStatus by LocalServerManager.status.collectAsState()
+    val vm = viewModel
+    // Phone | Cloud tabs (only when a Cloud host is configured): each tab lists strictly its own harnesses.
+    // The default follows the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
+    var cloudTab by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            cloudTab = vm?.activeRemoteTarget?.value == true ||
+                vm?.currentConversation?.value?.agent == AgentKind.DSH
+        }
+    }
+    val showTabs = cloudConfigured && vm != null
+    val onCloudTab = showTabs && cloudTab
+    LaunchedEffect(expanded, onCloudTab) {
+        // live Cloud statuses need the remote backends running: start them on demand (idempotent)
+        if (expanded && onCloudTab && vm != null) {
+            if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
+            if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
+        }
+    }
+    // Explicitly local and remote backend flows, collected directly so each tab always reflects its own
+    // host even while a chat of the other host is on screen (the passed entries follow the routed backend).
+    val localOcState = vm?.let { it.openCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
+    val localOcStatus = vm?.let { it.openCodeBackend.status.collectAsState().value }
+    val localCxState = vm?.let { it.codexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
+    val localCxStatus = vm?.let { it.codexBackend.status.collectAsState().value }
+    val localCxAccount = vm?.let { it.codexBackend.account.collectAsState().value }
+    val remoteOcState = vm?.let { it.remoteOpenCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
+    val remoteOcStatus = vm?.let { it.remoteOpenCodeBackend.status.collectAsState().value }
+    val remoteCxState = vm?.let { it.remoteCodexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
+    val remoteCxStatus = vm?.let { it.remoteCodexBackend.status.collectAsState().value }
+    val remoteCxAccount = vm?.let { it.remoteCodexBackend.account.collectAsState().value }
+    val dshState = vm?.let { it.dshBackend.state.collectAsState().value } ?: ai.antigem.data.agent.dsh.DshState.CHECKING
+    val dshStatus = vm?.let { it.dshBackend.status.collectAsState().value }
+    val serverRestarting = serverStatus is LocalServerStatus.Starting
+    // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
+    // OpenCode/Codex rebuilt from the explicitly local backends. Never DSH.
+    fun rewirePhone(entry: AgentStatusEntry): AgentStatusEntry = entry.copy(
+        onStart = { startLocalHarness(context, vm!!, entry.agent) },
+        onRestart = { startLocalHarness(context, vm!!, entry.agent) },
+        action = entry.action?.let { act ->
+            if (act.label == L.common.start || act.label == L.common.restart) {
+                AgentStatusAction(act.label) { startLocalHarness(context, vm!!, entry.agent) }
+            } else act
+        }
+    )
+    val phoneEntries: List<AgentStatusEntry> = if (vm == null) {
+        entries
+    } else {
+        val origOc = entries.find { it.agent == AgentKind.OPENCODE }
+        val origCx = entries.find { it.agent == AgentKind.CODEX }
+        listOfNotNull(
+            entries.find { it.agent == AgentKind.AGY }?.let { rewirePhone(it) },
+            entries.find { it.agent == AgentKind.CLAUDE }?.let { rewirePhone(it) },
+            origOc?.let {
+                openCodeStatusEntry(
+                    state = localOcState, status = localOcStatus, serverRestarting = serverRestarting,
+                    onSetup = { it.action?.onClick?.invoke() },
+                    onRestartServer = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
+                    onRetry = { vm.openCodeBackend.retryConnections() },
+                    onStart = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
+                    onRestart = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
+                    onStop = { vm.openCodeBackend.stopServer() }
+                )
+            },
+            origCx?.let {
+                codexStatusEntry(
+                    state = localCxState, status = localCxStatus, account = localCxAccount,
+                    serverRestarting = serverRestarting,
+                    onSetup = { it.action?.onClick?.invoke() },
+                    onRestartServer = { startLocalHarness(context, vm, AgentKind.CODEX) },
+                    onRetry = { vm.codexBackend.retryConnections() },
+                    onStart = { startLocalHarness(context, vm, AgentKind.CODEX) },
+                    onRestart = { startLocalHarness(context, vm, AgentKind.CODEX) },
+                    onStop = { vm.codexBackend.stopServer() }
+                )
+            },
+            entries.find { it.agent == AgentKind.LOCAL }
+        )
+    }
+    // Cloud entries: built only from the remote backends (plus DSH), never touching the local server.
+    val cloudEntries: List<AgentStatusEntry> = if (vm == null) {
+        emptyList()
+    } else {
+        listOfNotNull(
+            if (AgentKind.OPENCODE in enabledAgents) openCodeStatusEntry(
+                state = remoteOcState, status = remoteOcStatus, serverRestarting = false,
+                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onRestartServer = { vm.remoteOpenCodeBackend.restartServer() },
+                onRetry = { vm.remoteOpenCodeBackend.retryConnections() },
+                onStart = { vm.remoteOpenCodeBackend.restartServer() },
+                onRestart = { vm.remoteOpenCodeBackend.restartServer() },
+                onStop = { vm.remoteOpenCodeBackend.stopServer() }
+            ) else null,
+            if (AgentKind.CODEX in enabledAgents) codexStatusEntry(
+                state = remoteCxState, status = remoteCxStatus, account = remoteCxAccount, serverRestarting = false,
+                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onRestartServer = { vm.remoteCodexBackend.restartServer() },
+                onRetry = { vm.remoteCodexBackend.retryConnections() },
+                onStart = { vm.remoteCodexBackend.restartServer() },
+                onRestart = { vm.remoteCodexBackend.restartServer() },
+                onStop = { vm.remoteCodexBackend.stopServer() }
+            ) else null,
+            if (AgentKind.DSH in enabledAgents) dshStatusEntry(
+                state = dshState, status = dshStatus, serverRestarting = false,
+                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onRestartServer = { vm.dshBackend.restartServer() },
+                onRetry = { vm.dshBackend.retryConnections() },
+                onStart = { vm.dshBackend.restartServer() },
+                onRestart = { vm.dshBackend.restartServer() },
+                onStop = { vm.dshBackend.stopServer() }
+            ) else null
+        )
+    }
+    val activeEntries = if (onCloudTab) cloudEntries else phoneEntries
     // Bulk Stop all / Start all act on this phone's harnesses only: never on the routed (cloud) OpenCode/Codex
     // entries ChatScreen passes during a cloud chat (their callbacks are the remote backends'), and never in
     // SSH (remote-mode) operation, where the "server" is another machine. The explicitly local backends on
@@ -783,21 +930,25 @@ fun AgentStatusMenu(
     // The server's explicit state outranks those cached bridge-hosted statuses, or Start all stays hidden.
     val serverStoppedOrOffline = serverStatus is LocalServerStatus.Stopped ||
         serverStatus is LocalServerStatus.Idle || serverStatus is LocalServerStatus.Error
-    val runningCount = entries.count { it.running }
-    val anyHarnessRunning = entries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
-        viewModel?.openCodeBackend?.status?.value?.running == true ||
-        viewModel?.codexBackend?.status?.value?.running == true
+    val anyHarnessRunning = phoneEntries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
+        vm?.openCodeBackend?.status?.value?.running == true ||
+        vm?.codexBackend?.status?.value?.running == true
     val localHarnessRunning = !serverStoppedOrOffline && (serverRunning || anyHarnessRunning)
-    val anyLatched = entries.any {
+    val anyLatched = phoneEntries.any {
         (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.stoppedByUser
     } ||
-        viewModel?.claudeAccount?.status?.value?.stopped_by_user == true ||
-        viewModel?.openCodeBackend?.status?.value?.stopped_by_user == true ||
-        viewModel?.codexBackend?.status?.value?.stopped_by_user == true
+        vm?.claudeAccount?.status?.value?.stopped_by_user == true ||
+        vm?.openCodeBackend?.status?.value?.stopped_by_user == true ||
+        vm?.codexBackend?.status?.value?.stopped_by_user == true
     val showStopAllAction = localBulkActions && localHarnessRunning
-    val showStartAllAction = localBulkActions && !showStopAllAction && viewModel != null &&
+    val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
         enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
         (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
+    // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host.
+    val showCloudStopAllAction = onCloudTab && cloudEntries.any { it.running }
+    val showCloudStartAllAction = onCloudTab && !showCloudStopAllAction && vm != null &&
+        cloudEntries.any { it.onStart != null || it.onRestart != null }
+    val activeRunningCount = activeEntries.count { it.running }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -808,6 +959,11 @@ fun AgentStatusMenu(
         modifier = Modifier.width(312.dp).heightIn(max = 520.dp)
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            if (showTabs) {
+                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp)) {
+                    PhoneCloudTabs(cloudSelected = cloudTab, onSelect = { cloudTab = it })
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -820,10 +976,10 @@ fun AgentStatusMenu(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
-                if (entries.isNotEmpty()) {
+                if (activeEntries.isNotEmpty()) {
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
                         Text(
-                            "$runningCount/${entries.size}",
+                            "$activeRunningCount/${activeEntries.size}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
@@ -833,7 +989,31 @@ fun AgentStatusMenu(
                     Spacer(Modifier.width(8.dp))
                 }
                 when {
-                    showStopAllAction -> AgentActionPill(
+                    showCloudStopAllAction -> AgentActionPill(
+                        text = L.agents.agentStatusUi.stopAll,
+                        color = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onDismiss()
+                            showStopAllCloudConfirm = true
+                        },
+                        spokenLabel = L.agents.agentStatusUi.stopAll
+                    )
+
+                    showCloudStartAllAction -> AgentActionPill(
+                        text = L.agents.agentStatusUi.startAll,
+                        color = MaterialTheme.colorScheme.primary,
+                        onClick = {
+                            onDismiss()
+                            vm?.let { v ->
+                                if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.restartServer()
+                                if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.restartServer()
+                                if (AgentKind.DSH in enabledAgents) v.dshBackend.restartServer()
+                            }
+                        },
+                        spokenLabel = L.agents.agentStatusUi.startAll
+                    )
+
+                    !onCloudTab && showStopAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
@@ -843,7 +1023,7 @@ fun AgentStatusMenu(
                         spokenLabel = L.agents.agentStatusUi.stopAll
                     )
 
-                    showStartAllAction -> AgentActionPill(
+                    !onCloudTab && showStartAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -893,59 +1073,107 @@ fun AgentStatusMenu(
                 }
             }
             Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                entries.forEach {
-                    AgentStatusRow(it, onActionDone = { onDismiss() }, onStopRequest = { e ->
-                        onDismiss()
-                        stopEntry = e
-                    })
+                activeEntries.forEach {
+                    AgentStatusRow(
+                        it,
+                        onActionDone = { onDismiss() },
+                        onStopRequest = { e ->
+                            onDismiss()
+                            stopEntry = e
+                        },
+                        showCloudBadge = !onCloudTab
+                    )
                 }
             }
             HorizontalDivider(
                 Modifier.padding(top = 12.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
             )
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button) {
-                        onDismiss()
-                        onOpenServerLogs()
-                    }
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(L.common.serverLogs, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-            }
-            if (onRestartServer != null) {
+            if (!onCloudTab) {
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clickable(role = Role.Button) {
                             onDismiss()
-                            onRestartServer()
+                            onOpenServerLogs()
                         }
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.RestartAlt, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Text(L.common.serverLogs, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
                 }
-            }
-            HorizontalDivider(
-                Modifier.padding(top = 4.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-            )
-            StartupOnLaunchSection(agentPrefs)
-            if (viewModel != null) {
+                if (onRestartServer != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) {
+                                onDismiss()
+                                onRestartServer()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(L.common.restartServer, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    }
+                }
                 HorizontalDivider(
                     Modifier.padding(top = 4.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
-                HarnessUpdateSection(viewModel)
+                StartupOnLaunchSection(agentPrefs)
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            vm?.let { v ->
+                                v.viewModelScope.launch {
+                                    if (AgentKind.OPENCODE in enabledAgents) {
+                                        runCatching { v.remoteOpenCodeBackend.refreshStatus() }
+                                    }
+                                    if (AgentKind.CODEX in enabledAgents) {
+                                        runCatching { v.remoteCodexBackend.refreshStatus() }
+                                    }
+                                    if (AgentKind.DSH in enabledAgents) {
+                                        runCatching { v.dshBackend.refreshStatus() }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Refresh, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(L.common.refresh, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            onDismiss()
+                            ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Cloud, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(L.agents.agentStatusUi.cloudSettings, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                }
+            }
+            if (vm != null) {
+                HorizontalDivider(
+                    Modifier.padding(top = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                )
+                HarnessUpdateSection(vm)
             }
         }
     }
@@ -986,6 +1214,27 @@ fun AgentStatusMenu(
             }
         )
     }
+    if (showStopAllCloudConfirm) {
+        AlertDialog(
+            onDismissRequest = { showStopAllCloudConfirm = false },
+            title = { Text(L.agents.agentStatusUi.stopAllCloudTitle) },
+            text = { Text(L.agents.agentStatusUi.stopAllCloudText) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showStopAllCloudConfirm = false
+                    // Cloud harnesses only, on the remote host: never the local server.
+                    vm?.let { v ->
+                        if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.stopServer()
+                        if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.stopServer()
+                        if (AgentKind.DSH in enabledAgents) v.dshBackend.stopServer()
+                    }
+                }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStopAllCloudConfirm = false }) { Text(L.common.cancel) }
+            }
+        )
+    }
     stopEntry?.let { e ->
         AlertDialog(
             onDismissRequest = { stopEntry = null },
@@ -1009,6 +1258,153 @@ fun AgentStatusMenu(
                 TextButton(onClick = { stopEntry = null }) { Text(L.common.cancel) }
             }
         )
+    }
+}
+
+/** Phone | Cloud segmented toggle at the top of the agents menu (styled like the new-chat host switcher). */
+@Composable
+private fun PhoneCloudTabs(cloudSelected: Boolean, onSelect: (Boolean) -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val unselected = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PhoneCloudTabSegment(
+                selected = !cloudSelected,
+                label = L.chat.remoteTarget.phone,
+                icon = Icons.Outlined.Smartphone,
+                iconTint = if (!cloudSelected) primary else unselected,
+                labelColor = if (!cloudSelected) primary else unselected,
+                onClick = { onSelect(false) },
+                modifier = Modifier.weight(1f)
+            )
+            PhoneCloudTabSegment(
+                selected = cloudSelected,
+                label = L.chat.remoteTarget.cloud,
+                icon = Icons.Filled.Cloud,
+                // the cloud glyph itself is sky-blue in every state, like the new-chat switcher
+                iconTint = if (cloudSelected) Color(0xFF38BDF8) else Color(0xFF38BDF8).copy(alpha = 0.72f),
+                labelColor = if (cloudSelected) primary else unselected,
+                onClick = { onSelect(true) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhoneCloudTabSegment(
+    selected: Boolean,
+    label: String,
+    icon: ImageVector,
+    iconTint: Color,
+    labelColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
+        modifier = modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Starts one local (on-phone) harness uniformly, whatever state the local server is in: starts the server
+ * first when it is not running, restarts it when the bridge was launched with this harness auto-start-off
+ * (DISABLED), and clears the harness's persistent stopped-by-user latch once the bridge answers fresh.
+ * DSH is remote and never touches [LocalServerManager].
+ */
+fun startLocalHarness(context: Context, viewModel: ChatViewModel, agent: AgentKind) {
+    if (agent == AgentKind.DSH) {
+        viewModel.dshBackend.restartServer()
+        return
+    }
+    if (agent == AgentKind.LOCAL) return
+    val status = LocalServerManager.status.value
+    val running = status is LocalServerStatus.Running
+    val starting = status is LocalServerStatus.Starting
+    if (!running) {
+        if (!starting) LocalServerManager.startServer(context)
+        viewModel.viewModelScope.launch {
+            withTimeoutOrNull(20_000L) {
+                LocalServerManager.status.first { it is LocalServerStatus.Running }
+            }
+            unlatchLocalHarness(viewModel, agent)
+        }
+        return
+    }
+    val disabledByFlags = (agent == AgentKind.OPENCODE &&
+        viewModel.openCodeBackend.state.value == OpenCodeState.DISABLED) ||
+        (agent == AgentKind.CODEX && viewModel.codexBackend.state.value == CodexState.DISABLED)
+    if (disabledByFlags) {
+        // the bridge was launched without this harness (auto-start selection): a restart brings it back
+        LocalServerManager.restartServer(context)
+        viewModel.viewModelScope.launch {
+            withTimeoutOrNull(20_000L) {
+                LocalServerManager.status.first { it is LocalServerStatus.Running }
+            }
+            unlatchLocalHarness(viewModel, agent)
+        }
+    } else {
+        startLocalHarnessDirect(viewModel, agent)
+    }
+}
+
+/** Starts/unlatches one local harness directly, assuming the bridge is already answering. */
+private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) {
+    when (agent) {
+        AgentKind.AGY -> BridgeInfo.controlHub("start")
+        AgentKind.CLAUDE -> viewModel.claudeAccount.startServer()
+        AgentKind.OPENCODE -> viewModel.openCodeBackend.restartServer()
+        AgentKind.CODEX -> viewModel.codexBackend.restartServer()
+        AgentKind.DSH -> viewModel.dshBackend.restartServer()
+        AgentKind.LOCAL -> Unit
+    }
+}
+
+/**
+ * Clears one local harness's stopped-by-user latch from its fresh bridge response (falling back to the
+ * cached status only when the bridge never answered within the poll deadline).
+ */
+private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKind) {
+    when (agent) {
+        AgentKind.AGY -> if (viewModel.hubStatus.value.stoppedByUser) BridgeInfo.controlHub("start")
+        AgentKind.CLAUDE -> if ((freshClaudeStoppedByUser() ?: viewModel.claudeAccount.status.value?.stopped_by_user) == true) {
+            viewModel.claudeAccount.startServer()
+        }
+        AgentKind.OPENCODE -> if ((freshOpenCodeStoppedByUser(viewModel) ?: viewModel.openCodeBackend.status.value?.stopped_by_user) == true) {
+            viewModel.openCodeBackend.restartServer()
+        }
+        AgentKind.CODEX -> if ((freshCodexStoppedByUser(viewModel) ?: viewModel.codexBackend.status.value?.stopped_by_user) == true) {
+            viewModel.codexBackend.restartServer()
+        }
+        AgentKind.DSH, AgentKind.LOCAL -> Unit
     }
 }
 

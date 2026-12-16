@@ -154,7 +154,12 @@ class CodexBridgeClient(
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
                 throw CodexUnavailableException("The server was started with Codex turned off. Restart it to use Codex.", disabled = true)
             }
-            if (!resp.isSuccessful && !isJson) error(text.trim().take(200).ifBlank { "HTTP ${resp.code}" })
+            if (!resp.isSuccessful) {
+                val msg = runCatching { CodexJson.parseToJsonElement(text).obj() }.getOrNull()
+                    ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
+                    ?: text.trim().take(200)
+                error(msg.ifBlank { "HTTP ${resp.code}" })
+            }
             text
         }
     }

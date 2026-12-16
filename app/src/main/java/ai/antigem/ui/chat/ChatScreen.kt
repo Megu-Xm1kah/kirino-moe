@@ -1015,6 +1015,37 @@ fun ChatScreen(
         ai.antigem.ui.components.AppToastHelper.showToast(if (AuthPreferences.currentRemoteMode) L.chat.screen.restartingTheServerOverSsh else L.chat.screen.restartingTheLocalServer, ai.antigem.ui.components.ChatToastType.INFO)
         ai.antigem.data.local.LocalServerManager.restartServer(context)
     }
+    // Manual-start triggers: a local harness must boot the local bridge first (and clear its own stop latch
+    // once the bridge answers), while an OpenCode/Codex routed to the remote host restarts there only.
+    val openCodeIsRemote = openCodeBackend.client.remote
+    val codexIsRemote = codexBackend.client.remote
+    val startClaudeHarness = {
+        ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.CLAUDE)
+    }
+    val restartClaudeServer = {
+        if (!AuthPreferences.currentRemoteMode) {
+            ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.CLAUDE)
+        } else restartLocalServer()
+    }
+    val startOpenCodeHarness = {
+        if (openCodeIsRemote) openCodeBackend.restartServer()
+        else ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.OPENCODE)
+    }
+    val restartOpenCodeServer = {
+        if (openCodeIsRemote) openCodeBackend.restartServer()
+        else if (!AuthPreferences.currentRemoteMode) ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.OPENCODE)
+        else restartLocalServer()
+    }
+    val startCodexHarness = {
+        if (codexIsRemote) codexBackend.restartServer()
+        else ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.CODEX)
+    }
+    val restartCodexServer = {
+        if (codexIsRemote) codexBackend.restartServer()
+        else if (!AuthPreferences.currentRemoteMode) ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.CODEX)
+        else restartLocalServer()
+    }
+    val restartDshServer = { viewModel.dshBackend.restartServer() }
     val recheckClaude = {
         ai.antigem.ui.components.AppToastHelper.showToast(L.chat.screen.checkingClaudeCode, ai.antigem.ui.components.ChatToastType.INFO)
         viewModel.claudeAccount.refreshStatus()
@@ -1063,9 +1094,9 @@ fun ChatScreen(
             serverRestarting = serverRestarting,
             onSignIn = { showClaudeLogin = true },
             onSetup = openClaudeSetup,
-            onRestartServer = restartLocalServer,
+            onRestartServer = restartClaudeServer,
             onRetry = recheckClaude,
-            onStart = { viewModel.claudeAccount.startServer() },
+            onStart = startClaudeHarness,
             onRestart = { viewModel.claudeAccount.restartServer() },
             onStop = { viewModel.claudeAccount.stopServer() }
         )
@@ -1081,9 +1112,9 @@ fun ChatScreen(
                 settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER
                 showSettingsDialog = true
             },
-            onRestartServer = restartLocalServer,
+            onRestartServer = restartOpenCodeServer,
             onRetry = { openCodeBackend.retryConnections() },
-            onStart = { openCodeBackend.restartServer() },
+            onStart = startOpenCodeHarness,
             onRestart = { openCodeBackend.restartServer() },
             onStop = { openCodeBackend.stopServer() }
         )
@@ -1106,9 +1137,9 @@ fun ChatScreen(
                 settingsPages.codex = ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT
                 showSettingsDialog = true
             },
-            onRestartServer = restartLocalServer,
+            onRestartServer = restartCodexServer,
             onRetry = { codexBackend.retryConnections() },
-            onStart = { codexBackend.restartServer() },
+            onStart = startCodexHarness,
             onRestart = { codexBackend.restartServer() },
             onStop = { codexBackend.stopServer() }
         )
@@ -1120,7 +1151,7 @@ fun ChatScreen(
             serverRestarting = serverRestarting,
             // asks first (6 minutes, 1.1 GB) on Settings → DeepSeek Harness → Install & server
             onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-            onRestartServer = restartLocalServer,
+            onRestartServer = restartDshServer,
             onRetry = { viewModel.dshBackend.retryConnections() },
             onStart = { viewModel.dshBackend.restartServer() },
             onRestart = { viewModel.dshBackend.restartServer() },
@@ -2923,6 +2954,8 @@ fun ChatScreen(
                                     onStart = {
                                         if (systemConnectionState is ai.antigem.data.remote.SystemConnectionState.Connected) {
                                             ai.antigem.data.remote.BridgeInfo.controlHub("start")
+                                        } else if (!AuthPreferences.currentRemoteMode) {
+                                            ai.antigem.ui.agents.startLocalHarness(context, viewModel, ai.antigem.domain.model.AgentKind.AGY)
                                         } else {
                                             ai.antigem.data.local.LocalServerManager.startServer(context)
                                         }
@@ -3110,7 +3143,7 @@ fun ChatScreen(
                                         error = claudeStatusError,
                                         onSignIn = { showClaudeLogin = true },
                                         onSetup = openClaudeSetup,
-                                        onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+                                        onRestartServer = restartClaudeServer,
                                         onRetry = { viewModel.claudeAccount.refreshStatus() },
                                         onServerLogs = { showLocalServerOutputDialog = true },
                                         serverStarting = serverRestarting
@@ -3995,7 +4028,7 @@ fun ChatScreen(
                                 state = claudeChatState,
                                 onSignIn = { showClaudeLogin = true },
                                 onSetup = openClaudeSetup,
-                                onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+                                onRestartServer = restartClaudeServer,
                                 onRetry = { viewModel.claudeAccount.refreshStatus() }
                             )
                         }

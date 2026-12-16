@@ -525,7 +525,12 @@ class DshBridgeClient(private val prefs: DshPreferences) {
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
                 throw DshUnavailableException("The server was started with DeepSeek Harness turned off. Restart it to use it.", disabled = true)
             }
-            if (!resp.isSuccessful && !isJson) error(text.trim().take(200).ifBlank { "HTTP ${resp.code}" })
+            if (!resp.isSuccessful) {
+                val msg = runCatching { DshJson.parseToJsonElement(text).obj() }.getOrNull()
+                    ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
+                    ?: text.trim().take(200)
+                error(msg.ifBlank { "HTTP ${resp.code}" })
+            }
             text
         }
     }
@@ -544,7 +549,12 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         val (healthOk, harnesses) = withContext(Dispatchers.IO) {
             client.newCall(authBuilder(healthUrl).get().build()).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (resp.code != 200) error("Bridge health check failed: HTTP ${resp.code} ${text.take(200)}")
+                if (resp.code != 200) {
+                    val msg = runCatching { DshJson.parseToJsonElement(text).obj() }.getOrNull()
+                        ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
+                        ?: text.trim().take(200)
+                    error("Bridge health check failed: HTTP ${resp.code} $msg")
+                }
                 val health = DshJson.parseToJsonElement(text).obj()
                 (health?.bool("ok") == true) to
                     ((health?.get("harnesses") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty())

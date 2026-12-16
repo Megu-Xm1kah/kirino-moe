@@ -145,6 +145,16 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
         )
         ai.antigem.data.local.LocalServerManager.restartServer(context)
     }
+    // Manual-start triggers: local harnesses boot the local bridge first (and clear their own stop latch);
+    // over SSH the server restart stays the plain local-server restart.
+    val startHarness: (AgentKind) -> Unit = { agent ->
+        ai.antigem.ui.agents.startLocalHarness(context, vm, agent)
+    }
+    val restartHarnessServer: (AgentKind) -> Unit = { agent ->
+        if (!ai.antigem.data.preferences.AuthPreferences.currentRemoteMode) {
+            ai.antigem.ui.agents.startLocalHarness(context, vm, agent)
+        } else restartLocalServer()
+    }
     val agyNotInstalled = AgentKind.AGY in enabledAgents &&
         ai.antigem.ui.agents.agyNotInstalled(systemConnectionState, agyCliInfo)
     val agyEntry = if (AgentKind.AGY in enabledAgents) {
@@ -182,9 +192,9 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
             serverRestarting = serverRestarting,
             onSignIn = { onOpenSettingsSection("CLAUDE") },
             onSetup = { onOpenSettingsSection("CLAUDE") },
-            onRestartServer = restartLocalServer,
+            onRestartServer = { restartHarnessServer(AgentKind.CLAUDE) },
             onRetry = { vm.claudeAccount.refreshStatus() },
-            onStart = { vm.claudeAccount.startServer() },
+            onStart = { startHarness(AgentKind.CLAUDE) },
             onRestart = { vm.claudeAccount.restartServer() },
             onStop = { vm.claudeAccount.stopServer() }
         )
@@ -198,9 +208,9 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
                 vm.openCodeBackend.startCliJob("install")
                 onOpenSettingsSection("OPENCODE")
             },
-            onRestartServer = restartLocalServer,
+            onRestartServer = { restartHarnessServer(AgentKind.OPENCODE) },
             onRetry = { vm.openCodeBackend.retryConnections() },
-            onStart = { vm.openCodeBackend.restartServer() },
+            onStart = { startHarness(AgentKind.OPENCODE) },
             onRestart = { vm.openCodeBackend.restartServer() },
             onStop = { vm.openCodeBackend.stopServer() }
         )
@@ -219,9 +229,9 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
                 vm.codexBackend.startLogin(deviceCode = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode)
                 onOpenSettingsSection("CODEX")
             },
-            onRestartServer = restartLocalServer,
+            onRestartServer = { restartHarnessServer(AgentKind.CODEX) },
             onRetry = { vm.codexBackend.retryConnections() },
-            onStart = { vm.codexBackend.restartServer() },
+            onStart = { startHarness(AgentKind.CODEX) },
             onRestart = { vm.codexBackend.restartServer() },
             onStop = { vm.codexBackend.stopServer() }
         )
@@ -232,7 +242,7 @@ private fun StandardAccounts(vm: ChatViewModel, onOpenSettingsSection: (String) 
             status = dshStatus,
             serverRestarting = serverRestarting,
             onSetup = { onOpenSettingsSection("DSH") },
-            onRestartServer = restartLocalServer,
+            onRestartServer = { vm.dshBackend.restartServer() },
             onRetry = { vm.dshBackend.retryConnections() },
             onStart = { vm.dshBackend.restartServer() },
             onRestart = { vm.dshBackend.restartServer() },
