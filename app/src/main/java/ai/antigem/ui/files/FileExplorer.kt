@@ -358,7 +358,12 @@ fun FileExplorer(
     /** Shows the other side, in the folder it showed last (the pickers' two tabs). */
     fun switchSide(to: ExplorerSide) {
         if (fixedSide != null || to == side || busy != null) return
-        show(to, ExplorerPrefs.lastPath(keyOf(to)) ?: if (to == ExplorerSide.CLOUD) "/data/workspace" else "~")
+        val target = ExplorerPrefs.lastPath(keyOf(to)) ?: if (to == ExplorerSide.CLOUD) "/data/workspace" else "~"
+        if (multiTab && activeTab in tabs.indices) {
+            tabs[activeTab] = tabs[activeTab].copy(side = to, path = target)
+            saveTabs()
+        }
+        show(to, target)
     }
 
     fun saveTabs() = ExplorerPrefs.setTabs(tabsKey, tabs.map { it.side.name to it.path }, activeTab)
@@ -956,7 +961,7 @@ fun FileExplorer(
                             onClose = ::closeTab,
                             onAdd = ::addTab
                         )
-                    } else if ((phoneTab || cloudTab) && !multiTab && !selecting && !searching) {
+                    } else if ((phoneTab || cloudTab) && !selecting && !searching) {
                         SideTabs(
                             side, if (phoneTab) bridgeTabName() else L.common.thisPhone,
                             enabled = busy == null, showPhoneTab = phoneTab, showCloudTab = cloudTab
@@ -1216,7 +1221,10 @@ fun FileExplorer(
 
     if (placesOpen) {
         PlacesSheet(
-            roots = roots, projects = projects, recent = ExplorerPrefs.recentFolders(), currentPath = path,
+            roots = roots,
+            projects = if (side == ExplorerSide.BRIDGE) projects else emptyList(),
+            recent = if (side == ExplorerSide.BRIDGE) ExplorerPrefs.recentFolders() else emptyList(),
+            currentPath = path,
             onPick = { placesOpen = false; go(it) }, onDismiss = { placesOpen = false },
             favorites = favorites.filter { it.side == side },
             onPickFavorite = { f ->
@@ -1227,7 +1235,18 @@ fun FileExplorer(
                     openEntry(ExplorerEntry(name = f.name, path = f.path, isDir = false))
                 }
             },
-            onRemoveFavorite = { f -> ExplorerPrefs.removeFavorite(f) }
+            onRemoveFavorite = { f -> ExplorerPrefs.removeFavorite(f) },
+            onOpenCloud = if (cloudTab && side != ExplorerSide.CLOUD) {
+                {
+                    placesOpen = false
+                    if (showTabs) {
+                        val idx = tabs.indexOfFirst { it.side == ExplorerSide.CLOUD }
+                        if (idx >= 0) openTab(idx) else addTab(ExplorerSide.CLOUD)
+                    } else {
+                        switchSide(ExplorerSide.CLOUD)
+                    }
+                }
+            } else null
         )
     }
 

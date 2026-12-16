@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -74,11 +75,24 @@ internal fun PlacesSheet(
     // this side's starred files and folders, newest first
     favorites: List<FavoriteItem> = emptyList(),
     onPickFavorite: (FavoriteItem) -> Unit = {},
-    onRemoveFavorite: (FavoriteItem) -> Unit = {}
+    onRemoveFavorite: (FavoriteItem) -> Unit = {},
+    onOpenCloud: (() -> Unit)? = null
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
             item { Text(L.files.explorerDialogs.places, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp)) }
+            if (onOpenCloud != null) {
+                item(key = "cloud_shortcut") {
+                    PlaceRow(
+                        icon = Icons.Filled.Cloud,
+                        name = L.files.fileExplorer.cloud,
+                        path = "/data/workspace",
+                        active = false,
+                        iconTint = Color(0xFF38BDF8),
+                        onClick = onOpenCloud
+                    )
+                }
+            }
             if (favorites.isNotEmpty()) {
                 item { SectionLabel(L.files.explorerDialogs.favorites) }
                 items(favorites, key = { "f" + it.path }) { f ->
@@ -124,6 +138,7 @@ private fun PlaceRow(
     active: Boolean,
     total: Long = 0,
     free: Long = 0,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
@@ -137,9 +152,9 @@ private fun PlaceRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconTint.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
-        ) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp)) }
+        ) { Icon(icon, null, tint = iconTint, modifier = Modifier.size(21.dp)) }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
