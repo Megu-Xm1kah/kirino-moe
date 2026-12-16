@@ -77,7 +77,7 @@ internal object KirinoMcpAccess {
         "app_screen", "app_state", "app_wait", "app_ui_snapshot", "app_ui_find", "app_ui_wait",
         "chat_list", "chat_status", "chat_messages", "chat_search", "chat_models",
         "agent_list", "model_quota",
-        "schedule_list"
+        "schedule_list", "cloud_status"
     )
 
     /**
@@ -85,12 +85,12 @@ internal object KirinoMcpAccess {
      * deleting a chat, scheduling work and restoring checkpoints. Marked sensitive, so the App control preset never
      * grants them and each one has to be picked by name.
      */
-    val SENSITIVE_TOOLS = setOf("schedule_create", "checkpoint_restore", "chat_approve", "chat_reject", "chat_delete", "cloud_pull_file")
+    val SENSITIVE_TOOLS = setOf("schedule_create", "checkpoint_restore", "chat_approve", "chat_reject", "chat_delete", "cloud_pull_file", "cloud_sleep")
 
     /** The part of the app a tool works: the app itself, its chats, or the screen. */
     fun surfaceOf(name: String): String = when {
         name.startsWith("app_ui_") -> "screen"
-        name == "cloud_pull_file" || name.startsWith("chat_") -> "chats"
+        name == "cloud_pull_file" || name == "cloud_status" || name == "cloud_sleep" || name.startsWith("chat_") -> "chats"
         else -> "app"
     }
 

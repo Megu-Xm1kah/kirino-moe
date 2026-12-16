@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import ai.antigem.data.agent.ChatModes
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
@@ -24,9 +25,13 @@ import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.chat.ChatViewModelHolder
+import ai.antigem.ui.cloud.CloudDesktopPrefs
+import ai.antigem.ui.cloud.CloudDesktopServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -310,6 +315,15 @@ object ChatMcp {
             "remote_path" to prop("string", "Absolute path of the file on the Cloud box (must start with /data/)"),
             "dest_name" to prop("string", "File name inside /sdcard/Download/ (optional; defaults to the remote file's name)"),
             "overwrite" to prop("boolean", "Overwrite an existing file in /sdcard/Download/ (default false)")))
+        put(tool("cloud_status",
+            "Read the Cloud InstaBox machine's live state: running (with uptime and the remaining session cap), " +
+                "suspended, or cooling down. Also returns the cooldown deadline the Cloud tab shows, so a caller " +
+                "can tell whether waking it now would be refused."))
+        put(tool("cloud_sleep",
+            "Suspend (power off) the Cloud InstaBox machine, the same action as the Cloud tab's Sleep pill. " +
+                "With wait=true it polls until the machine reaches a steady state and reports suspended=true.",
+            emptyList(),
+            "wait" to prop("boolean", "Poll until the sleep settles instead of returning at once (default true)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -343,6 +357,8 @@ object ChatMcp {
             "chat_models" -> models(vm, args)
             "chat_kv" -> kv(context, vm, args)
             "cloud_pull_file" -> pullCloudFile(args)
+            "cloud_status" -> cloudStatus(context)
+            "cloud_sleep" -> cloudSleep(context, args)
             else -> error("Unknown chat tool \"$name\".")
         }
     }
@@ -2561,6 +2577,83 @@ object ChatMcp {
         "Error:", "Provider error", "Could not ", "Failed ", "{\"error\":",
         "HTTP 401", "HTTP 409", "HTTP 429", "HTTP 50"
     )
+
+    /** The Cloud Desktop machine and key from Settings, or a clear error when either is missing. */
+    private fun cloudTarget(context: Context): Pair<String, String>? =
+        CloudDesktopPrefs.machine(context).trim().takeIf { it.isNotBlank() }
+            ?.let { machine -> CloudDesktopPrefs.loadKey(context)?.trim()?.takeIf { it.isNotBlank() }?.let { machine to it } }
+
+    /** ISO-8601 → epoch ms; null when the stamp is missing or unreadable. */
+    private fun isoMillis(iso: String?): Long? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching { java.time.Instant.parse(iso.trim()).toEpochMilli() }
+            .recoverCatching { java.time.OffsetDateTime.parse(iso.trim()).toInstant().toEpochMilli() }
+            .getOrNull()
+    }
+
+    /** `cloud_status`: the machine's live state, uptime, remaining session cap and cooldown (read only). */
+    private suspend fun cloudStatus(context: Context): JSONObject {
+        val (machine, apiKey) = cloudTarget(context)
+            ?: return error("Cloud InstaBox machine or API key is not configured.")
+        val status = try {
+            withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return error("Could not read the Cloud machine's status: ${e.message ?: "InstaBox unreachable"}")
+        }
+        val state = status.state.lowercase()
+        // the same normalized host key the bridge and relay clients use, so the Cloud tab reads one cooldown
+        val hostKey = CloudCooldownTracker.hostKeyFor(DshPreferences(context).remoteUrl.value)
+        CloudCooldownTracker.recordUntilIso(status.cooldownUntil, hostKey)
+        val uptime = if (state == "running") isoMillis(status.runStartedAt)
+            ?.let { ((System.currentTimeMillis() - it).coerceAtLeast(0L)) / 60_000L } else null
+        val cap = status.maxRunMinutes?.takeIf { it > 0 }
+        val remaining = if (cap != null && uptime != null) (cap - uptime).coerceAtLeast(0L) else null
+        val cooldownMs = status.cooldownUntil?.let { isoMillis(it) }?.takeIf { it > System.currentTimeMillis() }
+        return json(JSONObject().apply {
+            put("machine", machine)
+            put("state", state)
+            put("run_started_at", status.runStartedAt ?: JSONObject.NULL)
+            put("uptime_minutes", uptime ?: JSONObject.NULL)
+            put("max_run_minutes", cap ?: JSONObject.NULL)
+            put("remaining_minutes", remaining ?: JSONObject.NULL)
+            put("cooldown_until", status.cooldownUntil ?: JSONObject.NULL)
+            put("cooldown_active", cooldownMs != null)
+        })
+    }
+
+    /** `cloud_sleep`: suspends the machine, waiting (bounded) for a transitional state to settle. */
+    private suspend fun cloudSleep(context: Context, args: JSONObject): JSONObject {
+        val (machine, apiKey) = cloudTarget(context)
+            ?: return error("Cloud InstaBox machine or API key is not configured.")
+        val wait = args.optBoolean("wait", true)
+        var status = try {
+            withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, apiKey) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return error("Could not suspend the Cloud machine: ${e.message ?: "InstaBox unreachable"}")
+        }
+        if (wait) {
+            // a suspend answers while still suspending/stopping/pending: poll (1.5s, at most 30s) until it settles
+            val transitional = setOf("suspending", "stopping", "pending")
+            val deadline = System.currentTimeMillis() + 30_000L
+            while (status.state.lowercase() in transitional && System.currentTimeMillis() < deadline) {
+                currentCoroutineContext().ensureActive()
+                delay(1_500L)
+                status = withContext(Dispatchers.IO) {
+                    runCatching { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
+                } ?: status
+            }
+        }
+        val state = status.state.lowercase()
+        return json(JSONObject().apply {
+            put("machine", machine)
+            put("state", state)
+            put("suspended", state == "suspended")
+        })
+    }
 
     /**
      * Pulls one file from the Cloud box into the phone's public Downloads folder. remote_path must be an

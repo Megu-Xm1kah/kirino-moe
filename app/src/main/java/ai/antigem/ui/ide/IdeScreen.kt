@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1080,6 +1081,15 @@ fun IdeScreen(
                                         imageVector = Icons.Default.Difference,
                                         contentDescription = null,
                                         tint = ClaudeTerracotta,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                } else if (IdeApiClient.isCloudPath(tab.path)) {
+                                    // a file on the Cloud (dsh-bridge) host, not this phone/the local bridge
+                                    Icon(
+                                        imageVector = Icons.Outlined.Cloud,
+                                        contentDescription = L.chat.remoteTarget.cloud,
+                                        tint = Color(0xFF38BDF8),
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))

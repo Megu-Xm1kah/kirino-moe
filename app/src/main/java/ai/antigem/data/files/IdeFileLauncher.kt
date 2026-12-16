@@ -61,6 +61,8 @@ object IdeFileLauncher {
      */
     suspend fun open(path: String, name: String, size: Long, force: Boolean = false, textual: Boolean? = null): Outcome {
         val kind = FileKinds.of(name)
+        // Cloud (dsh-bridge) files: the local bridge cannot stat them, so the read itself decides
+        if (IdeApiClient.isCloudPath(path)) return openCloud(path, name, size, kind, force, textual)
         val stat = FileExplorerApi.stat(path).getOrNull()?.takeIf { !it.isDir }
         val isText = when (stat?.category) {
             "text" -> true
@@ -86,6 +88,39 @@ object IdeFileLauncher {
                 if (r.result.category != "text" && !force) return Outcome.NeedsConfirm(r.result.mimeType)
                 IdeDaemonManager.openOrSelectTab(path, name, r.result.content)
                 stat?.let { IdeDaemonManager.setDiskStamp(path, it.size, it.modTime) }
+                Outcome.Opened
+            }
+        }
+    }
+
+    /**
+     * A file on the Cloud host: the local bridge's stat does not apply, so the size/type checks run on
+     * what the Cloud read returns (and nothing over the text limit is downloaded).
+     */
+    private suspend fun openCloud(
+        path: String,
+        name: String,
+        size: Long,
+        kind: FileKind,
+        force: Boolean,
+        textual: Boolean?
+    ): Outcome {
+        if (isViewerImage(name) && size > MAX_IMAGE_BYTES) return tooLarge(name, size, MAX_IMAGE_BYTES, L.files.ideFileLauncher.pictures)
+        if (size > MAX_TEXT_BYTES) return tooLarge(name, size, MAX_TEXT_BYTES, L.files.ideFileLauncher.textFiles)
+        val limit = if (textual != false || kind.isTextual) MAX_TEXT_BYTES else MAX_BINARY_BYTES
+        if (isViewerImage(name)) {
+            // the image viewer downloads the picture itself
+            IdeDaemonManager.openOrSelectTab(path, name, "")
+            return Outcome.Opened
+        }
+        return when (val r = IdeApiClient.readFileLimited(path, limit)) {
+            is FileReadOutcome.TooLarge ->
+                if (r.size > 0) tooLarge(name, r.size, limit, L.files.ideFileLauncher.filesLikeThis)
+                else Outcome.Failed(L.files.ideFileLauncher.nameIsTooLargeToOpen(name, FileKinds.formatSize(limit)), tooLarge = true)
+            is FileReadOutcome.Failed -> Outcome.Failed(L.files.ideFileLauncher.cannotOpenNameTheIdeBridge(name))
+            is FileReadOutcome.Ok -> {
+                if (r.result.category != "text" && !force) return Outcome.NeedsConfirm(r.result.mimeType)
+                IdeDaemonManager.openOrSelectTab(path, name, r.result.content)
                 Outcome.Opened
             }
         }

@@ -200,8 +200,8 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     }
 
     private suspend fun openInIde(f: FileProbe.Result.Found, force: Boolean) {
-        if (useCloudApi(f.path)) {
-            // the bridge editor cannot read the remote host: preview the downloaded copy locally instead
+        if (useCloudApi(f.path) && !f.textual) {
+            // a Cloud binary has no editor: preview the downloaded copy loc/save it elsewhere
             val local = previewLocalFile(f) ?: return
             if (FileKinds.of(f.name) == FileKind.MARKDOWN) {
                 onPreviewMarkdown(local.absolutePath)
@@ -209,6 +209,31 @@ class FileLinkOpener internal constructor(private val context: Context, private 
                 runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
                     .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
                     .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
+            }
+            return
+        }
+        if (useCloudApi(f.path)) {
+            // Cloud text/code: the IDE reads and saves cloud:// paths natively (no phone copy needed)
+            busy = "Opening ${f.name}…"
+            progress = null
+            val outcome = try {
+                IdeFileLauncher.open(ai.antigem.data.daemon.IdeApiClient.toCloudIdePath(f.path), f.name, f.size, force, textual = f.textual)
+            } finally {
+                busy = null
+            }
+            when (outcome) {
+                is IdeFileLauncher.Outcome.Opened -> onOpenedInIde()
+                // not text after all (or the IDE could not take it): the cached preview still opens
+                is IdeFileLauncher.Outcome.NeedsConfirm -> previewLocalFile(f)?.let { local ->
+                    runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
+                        .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
+                        .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
+                }
+                is IdeFileLauncher.Outcome.Failed -> previewLocalFile(f)?.let { local ->
+                    runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
+                        .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
+                        .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
+                }
             }
             return
         }

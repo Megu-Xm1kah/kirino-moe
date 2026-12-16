@@ -763,6 +763,57 @@ class MainActivity : ComponentActivity() {
                                                 chatViewModel.onProjectChanged(proj.path)
                                                 previousViewMode = currentViewMode
                                                 currentViewMode = AppViewMode.IDE
+                                            },
+                                            // File Manager → Ask: a fresh phone/Cloud chat with this file or folder prefilled
+                                            onAskAgent = { side, path, isDir ->
+                                                val cloud = side == ai.antigem.data.files.ExplorerSide.CLOUD
+                                                // the invisible Files screen must hand the chat the screen
+                                                if (currentViewMode != AppViewMode.CHAT) previousViewMode = currentViewMode
+                                                val folder = when {
+                                                    !cloud -> null
+                                                    isDir -> path
+                                                    else -> java.io.File(path).parent ?: "/data/workspace"
+                                                }
+                                                if (cloud) {
+                                                    chatViewModel.setNewChatRemoteTarget(true)
+                                                    folder?.let { chatViewModel.selectCloudWorkspace(it) }
+                                                } else {
+                                                    chatViewModel.setNewChatRemoteTarget(false)
+                                                }
+                                                // a cloud chat runs on a Cloud harness, a phone chat on a phone one;
+                                                // both fall back to the first enabled harness of that mode
+                                                val enabled = chatViewModel.enabledAgents.value
+                                                val cloudCapable = listOf(
+                                                    ai.antigem.domain.model.AgentKind.OPENCODE,
+                                                    ai.antigem.domain.model.AgentKind.CODEX,
+                                                    ai.antigem.domain.model.AgentKind.DSH
+                                                )
+                                                val phoneCapable = listOf(
+                                                    ai.antigem.domain.model.AgentKind.AGY,
+                                                    ai.antigem.domain.model.AgentKind.CLAUDE,
+                                                    ai.antigem.domain.model.AgentKind.OPENCODE,
+                                                    ai.antigem.domain.model.AgentKind.CODEX
+                                                )
+                                                val preferred = chatViewModel.newChatAgent.value
+                                                val agent = if (cloud) {
+                                                    preferred.takeIf { it in cloudCapable && it in enabled }
+                                                        ?: cloudCapable.firstOrNull { it in enabled }
+                                                        ?: preferred
+                                                } else {
+                                                    preferred.takeIf { it in phoneCapable && it in enabled }
+                                                        ?: phoneCapable.firstOrNull { it in enabled }
+                                                        ?: preferred
+                                                }
+                                                chatViewModel.startNewChat(agent)
+                                                // the draft follows the new chat's id, so the composer opens with it
+                                                val prompt = if (isDir) "About this folder: $path\n" else "About this file: $path\n"
+                                                chatViewModel.currentConversation.value?.id?.let { id ->
+                                                    chatViewModel.setDraft(
+                                                        id,
+                                                        androidx.compose.ui.text.input.TextFieldValue(prompt, androidx.compose.ui.text.TextRange(prompt.length))
+                                                    )
+                                                }
+                                                currentViewMode = AppViewMode.CHAT
                                             }
                                         )
                                     }

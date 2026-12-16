@@ -1,6 +1,7 @@
 package ai.antigem.data.daemon
 
 import android.util.Log
+import ai.antigem.data.files.FileExplorerApi
 import ai.antigem.data.preferences.AuthPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -17,6 +18,7 @@ import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.TimeUnit
 import ai.antigem.i18n.L
 
@@ -129,6 +131,19 @@ fun computeSha256(content: String): String {
 
 object IdeApiClient {
     private const val TAG = "IdeApiClient"
+
+    /** Marks an IDE path that lives on the Cloud (dsh-bridge) host instead of this phone/the local bridge. */
+    const val CLOUD_PATH_PREFIX = "cloud://"
+
+    fun isCloudPath(path: String): Boolean = path.startsWith(CLOUD_PATH_PREFIX)
+
+    /** Wraps a remote path (`/data/workspace/x.kt`) as an IDE path (`cloud:///data/workspace/x.kt`). */
+    fun toCloudIdePath(remotePath: String): String =
+        if (isCloudPath(remotePath)) remotePath else "$CLOUD_PATH_PREFIX${remotePath.trimStart()}"
+
+    /** The remote path of a Cloud IDE path; any other path is returned unchanged. */
+    fun stripCloudPrefix(path: String): String =
+        if (isCloudPath(path)) path.removePrefix(CLOUD_PATH_PREFIX) else path
     var baseUrl: String
         get() = AuthPreferences.currentBridgeHttpUrl
         set(value) { AuthPreferences.currentBridgeHttpUrl = value }
@@ -438,6 +453,7 @@ object IdeApiClient {
      * sends it anyway and the read stops one byte past the limit), so nothing bigger is ever held in memory.
      */
     suspend fun readFileLimited(path: String, maxBytes: Long): FileReadOutcome {
+        if (isCloudPath(path)) return readCloudFileLimited(stripCloudPrefix(path), maxBytes)
         val url = "$baseUrl/api/file/read?path=${java.net.URLEncoder.encode(path, "UTF-8")}&max=$maxBytes"
         return try {
             client.newCall(Request.Builder().url(url).get().build()).executeCancellable { response ->
@@ -471,10 +487,70 @@ object IdeApiClient {
         }
     }
 
+    /**
+     * Reads a file from the Cloud (dsh-bridge) host into a temporary file, then decodes it as strict UTF-8.
+     * The temp file is always deleted; nothing over [maxBytes] is kept, and binary/invalid UTF-8 content is
+     * reported as a binary [FileReadOutcome.Ok] instead of being mangled.
+     */
+    private suspend fun readCloudFileLimited(remotePath: String, maxBytes: Long): FileReadOutcome {
+        var temp: File? = null
+        return try {
+            val tmp = withContext(Dispatchers.IO) {
+                File.createTempFile("cloud_ide_", ".tmp").also { temp = it }
+            }
+            val r = FileExplorerApi.cloud.download(remotePath, tmp)
+            if (!r.success) return FileReadOutcome.Failed(r.error ?: L.daemon.ideApiClient.readFailed)
+            if (tmp.length() > maxBytes) {
+                return FileReadOutcome.TooLarge(tmp.length(), if (isProbablyBinary(tmp)) "binary" else "text")
+            }
+            val bytes = withContext(Dispatchers.IO) { tmp.readBytes() }
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            val text = try {
+                decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                // not valid UTF-8: a binary file, never a mangled edit buffer
+                return FileReadOutcome.Ok(
+                    FileReadResult(
+                        content = String(bytes, Charsets.ISO_8859_1),
+                        category = "binary",
+                        mimeType = "application/octet-stream"
+                    ),
+                    bytes.size.toLong()
+                )
+            }
+            val binary = text.contains('\u0000')
+            FileReadOutcome.Ok(
+                FileReadResult(
+                    content = text,
+                    category = if (binary) "binary" else "text",
+                    mimeType = if (binary) "application/octet-stream" else "text/plain"
+                ),
+                bytes.size.toLong()
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading cloud file: $remotePath", e)
+            FileReadOutcome.Failed(e.message ?: L.daemon.ideApiClient.readFailed)
+        } finally {
+            temp?.let { runCatching { it.delete() } }
+        }
+    }
+
+    /** A cheap binary sniff: a NUL byte in the first 4 KB. */
+    private fun isProbablyBinary(file: File): Boolean = try {
+        val buf = ByteArray(4096)
+        val n = file.inputStream().use { it.read(buf) }
+        n > 0 && buf.copyOf(n).any { it == 0.toByte() }
+    } catch (_: Exception) {
+        false
+    }
+
     /** The file's text, or null when it cannot be read or is over [READ_SAFETY_CAP_BYTES]. */
     suspend fun readFileDetailed(path: String): FileReadResult? =
         (readFileLimited(path, READ_SAFETY_CAP_BYTES) as? FileReadOutcome.Ok)?.result
-
     suspend fun readFile(path: String): String? = readFileDetailed(path)?.content
 
     suspend fun saveFileDetailed(
@@ -483,6 +559,7 @@ object IdeApiClient {
         expectedHash: String? = null,
         force: Boolean = false
     ): FileSaveResult = withContext(Dispatchers.IO) {
+        if (isCloudPath(path)) return@withContext saveCloudFile(stripCloudPrefix(path), content, expectedHash, force)
         try {
             val payload = kotlinx.serialization.json.buildJsonObject {
                 put("path", kotlinx.serialization.json.JsonPrimitive(path))
@@ -518,6 +595,50 @@ object IdeApiClient {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error saving file: $path", e)
+            FileSaveResult.Error(e.message ?: "Network error saving file")
+        }
+    }
+
+    /**
+     * Writes [content] to the Cloud (dsh-bridge) host. Uploads the UTF-8 bytes with `conflict=overwrite`
+     * (the editor already resolved conflicts against the tab's hash); a hash mismatch is reported as a
+     * [FileSaveResult.Conflict] with the current disk text so the editor's normal conflict UI applies.
+     */
+    private suspend fun saveCloudFile(
+        remotePath: String,
+        content: String,
+        expectedHash: String?,
+        force: Boolean
+    ): FileSaveResult {
+        return try {
+            // the same conflict rule as a local save: the disk copy may not have changed under the editor
+            if (!force && !expectedHash.isNullOrBlank()) {
+                val current = (readFileLimited(toCloudIdePath(remotePath), READ_SAFETY_CAP_BYTES) as? FileReadOutcome.Ok)
+                val diskHash = current?.let { computeSha256(it.result.content) }
+                if (diskHash != null && diskHash != expectedHash) {
+                    return FileSaveResult.Conflict(
+                        diskHash = diskHash,
+                        diskContent = current.result.content,
+                        message = "File on disk has been modified externally"
+                    )
+                }
+            }
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            val upload = FileExplorerApi.cloud.upload(
+                input = { java.io.ByteArrayInputStream(bytes) },
+                length = bytes.size.toLong(),
+                targetPath = remotePath,
+                conflict = "overwrite"
+            )
+            if (upload.success) {
+                FileSaveResult.Success(path = toCloudIdePath(remotePath), hash = computeSha256(content))
+            } else {
+                FileSaveResult.Error(upload.error ?: "Cloud save failed")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving cloud file: $remotePath", e)
             FileSaveResult.Error(e.message ?: "Network error saving file")
         }
     }

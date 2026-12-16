@@ -202,7 +202,9 @@ fun FileExplorer(
     /** The Cloud side (when a remote host is configured); off for pickers whose answer must stay on one side (extract). */
     allowCloudTab: Boolean = true,
     /** Locked to this side (extract destinations, single-side pickers): no side tabs, no switching away. */
-    fixedSide: ExplorerSide? = null
+    fixedSide: ExplorerSide? = null,
+    /** "Ask Agent" in the tree rail / item menu (null hides it). */
+    onAskAgent: ((ExplorerSide, String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     remember { ExplorerPrefs.init(context); PhoneSource.init(context) }
@@ -218,7 +220,18 @@ fun FileExplorer(
     // phone. Phone-only: turned on with the toolbar button. Pickers (dialogs) show the two sides as plain tabs instead.
     val multiTab = allowPhoneTab && !inDialog
     val tabsKey = stateKey + if (phoneTab) ":remote" else ":local"
-    var tabMode by remember { mutableStateOf(multiTab && (phoneTab || ExplorerPrefs.tabMode(stateKey))) }
+    // Tabs are on by default on the main screen (a saved choice still wins: turning them off with the Tab button sticks)
+    val uiPrefs = remember(context) { context.getSharedPreferences("file_explorer_ui", android.content.Context.MODE_PRIVATE) }
+    var tabMode by remember {
+        mutableStateOf(
+            multiTab && fixedSide == null &&
+                uiPrefs.getBoolean("file_explorer_tabs_$stateKey", true)
+        )
+    }
+    // Twig-style tree view: persisted, on by default on the main screen
+    var treeView by remember {
+        mutableStateOf(uiPrefs.getBoolean("file_explorer_tree_mode", true) && fixedSide == null && !inDialog)
+    }
     val tabs = remember { mutableStateListOf<ExplorerTabState>() }
     var activeTab by remember { mutableIntStateOf(0) }
     remember {
@@ -253,8 +266,13 @@ fun FileExplorer(
     val snackbar = remember { SnackbarHostState() }
     val settings by ExplorerPrefs.settings.collectAsState()
     val projects by IdeDaemonManager.projects.collectAsState()
-    // the IDE edits files on the bridge's machine: not this phone's (on the phone tab)
-    val ideAvailable = onOpenedInIde != null && side == ExplorerSide.BRIDGE
+    // the IDE edits files on the bridge's machine and (from the Cloud tab) the remote host's, never this phone's
+    val ideAvailable = onOpenedInIde != null && (side == ExplorerSide.BRIDGE || side == ExplorerSide.CLOUD)
+
+    // ----- Twig tree view: inline expanded folders and the paths being loaded -----
+    // keyed "${side.name}|$path": the listing of one expanded folder, loaded on demand
+    var expandedTree by remember { mutableStateOf<Map<String, List<ExplorerEntry>>>(emptyMap()) }
+    var loadingTreePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     // ----- listing state -----
     var path by remember {
@@ -410,6 +428,7 @@ fun FileExplorer(
     fun setTabsOn(on: Boolean) {
         tabMode = on
         ExplorerPrefs.setTabMode(stateKey, on)
+        uiPrefs.edit().putBoolean("file_explorer_tabs_$stateKey", on).apply()
         if (!on && tabs.size > 1) {
             val keep = tabs.getOrNull(activeTab) ?: ExplorerTabState(nextTabId(), side, path)
             tabs.clear(); tabs.add(keep); activeTab = 0; saveTabs()
@@ -531,7 +550,9 @@ fun FileExplorer(
     fun openInIde(e: ExplorerEntry, force: Boolean = false) {
         scope.launch {
             busy = "Opening ${e.name}…"
-            val r = IdeFileLauncher.open(e.path, e.name, e.size, force)
+            // a Cloud file opens through the IDE's cloud:// paths (Worker 1: IdeApiClient reads and saves them)
+            val idePath = if (side == ExplorerSide.CLOUD) ai.antigem.data.daemon.IdeApiClient.toCloudIdePath(e.path) else e.path
+            val r = IdeFileLauncher.open(idePath, e.name, e.size, force)
             busy = null
             when (r) {
                 is IdeFileLauncher.Outcome.Opened -> onOpenedInIde?.invoke()
@@ -968,6 +989,19 @@ fun FileExplorer(
                                         tint = if (tabMode) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                                 }
                             }
+                            // Twig tree ⇄ classic list/grid (one tap, remembered)
+                            if (fixedSide == null) {
+                                IconButton(onClick = {
+                                    treeView = !treeView
+                                    uiPrefs.edit().putBoolean("file_explorer_tree_mode", treeView).apply()
+                                }) {
+                                    Icon(
+                                        imageVector = if (treeView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.AccountTree,
+                                        contentDescription = if (treeView) L.files.fileExplorer.listView else "Tree view",
+                                        tint = if (treeView) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                    )
+                                }
+                            }
                             IconButton(onClick = { ExplorerPrefs.update { it.copy(grid = !it.grid) } }) {
                                 Icon(if (settings.grid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView, contentDescription = if (settings.grid) L.files.fileExplorer.listView else L.files.fileExplorer.gridView)
                             }
@@ -1190,7 +1224,68 @@ fun FileExplorer(
                     }
                     val rowClick: (ExplorerEntry) -> Unit = { e -> if (selecting) toggle(e) else openEntry(e) }
                     val rowLong: (ExplorerEntry) -> Unit = { e -> toggle(e) }
-                    if (settings.grid) {
+                    if (treeView && !searching) {
+                        // Twig-style: the scrollable tree on the left, the thumb-reachable action rail on the right
+                        Row(Modifier.fillMaxSize()) {
+                            ExplorerTreePane(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                rootPath = path,
+                                rootEntries = visible,
+                                expanded = expandedTree,
+                                loading = loadingTreePaths,
+                                selected = selected.keys,
+                                thumbnails = settings.thumbnails,
+                                onToggleExpand = { folder ->
+                                    val key = "${side.name}|${folder.path}"
+                                    if (expandedTree.containsKey(key)) {
+                                        expandedTree = expandedTree - key
+                                    } else {
+                                        loadingTreePaths = loadingTreePaths + key
+                                        scope.launch {
+                                            src().list(folder.path).onSuccess { l ->
+                                                expandedTree = expandedTree + (key to l.entries)
+                                            }.onFailure { snack(it.message ?: L.files.fileExplorer.cannotOpenFolder) }
+                                            loadingTreePaths = loadingTreePaths - key
+                                        }
+                                    }
+                                },
+                                onOpenFolder = { folder -> go(folder.path) },
+                                onOpenFile = { e -> rowClick(e) },
+                                onLongPress = { e -> rowLong(e) },
+                                onQuickCheck = { e -> toggle(e) },
+                                onPreviewImage = { e -> imageView = e },
+                                quickRoots = buildList {
+                                    TreeQuickRoot(L.files.fileExplorer.internalStorage, ExplorerSide.PHONE, PhoneSource.home)
+                                    TreeQuickRoot(L.common.thisPhone, ExplorerSide.PHONE, PhoneSource.home)
+                                    if (cloudTab) TreeQuickRoot(L.files.fileExplorer.cloud, ExplorerSide.CLOUD, "/data/workspace")
+                                }.distinctBy { it.side to it.path },
+                                onPickQuickRoot = { r ->
+                                    if (r.side != side) {
+                                        if (r.side == ExplorerSide.CLOUD && cloudTab) show(ExplorerSide.CLOUD, r.path)
+                                        else if (r.side == ExplorerSide.PHONE) show(ExplorerSide.PHONE, r.path)
+                                    } else {
+                                        go(r.path)
+                                    }
+                                }
+                            )
+                            ExplorerActionRail(
+                                enabled = busy == null,
+                                canRename = selected.size == 1,
+                                onUp = { if (!goBack()) go(parentOf(path)) },
+                                onSort = { viewOptionsOpen = true },
+                                onRefresh = { expandedTree = emptyMap(); reload(silent = false) },
+                                onNew = { createOpen = true },
+                                onCopy = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else { ExplorerClipboard.set(selected.values.toList(), move = false, side); selected.clear(); snack(L.files.fileExplorer.copiedOpenAFolderAndTap) } },
+                                onMove = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else { ExplorerClipboard.set(selected.values.toList(), move = true, side); selected.clear(); snack(L.files.fileExplorer.cutOpenAFolderAndTap) } },
+                                onCompress = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else compressTargets = selected.values.toList() },
+                                onRename = { selected.values.firstOrNull()?.let { renameTarget = it } },
+                                onDelete = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else deleteTargets = selected.values.toList() },
+                                onSearch = { searching = true },
+                                onShare = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else shareEntries(selected.values.toList()) },
+                                onAskAgent = onAskAgent?.let { ask -> { ask(side, path, selected.values.any { !it.isDir }) } }
+                            )
+                        }
+                    } else if (settings.grid) {
                         val gridState = rememberLazyGridState()
                         val gridCanScroll by remember(gridState) { derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward } }
                         LazyVerticalGrid(

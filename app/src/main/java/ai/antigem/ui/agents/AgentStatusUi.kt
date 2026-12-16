@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Memory
@@ -810,6 +811,7 @@ fun AgentStatusMenu(
     onDismiss: () -> Unit,
     onOpenServerLogs: () -> Unit,
     onRestartServer: (() -> Unit)? = null,
+    onOpenCloudDesktop: (() -> Unit)? = null,
     viewModel: ChatViewModel? = null
 ) {
     var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
@@ -1041,6 +1043,8 @@ fun AgentStatusMenu(
                     apiKey = cloudApiKey,
                     scope = vm.viewModelScope,
                     onMachineStateChanged = { cloudMachineState = it },
+                    // dismiss the menu first so the desktop opens on a clear screen
+                    onOpenCloudDesktop = onOpenCloudDesktop?.let { open -> { onDismiss(); open() } },
                     onWakeComplete = {
                         // the box just came up: refresh the Cloud agent rows so they stop showing the paused error
                         vm.viewModelScope.launch {
@@ -1398,7 +1402,8 @@ private fun InstaBoxStatusBar(
     apiKey: String?,
     scope: kotlinx.coroutines.CoroutineScope,
     onMachineStateChanged: (String?) -> Unit = {},
-    onWakeComplete: () -> Unit = {}
+    onWakeComplete: () -> Unit = {},
+    onOpenCloudDesktop: (() -> Unit)? = null
 ) {
     if (machine.isBlank() || apiKey.isNullOrBlank()) return
     var status by remember(machine) { mutableStateOf<MachineStatus?>(null) }
@@ -1582,6 +1587,23 @@ private fun InstaBoxStatusBar(
                         },
                         spokenLabel = "Sleep $machine"
                     )
+                }
+                if (onOpenCloudDesktop != null) {
+                    // one tap from the card to the desktop itself, next to the Wake/Sleep pill
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(30.dp).clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF38BDF8).copy(alpha = 0.14f))
+                            .clickable(role = Role.Button) { onOpenCloudDesktop() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.DesktopWindows,
+                            contentDescription = "Open Cloud Desktop",
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
             // thin session-cap bar while running and a cap is known

@@ -2725,6 +2725,12 @@ fun ChatScreen(
                                     onDismiss = { statusMenuOpen = false },
                                     onOpenServerLogs = { showLocalServerOutputDialog = true },
                                     onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+                                    // the kirino-lab card's Desktop icon: Kirino's Cloud Desktop screen
+                                    onOpenCloudDesktop = {
+                                        runCatching {
+                                            context.startActivity(ai.antigem.ui.cloud.CloudDesktopActivity.intent(context))
+                                        }
+                                    },
                                     viewModel = viewModel
                                 )
                             }
