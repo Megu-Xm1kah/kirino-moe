@@ -88,6 +88,15 @@ object JarvisDriver {
     /** The chat's own DeepSeek Harness backend. */
     fun dshOf(id: String): ai.antigem.data.agent.dsh.DshChatBackend? = dsh[id]
 
+    /** Every live background OpenCode backend this driver keeps (chat_new/driver chats), by chat id. */
+    fun allOpenCodeBackends(): Map<String, OpenCodeChatBackend> = openCode.toMap()
+
+    /** Every live background Codex backend this driver keeps (chat_new/driver chats), by chat id. */
+    fun allCodexBackends(): Map<String, ai.antigem.data.agent.codex.CodexChatBackend> = codex.toMap()
+
+    /** Every live background DeepSeek Harness backend this driver keeps (chat_new/driver chats), by chat id. */
+    fun allDshBackends(): Map<String, ai.antigem.data.agent.dsh.DshChatBackend> = dsh.toMap()
+
     /** A live backend is kept on this chat. */
     fun isAttached(id: String): Boolean = claude.containsKey(id) || openCode.containsKey(id) || codex.containsKey(id) || dsh.containsKey(id)
 

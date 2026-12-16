@@ -2408,6 +2408,12 @@ object JarvisController {
             JarvisDriver.dshOf(id)?.let { add(dshPerms(it, "manager")) }
             if (JarvisDriver.agentOf(id) == AgentKind.AGY) add(agyOffscreenPerms(id, "manager"))
         }
+        // every other background chat this driver keeps a backend on (ordinary chat_new chats, cloud ones
+        // included): their approvals wait on those private backends, which no screen/task list reaches
+        // (add() dedupes by request key against the entries above and the screen list below)
+        JarvisDriver.allOpenCodeBackends().values.forEach { add(openCodePerms(it, "manager")) }
+        JarvisDriver.allCodexBackends().values.forEach { add(codexPerms(it, "manager")) }
+        JarvisDriver.allDshBackends().values.forEach { add(dshPerms(it, "manager")) }
         // the ViewModel's own OpenCode/Codex backends of both hosts: a cloud chat's approvals wait on the
         // remote backend, a phone chat's on the local one (add() dedupes by request key, tasks/managers added
         // above keep precedence, and the routed screen list below dedupes against these)
