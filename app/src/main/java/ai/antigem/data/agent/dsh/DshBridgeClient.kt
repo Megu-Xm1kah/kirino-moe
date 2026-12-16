@@ -732,10 +732,11 @@ class DshBridgeClient(private val prefs: DshPreferences) {
      * socket closes; the caller reconnects with the last sequence number it saw.
      */
     fun events(since: Long): Flow<DshSocketEvent> = callbackFlow {
+        val hostKey = CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value)
         val wsUrl = url("/ws?since=$since").replaceFirst("http", "ws")
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                CloudCooldownTracker.clear(CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value))
+                CloudCooldownTracker.clear(hostKey)
                 trySend(DshSocketEvent.Opened)
             }
 
@@ -751,7 +752,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
                 if (response != null && !response.isSuccessful) {
-                    CloudCooldownTracker.recordFromError(body, CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value))
+                    CloudCooldownTracker.recordFromError(body, hostKey)
                 }
                 trySend(
                     DshSocketEvent.Closed(
