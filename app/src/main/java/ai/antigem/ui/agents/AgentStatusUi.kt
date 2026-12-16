@@ -825,12 +825,11 @@ fun AgentStatusMenu(
     // own instances only as a fallback when there is no view model.
     val agentPrefs = remember(context) { AgentPreferences(context) }
     val dshPrefs = remember(context) { DshPreferences(context) }
-    val cloudMachineName = remember(context) { CloudDesktopPrefs.machine(context) }
-    val cloudHostKey = remember(context) { CloudCooldownTracker.hostKeyFor((vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).value) }
-    LaunchedEffect(cloudMachineName, cloudHostKey) { cloudMachineState = null }
     val enabledAgents by (vm?.enabledAgents ?: agentPrefs.enabled).collectAsState()
     val dshRemoteUrl by (vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).collectAsState()
     val dshRemoteToken by (vm?.dshPrefs?.remoteToken ?: dshPrefs.remoteToken).collectAsState()
+    // the Cloud host key follows the live remote URL (never a snapshot remembered by context)
+    val cloudHostKey = CloudCooldownTracker.hostKeyFor(dshRemoteUrl)
     // a Cloud host counts as configured only with both its URL and bridge token (like the chat screens)
     val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
@@ -845,6 +844,11 @@ fun AgentStatusMenu(
     }
     val showTabs = cloudConfigured && vm != null
     val onCloudTab = showTabs && cloudTab
+    // Cloud settings can change while the app runs: reload the machine and its key each time the menu
+    // opens (or the tab/URL changes) so a new machine/URL takes effect without restarting the app
+    val cloudMachineName = remember(context, expanded, cloudTab, dshRemoteUrl) { CloudDesktopPrefs.machine(context) }
+    val cloudApiKey = remember(context, expanded, cloudTab, dshRemoteUrl) { CloudDesktopPrefs.loadKey(context) }
+    LaunchedEffect(cloudMachineName, cloudHostKey) { cloudMachineState = null }
     LaunchedEffect(expanded, onCloudTab) {
         // live Cloud statuses need the remote backends running: start them on demand (idempotent)
         if (expanded && onCloudTab && vm != null) {
@@ -1034,7 +1038,7 @@ fun AgentStatusMenu(
                 InstaBoxStatusBar(
                     machine = cloudMachineName,
                     hostKey = cloudHostKey,
-                    apiKey = remember(context) { CloudDesktopPrefs.loadKey(context) },
+                    apiKey = cloudApiKey,
                     scope = vm.viewModelScope,
                     onMachineStateChanged = { cloudMachineState = it },
                     onWakeComplete = {

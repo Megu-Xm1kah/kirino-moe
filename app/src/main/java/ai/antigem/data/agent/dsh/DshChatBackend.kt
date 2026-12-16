@@ -218,6 +218,7 @@ class DshChatBackend(
     private var lastSeq = -1L
     private var loopJob: Job? = null
     private var eventsJob: Job? = null
+    private var autoConnectJob: Job? = null
     private var emitJob: Job? = null
     private var refreshJob: Job? = null
     private var startJob: Job? = null
@@ -249,53 +250,105 @@ class DshChatBackend(
     fun start() {
         // the remote host's dsh may call this phone's MCP endpoints back over the relay (no-op when unconfigured)
         DshMcpRelayClient.syncConfig(application)
-        if (loopJob?.isActive == true) return
-        loopJob = backendScope.launch {
-            refreshStatus()
-            if (_status.value?.installed == true) {
-                settings.load()
-                refreshSkills()
-                refreshApprovals()
-            }
-            while (isActive) {
-                refreshSessions()
-                delay(if (_state.value == DshState.READY) 60_000 else 15_000)
-                if (_state.value != DshState.READY) refreshStatus()
-            }
-        }
-        eventsJob = backendScope.launch(worker) {
-            var backoff = 1_000L
-            while (isActive) {
-                // remote bridge not configured yet: wait and re-check instead of failing the flow at once
-                if (!prefs.isRemoteConfigured()) {
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(60_000L)
-                    continue
-                }
-                var off = false
-                client.events(if (lastSeq >= 0) lastSeq + 1 else -1).collect { ev ->
-                    when (ev) {
-                        is DshSocketEvent.Opened -> backoff = 1_000L
-                        is DshSocketEvent.Frame -> handleFrame(ev.frame)
-                        is DshSocketEvent.Closed -> {
-                            if (ev.disabled) { _state.value = DshState.DISABLED; off = true }
-                            if (ev.outdated) { _state.value = DshState.OUTDATED; off = true }
-                            if (!off && _state.value == DshState.READY) backendScope.launch { refreshStatus() }
-                        }
+        if (autoConnectJob?.isActive != true) {
+            // follow autoConnectCloud: off pauses background polling/events so a suspended InstaBox box is
+            // never auto-woken; on resumes them (explicit actions can still opt in per call)
+            autoConnectJob = backendScope.launch {
+                prefs.autoConnectCloud.collect { on ->
+                    if (on) {
+                        startBackgroundLoops()
+                    } else {
+                        // turning auto-connect off stops any explicit opt-in and cancels background
+                        // polling and socket reconnects at once
+                        explicitRequest = false
+                        stopBackgroundLoops()
                     }
                 }
-                // the live partial step can't be finished from here: the saved events replace it after the reconnect
-                if (transcript.clearLive()) emitNow()
-                delay(if (off) 60_000 else backoff)
-                backoff = (backoff * 2).coerceAtMost(15_000L)
+            }
+        }
+        startBackgroundLoops()
+    }
+
+    /**
+     * Starts the background status poller and event stream unless autoConnectCloud is off (when off
+     * nothing dials the remote host on its own). Explicit user actions restart them regardless.
+     */
+    private fun startBackgroundLoops() {
+        if (!prefs.autoConnectCloud.value && !explicitRequest) return
+        // (called from an explicit action with autoConnectCloud off: runs until the next toggle/stop)
+        if (loopJob?.isActive != true) {
+            loopJob = backendScope.launch {
+                refreshStatus()
+                if (_status.value?.installed == true) {
+                    settings.load()
+                    refreshSkills()
+                    refreshApprovals()
+                }
+                while (isActive) {
+                    refreshSessions()
+                    delay(if (_state.value == DshState.READY) 60_000 else 15_000)
+                    if (_state.value != DshState.READY) refreshStatus()
+                }
+            }
+        }
+        if (eventsJob?.isActive != true) {
+            eventsJob = backendScope.launch(worker) {
+                var backoff = 1_000L
+                while (isActive) {
+                    // autoConnectCloud off: never dial the gateway behind the user's back
+                    if (!prefs.autoConnectCloud.value && !explicitRequest) {
+                        delay(1_000L)
+                        continue
+                    }
+                    // remote bridge not configured yet: wait and re-check instead of failing the flow at once
+                    if (!prefs.isRemoteConfigured()) {
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(60_000L)
+                        continue
+                    }
+                    var off = false
+                    client.events(if (lastSeq >= 0) lastSeq + 1 else -1).collect { ev ->
+                        when (ev) {
+                            is DshSocketEvent.Opened -> backoff = 1_000L
+                            is DshSocketEvent.Frame -> handleFrame(ev.frame)
+                            is DshSocketEvent.Closed -> {
+                                if (ev.disabled) { _state.value = DshState.DISABLED; off = true }
+                                if (ev.outdated) { _state.value = DshState.OUTDATED; off = true }
+                                if (!off && _state.value == DshState.READY) backendScope.launch { refreshStatus() }
+                            }
+                        }
+                    }
+                    // the live partial step can't be finished from here: the saved events replace it after the reconnect
+                    if (transcript.clearLive()) emitNow()
+                    delay(if (off) 60_000 else backoff)
+                    backoff = (backoff * 2).coerceAtMost(15_000L)
+                }
             }
         }
     }
 
-    /** dsh was turned off: stop everything and forget its chats. */
-    fun stop() {
+    /** Stops the background polling loops (called when autoConnectCloud turns off). */
+    private fun stopBackgroundLoops() {
         loopJob?.cancel(); loopJob = null
         eventsJob?.cancel(); eventsJob = null
+    }
+
+    /**
+     * An explicit user action (Refresh/Start, opening or sending in a DSH chat): let the background
+     * loops run for this session even while autoConnectCloud is off, until the next stop()/toggle.
+     */
+    @Volatile private var explicitRequest = false
+
+    private fun allowExplicitRequest() {
+        explicitRequest = true
+        startBackgroundLoops()
+    }
+
+    /** dsh was turned off: stop everything and forget its chats. */
+    fun stop() {
+        explicitRequest = false
+        autoConnectJob?.cancel(); autoConnectJob = null
+        stopBackgroundLoops()
         detach()
         _conversations.value = emptyList()
         backendScope.launch(worker) { localConversations.clear() }
@@ -315,6 +368,8 @@ class DshChatBackend(
     }
 
     override fun retryConnections() {
+        // one-shot retry/refresh (user tap, or the network coming back): allowed even when
+        // autoConnectCloud is off, but it does not start the background polling loops again
         backendScope.launch {
             refreshStatus(showProgress = true)
             settings.load()
@@ -325,6 +380,8 @@ class DshChatBackend(
     }
 
     override fun onAppForegrounded() {
+        // app foregrounded is automatic: respect autoConnectCloud (no background ping when off)
+        if (!prefs.autoConnectCloud.value && !explicitRequest) return
         backendScope.launch {
             if (_state.value != DshState.READY) refreshStatus()
             refreshSessions()
@@ -466,6 +523,8 @@ class DshChatBackend(
 
     /** Starts dsh in the background when it is not running (a dsh chat was opened): the first message is faster then. */
     private fun ensureStarted() {
+        // user opened/typed in a DSH chat: explicit, allowed even with autoConnectCloud off
+        allowExplicitRequest()
         // stopped by the user: it stays stopped until they start it
         if (_status.value?.stopped_by_user == true) return
         if (_state.value != DshState.READY || startJob?.isActive == true) return
@@ -696,6 +755,8 @@ class DshChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        // the user explicitly opened a DSH chat
+        allowExplicitRequest()
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.dshChatBackend.deepseekHarnessChat, sessionId = id, agent = AgentKind.DSH)
         store.currentConversation.value = conv
@@ -861,6 +922,8 @@ class DshChatBackend(
     }
 
     private fun sendNow(conv: Conversation, content: String, atts: List<ChatAttachment>) {
+        // sending in a DSH chat is explicit: allowed even with autoConnectCloud off
+        allowExplicitRequest()
         val text = content.trim()
         val command = commandOf(text)
         if (command != null && _status.value?.running != true) _toasts.tryEmit(L.agent.dshChatBackend.startingFirst)

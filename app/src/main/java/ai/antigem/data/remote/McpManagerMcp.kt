@@ -24,6 +24,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.JsonArray as KJsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -204,13 +205,25 @@ object McpManagerMcp {
     /** Snapshot of one agent's successful listing: [snapshot] is the JSONArray text, parsed fresh on every read. */
     private data class CachedAgentList(val snapshot: String, val fetchedAtMs: Long)
 
-    /** Successful lists per agent, short-lived so a repeated mcp_list does not re-probe slow harnesses. */
+    /** Cache key: the agent plus the host it was probed against, so switching hosts never serves the old host's list. */
+    private data class CacheKey(val agent: Agent, val hostKey: String)
+
+    /** Successful lists per agent+host, short-lived so a repeated mcp_list does not re-probe slow harnesses. */
     private val CACHE_TTL_MS = 15_000L
-    private val cache = ConcurrentHashMap<Agent, CachedAgentList>()
+    private val cache = ConcurrentHashMap<CacheKey, CachedAgentList>()
+    // bumped on every invalidation; a probe started before it may not write stale data into the cache afterwards
+    private val cacheGeneration = AtomicLong(0)
 
     /** Drops the cached list for [agent] (or every agent when null): called on every mutation and refresh. */
     private fun invalidateCache(agent: Agent? = null) {
-        if (agent == null) cache.clear() else cache.remove(agent)
+        cacheGeneration.incrementAndGet()
+        if (agent == null) cache.clear() else cache.keys.removeAll { it.agent == agent }
+    }
+
+    /** The host identity an agent's list is probed against (the normalized remote URL for the Cloud host, "local" otherwise). */
+    private fun hostKeyFor(context: Context, agent: Agent): String = when (agent) {
+        Agent.DSH -> DshPreferences(context).remoteUrl.value.trim().trimEnd('/').lowercase().ifBlank { "local" }
+        else -> "local"
     }
 
     private suspend fun list(context: Context, args: JSONObject): JSONObject {
@@ -224,16 +237,22 @@ object McpManagerMcp {
                     val entry = JSONObject().put("agent", agent.id)
                     val startedAt = System.currentTimeMillis()
                     val now = startedAt
-                    val hit = if (fresh) null else cache[agent]?.takeIf { now - it.fetchedAtMs < CACHE_TTL_MS }
+                    val key = CacheKey(agent, hostKeyFor(context, agent))
+                    val hit = if (fresh) null else cache[key]?.takeIf { now - it.fetchedAtMs < CACHE_TTL_MS }
                     if (hit != null) {
                         entry.put("servers", JSONArray(hit.snapshot))
                         entry.put("cached", true)
                         entry.put("duration_ms", System.currentTimeMillis() - startedAt)
                     } else {
                         try {
+                            // capture the generation before probing: a mutation/refresh during the probe bumps it,
+                            // and this probe's (possibly stale) result must then not enter the cache
+                            val gen = cacheGeneration.get()
                             val servers = listAgent(context, agent)
-                            // only successful results are cached, so a recovered harness answers immediately
-                            cache[agent] = CachedAgentList(servers.toString(), System.currentTimeMillis())
+                            if (cacheGeneration.get() == gen) {
+                                // only successful results are cached, so a recovered harness answers immediately
+                                cache[key] = CachedAgentList(servers.toString(), System.currentTimeMillis())
+                            }
                             entry.put("servers", servers)
                             entry.put("cached", false)
                             entry.put("duration_ms", System.currentTimeMillis() - startedAt)

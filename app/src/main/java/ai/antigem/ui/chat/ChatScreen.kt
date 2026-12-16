@@ -1732,7 +1732,7 @@ fun ChatScreen(
     var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
     // live references for the scroll callbacks / snapshot flows (they capture once, the flags change every scroll)
-    val shouldAutoScrollNow = rememberUpdatedState(shouldAutoScroll)
+    val disableAutoScroll = rememberUpdatedState { shouldAutoScroll = false }
     val isUserDraggingNow = rememberUpdatedState(isUserDragging)
     // catches an upward drag the moment it starts (even near the bottom), before FollowTail can snap back
     val scrollAwayLatch = remember(listState) {
@@ -1740,7 +1740,7 @@ fun ChatScreen(
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 // available.y > 0 scrolls the content up (finger moves down): the user is moving away from the end
                 if (source == NestedScrollSource.UserInput && available.y > 0f) {
-                    shouldAutoScrollNow.value = false
+                    disableAutoScroll.value()
                 }
                 return Offset.Zero
             }

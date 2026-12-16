@@ -421,10 +421,11 @@ class AndroidLocalBridgeServer private constructor() {
         val method = request.optString("method")
         val allowed = KirinoMcpAccess.allowed(context, profile)
         val compact = KirinoMcpAccess.isCompactMode(context, profile)
-        // a compact meta-tool call answers as a normal tool result (text content), so every MCP client reads it
+        // a compact meta-tool call answers as a normal tool result (text content), so every MCP client reads it;
+        // isError is explicit in both directions so a success is never mistaken for an error and a failure is never hidden
         fun toolTextPayload(obj: JSONObject): JSONObject = JSONObject().apply {
             put("content", JSONArray().put(JSONObject().put("type", "text").put("text", obj.toString(2))))
-            if (obj.optBoolean("ok") == false) put("isError", true)
+            put("isError", obj.has("ok") && !obj.optBoolean("ok", true))
         }
         return when (method) {
             "initialize" -> response(JSONObject()
@@ -567,6 +568,7 @@ class AndroidLocalBridgeServer private constructor() {
         }
         val shown = filtered.take(limit)
         return JSONObject().apply {
+            put("ok", true)
             put("count", filtered.size)
             put("returned", shown.size)
             if (filtered.size > shown.size) put("has_more", true)
@@ -648,7 +650,7 @@ class AndroidLocalBridgeServer private constructor() {
                 } else if (result != null && result.optBoolean("isError", false)) {
                     put("ok", false)
                     put("result", result)
-                    put("error", result.optJSONArray("content")?.optJSONObject(0)?.optString("text")?.take(400) ?: "tool reported an error")
+                    put("error", toolResultErrorText(result))
                 } else {
                     put("ok", true)
                     put("result", result ?: JSONObject())
@@ -665,6 +667,7 @@ class AndroidLocalBridgeServer private constructor() {
             List(calls.length()) { i -> one(i, calls.optJSONObject(i)) }
         }
         return JSONObject().apply {
+            put("ok", true)
             put("compact", true)
             put("parallel", parallel)
             put("count", results.size)
@@ -673,7 +676,21 @@ class AndroidLocalBridgeServer private constructor() {
         }
     }
 
-    /** Wraps a JSON-RPC result/error object as the tool's own result payload for compact meta-tools. */
+    /** The error line carried by an MCP tool result's content, or a generic one when none is found. */
+    private fun toolResultErrorText(result: JSONObject): String {
+        val content = result.optJSONArray("content") ?: return "tool reported an error"
+        for (i in 0 until content.length()) {
+            val text = content.optJSONObject(i)?.optString("text").orEmpty().trim()
+            if (text.isNotEmpty()) return text.take(400)
+        }
+        return "tool reported an error"
+    }
+
+    /**
+     * Wraps a JSON-RPC result/error object as the tool's own result payload for compact meta-tools. Both
+     * failure shapes are errors: a JSON-RPC `error` object and an MCP tool result with `isError: true`
+     * (which carries the failure text in its content), never masked as `ok = true`.
+     */
     private fun runResultObj(rpc: JSONObject): JSONObject {
         val err = rpc.optJSONObject("error")
         if (err != null) {
@@ -684,6 +701,13 @@ class AndroidLocalBridgeServer private constructor() {
             }
         }
         val inner = rpc.optJSONObject("result")
+        if (inner != null && inner.optBoolean("isError", false)) {
+            return JSONObject().apply {
+                put("ok", false)
+                put("error", toolResultErrorText(inner))
+                put("result", inner)
+            }
+        }
         return JSONObject().apply {
             put("ok", true)
             put("result", inner ?: JSONObject())
