@@ -109,6 +109,7 @@ import ai.antigem.ui.components.LocalTerminalContent
 import ai.antigem.ui.settings.LocalToolsInstallDialog
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.ui.drawer.ChatHistoryDrawer
+import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.models.ModelSelectorBottomSheet
 import ai.antigem.ui.models.ThinkingSelectorBottomSheet
 import ai.antigem.ui.settings.SettingsDialog
@@ -376,6 +377,14 @@ private fun NewChatHostSwitcher(
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
         }
     )
+    // the cloud glyph itself is sky-blue in every state (dimmed only while disabled), like the title's cloud icon
+    val cloudIcon by animateColorAsState(
+        when {
+            cloudSelected -> Color(0xFF38BDF8)
+            !cloudEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            else -> Color(0xFF38BDF8).copy(alpha = 0.72f)
+        }
+    )
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
@@ -422,7 +431,7 @@ private fun NewChatHostSwitcher(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.5.dp))
+                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = cloudIcon, modifier = Modifier.size(15.5.dp))
                     Text(
                         L.chat.remoteTarget.cloud,
                         color = cloudContent,
@@ -2435,6 +2444,7 @@ fun ChatScreen(
 
                         val isChatStarted = messages.isNotEmpty()
                         val isCloudChat = ai.antigem.ui.dsh.isDshChatOnScreen() || activeRemoteTarget
+                        val titleAgent = currentConv?.agent ?: newChatAgent
                         val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects, isCloudChat) {
                             val convUri = currentConv?.workspaceUri
                             if (currentConv?.isCloud == true) {
@@ -2481,15 +2491,17 @@ fun ChatScreen(
                                 }
                             ) { chatTitle ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AgentMark(titleAgent, size = 18.dp)
                                     if (isCloudChat) {
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Icon(
                                             Icons.Filled.Cloud,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(15.dp)
+                                            tint = Color(0xFF38BDF8),
+                                            modifier = Modifier.size(14.5.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                     }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = chatTitle,
                                         fontSize = 16.sp,

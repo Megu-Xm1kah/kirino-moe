@@ -624,7 +624,7 @@ fun AgentStatusRow(
                     Icon(
                         Icons.Filled.Cloud,
                         contentDescription = L.chat.remoteTarget.cloud,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        tint = Color(0xFF38BDF8).copy(alpha = 0.9f),
                         modifier = Modifier.size(14.dp)
                     )
                 }

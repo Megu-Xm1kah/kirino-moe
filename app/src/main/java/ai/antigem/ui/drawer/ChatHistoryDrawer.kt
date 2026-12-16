@@ -1218,7 +1218,7 @@ fun ChatHistoryDrawer(
                     Icon(
                         imageVector = Icons.Filled.Cloud,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = Color(0xFF38BDF8),
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -2409,7 +2409,7 @@ private fun ChatHistoryItemRow(
                     Icon(
                         imageVector = Icons.Filled.Cloud,
                         contentDescription = L.chat.remoteTarget.cloud,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        tint = Color(0xFF38BDF8).copy(alpha = 0.9f),
                         modifier = Modifier.size(14.5.dp)
                     )
                 }
