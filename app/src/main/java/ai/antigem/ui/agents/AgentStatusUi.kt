@@ -93,6 +93,7 @@ import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
@@ -798,14 +799,17 @@ fun AgentStatusMenu(
     var showStopAllConfirm by remember { mutableStateOf(false) }
     var showStopAllCloudConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    // the view model keeps its AgentPreferences private, so this menu reads its own instance of the same prefs
+    val vm = viewModel
+    // Prefer the view model's own preference flows so this menu never drifts from the app's state;
+    // own instances only as a fallback when there is no view model.
     val agentPrefs = remember(context) { AgentPreferences(context) }
     val dshPrefs = remember(context) { DshPreferences(context) }
-    val dshRemoteUrl by dshPrefs.remoteUrl.collectAsState()
-    val cloudConfigured = dshRemoteUrl.isNotBlank()
-    val enabledAgents by agentPrefs.enabled.collectAsState()
+    val enabledAgents by (vm?.enabledAgents ?: agentPrefs.enabled).collectAsState()
+    val dshRemoteUrl by (vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).collectAsState()
+    val dshRemoteToken by (vm?.dshPrefs?.remoteToken ?: dshPrefs.remoteToken).collectAsState()
+    // a Cloud host counts as configured only with both its URL and bridge token (like the chat screens)
+    val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
-    val vm = viewModel
     // Phone | Cloud tabs (only when a Cloud host is configured): each tab lists strictly its own harnesses.
     // The default follows the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
     var cloudTab by remember { mutableStateOf(false) }
@@ -841,9 +845,11 @@ fun AgentStatusMenu(
     val serverRestarting = serverStatus is LocalServerStatus.Starting
     // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
     // OpenCode/Codex rebuilt from the explicitly local backends. Never DSH.
-    fun rewirePhone(entry: AgentStatusEntry): AgentStatusEntry = entry.copy(
+    // Start (and the offline/start pills) go through startLocalHarness; Restart keeps each harness's own
+    // restart (the hub restart / Claude restart), never a plain start.
+    fun rewirePhone(entry: AgentStatusEntry, onRestart: () -> Unit): AgentStatusEntry = entry.copy(
         onStart = { startLocalHarness(context, vm!!, entry.agent) },
-        onRestart = { startLocalHarness(context, vm!!, entry.agent) },
+        onRestart = onRestart,
         action = entry.action?.let { act ->
             if (act.label == L.common.start || act.label == L.common.restart) {
                 AgentStatusAction(act.label) { startLocalHarness(context, vm!!, entry.agent) }
@@ -856,12 +862,20 @@ fun AgentStatusMenu(
         val origOc = entries.find { it.agent == AgentKind.OPENCODE }
         val origCx = entries.find { it.agent == AgentKind.CODEX }
         listOfNotNull(
-            entries.find { it.agent == AgentKind.AGY }?.let { rewirePhone(it) },
-            entries.find { it.agent == AgentKind.CLAUDE }?.let { rewirePhone(it) },
+            entries.find { it.agent == AgentKind.AGY }?.let {
+                rewirePhone(it) {
+                    if (AgyBridgeService.instance.systemConnectionState.value is SystemConnectionState.Connected) {
+                        BridgeInfo.controlHub("restart")
+                    } else {
+                        onRestartServer?.invoke() ?: LocalServerManager.restartServer(context)
+                    }
+                }
+            },
+            entries.find { it.agent == AgentKind.CLAUDE }?.let { rewirePhone(it) { vm.claudeAccount.restartServer() } },
             origOc?.let {
                 openCodeStatusEntry(
                     state = localOcState, status = localOcStatus, serverRestarting = serverRestarting,
-                    onSetup = { it.action?.onClick?.invoke() },
+                    onSetup = { vm.openCodeBackend.startCliJob("install") },
                     onRestartServer = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
                     onRetry = { vm.openCodeBackend.retryConnections() },
                     onStart = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
@@ -873,7 +887,8 @@ fun AgentStatusMenu(
                 codexStatusEntry(
                     state = localCxState, status = localCxStatus, account = localCxAccount,
                     serverRestarting = serverRestarting,
-                    onSetup = { it.action?.onClick?.invoke() },
+                    onSetup = { vm.codexBackend.startCliJob("install") },
+                    onSignIn = { vm.codexBackend.startLogin(deviceCode = AuthPreferences.currentRemoteMode) },
                     onRestartServer = { startLocalHarness(context, vm, AgentKind.CODEX) },
                     onRetry = { vm.codexBackend.retryConnections() },
                     onStart = { startLocalHarness(context, vm, AgentKind.CODEX) },
@@ -901,6 +916,7 @@ fun AgentStatusMenu(
             if (AgentKind.CODEX in enabledAgents) codexStatusEntry(
                 state = remoteCxState, status = remoteCxStatus, account = remoteCxAccount, serverRestarting = false,
                 onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onSignIn = { vm.remoteCodexBackend.startLogin(deviceCode = true) },
                 onRestartServer = { vm.remoteCodexBackend.restartServer() },
                 onRetry = { vm.remoteCodexBackend.retryConnections() },
                 onStart = { vm.remoteCodexBackend.restartServer() },
@@ -1361,11 +1377,14 @@ fun startLocalHarness(context: Context, viewModel: ChatViewModel, agent: AgentKi
     }
     val disabledByFlags = (agent == AgentKind.OPENCODE &&
         viewModel.openCodeBackend.state.value == OpenCodeState.DISABLED) ||
-        (agent == AgentKind.CODEX && viewModel.codexBackend.state.value == CodexState.DISABLED)
+        (agent == AgentKind.CODEX && viewModel.codexBackend.state.value == CodexState.DISABLED) ||
+        (agent == AgentKind.CLAUDE && viewModel.claudeAccount.state.value == ClaudeStatus.BRIDGE_OUTDATED)
     if (disabledByFlags) {
-        // the bridge was launched without this harness (auto-start selection): a restart brings it back
-        LocalServerManager.restartServer(context)
+        // The bridge was launched without this harness (auto-start selection), or is too old for Claude:
+        // a restart brings it back. Await the restart itself first — checking status for Running right
+        // after a fire-and-forget restart would match the still-Running previous bridge.
         viewModel.viewModelScope.launch {
+            runCatching { LocalServerManager.restartServerAndWait(context) }
             withTimeoutOrNull(20_000L) {
                 LocalServerManager.status.first { it is LocalServerStatus.Running }
             }
@@ -1394,7 +1413,16 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
  */
 private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKind) {
     when (agent) {
-        AgentKind.AGY -> if (viewModel.hubStatus.value.stoppedByUser) BridgeInfo.controlHub("start")
+        AgentKind.AGY -> {
+            // hubStatus is cached and can lag a fresh bridge: wait until the bridge connection itself
+            // is up, then decide from the freshest hub state (this path only runs on an explicit start,
+            // so a hub that is not online yet gets the start too)
+            withTimeoutOrNull(15_000L) {
+                AgyBridgeService.instance.systemConnectionState.first { it is SystemConnectionState.Connected }
+            }
+            val hub = viewModel.hubStatus.value
+            if (hub.stoppedByUser || hub.status != "online") BridgeInfo.controlHub("start")
+        }
         AgentKind.CLAUDE -> if ((freshClaudeStoppedByUser() ?: viewModel.claudeAccount.status.value?.stopped_by_user) == true) {
             viewModel.claudeAccount.startServer()
         }
