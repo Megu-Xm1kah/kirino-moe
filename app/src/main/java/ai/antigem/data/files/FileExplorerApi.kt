@@ -362,19 +362,33 @@ object CloudFileExplorerApi {
             .writeTimeout(10, TimeUnit.MINUTES)
             .build()
 
-        private fun cloudBase(): HttpUrl? = dshRemoteBaseUrl(DshPreferences.remoteSnapshot().first)
+        /**
+         * The validated host+token pair from ONE snapshot read, or null when either half is missing: every
+         * authenticated cloud request is built from this pair, so a request with a blank token can never go out.
+         */
+        private fun remoteAuth(): Pair<HttpUrl, String>? {
+            val (url, token) = DshPreferences.remoteSnapshot()
+            val base = dshRemoteBaseUrl(url) ?: return null
+            val tok = token.trim()
+            if (tok.isBlank()) return null
+            return base to tok
+        }
 
-        private fun cloudToken(): String = DshPreferences.remoteSnapshot().second.trim()
+        /** A stable host identifier (scheme://host:port of the configured remote URL) for cache keys. */
+        fun hostKey(): String {
+            val (url, _) = DshPreferences.remoteSnapshot()
+            return dshRemoteBaseUrl(url)?.let { "${it.scheme}://${it.host}:${it.port}" }.orEmpty()
+        }
 
         private fun cloudNotConfigured(): JSONObject = JSONObject()
             .put("error", "Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
 
-        /** An authenticated builder for a cloud route (path with query), or null when no host is configured. */
+        /** An authenticated builder for a cloud route (path with query), or null when no valid host+token pair exists. */
         private fun cloudBuilder(path: String): Request.Builder? {
-            val base = cloudBase() ?: return null
+            val (base, token) = remoteAuth() ?: return null
             val (routePath, routeQuery) = dshRouteParts(path)
             val url = dshRemoteUrl(base, routePath, routeQuery).toString()
-            return dshApplyAuth(Request.Builder().url(url), base, cloudToken())
+            return dshApplyAuth(Request.Builder().url(url), base, token)
         }
 
         private suspend fun cloudGet(path: String, c: OkHttpClient = cloudClient): Pair<Int, JSONObject?> = withContext(Dispatchers.IO) {
@@ -406,14 +420,14 @@ object CloudFileExplorerApi {
 
         /** URL that streams a cloud file's bytes (the InstaBox gate token is stripped into headers, never the query). */
         fun rawUrl(path: String): String {
-            val base = cloudBase() ?: return ""
+            val (base, _) = remoteAuth() ?: return ""
             return dshRemoteUrl(base, "/api/fs/raw", listOf("path" to path)).toString()
         }
 
         /** The exact bridge auth headers for cloud URLs (Coil image loads), from the same logic requests use. */
         fun authHeaders(): Map<String, String> {
-            val base = cloudBase() ?: return emptyMap()
-            val req = dshApplyAuth(Request.Builder().url("http://127.0.0.1/"), base, cloudToken()).build()
+            val (base, token) = remoteAuth() ?: return emptyMap()
+            val req = dshApplyAuth(Request.Builder().url("http://127.0.0.1/"), base, token).build()
             return listOf("Authorization", "X-Dsh-Token").mapNotNull { name ->
                 req.header(name)?.takeIf { it.isNotBlank() && it != "Bearer" }?.let { name to it }
             }.toMap()

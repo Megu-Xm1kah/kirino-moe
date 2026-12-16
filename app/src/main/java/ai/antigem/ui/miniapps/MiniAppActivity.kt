@@ -308,6 +308,8 @@ open class MiniAppActivity : ComponentActivity(), MiniAppHost {
         val picked = try { d.await() } finally { folderPick = null } ?: return null
         val (path, side) = picked
         val remote = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
+        if (side == ai.antigem.data.files.ExplorerSide.CLOUD)
+            throw ai.antigem.data.miniapps.MiniAppError("NotAllowedError", "Pick a folder on this phone, not on the cloud host")
         if (remote && side == ai.antigem.data.files.ExplorerSide.BRIDGE)
             throw ai.antigem.data.miniapps.MiniAppError("NotAllowedError", "Pick a folder on this phone, not on the PC / server")
         // the explorer's "~" is the Termux home on its main side and shared storage on the phone tab
@@ -525,9 +527,13 @@ open class MiniAppActivity : ComponentActivity(), MiniAppHost {
                         title = title,
                         confirmLabel = L.miniapps.miniAppActivity.giveAccessToThisFolder,
                         onConfirmFolder = { path -> d.complete(path to ai.antigem.data.files.ExplorerSide.BRIDGE) },
-                        onConfirmFolderAt = { path, side -> d.complete(path to side) },
+                        // a cloud folder can never become a local File for the mini app: reject it outright
+                        onConfirmFolderAt = { path, side ->
+                            if (side == ai.antigem.data.files.ExplorerSide.CLOUD) d.complete(null) else d.complete(path to side)
+                        },
                         showClipboard = false,
                         allowPhoneTab = true,
+                        allowCloudTab = false,
                         initialSide = ai.antigem.data.files.ExplorerSide.PHONE,
                     )
                 }

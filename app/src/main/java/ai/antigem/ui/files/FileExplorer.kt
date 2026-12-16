@@ -196,8 +196,7 @@ fun FileExplorer(
     val dshPrefs = remember(context) { DshPreferences(context) }
     val remoteUrl by dshPrefs.remoteUrl.collectAsState()
     val remoteToken by dshPrefs.remoteToken.collectAsState()
-    val cloudTab = remoteUrl.isNotBlank() && remoteToken.isNotBlank()
-    val cloudSideAvailable = cloudTab && allowCloudTab
+    val cloudTab = allowCloudTab && remoteUrl.isNotBlank() && remoteToken.isNotBlank()
 
     // ----- tabs (the Files screen): each its own folder. Server / PC: always, starting with the bridge's machine and this
     // phone. Phone-only: turned on with the toolbar button. Pickers (dialogs) show the two sides as plain tabs instead.
@@ -211,12 +210,12 @@ fun FileExplorer(
             val (saved, active) = ExplorerPrefs.tabs(tabsKey)
             saved.forEach { (sideName, p) ->
                 val sd = runCatching { ExplorerSide.valueOf(sideName) }.getOrNull()
-                if (sd != null && (sd == ExplorerSide.BRIDGE || (sd == ExplorerSide.PHONE && phoneTab) || (sd == ExplorerSide.CLOUD && cloudSideAvailable))) tabs.add(ExplorerTabState(nextTabId(), sd, p))
+                if (sd != null && (sd == ExplorerSide.BRIDGE || (sd == ExplorerSide.PHONE && phoneTab) || (sd == ExplorerSide.CLOUD && cloudTab))) tabs.add(ExplorerTabState(nextTabId(), sd, p))
             }
             if (tabs.isEmpty()) {
                 tabs.add(ExplorerTabState(nextTabId(), ExplorerSide.BRIDGE, ExplorerPrefs.lastPath(stateKey) ?: "~"))
                 if (phoneTab) tabs.add(ExplorerTabState(nextTabId(), ExplorerSide.PHONE, ExplorerPrefs.lastPath("$stateKey:phone") ?: "~"))
-                if (cloudSideAvailable) tabs.add(ExplorerTabState(nextTabId(), ExplorerSide.CLOUD, ExplorerPrefs.lastPath("$stateKey:cloud") ?: "/data/workspace"))
+                if (cloudTab) tabs.add(ExplorerTabState(nextTabId(), ExplorerSide.CLOUD, ExplorerPrefs.lastPath("$stateKey:cloud") ?: "/data/workspace"))
             }
             activeTab = active.coerceIn(0, tabs.lastIndex)
             if (!tabMode && tabs.size > 1) { val keep = tabs[activeTab]; tabs.clear(); tabs.add(keep); activeTab = 0 }
@@ -225,7 +224,7 @@ fun FileExplorer(
     }
     val showTabs = multiTab && tabMode
 
-    val initialSideOk = initialSide == ExplorerSide.BRIDGE || (initialSide == ExplorerSide.PHONE && phoneTab) || (initialSide == ExplorerSide.CLOUD && cloudSideAvailable)
+    val initialSideOk = initialSide == ExplorerSide.BRIDGE || (initialSide == ExplorerSide.PHONE && phoneTab) || (initialSide == ExplorerSide.CLOUD && cloudTab)
     var side by remember { mutableStateOf(if (multiTab && tabs.isNotEmpty()) tabs[activeTab].side else if (initialSideOk) initialSide else ExplorerSide.BRIDGE) }
     fun src(): ExplorerSource = ExplorerSource.of(side)
     fun keyOf(s: ExplorerSide) = when (s) {
@@ -456,7 +455,9 @@ fun FileExplorer(
 
     /** Downloads a Cloud file into the explorer cache (like [FileOpener] does for a remote bridge file). */
     suspend fun downloadCloud(e: ExplorerEntry): java.io.File? {
-        val dir = java.io.File(context.cacheDir, "explorer_open/${Integer.toHexString(e.path.hashCode())}").apply { mkdirs() }
+        // keyed by side + host + path: the same path on the Cloud host and the bridge must never collide
+        val host = if (side == ExplorerSide.CLOUD) FileExplorerApi.cloud.hostKey() else ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl
+        val dir = java.io.File(context.cacheDir, "explorer_open/${Integer.toHexString((side.name + "|" + host + "|" + e.path).hashCode())}").apply { mkdirs() }
         val dest = java.io.File(dir, e.name.ifBlank { "file" })
         if (dest.exists() && e.size >= 0 && dest.length() == e.size) return dest
         val r = FileExplorerApi.cloud.download(e.path, dest) { done, total ->
@@ -467,13 +468,15 @@ fun FileExplorer(
     }
 
     /** A shareable/openable URI for [e] on the current side: phone files as-is, Cloud files downloaded first. */
-    suspend fun entryUri(e: ExplorerEntry): Result<android.net.Uri> = when (side) {
-        ExplorerSide.PHONE -> FileOpener.uriFor(context, e.path, e.size, local = true) { busyProgress = it }
-        ExplorerSide.CLOUD -> {
-            val f = downloadCloud(e) ?: return Result.failure(Exception(L.files.fileExplorer.couldNotOpenName(e.name)))
-            FileOpener.uriFor(context, f.absolutePath, f.length(), local = true) { busyProgress = it }
+    suspend fun entryUri(e: ExplorerEntry): Result<android.net.Uri> {
+        return when (side) {
+            ExplorerSide.PHONE -> FileOpener.uriFor(context, e.path, e.size, local = true) { busyProgress = it }
+            ExplorerSide.CLOUD -> {
+                val f = downloadCloud(e) ?: return Result.failure(Exception(L.files.fileExplorer.couldNotOpenName(e.name)))
+                FileOpener.uriFor(context, f.absolutePath, f.length(), local = true) { busyProgress = it }
+            }
+            ExplorerSide.BRIDGE -> FileOpener.uriFor(context, e.path, e.size, local = false) { busyProgress = it }
         }
-        ExplorerSide.BRIDGE -> FileOpener.uriFor(context, e.path, e.size, local = false) { busyProgress = it }
     }
 
     fun openExternal(e: ExplorerEntry, chooser: Boolean = false) {
@@ -638,13 +641,16 @@ fun FileExplorer(
         var error: String? = null
         val failedTops = mutableSetOf<String>()
         val stageDir = java.io.File(context.cacheDir, "explorer_transfer").apply { mkdirs() }
+        // staging files this transfer creates (unique names, never a shared/predictable one); cleaned up in the
+        // finally below by identity only, so an original local file can never be deleted by mistake
+        val ownedTemps = mutableListOf<java.io.File>()
 
         // the local file to stream from for [src] on [from], staged (downloaded) when this phone cannot read it itself
-        suspend fun stageFile(src: String, index: Int): java.io.File? {
+        suspend fun stageFile(src: String): java.io.File? {
             if (from == ExplorerSide.PHONE || (from == ExplorerSide.BRIDGE && FileExplorerApi.isLocallyReadable(src))) {
                 return java.io.File(src).takeIf { it.isFile }
             }
-            val tmp = java.io.File(stageDir, "item$index.tmp")
+            val tmp = java.io.File.createTempFile("kirino-xfer-", ".tmp", stageDir).also { ownedTemps += it }
             val base = sent
             val r = if (from == ExplorerSide.CLOUD) {
                 FileExplorerApi.cloud.download(src, tmp) { d, _ -> onProgress(((base + d).toFloat() / total).coerceIn(0f, 1f)) }
@@ -655,7 +661,8 @@ fun FileExplorer(
             return tmp
         }
 
-        for ((index, it) in plan.withIndex()) {
+        try {
+        for (it in plan) {
             val target = "${destPath.trimEnd('/')}/${it.rel}"
             val top = it.rel.substringBefore('/')
             val ok: Boolean = if (it.isDir) {
@@ -664,8 +671,7 @@ fun FileExplorer(
                     r.ok || ExplorerSource.of(to).list(target).isSuccess
                 }
             } else {
-                val staged = stageFile(it.src, index)
-                val stagedFile = if (staged != null && staged.absolutePath.startsWith(stageDir.absolutePath)) staged else null
+                val staged = stageFile(it.src)
                 val written = staged != null && when (to) {
                     ExplorerSide.PHONE -> runCatching {
                         val destFile = java.io.File(target)
@@ -690,12 +696,14 @@ fun FileExplorer(
                         r.ok
                     }
                 }
-                stagedFile?.delete()
                 written
             }
             if (!it.isDir) sent += it.size
             if (ok) { if (!it.rel.contains('/')) done++ } else { failed++; failedTops += top }
             onProgress((sent.toFloat() / total).coerceIn(0f, 1f))
+        }
+        } finally {
+            ownedTemps.forEach { runCatching { it.delete() } }
         }
 
         if (move) {
@@ -939,16 +947,16 @@ fun FileExplorer(
                             },
                             active = activeTab,
                             showSides = phoneTab,
-                            showCloud = cloudSideAvailable,
+                            showCloud = cloudTab,
                             bridgeName = bridgeTabName(),
                             onOpen = ::openTab,
                             onClose = ::closeTab,
                             onAdd = ::addTab
                         )
-                    } else if ((phoneTab || cloudSideAvailable) && !multiTab && !selecting && !searching) {
+                    } else if ((phoneTab || cloudTab) && !multiTab && !selecting && !searching) {
                         SideTabs(
                             side, if (phoneTab) bridgeTabName() else L.common.thisPhone,
-                            enabled = busy == null, showPhoneTab = phoneTab, showCloudTab = cloudSideAvailable
+                            enabled = busy == null, showPhoneTab = phoneTab, showCloudTab = cloudTab
                         ) { switchSide(it) }
                     }
                     if (!searching) {
@@ -997,7 +1005,7 @@ fun FileExplorer(
                 if (showClipboard && ExplorerClipboard.entries.isNotEmpty() && !selecting) {
                     // files from the other tab can be pasted here only where that tab exists (and not into a picker)
                     val clipSide = ExplorerClipboard.side
-                    val pasteable = clipSide == side || phoneTab || cloudSideAvailable
+                    val pasteable = clipSide == side || phoneTab || cloudTab
                     ClipboardBar(
                         count = ExplorerClipboard.entries.size,
                         firstName = ExplorerClipboard.entries.first().name,
@@ -1303,7 +1311,7 @@ fun FileExplorer(
             onDuplicate = { close(); transfer(listOf(e), parentOf(e.path), move = false, policy = ConflictPolicy.RENAME) },
             onCompress = { close(); compressTargets = listOf(e) },
             onExtractHere = { close(); extract(e, null) },
-            onExtractTo = { close(); destRequest = DestRequest(DestOp.EXTRACT, listOf(e)) },
+            onExtractTo = { close(); destRequest = DestRequest(DestOp.EXTRACT, listOf(e), side) },
             onViewArchive = { close(); archiveFor = e },
             onCopyPath = { close(); if (copyText(context, e.path)) snack(L.files.fileExplorer.pathCopied) },
             onDetails = { close(); detailsFor = e },
@@ -1411,7 +1419,7 @@ fun FileExplorer(
         ArchiveSheet(
             entry = e,
             onExtractHere = { archiveFor = null; extract(e, null) },
-            onExtractTo = { archiveFor = null; destRequest = DestRequest(DestOp.EXTRACT, listOf(e)) },
+            onExtractTo = { archiveFor = null; destRequest = DestRequest(DestOp.EXTRACT, listOf(e), side) },
             onDismiss = { archiveFor = null },
             side = side
         )
@@ -1461,9 +1469,10 @@ fun FileExplorer(
         FileExplorerDialog(
             stateKey = "destination",
             initialPath = path,
-            // copy / move: the other tab is a destination too (extract stays on the source side)
-            allowPhoneTab = phoneTab && req.op != DestOp.EXTRACT,
-            allowCloudTab = req.op != DestOp.EXTRACT,
+            // copy / move: the other tabs are destinations too; extract is locked to the source side
+            // (its archive lives there), opening on req.side with only that side's tab availability on
+            allowPhoneTab = if (req.op == DestOp.EXTRACT) req.side == ExplorerSide.PHONE else phoneTab,
+            allowCloudTab = if (req.op == DestOp.EXTRACT) req.side == ExplorerSide.CLOUD else true,
             initialSide = req.side,
             title = when (req.op) {
                 DestOp.COPY -> L.files.fileExplorer.copyNounTo(noun)

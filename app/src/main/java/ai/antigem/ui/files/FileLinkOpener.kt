@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import ai.antigem.data.files.ExplorerEntry
 import ai.antigem.data.files.ExplorerPrefs
 import ai.antigem.data.files.ExplorerSide
+import ai.antigem.data.files.ExplorerSource
 import ai.antigem.data.files.FileExplorerApi
 import ai.antigem.data.files.FileKind
 import ai.antigem.data.files.FileKinds
@@ -52,12 +53,34 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     internal var side: ExplorerSide = ExplorerSide.BRIDGE
 
     /** Cloud files (the cloud tab, or a remote-workspace path tapped in chat) never go through the phone bridge. */
-    private fun useCloudApi(path: String): Boolean =
+    internal fun useCloudApi(path: String): Boolean =
         side == ExplorerSide.CLOUD || path == "/data/workspace" || path.startsWith("/data/workspace/")
+
+    /** Probes a cloud path on the remote host (the phone bridge cannot see it); mirrors FileProbe's bridge branch. */
+    private suspend fun probeCloud(path: String, name: String): FileProbe.Result =
+        ExplorerSource.of(ExplorerSide.CLOUD).stat(path).fold(
+            onSuccess = { s ->
+                if (s.isDir) FileProbe.Result.Folder(s.path.ifBlank { path })
+                else {
+                    val textual = when (s.category) {
+                        "text" -> true
+                        "image", "binary" -> false
+                        else -> FileKinds.of(name).isTextual // older bridge: fall back to the extension
+                    }
+                    val mime = s.sniffedMime.substringBefore(';').trim()
+                        .takeIf { it.isNotBlank() && it != "application/octet-stream" && it != "text/plain" }
+                        ?: s.mime.ifBlank { FileKinds.mimeOf(name) }
+                    FileProbe.Result.Found(s.path.ifBlank { path }, name, s.size, textual, mime, local = false)
+                }
+            },
+            onFailure = { FileProbe.Result.Unavailable(it.message?.takeIf { m -> m.isNotBlank() } ?: L.files.fileLinkOpener.couldNotOpenName(name)) }
+        )
 
     /** Downloads a cloud file into the same cache FileOpener uses, so previews and shares hand a local file over. */
     private suspend fun cloudCacheFile(f: FileProbe.Result.Found): Result<File> {
-        val dir = File(context.cacheDir, "explorer_open/${Integer.toHexString(f.path.hashCode())}").apply { mkdirs() }
+        // keyed by side and host as well as path: a cloud file and a bridge file at the same path never share a cache slot
+        val hostKey = if (side == ExplorerSide.CLOUD) FileExplorerApi.cloud.hostKey() else AuthPreferences.currentBridgeHttpUrl
+        val dir = File(context.cacheDir, "explorer_open/${Integer.toHexString("${side.name}|$hostKey|${f.path}".hashCode())}").apply { mkdirs() }
         val dest = File(dir, f.name.ifBlank { "file" })
         if (dest.exists() && f.size >= 0 && dest.length() == f.size) return Result.success(dest)
         val res = FileExplorerApi.cloud.download(f.path, dest) { done, total ->
@@ -97,7 +120,9 @@ class FileLinkOpener internal constructor(private val context: Context, private 
         job = scope.launch {
             busy = "Opening $name…"
             progress = null
-            val r = try { FileProbe.probe(path) } finally { busy = null }
+            val r = try {
+                if (useCloudApi(path)) probeCloud(path, name) else FileProbe.probe(path)
+            } finally { busy = null }
             when (r) {
                 is FileProbe.Result.Unavailable -> toast(r.message)
                 is FileProbe.Result.Folder -> onShowFolder?.invoke(r.path) ?: toast(L.files.fileLinkOpener.nameIsAFolder(name))
@@ -142,7 +167,8 @@ class FileLinkOpener internal constructor(private val context: Context, private 
             OpenChoice.EXTERNAL -> openExternal(f)
             OpenChoice.SHARE -> share(f)
             OpenChoice.PREVIEW -> when (FileKinds.of(f.name)) {
-                FileKind.MARKDOWN -> onPreviewMarkdown(f.path)
+                FileKind.MARKDOWN -> if (useCloudApi(f.path)) previewLocalFile(f)?.let { onPreviewMarkdown(it.absolutePath) }
+                    else onPreviewMarkdown(f.path)
                 FileKind.VIDEO -> if (useCloudApi(f.path)) previewLocalFile(f)?.let { FullscreenVideo.play(context, it.absolutePath, f.name) }
                     else FullscreenVideo.play(context, f.path, f.name)
                 FileKind.IMAGE -> if (useCloudApi(f.path)) previewLocalFile(f)?.let { image = f.copy(path = it.absolutePath) }
@@ -273,7 +299,7 @@ fun FileLinkOpenerHost(opener: FileLinkOpener) {
             onExtractHere = { opener.archive = null; opener.extract(f, null) },
             onExtractTo = { opener.archive = null; opener.extractTo = f },
             onDismiss = { opener.archive = null },
-            side = opener.side
+            side = if (opener.useCloudApi(f.path)) ExplorerSide.CLOUD else opener.side
         )
     }
 
