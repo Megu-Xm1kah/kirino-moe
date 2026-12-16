@@ -1,6 +1,9 @@
 package ai.antigem.ui.agents
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,6 +31,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -798,6 +802,7 @@ fun AgentStatusMenu(
     var stopEntry by remember { mutableStateOf<AgentStatusEntry?>(null) }
     var showStopAllConfirm by remember { mutableStateOf(false) }
     var showStopAllCloudConfirm by remember { mutableStateOf(false) }
+    var codexSignInBackend by remember { mutableStateOf<ai.antigem.data.agent.codex.CodexChatBackend?>(null) }
     val context = LocalContext.current
     val vm = viewModel
     // Prefer the view model's own preference flows so this menu never drifts from the app's state;
@@ -888,7 +893,11 @@ fun AgentStatusMenu(
                     state = localCxState, status = localCxStatus, account = localCxAccount,
                     serverRestarting = serverRestarting,
                     onSetup = { vm.codexBackend.startCliJob("install") },
-                    onSignIn = { vm.codexBackend.startLogin(deviceCode = AuthPreferences.currentRemoteMode) },
+                    onSignIn = {
+                        onDismiss()
+                        vm.codexBackend.startLogin(deviceCode = AuthPreferences.currentRemoteMode)
+                        codexSignInBackend = vm.codexBackend
+                    },
                     onRestartServer = { startLocalHarness(context, vm, AgentKind.CODEX) },
                     onRetry = { vm.codexBackend.retryConnections() },
                     onStart = { startLocalHarness(context, vm, AgentKind.CODEX) },
@@ -916,7 +925,11 @@ fun AgentStatusMenu(
             if (AgentKind.CODEX in enabledAgents) codexStatusEntry(
                 state = remoteCxState, status = remoteCxStatus, account = remoteCxAccount, serverRestarting = false,
                 onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onSignIn = { vm.remoteCodexBackend.startLogin(deviceCode = true) },
+                onSignIn = {
+                    onDismiss()
+                    vm.remoteCodexBackend.startLogin(deviceCode = true)
+                    codexSignInBackend = vm.remoteCodexBackend
+                },
                 onRestartServer = { vm.remoteCodexBackend.restartServer() },
                 onRetry = { vm.remoteCodexBackend.retryConnections() },
                 onStart = { vm.remoteCodexBackend.restartServer() },
@@ -1275,6 +1288,9 @@ fun AgentStatusMenu(
             }
         )
     }
+    codexSignInBackend?.let { backend ->
+        CodexSignInDialog(backend) { codexSignInBackend = null }
+    }
 }
 
 /** Phone | Cloud segmented toggle at the top of the agents menu (styled like the new-chat host switcher). */
@@ -1348,6 +1364,106 @@ private fun PhoneCloudTabSegment(
             )
         }
     }
+}
+
+/**
+ * Codex sign-in dialog bound to one exact backend (the Phone or the Cloud one that was tapped): shows the
+ * verification link/code from its `login` flow, opens the sign-in page, and closes itself once its
+ * `account` lands. Cancelling or dismissing cancels a login still in progress.
+ */
+@Composable
+private fun CodexSignInDialog(
+    backend: ai.antigem.data.agent.codex.CodexChatBackend,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val login by backend.login.collectAsState()
+    val account by backend.account.collectAsState()
+    val accent = AgentKind.CODEX.accent()
+    var copied by remember { mutableStateOf(false) }
+    var startTimedOut by remember { mutableStateOf(false) }
+
+    fun dismiss() {
+        if (backend.login.value != null) backend.cancelLogin()
+        onClose()
+    }
+
+    // signed in: the account lands and the dialog closes itself
+    LaunchedEffect(account) { if (account != null) onClose() }
+    // the sign-in never started (the backend already toasted the failure): show Failed instead of spinning
+    LaunchedEffect(backend) {
+        withTimeoutOrNull(15_000L) { backend.login.first { it != null } }
+        if (backend.login.value == null && backend.account.value == null) startTimedOut = true
+    }
+
+    AlertDialog(
+        onDismissRequest = { dismiss() },
+        title = { Text(L.codex.settings.signInWithChatgpt) },
+        text = {
+            Column {
+                val l = login
+                if (l == null) {
+                    if (startTimedOut) {
+                        Text(L.common.failed, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                L.agents.agentStatusUi.signingIn,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                } else {
+                    val code = l.code
+                    if (code != null) {
+                        Text(L.codex.settings.openTheLinkSignInWith, fontSize = 12.5.sp, lineHeight = 17.sp)
+                        SelectionContainer {
+                            Text(
+                                code, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace, color = accent,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                        TextButton(onClick = {
+                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                ?.setPrimaryClip(ClipData.newPlainText("Codex", code))
+                            copied = true
+                        }) { Text(if (copied) L.common.copied else L.common.copy) }
+                    } else {
+                        Text(L.codex.settings.finishSigningInInYourBrowser, fontSize = 12.5.sp, lineHeight = 17.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(l.url))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = accent, contentColor = Color.White
+                        )
+                    ) { Text(L.codex.settings.openSignInPage) }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        l.url, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = { dismiss() }) { Text(L.common.cancel) }
+        }
+    )
 }
 
 /**
