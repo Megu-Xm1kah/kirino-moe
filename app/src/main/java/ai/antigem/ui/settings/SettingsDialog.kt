@@ -1210,10 +1210,15 @@ private fun MainSettingsMenu(
     val codexState = codex?.state?.collectAsState()?.value
     val dshOn = ai.antigem.domain.model.AgentKind.DSH in enabledAgents
     val dshState = dsh?.state?.collectAsState()?.value
+    // Each harness's own Stop (from the agents menu): its cached state can still read Ready (OpenCode is
+    // Ready whenever installed), so the pill checks this before showing that state.
+    val openCodeStoppedByUser = openCode?.status?.collectAsState()?.value?.stopped_by_user == true
+    val codexStoppedByUser = codex?.status?.collectAsState()?.value?.stopped_by_user == true
+    val dshStoppedByUser = dsh?.status?.collectAsState()?.value?.stopped_by_user == true
     val c = ai.antigem.theme.AppColors
     val appContext = LocalContext.current
-    // Truthful harness pills: a locally stopped server must never leave a stale Ready behind (DSH runs on
-    // the remote host, so it is the one harness a local stop does not suppress).
+    // Truthful harness pills: a locally stopped server — or a harness stopped on its own — must never leave
+    // a stale Ready behind (DSH runs on the remote host, so a local stop does not suppress it, its own does).
     val localServerStatus by LocalServerManager.status.collectAsState()
     val localStoppedByUser by LocalServerManager.stoppedByUser.collectAsState()
     val localServerStopped = !AuthPreferences.currentRemoteMode &&
@@ -1231,12 +1236,15 @@ private fun MainSettingsMenu(
         agyConnection.status == ai.antigem.data.remote.SystemStatus.ERROR -> L.settings.dialog.offline to c.danger
         else -> L.common.starting to agyConnection.status.dotColor
     }
-    val openCodeRowValue = if (localServerStopped) L.common.stopped else openCodeState?.label
-    val openCodeRowColor = if (localServerStopped) mutedStatusColor else
+    val openCodeRowValue = if (localServerStopped || openCodeStoppedByUser) L.common.stopped else openCodeState?.label
+    val openCodeRowColor = if (localServerStopped || openCodeStoppedByUser) mutedStatusColor else
         if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning
-    val codexRowValue = if (localServerStopped) L.common.stopped else codexState?.label
-    val codexRowColor = if (localServerStopped) mutedStatusColor else
+    val codexRowValue = if (localServerStopped || codexStoppedByUser) L.common.stopped else codexState?.label
+    val codexRowColor = if (localServerStopped || codexStoppedByUser) mutedStatusColor else
         if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
+    val dshRowValue = if (dshStoppedByUser) L.common.stopped else dshState?.label
+    val dshRowColor = if (dshStoppedByUser) mutedStatusColor else
+        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
     // read again whenever the main page comes back (it leaves the composition while a page is open)
     val filePickerOn = remember { ai.antigem.data.files.AntiGemDocumentsProvider.isEnabled(appContext) }
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
@@ -1283,9 +1291,11 @@ private fun MainSettingsMenu(
     // Claude Code's row shows the account state (signed in / plan / signed out)
     var claudeValue: String? = null
     var claudeColor: Color? = null
+    var claudeStoppedByUser = false
     if (claude != null && claudeOn) {
         val status by claude.account.status.collectAsState()
         val state by claude.account.state.collectAsState()
+        claudeStoppedByUser = status?.stopped_by_user == true
         LaunchedEffect(Unit) { if (status == null) claude.account.refreshStatus() }
         claudeValue = when (state) {
             ai.antigem.data.agent.claude.ClaudeStatus.READY ->
@@ -1295,7 +1305,7 @@ private fun MainSettingsMenu(
         }
         claudeColor = state.dotColor
     }
-    if (localServerStopped && claudeOn) {
+    if ((localServerStopped || claudeStoppedByUser) && claudeOn) {
         claudeValue = L.common.stopped
         claudeColor = mutedStatusColor
     }
@@ -1358,8 +1368,8 @@ private fun MainSettingsMenu(
         if (codex != null && codexOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.CODEX, tint = ai.antigem.ui.components.CodexAccent,
             title = SettingsSection.CODEX.title, value = codexRowValue, valueColor = codexRowColor) { onNavigate(SettingsSection.CODEX) } else null,
         if (dsh != null && dshOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.DSH, tint = ai.antigem.ui.components.DshAccent,
-            title = SettingsSection.DSH.title, value = dshState?.label,
-            valueColor = if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) { onNavigate(SettingsSection.DSH) } else null,
+            title = SettingsSection.DSH.title, value = dshRowValue,
+            valueColor = dshRowColor) { onNavigate(SettingsSection.DSH) } else null,
         if (localOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.LOCAL, tint = ai.antigem.ui.components.LocalAccent,
             title = SettingsSection.LOCAL.title) { onNavigate(SettingsSection.LOCAL) } else null,
         AgentsAiRowData(icon = Icons.Outlined.Groups, tint = c.accentIndigo,
