@@ -1117,17 +1117,27 @@ fun ChatHistoryDrawer(
                             else -> {
                                 val selected = !filterState.jarvis && !filterState.teams && filterState.agent == agent
                                 val accent = agent?.accent() ?: ClaudeTerracotta
-                                Text(
-                                    text = filterPills.firstOrNull { it.first == key }?.second ?: key,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
                                         .selectable(selected = selected, role = Role.RadioButton) { filterState.jarvis = false; filterState.teams = false; filterState.agent = agent }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                        // harness pills match the Jarvis/Teams pill padding (icon inset + 16.dp mark);
+                                        // the text-only All pill keeps its original padding
+                                        .padding(if (agent != null) PaddingValues(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp) else PaddingValues(horizontal = 10.dp, vertical = 4.dp)),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (agent != null) {
+                                        AgentMark(agent, size = 16.dp)
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                    }
+                                    Text(
+                                        text = filterPills.firstOrNull { it.first == key }?.second ?: key,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    )
+                                }
                             }
                         }
                     }

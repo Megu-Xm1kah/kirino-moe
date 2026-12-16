@@ -336,6 +336,105 @@ private fun ChatJumpButton(
 
 
 
+/**
+ * The centered Phone | Cloud segmented switcher of a fresh chat: where the next chat runs (this phone or the
+ * remote host). A segment whose mode has no enabled harness is disabled (and dimmed), so an empty mode can
+ * never be selected; the pick handlers also move the fresh chat to an agent of the chosen mode.
+ */
+@Composable
+private fun NewChatHostSwitcher(
+    cloudSelected: Boolean,
+    phoneEnabled: Boolean,
+    cloudEnabled: Boolean,
+    agent: ai.antigem.domain.model.AgentKind,
+    onPhoneSelected: () -> Unit,
+    onCloudSelected: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val agentAccent = when (agent) {
+        ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
+        ai.antigem.domain.model.AgentKind.CODEX -> ai.antigem.ui.components.CodexAccent
+        ai.antigem.domain.model.AgentKind.DSH -> ai.antigem.ui.components.DshAccent
+        ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
+        ai.antigem.domain.model.AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
+        else -> ai.antigem.ui.components.AgyAccent
+    }
+    val phoneSelected = !cloudSelected
+    val phoneBg by animateColorAsState(if (phoneSelected) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
+    val phoneContent by animateColorAsState(
+        when {
+            phoneSelected -> agentAccent
+            !phoneEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+        }
+    )
+    val cloudBg by animateColorAsState(if (cloudSelected) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
+    val cloudContent by animateColorAsState(
+        when {
+            cloudSelected -> agentAccent
+            !cloudEnabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+        }
+    )
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = phoneBg,
+                border = if (phoneSelected) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
+                modifier = Modifier.selectable(selected = phoneSelected, enabled = phoneEnabled, role = Role.RadioButton) {
+                    onPhoneSelected()
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Smartphone, contentDescription = null, tint = phoneContent, modifier = Modifier.size(15.dp))
+                    Text(
+                        L.chat.remoteTarget.phone,
+                        color = phoneContent,
+                        fontSize = 13.sp,
+                        fontWeight = if (phoneSelected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = cloudBg,
+                border = if (cloudSelected) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
+                modifier = Modifier.selectable(selected = cloudSelected, enabled = cloudEnabled, role = Role.RadioButton) {
+                    onCloudSelected()
+                }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.5.dp))
+                    Text(
+                        L.chat.remoteTarget.cloud,
+                        color = cloudContent,
+                        fontSize = 13.sp,
+                        fontWeight = if (cloudSelected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
@@ -833,6 +932,22 @@ fun ChatScreen(
     LaunchedEffect(isFreshNewChat, isRemoteBoxConfigured, newChatBoxTarget, newChatAgent, currentConv?.agent, enabledAgents) {
         if (!isFreshNewChat || !isRemoteBoxConfigured) return@LaunchedEffect
         val shownAgent = currentConv?.agent ?: newChatAgent
+        // an empty mode can never stay selected (or keep the other mode's agent): flip to the mode that has one
+        if (phoneAgents.isEmpty() && cloudAgents.isNotEmpty() && !newChatBoxTarget) {
+            viewModel.setNewChatRemoteTarget(true)
+            if (shownAgent !in cloudAgents) {
+                preferredCloudAgent?.let {
+                    pickAgent(it)
+                    viewModel.ensureRemoteHarnessStarted(it)
+                }
+            }
+            return@LaunchedEffect
+        }
+        if (cloudAgents.isEmpty() && phoneAgents.isNotEmpty() && newChatBoxTarget) {
+            viewModel.setNewChatRemoteTarget(false)
+            if (shownAgent !in phoneAgents) preferredPhoneAgent?.let { pickAgent(it) }
+            return@LaunchedEffect
+        }
         if (newChatBoxTarget) {
             if (shownAgent !in cloudAgents) {
                 preferredCloudAgent?.let {
@@ -842,6 +957,23 @@ fun ChatScreen(
             }
         } else if (shownAgent == ai.antigem.domain.model.AgentKind.DSH) {
             preferredPhoneAgent?.let { pickAgent(it) }
+        }
+    }
+    // the Phone/Cloud switcher's picks, shared by every fresh-chat screen (greeting, stopped, initializing):
+    // each also moves the fresh chat to an agent of the chosen mode and starts that harness when it is remote
+    val selectPhoneMode: () -> Unit = {
+        viewModel.setNewChatRemoteTarget(false)
+        if ((currentConv?.agent ?: newChatAgent) == ai.antigem.domain.model.AgentKind.DSH) {
+            preferredPhoneAgent?.let { pickAgent(it) }
+        }
+    }
+    val selectCloudMode: () -> Unit = {
+        viewModel.setNewChatRemoteTarget(true)
+        val shownAgent = currentConv?.agent ?: newChatAgent
+        val nextAgent = if (shownAgent in cloudAgents) shownAgent else preferredCloudAgent
+        if (nextAgent != null) {
+            if (nextAgent != shownAgent) pickAgent(nextAgent)
+            viewModel.ensureRemoteHarnessStarted(nextAgent)
         }
     }
     val claudeStartup by claudeBackend.startupStatus.collectAsState()
@@ -2796,6 +2928,19 @@ fun ChatScreen(
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (isFreshNewChat) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            // Phone/Cloud switcher: with the local server stopped, flipping to
+                                            // Cloud (and its agent picker) is one tap away
+                                            if (isRemoteBoxConfigured) {
+                                                NewChatHostSwitcher(
+                                                    cloudSelected = newChatBoxTarget,
+                                                    phoneEnabled = phoneAgents.isNotEmpty(),
+                                                    cloudEnabled = cloudAgents.isNotEmpty(),
+                                                    agent = currentConv?.agent ?: newChatAgent,
+                                                    onPhoneSelected = selectPhoneMode,
+                                                    onCloudSelected = selectCloudMode,
+                                                    modifier = Modifier.padding(top = 16.dp)
+                                                )
+                                            }
                                             ai.antigem.ui.components.AgentPicker(
                                                 selected = currentConv?.agent ?: newChatAgent,
                                                 onSelect = pickAgent,
@@ -2831,6 +2976,17 @@ fun ChatScreen(
                                     verticalArrangement = ai.antigem.ui.components.CenteredAbovePinnedLast
                                 ) {
                                     ai.antigem.ui.components.EngineWarmingUpView()
+                                    if (isRemoteBoxConfigured) {
+                                        NewChatHostSwitcher(
+                                            cloudSelected = newChatBoxTarget,
+                                            phoneEnabled = phoneAgents.isNotEmpty(),
+                                            cloudEnabled = cloudAgents.isNotEmpty(),
+                                            agent = currentConv?.agent ?: newChatAgent,
+                                            onPhoneSelected = selectPhoneMode,
+                                            onCloudSelected = selectCloudMode,
+                                            modifier = Modifier.padding(top = 16.dp)
+                                        )
+                                    }
                                     ai.antigem.ui.components.AgentPicker(
                                         selected = currentConv?.agent ?: newChatAgent,
                                         onSelect = pickAgent,
@@ -2841,6 +2997,19 @@ fun ChatScreen(
                                         stoppedAgents = stoppedAgents
                                     )
                                 }
+                            }
+                        } else if (isFreshNewChat && isRemoteBoxConfigured) {
+                            Box(Modifier.fillMaxSize()) {
+                                ai.antigem.ui.components.EngineWarmingUpView()
+                                NewChatHostSwitcher(
+                                    cloudSelected = newChatBoxTarget,
+                                    phoneEnabled = phoneAgents.isNotEmpty(),
+                                    cloudEnabled = cloudAgents.isNotEmpty(),
+                                    agent = currentConv?.agent ?: newChatAgent,
+                                    onPhoneSelected = selectPhoneMode,
+                                    onCloudSelected = selectCloudMode,
+                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp)
+                                )
                             }
                         } else {
                             ai.antigem.ui.components.EngineWarmingUpView()
@@ -3032,85 +3201,15 @@ fun ChatScreen(
                                 // Fresh new chat: where the next chat runs (this phone or the remote host); picking a
                                 // mode also filters the agent picker below to that mode's harnesses.
                                 if (isFreshNewChat && isRemoteBoxConfigured) {
-                                    val agentAccent = when (currentConv?.agent ?: newChatAgent) {
-                                        ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
-                                        ai.antigem.domain.model.AgentKind.CODEX -> ai.antigem.ui.components.CodexAccent
-                                        ai.antigem.domain.model.AgentKind.DSH -> ai.antigem.ui.components.DshAccent
-                                        ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
-                                        ai.antigem.domain.model.AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
-                                        else -> ai.antigem.ui.components.AgyAccent
-                                    }
-                                    val phoneSelected = !newChatBoxTarget
-                                    val phoneBg by animateColorAsState(if (phoneSelected) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
-                                    val phoneContent by animateColorAsState(if (phoneSelected) agentAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                                    val cloudBg by animateColorAsState(if (newChatBoxTarget) agentAccent.copy(alpha = 0.16f) else Color.Transparent)
-                                    val cloudContent by animateColorAsState(if (newChatBoxTarget) agentAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                    NewChatHostSwitcher(
+                                        cloudSelected = newChatBoxTarget,
+                                        phoneEnabled = phoneAgents.isNotEmpty(),
+                                        cloudEnabled = cloudAgents.isNotEmpty(),
+                                        agent = currentConv?.agent ?: newChatAgent,
+                                        onPhoneSelected = selectPhoneMode,
+                                        onCloudSelected = selectCloudMode,
                                         modifier = Modifier.padding(top = 20.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(3.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = phoneBg,
-                                                border = if (phoneSelected) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
-                                                modifier = Modifier.selectable(selected = phoneSelected, role = Role.RadioButton) {
-                                                    viewModel.setNewChatRemoteTarget(false)
-                                                    if ((currentConv?.agent ?: newChatAgent) == ai.antigem.domain.model.AgentKind.DSH) {
-                                                        preferredPhoneAgent?.let { pickAgent(it) }
-                                                    }
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(Icons.Outlined.Smartphone, contentDescription = null, tint = phoneContent, modifier = Modifier.size(15.dp))
-                                                    Text(
-                                                        L.chat.remoteTarget.phone,
-                                                        color = phoneContent,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (phoneSelected) FontWeight.SemiBold else FontWeight.Medium
-                                                    )
-                                                }
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = cloudBg,
-                                                border = if (newChatBoxTarget) BorderStroke(1.dp, agentAccent.copy(alpha = 0.35f)) else null,
-                                                modifier = Modifier.selectable(selected = newChatBoxTarget, role = Role.RadioButton) {
-                                                    viewModel.setNewChatRemoteTarget(true)
-                                                    val shownAgent = currentConv?.agent ?: newChatAgent
-                                                    val nextAgent = if (shownAgent in cloudAgents) shownAgent else preferredCloudAgent
-                                                    if (nextAgent != null) {
-                                                        if (nextAgent != shownAgent) pickAgent(nextAgent)
-                                                        viewModel.ensureRemoteHarnessStarted(nextAgent)
-                                                    }
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(Icons.Filled.Cloud, contentDescription = null, tint = cloudContent, modifier = Modifier.size(15.5.dp))
-                                                    Text(
-                                                        L.chat.remoteTarget.cloud,
-                                                        color = cloudContent,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (newChatBoxTarget) FontWeight.SemiBold else FontWeight.Medium
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    )
                                 }
 
                                 // the last slot (CenteredAbovePinnedLast puts it at the bottom): the new chat's agent picker

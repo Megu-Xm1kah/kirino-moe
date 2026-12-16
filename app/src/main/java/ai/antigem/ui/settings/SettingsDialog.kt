@@ -22,6 +22,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import ai.antigem.theme.isAppInDarkTheme
@@ -76,7 +77,9 @@ import ai.antigem.data.updater.AppUpdateManager
 import ai.antigem.data.updater.AppUpdateInfo
 import ai.antigem.ui.updater.AppUpdateDialog
 import ai.antigem.data.local.LocalServerManager
+import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.local.StoragePaths
+import ai.antigem.ui.agents.AgentMark
 import android.app.DownloadManager
 import android.widget.Toast
 import java.io.File
@@ -1209,6 +1212,31 @@ private fun MainSettingsMenu(
     val dshState = dsh?.state?.collectAsState()?.value
     val c = ai.antigem.theme.AppColors
     val appContext = LocalContext.current
+    // Truthful harness pills: a locally stopped server must never leave a stale Ready behind (DSH runs on
+    // the remote host, so it is the one harness a local stop does not suppress).
+    val localServerStatus by LocalServerManager.status.collectAsState()
+    val localStoppedByUser by LocalServerManager.stoppedByUser.collectAsState()
+    val localServerStopped = !AuthPreferences.currentRemoteMode &&
+        (localServerStatus is LocalServerStatus.Stopped || localStoppedByUser)
+    val mutedStatusColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    val agyConnection by ai.antigem.data.remote.AgyBridgeService.instance.systemConnectionState.collectAsState()
+    val (agyValue, agyColor) = when {
+        localServerStopped -> L.common.stopped to mutedStatusColor
+        localServerStatus is LocalServerStatus.Starting -> L.common.starting to c.warning
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.READY -> L.common.ready to QuotaGreen
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.UNAUTHENTICATED ->
+            L.common.signIn to agyConnection.status.dotColor
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.OFFLINE ->
+            L.settings.dialog.offline to agyConnection.status.dotColor
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.ERROR -> L.settings.dialog.offline to c.danger
+        else -> L.common.starting to agyConnection.status.dotColor
+    }
+    val openCodeRowValue = if (localServerStopped) L.common.stopped else openCodeState?.label
+    val openCodeRowColor = if (localServerStopped) mutedStatusColor else
+        if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning
+    val codexRowValue = if (localServerStopped) L.common.stopped else codexState?.label
+    val codexRowColor = if (localServerStopped) mutedStatusColor else
+        if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
     // read again whenever the main page comes back (it leaves the composition while a page is open)
     val filePickerOn = remember { ai.antigem.data.files.AntiGemDocumentsProvider.isEnabled(appContext) }
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
@@ -1267,6 +1295,10 @@ private fun MainSettingsMenu(
         }
         claudeColor = state.dotColor
     }
+    if (localServerStopped && claudeOn) {
+        claudeValue = L.common.stopped
+        claudeColor = mutedStatusColor
+    }
 
     // quick-status strip, and the collapsed Developer & Device section
     val runtimeName = when {
@@ -1310,6 +1342,32 @@ private fun MainSettingsMenu(
         else row(SettingsSection.TERMUX_SUPPORT, Icons.Outlined.Cable, c.accentIndigo)
     )
 
+    // Agents & AI card rows (rendered inside the section list's header, see AgentsAiCard): every harness gets
+    // its real mark and the same pill shape; Antigravity keeps its MCP count as a muted subtitle.
+    val agentsAiRows = listOfNotNull(
+        AgentsAiRowData(icon = Icons.Outlined.SmartToy, tint = MaterialTheme.colorScheme.primary,
+            title = SettingsSection.AGENTS.title, value = agentsSummary) { onNavigate(SettingsSection.AGENTS) },
+        if (agyOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.AGY, tint = GeminiBlue,
+            title = SettingsSection.ANTIGRAVITY.title,
+            subtitle = if (activeMcp > 0) "$activeMcp MCP" else null,
+            value = agyValue, valueColor = agyColor) { onNavigate(SettingsSection.ANTIGRAVITY) } else null,
+        if (claude != null && claudeOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.CLAUDE, tint = ClaudeAccent,
+            title = SettingsSection.CLAUDE.title, value = claudeValue, valueColor = claudeColor) { onNavigate(SettingsSection.CLAUDE) } else null,
+        if (openCode != null && openCodeOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.OPENCODE, tint = ai.antigem.ui.components.OpenCodeAccent,
+            title = SettingsSection.OPENCODE.title, value = openCodeRowValue, valueColor = openCodeRowColor) { onNavigate(SettingsSection.OPENCODE) } else null,
+        if (codex != null && codexOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.CODEX, tint = ai.antigem.ui.components.CodexAccent,
+            title = SettingsSection.CODEX.title, value = codexRowValue, valueColor = codexRowColor) { onNavigate(SettingsSection.CODEX) } else null,
+        if (dsh != null && dshOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.DSH, tint = ai.antigem.ui.components.DshAccent,
+            title = SettingsSection.DSH.title, value = dshState?.label,
+            valueColor = if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) { onNavigate(SettingsSection.DSH) } else null,
+        if (localOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.LOCAL, tint = ai.antigem.ui.components.LocalAccent,
+            title = SettingsSection.LOCAL.title) { onNavigate(SettingsSection.LOCAL) } else null,
+        AgentsAiRowData(icon = Icons.Outlined.Groups, tint = c.accentIndigo,
+            title = SettingsSection.TEAMS.title) { onNavigate(SettingsSection.TEAMS) },
+        AgentsAiRowData(icon = Icons.Outlined.People, tint = c.accentPink,
+            title = SettingsSection.MEMBERS.title) { onNavigate(SettingsSection.MEMBERS) }
+    )
+
     SettingsSectionList(
         scrollState = scrollState,
         cardBg = cardBg,
@@ -1341,27 +1399,13 @@ private fun MainSettingsMenu(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                // Agents & AI is rendered here in the header (same place in the scroll order as the first
+                // section was) so its harness rows can show real AgentMarks instead of generic icons.
+                Spacer(Modifier.height(14.dp))
+                AgentsAiCard(cardBg, agentsAiRows)
             }
         },
         sections = listOf(
-            SettingsSectionSpec(
-                title = L.settings.dialog.agentsAi,
-                items = listOfNotNull(
-                    row(SettingsSection.AGENTS, Icons.Outlined.SmartToy, MaterialTheme.colorScheme.primary, agentsSummary),
-                    if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
-                        if (activeMcp > 0) "$activeMcp MCP" else null) else null,
-                    if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
-                    if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Code, ai.antigem.ui.components.OpenCodeAccent, openCodeState?.label,
-                        if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
-                    if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
-                        if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                    if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, ai.antigem.ui.components.DshAccent, dshState?.label,
-                        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
-                    if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
-                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
-                    row(SettingsSection.MEMBERS, Icons.Outlined.People, c.accentPink)
-                )
-            ),
             SettingsSectionSpec(
                 title = L.settings.dialog.appearance,
                 items = listOf(
@@ -1422,6 +1466,113 @@ private fun MainSettingsMenu(
             )
         )
     )
+}
+
+/** One row of the main page's Agents & AI card: a harness row carries its [agent] (shown as a real mark), others a plain [icon]. */
+private class AgentsAiRowData(
+    val agent: ai.antigem.domain.model.AgentKind? = null,
+    val icon: ImageVector? = null,
+    val tint: Color,
+    val title: String,
+    val subtitle: String? = null,
+    val value: String? = null,
+    val valueColor: Color? = null,
+    val onNavigate: () -> Unit
+)
+
+/** The main page's Agents & AI card (same frame as a settings section card), with real harness marks. */
+@Composable
+private fun AgentsAiCard(cardBg: Color, rows: List<AgentsAiRowData>) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            L.settings.dialog.agentsAi, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            color = onSurface.copy(alpha = 0.55f),
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+        )
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(cardBg)
+                .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.06f)), shape)
+        ) {
+            rows.forEachIndexed { index, row ->
+                HarnessSettingsRow(row)
+                if (index < rows.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = if (row.agent != null) 62.dp else 60.dp),
+                        thickness = 0.6.dp,
+                        color = onSurface.copy(alpha = 0.07f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One Agents & AI row: the same layout as a settings row, but a harness shows its real [AgentMark]. */
+@Composable
+private fun HarnessSettingsRow(row: AgentsAiRowData) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = row.onNavigate).heightIn(min = 52.dp)
+            .padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val agent = row.agent
+        if (agent != null) {
+            AgentMark(agent, size = 34.dp)
+        } else {
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(row.tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(row.icon ?: Icons.Outlined.SmartToy, null, tint = row.tint, modifier = Modifier.size(19.dp))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                row.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (!row.subtitle.isNullOrBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    row.subtitle, fontSize = 12.sp, color = onSurface.copy(alpha = 0.5f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        val value = row.value
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            val valueColor = row.valueColor
+            if (valueColor != null) {
+                // compact soft-tinted status pill: dot + short state text
+                Row(
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(valueColor.copy(alpha = 0.12f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(valueColor))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        value, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = valueColor,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp)
+                    )
+                }
+            } else {
+                Text(
+                    value, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp)
+                )
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+            tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(start = 2.dp).size(20.dp)
+        )
+    }
 }
 
 /** Antigravity's own page: its MCP servers, skills & plugins, and commands & permissions. */

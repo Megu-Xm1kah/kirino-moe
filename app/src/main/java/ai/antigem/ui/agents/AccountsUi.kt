@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -101,28 +103,44 @@ private fun AccountAvatar(
     pictureUrl: String? = null,
     size: Dp = 26.dp,
     // false when the card already shows a Ready / Stopped badge next to the name
-    showStatusDot: Boolean = true
+    showStatusDot: Boolean = true,
+    // the pill colour behind a stacked avatar: a solid cutout ring so the overlapping neighbour
+    // separates cleanly instead of clipping this avatar's glyph (null = no cutout, standalone)
+    cutoutColor: Color? = null
 ) {
     val accent = agent.accent()
+    val innerSize = if (cutoutColor != null) size - 3.dp else size
     Box(Modifier.size(size)) {
-        val ring = Modifier.size(size).clip(CircleShape).border(1.5.dp, accent.copy(alpha = 0.7f), CircleShape)
-        when {
-            !entry.isReady -> Box(ring.background(accent.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                if (entry.isSignedOut) {
-                    Icon(Icons.AutoMirrored.Outlined.Login, null, tint = accent, modifier = Modifier.size(size * 0.5f))
-                } else {
-                    AgentMark(agent, size = size)
+        val ring = Modifier.fillMaxSize().clip(CircleShape).border(1.5.dp, accent.copy(alpha = 0.7f), CircleShape)
+        val content: @Composable () -> Unit = {
+            when {
+                !entry.isReady -> Box(ring.background(accent.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    if (entry.isSignedOut) {
+                        Icon(Icons.AutoMirrored.Outlined.Login, null, tint = accent, modifier = Modifier.size(innerSize * 0.5f))
+                    } else {
+                        AgentMark(agent, size = innerSize)
+                    }
                 }
+                pictureUrl != null -> SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(parseProfileAvatarModel(pictureUrl)).crossfade(true).build(),
+                    contentDescription = null,
+                    modifier = ring,
+                    contentScale = ContentScale.Crop,
+                    loading = { AgentMark(agent, size = innerSize) },
+                    error = { AgentMark(agent, size = innerSize) }
+                )
+                else -> Box(ring) { AgentMark(agent, size = innerSize) }
             }
-            pictureUrl != null -> SubcomposeAsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(parseProfileAvatarModel(pictureUrl)).crossfade(true).build(),
-                contentDescription = null,
-                modifier = ring,
-                contentScale = ContentScale.Crop,
-                loading = { AgentMark(agent, size = size) },
-                error = { AgentMark(agent, size = size) }
-            )
-            else -> Box(ring) { AgentMark(agent, size = size) }
+        }
+        if (cutoutColor != null) {
+            Box(
+                Modifier.size(size).clip(CircleShape).background(cutoutColor).padding(1.5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.fillMaxSize()) { content() }
+            }
+        } else {
+            content()
         }
         if (showStatusDot) {
             Box(
@@ -160,6 +178,19 @@ fun AccountsButton(
     val entries = listOfNotNull(agy, claude, openCode, codex, dsh)
     val needsSignIn = entries.any { it.isSignedOut }
     val single = entries.singleOrNull()
+    val stacked = entries.size > 1
+    // the pill's own rendered colour (its translucent surface over the drawer surface), used as the
+    // cutout ring behind stacked avatars so neighbours overlap cleanly
+    val cutout = lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant, 0.5f)
+    // one summary dot for the whole stack (per-avatar dots only show for a single avatar): the pending or
+    // sign-in entry's colour while anything needs attention, a ready entry's colour when something is live,
+    // muted gray when everything is stopped/offline
+    val summaryDotColor = when {
+        entries.any { it.pending } -> entries.first { it.pending }.color
+        needsSignIn -> entries.first { it.isSignedOut }.color
+        entries.any { it.isReady } -> entries.first { it.isReady }.color
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
@@ -168,14 +199,23 @@ fun AccountsButton(
         modifier = modifier
     ) {
         Row(Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
-                agy?.let { AccountAvatar(AgentKind.AGY, it, agyAuth.profilePictureUrl?.takeIf { u -> u.isNotBlank() }) }
-                claude?.let { AccountAvatar(AgentKind.CLAUDE, it) }
-                openCode?.let { AccountAvatar(AgentKind.OPENCODE, it) }
-                codex?.let { AccountAvatar(AgentKind.CODEX, it) }
-                dsh?.let { AccountAvatar(AgentKind.DSH, it) }
+            Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
+                agy?.let {
+                    AccountAvatar(
+                        AgentKind.AGY, it, agyAuth.profilePictureUrl?.takeIf { u -> u.isNotBlank() },
+                        showStatusDot = !stacked, cutoutColor = if (stacked) cutout else null
+                    )
+                }
+                claude?.let { AccountAvatar(AgentKind.CLAUDE, it, showStatusDot = !stacked, cutoutColor = if (stacked) cutout else null) }
+                openCode?.let { AccountAvatar(AgentKind.OPENCODE, it, showStatusDot = !stacked, cutoutColor = if (stacked) cutout else null) }
+                codex?.let { AccountAvatar(AgentKind.CODEX, it, showStatusDot = !stacked, cutoutColor = if (stacked) cutout else null) }
+                dsh?.let { AccountAvatar(AgentKind.DSH, it, showStatusDot = !stacked, cutoutColor = if (stacked) cutout else null) }
             }
             Spacer(Modifier.width(7.dp))
+            if (stacked) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(summaryDotColor))
+                Spacer(Modifier.width(5.dp))
+            }
             val text = when {
                 needsSignIn -> L.common.signIn
                 single?.agent == AgentKind.AGY && single.isReady -> agyAuth.displayName.ifBlank { L.common.account }
