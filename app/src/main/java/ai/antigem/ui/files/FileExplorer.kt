@@ -186,17 +186,19 @@ fun FileExplorer(
     /** Like [onConfirmFolder], with the side the chosen folder is on (a destination picker with both tabs). */
     onConfirmFolderAt: ((String, ExplorerSide) -> Unit)? = null,
     /** The Cloud side (when a remote host is configured); off for pickers whose answer must stay on one side (extract). */
-    allowCloudTab: Boolean = true
+    allowCloudTab: Boolean = true,
+    /** Locked to this side (extract destinations, single-side pickers): no side tabs, no switching away. */
+    fixedSide: ExplorerSide? = null
 ) {
     val context = LocalContext.current
     remember { ExplorerPrefs.init(context); PhoneSource.init(context) }
     // the phone tab only makes sense while the bridge (and its files) is on another machine
-    val phoneTab = allowPhoneTab && ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
+    val phoneTab = fixedSide == null && allowPhoneTab && ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
     // the Cloud (InstaBox/Box) tab: available while a remote host with a token is configured
     val dshPrefs = remember(context) { DshPreferences(context) }
     val remoteUrl by dshPrefs.remoteUrl.collectAsState()
     val remoteToken by dshPrefs.remoteToken.collectAsState()
-    val cloudTab = allowCloudTab && remoteUrl.isNotBlank() && remoteToken.isNotBlank()
+    val cloudTab = fixedSide == null && allowCloudTab && remoteUrl.isNotBlank() && remoteToken.isNotBlank()
 
     // ----- tabs (the Files screen): each its own folder. Server / PC: always, starting with the bridge's machine and this
     // phone. Phone-only: turned on with the toolbar button. Pickers (dialogs) show the two sides as plain tabs instead.
@@ -222,10 +224,10 @@ fun FileExplorer(
         }
         true
     }
-    val showTabs = multiTab && tabMode
+    val showTabs = multiTab && tabMode && fixedSide == null
 
     val initialSideOk = initialSide == ExplorerSide.BRIDGE || (initialSide == ExplorerSide.PHONE && phoneTab) || (initialSide == ExplorerSide.CLOUD && cloudTab)
-    var side by remember { mutableStateOf(if (multiTab && tabs.isNotEmpty()) tabs[activeTab].side else if (initialSideOk) initialSide else ExplorerSide.BRIDGE) }
+    var side by remember { mutableStateOf(fixedSide ?: if (multiTab && tabs.isNotEmpty()) tabs[activeTab].side else if (initialSideOk) initialSide else ExplorerSide.BRIDGE) }
     fun src(): ExplorerSource = ExplorerSource.of(side)
     fun keyOf(s: ExplorerSide) = when (s) {
         ExplorerSide.PHONE -> "$stateKey:phone"
@@ -355,7 +357,7 @@ fun FileExplorer(
 
     /** Shows the other side, in the folder it showed last (the pickers' two tabs). */
     fun switchSide(to: ExplorerSide) {
-        if (to == side || busy != null) return
+        if (fixedSide != null || to == side || busy != null) return
         show(to, ExplorerPrefs.lastPath(keyOf(to)) ?: if (to == ExplorerSide.CLOUD) "/data/workspace" else "~")
     }
 
@@ -422,7 +424,8 @@ fun FileExplorer(
         if (key != stateKey) return@LaunchedEffect
         ExplorerNav.consume()
         // "Show in Files" points at the bridge's machine: a tab on it (with tabs), or the bridge side
-        if (side != ExplorerSide.BRIDGE) {
+        // (never while locked to a fixed side: the picker must stay where it was put)
+        if (fixedSide == null && side != ExplorerSide.BRIDGE) {
             val t = tabs.indexOfFirst { it.side == ExplorerSide.BRIDGE }
             if (multiTab && t >= 0) { activeTab = t; saveTabs() }
             side = ExplorerSide.BRIDGE; history.clear(); loaded = false
@@ -1039,7 +1042,7 @@ fun FileExplorer(
                     )
                 } else if (onConfirmFolder != null && !selecting) {
                     ConfirmFolderBar(folderName = folderName, path = path, label = confirmLabel, enabled = loaded && busy == null) {
-                        if (onConfirmFolderAt != null) onConfirmFolderAt(path, side) else onConfirmFolder(path)
+                        if (onConfirmFolderAt != null) onConfirmFolderAt(path, fixedSide ?: side) else onConfirmFolder(path)
                     }
                 }
             }
@@ -1473,6 +1476,7 @@ fun FileExplorer(
             // (its archive lives there), opening on req.side with only that side's tab availability on
             allowPhoneTab = if (req.op == DestOp.EXTRACT) req.side == ExplorerSide.PHONE else phoneTab,
             allowCloudTab = if (req.op == DestOp.EXTRACT) req.side == ExplorerSide.CLOUD else true,
+            fixedSide = if (req.op == DestOp.EXTRACT) req.side else null,
             initialSide = req.side,
             title = when (req.op) {
                 DestOp.COPY -> L.files.fileExplorer.copyNounTo(noun)
@@ -1520,7 +1524,9 @@ fun FileExplorerDialog(
     allowPhoneTab: Boolean = false,
     initialSide: ExplorerSide = ExplorerSide.BRIDGE,
     onConfirmFolderAt: ((String, ExplorerSide) -> Unit)? = null,
-    allowCloudTab: Boolean = true
+    allowCloudTab: Boolean = true,
+    /** Locked to this side (see [FileExplorer]); extract destinations pass their source side. */
+    fixedSide: ExplorerSide? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1547,7 +1553,8 @@ fun FileExplorerDialog(
                 allowPhoneTab = allowPhoneTab,
                 initialSide = initialSide,
                 onConfirmFolderAt = onConfirmFolderAt,
-                allowCloudTab = allowCloudTab
+                allowCloudTab = allowCloudTab,
+                fixedSide = fixedSide
             )
         }
     }

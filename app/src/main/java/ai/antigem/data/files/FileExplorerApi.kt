@@ -305,15 +305,16 @@ object FileExplorerApi {
 
     /** Downloads a bridge file into [dest] (used to hand files to other apps when the bridge is not on this phone). */
     suspend fun download(path: String, dest: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): FsResult = withContext(Dispatchers.IO) {
+        var committed = false
+        val part = File(dest.path + ".part")
         try {
             transferClient.newCall(Request.Builder().url(rawUrl(path)).get().build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext FsResult(false, error = errorOf(resp.code, resp.body?.string()))
                 val body = resp.body ?: return@withContext FsResult(false, error = L.files.fileExplorerApi.emptyResponse)
                 val total = body.contentLength()
                 dest.parentFile?.mkdirs()
-                val tmp = File(dest.path + ".part")
                 body.byteStream().use { input ->
-                    tmp.outputStream().use { out ->
+                    part.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         var done = 0L
                         while (true) {
@@ -326,11 +327,14 @@ object FileExplorerApi {
                     }
                 }
                 if (dest.exists()) dest.delete()
-                if (!tmp.renameTo(dest)) return@withContext FsResult(false, error = L.files.fileExplorerApi.couldNotSaveDownload)
+                if (!part.renameTo(dest)) return@withContext FsResult(false, error = L.files.fileExplorerApi.couldNotSaveDownload)
+                committed = true
                 FsResult(true, dest.absolutePath)
             }
         } catch (e: Exception) {
             FsResult(false, error = e.message ?: L.files.fileExplorerApi.downloadFailed)
+        } finally {
+            if (!committed) runCatching { part.delete() }
         }
     }
 
@@ -559,15 +563,16 @@ object CloudFileExplorerApi {
         suspend fun download(path: String, dest: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): FsResult = withContext(Dispatchers.IO) {
             val builder = cloudBuilder("/api/fs/raw?path=${enc(path)}")
                 ?: return@withContext FsResult(false, error = "Remote cloud host is not configured. Set the Remote URL and Bridge token in DSH settings first.")
+            var committed = false
+            val part = File(dest.path + ".part")
             try {
                 cloudTransferClient.newCall(builder.get().build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext FsResult(false, error = errorOf(resp.code, resp.body?.string()))
                     val body = resp.body ?: return@withContext FsResult(false, error = L.files.fileExplorerApi.emptyResponse)
                     val total = body.contentLength()
                     dest.parentFile?.mkdirs()
-                    val tmp = File(dest.path + ".part")
                     body.byteStream().use { input ->
-                        tmp.outputStream().use { out ->
+                        part.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024)
                             var done = 0L
                             while (true) {
@@ -580,11 +585,14 @@ object CloudFileExplorerApi {
                         }
                     }
                     if (dest.exists()) dest.delete()
-                    if (!tmp.renameTo(dest)) return@withContext FsResult(false, error = L.files.fileExplorerApi.couldNotSaveDownload)
+                    if (!part.renameTo(dest)) return@withContext FsResult(false, error = L.files.fileExplorerApi.couldNotSaveDownload)
+                    committed = true
                     FsResult(true, dest.absolutePath)
                 }
             } catch (e: Exception) {
                 FsResult(false, error = e.message ?: L.files.fileExplorerApi.downloadFailed)
+            } finally {
+                if (!committed) runCatching { part.delete() }
             }
         }
 }

@@ -78,9 +78,11 @@ class FileLinkOpener internal constructor(private val context: Context, private 
 
     /** Downloads a cloud file into the same cache FileOpener uses, so previews and shares hand a local file over. */
     private suspend fun cloudCacheFile(f: FileProbe.Result.Found): Result<File> {
-        // keyed by side and host as well as path: a cloud file and a bridge file at the same path never share a cache slot
-        val hostKey = if (side == ExplorerSide.CLOUD) FileExplorerApi.cloud.hostKey() else AuthPreferences.currentBridgeHttpUrl
-        val dir = File(context.cacheDir, "explorer_open/${Integer.toHexString("${side.name}|$hostKey|${f.path}".hashCode())}").apply { mkdirs() }
+        // keyed by side and host as well as path: a cloud file and a bridge file at the same path never share a
+        // cache slot; a cloud link tapped in chat (side still Bridge) keys as CLOUD with the cloud host
+        val cacheKey = if (useCloudApi(f.path)) "CLOUD|${FileExplorerApi.cloud.hostKey()}|${f.path}"
+            else "${side.name}|${AuthPreferences.currentBridgeHttpUrl}|${f.path}"
+        val dir = File(context.cacheDir, "explorer_open/${Integer.toHexString(cacheKey.hashCode())}").apply { mkdirs() }
         val dest = File(dir, f.name.ifBlank { "file" })
         if (dest.exists() && f.size >= 0 && dest.length() == f.size) return Result.success(dest)
         val res = FileExplorerApi.cloud.download(f.path, dest) { done, total ->
@@ -198,6 +200,18 @@ class FileLinkOpener internal constructor(private val context: Context, private 
     }
 
     private suspend fun openInIde(f: FileProbe.Result.Found, force: Boolean) {
+        if (useCloudApi(f.path)) {
+            // the bridge editor cannot read the remote host: preview the downloaded copy locally instead
+            val local = previewLocalFile(f) ?: return
+            if (FileKinds.of(f.name) == FileKind.MARKDOWN) {
+                onPreviewMarkdown(local.absolutePath)
+            } else {
+                runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", local) }
+                    .onSuccess { uri -> FileOpener.view(context, uri, f.name, contentMime = f.mime)?.let(::toast) }
+                    .onFailure { toast(it.message ?: L.files.fileLinkOpener.couldNotOpenName(f.name)) }
+            }
+            return
+        }
         busy = "Opening ${f.name}…"
         progress = null
         val outcome = try {
@@ -314,6 +328,7 @@ fun FileLinkOpenerHost(opener: FileLinkOpener) {
             title = L.files.fileLinkOpener.extractNameTo(f.name),
             confirmLabel = L.common.extractHere,
             showClipboard = false,
+            fixedSide = if (opener.useCloudApi(f.path)) ExplorerSide.CLOUD else opener.side,
             onConfirmFolder = { dest -> opener.extractTo = null; opener.extract(f, dest) },
             onDismiss = { opener.extractTo = null }
         )
