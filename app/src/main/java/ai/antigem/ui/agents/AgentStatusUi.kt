@@ -1379,17 +1379,26 @@ private fun CodexSignInDialog(
     val context = LocalContext.current
     val login by backend.login.collectAsState()
     val account by backend.account.collectAsState()
+    val status by backend.status.collectAsState()
     val accent = AgentKind.CODEX.accent()
     var copied by remember { mutableStateOf(false) }
     var startTimedOut by remember { mutableStateOf(false) }
+    var sawLogin by remember(backend) { mutableStateOf(false) }
+    var failedAfterLogin by remember(backend) { mutableStateOf(false) }
 
     fun dismiss() {
-        if (backend.login.value != null) backend.cancelLogin()
+        // unconditional: cancelLogin also drops a startLogin response still in flight (backend generation guard)
+        backend.cancelLogin()
         onClose()
     }
 
     // signed in: the account lands and the dialog closes itself
     LaunchedEffect(account) { if (account != null) onClose() }
+    LaunchedEffect(login) { if (login != null) sawLogin = true }
+    // the login vanished without an account landing (expired/failed on the bridge): stop spinning
+    LaunchedEffect(sawLogin, login, account) {
+        if (sawLogin && login == null && account == null) failedAfterLogin = true
+    }
     // the sign-in never started (the backend already toasted the failure): show Failed instead of spinning
     LaunchedEffect(backend) {
         withTimeoutOrNull(15_000L) { backend.login.first { it != null } }
@@ -1403,8 +1412,14 @@ private fun CodexSignInDialog(
             Column {
                 val l = login
                 if (l == null) {
-                    if (startTimedOut) {
-                        Text(L.common.failed, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    if (startTimedOut || failedAfterLogin) {
+                        Text(
+                            status?.error?.takeIf { it.isNotBlank() } ?: L.common.failed,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)

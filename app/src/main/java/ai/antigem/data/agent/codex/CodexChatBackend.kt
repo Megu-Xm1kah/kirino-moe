@@ -180,6 +180,9 @@ class CodexChatBackend(
     /** The sign-in in progress, if any. */
     val login: StateFlow<CodexLogin?> = _login.asStateFlow()
 
+    /** Bumped by every login start/cancel so a late startLogin response cannot resurrect a cancelled sign-in. */
+    @Volatile private var loginGeneration = 0
+
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
@@ -592,6 +595,7 @@ class CodexChatBackend(
      * otherwise a browser sign-in that comes back to Codex on this device (local server only).
      */
     fun startLogin(deviceCode: Boolean) {
+        val generation = ++loginGeneration
         backendScope.launch {
             val params = buildJsonObject { put("type", if (deviceCode) "chatgptDeviceCode" else "chatgpt") }
             client.rpc("account/login/start", params)
@@ -599,13 +603,15 @@ class CodexChatBackend(
                     val o = res.obj()
                     val id = o.str("loginId") ?: return@onSuccess
                     val url = o.str("verificationUrl") ?: o.str("authUrl") ?: return@onSuccess
-                    _login.value = CodexLogin(id, url, o.str("userCode"))
+                    if (generation == loginGeneration) _login.value = CodexLogin(id, url, o.str("userCode"))
                 }
                 .onFailure { _toasts.tryEmit("Could not start the sign-in: ${it.message}") }
         }
     }
 
     fun cancelLogin() {
+        // safe unconditionally: bumping the generation also drops a startLogin response still in flight
+        loginGeneration++
         val l = _login.value ?: return
         _login.value = null
         backendScope.launch { client.rpc("account/login/cancel", buildJsonObject { put("loginId", l.loginId) }) }
