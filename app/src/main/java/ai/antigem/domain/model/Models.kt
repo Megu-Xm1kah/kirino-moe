@@ -119,7 +119,11 @@ data class ArtifactSnapshot(
     val lastEdited: String = "",
     val summary: String = "",
     val requestFeedback: Boolean = false,
-    val userFacing: Boolean = false
+    val userFacing: Boolean = false,
+    /** Derived (non-AGY) artifacts: the attachment's image flag, so previews need no extension guessing. */
+    val isImage: Boolean = false,
+    /** Derived (non-AGY) artifacts: the attachment's mime type, when the attachment carries one. */
+    val mimeType: String? = null
 )
 
 @Serializable

@@ -618,6 +618,7 @@ fun ChatScreen(
     val artifacts by viewModel.artifacts.collectAsState()
     val cloudWorkspaces by viewModel.cloudWorkspaces.collectAsState()
     val isLoadingCloudWorkspaces by viewModel.isLoadingCloudWorkspaces.collectAsState()
+    val selectedCloudWorkspace by viewModel.selectedCloudWorkspace.collectAsState()
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
     val enabledModels by viewModel.enabledModels.collectAsState()
@@ -2485,7 +2486,7 @@ fun ChatScreen(
                         val isChatStarted = messages.isNotEmpty()
                         val isCloudChat = ai.antigem.ui.dsh.isDshChatOnScreen() || activeRemoteTarget
                         val titleAgent = currentConv?.agent ?: newChatAgent
-                        val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects, isCloudChat) {
+                        val displayedProjectName = remember(currentConv?.workspaceUri, isChatStarted, currentConv?.cloudProjectId, cloudProjects, isCloudChat, isCloudWorkspaceMode, selectedCloudWorkspace) {
                             val convUri = currentConv?.workspaceUri
                             if (currentConv?.isCloud == true) {
                                 // an Antigravity cloud chat: its cloud project
@@ -2494,6 +2495,9 @@ fun ChatScreen(
                                 val workspaceName = ai.antigem.data.remote.HostFileUri.name(convUri).ifBlank { L.common.workspace }
                                 // on a cloud chat the root projects folder is the remote workspace folder, not "projects"
                                 if (isCloudChat && ai.antigem.data.remote.HostFileUri.toPath(convUri).trimEnd('/').endsWith("/home/projects")) "workspace" else workspaceName
+                            } else if (isCloudWorkspaceMode && !selectedCloudWorkspace.isNullOrBlank()) {
+                                // fresh cloud chat with no folder of its own yet: the picked remote folder names the pill
+                                ai.antigem.data.remote.HostFileUri.name(selectedCloudWorkspace!!).ifBlank { L.common.workspace }
                             } else {
                                 if (isChatStarted) L.chat.screen.outside else L.chat.screen.selectProject
                             }
@@ -4852,6 +4856,11 @@ fun ChatScreen(
             usedProjects.find { ai.antigem.data.remote.HostFileUri.sameFolder(it.path, currentConvPath) }
                 ?: ProjectItem(ai.antigem.data.remote.HostFileUri.name(currentConvPath), currentConvPath)
         } else null
+        // Cloud mode highlights the picked remote folder (never the phone's active project): the selection
+        // first, then this conversation's own remote folder when it already runs in one.
+        val cloudActiveProj = (selectedCloudWorkspace?.takeIf { it.isNotBlank() }
+            ?: currentConvPath.takeIf { it.startsWith("/data/workspace") })
+            ?.let { ProjectItem(ai.antigem.data.remote.HostFileUri.name(it), it) }
 
         val cloudSelectedId by ai.antigem.data.agent.agy.AgyCloud.selectedProjectId.collectAsState()
         val cloudError by ai.antigem.data.agent.agy.AgyCloud.error.collectAsState()
@@ -4871,11 +4880,16 @@ fun ChatScreen(
         }
         ProjectPickerDialog(
             projects = usedProjects,
-            activeProject = if (chatCloudId != null) null else activeProj,
+            activeProject = if (chatCloudId != null) null else if (isCloudWorkspaceMode) cloudActiveProj else activeProj,
             onSelectProject = { proj ->
-                if (isAgyChat) viewModel.agyBackend.setNewChatCloudProject(null)
-                IdeDaemonManager.setActiveProject(proj)
-                viewModel.onProjectChanged(proj?.path ?: "")
+                if (isCloudWorkspaceMode) {
+                    // a remote folder stays out of the phone's project prefs entirely
+                    viewModel.selectCloudWorkspace(proj?.path)
+                } else {
+                    if (isAgyChat) viewModel.agyBackend.setNewChatCloudProject(null)
+                    IdeDaemonManager.setActiveProject(proj)
+                    viewModel.onProjectChanged(proj?.path ?: "")
+                }
                 showProjectPickerDialog = false
             },
             // Antigravity chats can also run in Google's cloud (Remote Agents) with a cloud project's repos

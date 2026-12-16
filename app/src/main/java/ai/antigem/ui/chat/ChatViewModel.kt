@@ -99,6 +99,50 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val cloudWorkspaces: StateFlow<List<String>> = _cloudWorkspaces.asStateFlow()
     private val _isLoadingCloudWorkspaces = MutableStateFlow(false)
     val isLoadingCloudWorkspaces: StateFlow<Boolean> = _isLoadingCloudWorkspaces.asStateFlow()
+    private val _selectedCloudWorkspace = MutableStateFlow<String?>(null)
+    /** The Box workspace picked for cloud chats, kept apart from the phone's active project entirely. */
+    val selectedCloudWorkspace: StateFlow<String?> = _selectedCloudWorkspace.asStateFlow()
+    /** Bumped whenever the cloud host changes or a refresh starts, so stale list responses never apply. */
+    private val cloudWorkspacesGen = java.util.concurrent.atomic.AtomicLong(0)
+
+    init {
+        // a different remote host means a different workspace tree: drop the old host's list and pick at once
+        viewModelScope.launch {
+            dshPrefs.remoteUrl.distinctUntilChanged().collect {
+                _cloudWorkspaces.value = emptyList()
+                _selectedCloudWorkspace.value = null
+                cloudWorkspacesGen.incrementAndGet()
+            }
+        }
+    }
+
+    /**
+     * Picks the Box (remote host) workspace for cloud chats only: never touches the phone's active project
+     * or its preferences. A cloud chat on screen (or a fresh one) gets the pick as its workspaceUri.
+     */
+    fun selectCloudWorkspace(path: String?) {
+        val v = path?.trim()?.takeIf { it.isNotBlank() }
+        _selectedCloudWorkspace.value = v
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.DSH && !activeRemoteTarget.value) return
+        applySelectedCloudWorkspace(conv.agent, useRemoteBackend = false, uri = v?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty())
+        // an already-created cloud chat keeps its server-side folder (the backends only take a fresh
+        // chat's), so mirror the pick onto its conversation row itself as well
+        val uri = v?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty()
+        store.currentConversation.value?.takeIf { it.id == conv.id && it.workspaceUri != uri }
+            ?.let { store.currentConversation.value = it.copy(workspaceUri = uri) }
+    }
+
+    /** Applies the picked Box workspace ([uri] given, else the current pick) to a cloud chat of [agent]. */
+    private fun applySelectedCloudWorkspace(agent: AgentKind, useRemoteBackend: Boolean, uri: String? = null) {
+        val target = uri ?: _selectedCloudWorkspace.value?.let { ai.antigem.data.remote.HostFileUri.of(it) } ?: return
+        when (agent) {
+            AgentKind.OPENCODE -> (if (useRemoteBackend) remoteOpenCodeBackend else routedOpenCodeBackend).setWorkspaceOfNewChat(target)
+            AgentKind.CODEX -> (if (useRemoteBackend) remoteCodexBackend else routedCodexBackend).setWorkspaceOfNewChat(target)
+            AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(target)
+            else -> Unit
+        }
+    }
 
     // ==================== REMOTE BOX (OpenCode / Codex on the dsh-bridge host) ====================
 
@@ -674,6 +718,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     ensureRemoteBackendStarted(AgentKind.OPENCODE)
                     openCodeBackend.detach()
                     remoteOpenCodeBackend.startNewChat()
+                    applySelectedCloudWorkspace(AgentKind.OPENCODE, useRemoteBackend = true)
                 } else {
                     remoteOpenCodeBackend.detach()
                     openCodeBackend.startNewChat()
@@ -690,6 +735,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     ensureRemoteBackendStarted(AgentKind.CODEX)
                     codexBackend.detach()
                     remoteCodexBackend.startNewChat()
+                    applySelectedCloudWorkspace(AgentKind.CODEX, useRemoteBackend = true)
                 } else {
                     remoteCodexBackend.detach()
                     codexBackend.startNewChat()
@@ -710,6 +756,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 localBackend.detach()
                 dshBackend.startNewChat()
+                applySelectedCloudWorkspace(AgentKind.DSH, useRemoteBackend = false)
             }
             AgentKind.AGY -> {
                 claudeBackend.detach()
@@ -1626,36 +1673,82 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 ArtifactSnapshot(
                     name = att.name.ifBlank { base },
                     absoluteUri = uri,
-                    summary = att.mimeType?.takeIf { it.isNotBlank() } ?: if (att.isImage) "Image" else "File"
+                    summary = att.mimeType?.takeIf { it.isNotBlank() } ?: if (att.isImage) "Image" else "File",
+                    isImage = att.isImage || att.mimeType?.startsWith("image/") == true,
+                    mimeType = att.mimeType
                 )
             )
         }
         return out
     }
 
-    /** The URI the artifacts drawer opens and previews for [att]: its local copy, its path, or its URL. */
+    /**
+     * The URI the artifacts drawer opens and previews for [att], in resolution order: a real local file at
+     * its path, a usable http/content URL, its local copy, then its inline image data materialized to a
+     * cached file. A non-existent remote path is never wrapped in file:// when a URL or inline image exists.
+     */
     private fun artifactUriOf(att: ChatAttachment): String? {
-        att.localUri?.takeIf { it.isNotBlank() }?.let { return it }
         val path = att.path.trim()
-        if (path.isNotBlank()) {
-            return when {
-                path.startsWith("http://") || path.startsWith("https://") || path.startsWith("content://") ||
-                    path.startsWith("file://") -> path
-                path.startsWith("/") -> "file://$path"
-                else -> path
-            }
+        if (path.startsWith("/") && java.io.File(path).exists()) return "file://$path"
+        for (candidate in listOf(att.localUri, att.url, path)) {
+            val u = candidate?.trim().orEmpty()
+            if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("content://")) return u
         }
-        return att.url?.trim()?.takeIf { it.isNotBlank() }
+        att.localUri?.takeIf { it.isNotBlank() }?.let { return it }
+        val inline = ai.antigem.data.media.InlineMediaStore.base64Of(att)?.takeIf { it.isNotBlank() }
+        if (inline != null) {
+            materializedArtifactFile(inline, att)?.let { return "file://${it.absolutePath}" }
+        }
+        return path.takeIf { it.isNotBlank() }
+    }
+
+    /** [base64] cached once under a stable hashed name in cacheDir/artifact_media; null when it cannot decode. */
+    private fun materializedArtifactFile(base64: String, att: ChatAttachment): java.io.File? {
+        val bytes = try {
+            android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        if (bytes.isEmpty()) return null
+        val mime = att.mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val ext = when (mime) {
+            "image/png" -> "png"
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/svg+xml" -> "svg"
+            else -> android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                ?.takeIf { it.isNotBlank() } ?: if (att.isImage) "png" else "bin"
+        }
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }.take(32)
+        val dir = java.io.File(getApplication<Application>().cacheDir, "artifact_media")
+        val file = java.io.File(dir, "$hash.$ext")
+        if (!file.isFile) {
+            dir.mkdirs()
+            file.writeBytes(bytes)
+        }
+        return file
     }
 
     /** Loads the remote host's workspace directories (the fresh-chat folder picker on the Box). */
     fun refreshCloudWorkspaces() {
+        val gen = cloudWorkspacesGen.incrementAndGet()
+        val host = dshPrefs.remoteUrl.value.trim()
         viewModelScope.launch {
+            if (host.isBlank()) {
+                _cloudWorkspaces.value = emptyList()
+                return@launch
+            }
             _isLoadingCloudWorkspaces.value = true
             try {
-                dshBackend.client.listWorkspaces().onSuccess { _cloudWorkspaces.value = it }
+                val result = dshBackend.client.listWorkspaces()
+                // a host change (or a newer refresh) while this was in flight makes its answer stale
+                if (cloudWorkspacesGen.get() == gen && dshPrefs.remoteUrl.value.trim() == host) {
+                    result.onSuccess { _cloudWorkspaces.value = it }
+                }
             } finally {
-                _isLoadingCloudWorkspaces.value = false
+                if (cloudWorkspacesGen.get() == gen) _isLoadingCloudWorkspaces.value = false
             }
         }
     }

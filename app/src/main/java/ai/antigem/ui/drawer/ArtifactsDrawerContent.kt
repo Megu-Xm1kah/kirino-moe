@@ -377,6 +377,7 @@ private fun ArtifactCardItem(
 }
 
 private fun isImageArtifact(artifact: ArtifactSnapshot): Boolean {
+    if (artifact.isImage || artifact.mimeType?.startsWith("image/") == true) return true
     val str = "${artifact.name} ${artifact.absoluteUri}".lowercase()
     return str.endsWith(".png") || str.endsWith(".jpg") || str.endsWith(".jpeg") ||
             str.endsWith(".webp") || str.endsWith(".gif") || str.endsWith(".bmp") ||
