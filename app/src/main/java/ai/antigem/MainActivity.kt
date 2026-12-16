@@ -776,7 +776,6 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 if (cloud) {
                                                     chatViewModel.setNewChatRemoteTarget(true)
-                                                    folder?.let { chatViewModel.selectCloudWorkspace(it) }
                                                 } else {
                                                     chatViewModel.setNewChatRemoteTarget(false)
                                                 }
@@ -805,6 +804,9 @@ class MainActivity : ComponentActivity() {
                                                         ?: preferred
                                                 }
                                                 chatViewModel.startNewChat(agent)
+                                                if (cloud) {
+                                                    folder?.let { chatViewModel.selectCloudWorkspace(it) }
+                                                }
                                                 // the draft follows the new chat's id, so the composer opens with it
                                                 val prompt = if (isDir) "About this folder: $path\n" else "About this file: $path\n"
                                                 chatViewModel.currentConversation.value?.id?.let { id ->

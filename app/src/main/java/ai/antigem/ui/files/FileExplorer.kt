@@ -1253,16 +1253,23 @@ fun FileExplorer(
                                 onOpenFile = { e -> rowClick(e) },
                                 onLongPress = { e -> rowLong(e) },
                                 onQuickCheck = { e -> toggle(e) },
-                                onPreviewImage = { e -> imageView = e },
+                                onPreviewImage = { e -> preview(e) },
                                 quickRoots = buildList {
-                                    TreeQuickRoot(L.files.fileExplorer.internalStorage, ExplorerSide.PHONE, PhoneSource.home)
-                                    TreeQuickRoot(L.common.thisPhone, ExplorerSide.PHONE, PhoneSource.home)
-                                    if (cloudTab) TreeQuickRoot(L.files.fileExplorer.cloud, ExplorerSide.CLOUD, "/data/workspace")
+                                    // the bridge's machine: its home and projects folder
+                                    add(TreeQuickRoot(L.common.home, ExplorerSide.BRIDGE, "~"))
+                                    add(TreeQuickRoot(L.common.projects, ExplorerSide.BRIDGE, "~/projects"))
+                                    // this phone's own storage, when the phone tab is allowed
+                                    if (phoneTab) add(TreeQuickRoot(L.files.fileExplorer.internalStorage, ExplorerSide.PHONE, PhoneSource.home))
+                                    // the Cloud workspace, when a remote host is configured
+                                    if (cloudTab) add(TreeQuickRoot(L.files.fileExplorer.cloud, ExplorerSide.CLOUD, "/data/workspace"))
                                 }.distinctBy { it.side to it.path },
                                 onPickQuickRoot = { r ->
-                                    if (r.side != side) {
-                                        if (r.side == ExplorerSide.CLOUD && cloudTab) show(ExplorerSide.CLOUD, r.path)
-                                        else if (r.side == ExplorerSide.PHONE) show(ExplorerSide.PHONE, r.path)
+                                    if (r.side == ExplorerSide.CLOUD && !cloudTab) {
+                                        // not permitted
+                                    } else if (r.side == ExplorerSide.PHONE && !phoneTab) {
+                                        // not permitted
+                                    } else if (r.side != side) {
+                                        show(r.side, r.path)
                                     } else {
                                         go(r.path)
                                     }
@@ -1282,7 +1289,14 @@ fun FileExplorer(
                                 onDelete = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else deleteTargets = selected.values.toList() },
                                 onSearch = { searching = true },
                                 onShare = { if (selected.isEmpty()) snack(L.files.fileExplorer.selectAllFiles) else shareEntries(selected.values.toList()) },
-                                onAskAgent = onAskAgent?.let { ask -> { ask(side, path, selected.values.any { !it.isDir }) } }
+                                onAskAgent = onAskAgent?.let { ask ->
+                                    {
+                                        // the selected entry (if any), else the current folder
+                                        val target = selected.values.firstOrNull()
+                                        if (target != null) ask(side, target.path, target.isDir)
+                                        else ask(side, path, true)
+                                    }
+                                }
                             )
                         }
                     } else if (settings.grid) {

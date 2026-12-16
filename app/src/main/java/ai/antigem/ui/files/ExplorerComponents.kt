@@ -20,9 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowUpward
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.*
@@ -569,7 +567,7 @@ private fun TreeEntryRow(
         if (entry.isDir) {
             IconButton(onClick = onToggleExpand, modifier = Modifier.size(22.dp)) {
                 Icon(
-                    imageVector = if (expandedNow) Icons.AutoMirrored.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    imageVector = if (expandedNow) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = if (expandedNow) L.common.close else L.common.open,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                     modifier = Modifier.size(18.dp)
@@ -691,7 +689,7 @@ internal fun ExplorerTreePane(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            if (rootsOpen) Icons.AutoMirrored.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            if (rootsOpen) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             null,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -836,7 +834,7 @@ internal fun ExplorerActionRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        RailAction(Icons.AutoMirrored.Outlined.ArrowUpward, L.common.back, enabled) { onUp() }
+        RailAction(Icons.Outlined.ArrowUpward, L.common.back, enabled) { onUp() }
         RailAction(Icons.Outlined.Sort, L.files.fileExplorer.sortView, enabled) { onSort() }
         RailAction(Icons.Outlined.Refresh, L.common.refresh, enabled) { onRefresh() }
         RailAction(Icons.Outlined.NoteAdd, L.common.create, enabled) { onNew() }

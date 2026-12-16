@@ -492,14 +492,34 @@ object IdeApiClient {
      * The temp file is always deleted; nothing over [maxBytes] is kept, and binary/invalid UTF-8 content is
      * reported as a binary [FileReadOutcome.Ok] instead of being mangled.
      */
+    /** Thrown from the download progress callback to stop a Cloud file that grows past its limit. */
+    private class CloudFileTooLarge(val size: Long) : java.io.IOException("file too large")
+
     private suspend fun readCloudFileLimited(remotePath: String, maxBytes: Long): FileReadOutcome {
         var temp: File? = null
         return try {
+            // ask first: a file the host already reports as too big is never downloaded at all
+            val stat = FileExplorerApi.cloud.stat(remotePath).getOrNull()
+            if (stat != null && stat.size > maxBytes) return FileReadOutcome.TooLarge(stat.size, "text")
             val tmp = withContext(Dispatchers.IO) {
                 File.createTempFile("cloud_ide_", ".tmp").also { temp = it }
             }
-            val r = FileExplorerApi.cloud.download(remotePath, tmp)
-            if (!r.success) return FileReadOutcome.Failed(r.error ?: L.daemon.ideApiClient.readFailed)
+            // and enforce the limit while it streams: a stale or lying size must never fill the disk.
+            // download() catches exceptions from its progress callback and turns them into an FsResult,
+            // so the size abort is recognised from that error (and the temp length as a fallback).
+            val r = try {
+                FileExplorerApi.cloud.download(remotePath, tmp) { done, _ ->
+                    if (done > maxBytes) throw CloudFileTooLarge(done)
+                }
+            } catch (_: CloudFileTooLarge) {
+                return FileReadOutcome.TooLarge(maxBytes + 1, if (isProbablyBinary(tmp)) "binary" else "text")
+            }
+            if (!r.ok) {
+                if (r.error?.contains("too large") == true || tmp.length() > maxBytes) {
+                    return FileReadOutcome.TooLarge(maxBytes + 1, if (isProbablyBinary(tmp)) "binary" else "text")
+                }
+                return FileReadOutcome.Failed(r.error ?: L.daemon.ideApiClient.readFailed)
+            }
             if (tmp.length() > maxBytes) {
                 return FileReadOutcome.TooLarge(tmp.length(), if (isProbablyBinary(tmp)) "binary" else "text")
             }
@@ -611,16 +631,26 @@ object IdeApiClient {
         force: Boolean
     ): FileSaveResult {
         return try {
-            // the same conflict rule as a local save: the disk copy may not have changed under the editor
+            // the same conflict rule as a local save: the disk copy may not have changed under the editor.
+            // If the existing remote file cannot be read or verified, NEVER overwrite blindly (no silent
+            // data loss): abort with an error unless the overwrite was explicitly forced.
             if (!force && !expectedHash.isNullOrBlank()) {
-                val current = (readFileLimited(toCloudIdePath(remotePath), READ_SAFETY_CAP_BYTES) as? FileReadOutcome.Ok)
-                val diskHash = current?.let { computeSha256(it.result.content) }
-                if (diskHash != null && diskHash != expectedHash) {
-                    return FileSaveResult.Conflict(
-                        diskHash = diskHash,
-                        diskContent = current.result.content,
-                        message = "File on disk has been modified externally"
-                    )
+                val current = readFileLimited(toCloudIdePath(remotePath), READ_SAFETY_CAP_BYTES)
+                when (current) {
+                    is FileReadOutcome.Ok -> {
+                        val diskHash = computeSha256(current.result.content)
+                        if (diskHash != expectedHash) {
+                            return FileSaveResult.Conflict(
+                                diskHash = diskHash,
+                                diskContent = current.result.content,
+                                message = "File on disk has been modified externally"
+                            )
+                        }
+                    }
+                    is FileReadOutcome.TooLarge ->
+                        return FileSaveResult.Error("The file on the Cloud host is too large to verify before saving; review it and try again")
+                    is FileReadOutcome.Failed ->
+                        return FileSaveResult.Error("Could not verify the file on the Cloud host before saving: ${current.message}")
                 }
             }
             val bytes = content.toByteArray(Charsets.UTF_8)
@@ -630,7 +660,7 @@ object IdeApiClient {
                 targetPath = remotePath,
                 conflict = "overwrite"
             )
-            if (upload.success) {
+            if (upload.ok) {
                 FileSaveResult.Success(path = toCloudIdePath(remotePath), hash = computeSha256(content))
             } else {
                 FileSaveResult.Error(upload.error ?: "Cloud save failed")

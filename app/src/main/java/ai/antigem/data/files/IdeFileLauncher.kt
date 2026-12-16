@@ -86,7 +86,9 @@ object IdeFileLauncher {
             is FileReadOutcome.Failed -> Outcome.Failed(L.files.ideFileLauncher.cannotOpenNameTheIdeBridge(name))
             is FileReadOutcome.Ok -> {
                 if (r.result.category != "text" && !force) return Outcome.NeedsConfirm(r.result.mimeType)
-                IdeDaemonManager.openOrSelectTab(path, name, r.result.content)
+                // a forced binary tab holds Latin-1-decoded bytes: read-only, so saving can't corrupt it
+                val binaryTab = r.result.category != "text"
+                IdeDaemonManager.openOrSelectTab(path, name, r.result.content, isReadOnly = binaryTab)
                 stat?.let { IdeDaemonManager.setDiskStamp(path, it.size, it.modTime) }
                 Outcome.Opened
             }
@@ -120,7 +122,9 @@ object IdeFileLauncher {
             is FileReadOutcome.Failed -> Outcome.Failed(L.files.ideFileLauncher.cannotOpenNameTheIdeBridge(name))
             is FileReadOutcome.Ok -> {
                 if (r.result.category != "text" && !force) return Outcome.NeedsConfirm(r.result.mimeType)
-                IdeDaemonManager.openOrSelectTab(path, name, r.result.content)
+                // a forced binary tab holds Latin-1-decoded bytes: read-only, so saving can't corrupt it
+                val binaryTab = r.result.category != "text"
+                IdeDaemonManager.openOrSelectTab(path, name, r.result.content, isReadOnly = binaryTab)
                 Outcome.Opened
             }
         }
@@ -138,7 +142,9 @@ object IdeFileLauncher {
             withContext(Dispatchers.IO) { runCatching { File(path).readText() }.getOrNull() }
                 ?: return Outcome.Failed(L.files.ideFileLauncher.cannotReadName(name))
         }
-        IdeDaemonManager.openOrSelectTab(path, name, content)
+        // a forced binary file is read-only: its decoded text must never be saved back as UTF-8
+        val binaryTab = !textual && !(isViewerImage(name))
+        IdeDaemonManager.openOrSelectTab(path, name, content, isReadOnly = binaryTab)
         return Outcome.Opened
     }
 
