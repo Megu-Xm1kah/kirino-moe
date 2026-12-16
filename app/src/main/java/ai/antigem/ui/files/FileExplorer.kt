@@ -355,6 +355,8 @@ fun FileExplorer(
         scope.launch { if (!load(folder, null) && folder != homeFolder) load(homeFolder, null) }
     }
 
+    fun saveTabs() = ExplorerPrefs.setTabs(tabsKey, tabs.map { it.side.name to it.path }, activeTab)
+
     /** Shows the other side, in the folder it showed last (the pickers' two tabs). */
     fun switchSide(to: ExplorerSide) {
         if (fixedSide != null || to == side || busy != null) return
@@ -365,8 +367,6 @@ fun FileExplorer(
         }
         show(to, target)
     }
-
-    fun saveTabs() = ExplorerPrefs.setTabs(tabsKey, tabs.map { it.side.name to it.path }, activeTab)
 
     fun openTab(i: Int) {
         if (i == activeTab || i !in tabs.indices) return
