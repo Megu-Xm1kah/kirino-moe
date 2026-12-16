@@ -107,10 +107,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         // a different remote host means a different workspace tree: drop the old host's list and pick at once
+        // (StateFlow already conflates equal values and forbids distinctUntilChanged, so track the last host
+        // here and skip only the initial emission)
         viewModelScope.launch {
-            dshPrefs.remoteUrl.distinctUntilChanged().collect {
+            var lastHost: String? = null
+            dshPrefs.remoteUrl.collect { host ->
+                if (host == lastHost) return@collect
+                val first = lastHost == null
+                lastHost = host
+                if (first) return@collect
                 _cloudWorkspaces.value = emptyList()
                 _selectedCloudWorkspace.value = null
+                _isLoadingCloudWorkspaces.value = false
                 cloudWorkspacesGen.incrementAndGet()
             }
         }
@@ -1660,13 +1668,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         agyBackend.artifacts, activeAgent, messages
     ) { agyArtifacts, agent, msgs ->
         if (agent == AgentKind.AGY) agyArtifacts else artifactsOf(msgs)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, agyBackend.artifacts.value)
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, agyBackend.artifacts.value)
 
     private fun artifactsOf(msgs: List<ChatMessage>): List<ArtifactSnapshot> {
         val seen = HashSet<String>()
         val out = ArrayList<ArtifactSnapshot>()
         for (m in msgs) for (att in m.attachments) {
-            val uri = artifactUriOf(att) ?: continue
+            // one corrupt attachment (bad base64, unwritable cache) never loses the rest of the list
+            val uri = runCatching { artifactUriOf(att) }.getOrNull() ?: continue
             if (!seen.add(uri)) continue
             val base = uri.substringBefore('?').substringAfterLast('/')
             out.add(
@@ -1683,34 +1692,57 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * The URI the artifacts drawer opens and previews for [att], in resolution order: a real local file at
-     * its path, a usable http/content URL, its local copy, then its inline image data materialized to a
-     * cached file. A non-existent remote path is never wrapped in file:// when a URL or inline image exists.
+     * The URI the artifacts drawer opens and previews for [att], in resolution order: a verified existing
+     * local file (plain path or file:// uri, in path or localUri), a usable http/https/content URL, then
+     * inline image data (its own base64 or a data: uri) materialized to a cached file. A stale file:// or a
+     * non-existent remote path never shadows a usable URL or inline image below it.
      */
     private fun artifactUriOf(att: ChatAttachment): String? {
         val path = att.path.trim()
-        if (path.startsWith("/") && java.io.File(path).exists()) return "file://$path"
+        for (candidate in listOf(path, att.localUri?.trim().orEmpty())) {
+            val localPath = when {
+                candidate.startsWith("/") -> candidate
+                candidate.startsWith("file://") -> candidate.removePrefix("file://")
+                else -> continue
+            }
+            if (java.io.File(localPath).exists()) return "file://$localPath"
+        }
         for (candidate in listOf(att.localUri, att.url, path)) {
             val u = candidate?.trim().orEmpty()
             if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("content://")) return u
         }
-        att.localUri?.takeIf { it.isNotBlank() }?.let { return it }
         val inline = ai.antigem.data.media.InlineMediaStore.base64Of(att)?.takeIf { it.isNotBlank() }
         if (inline != null) {
             materializedArtifactFile(inline, att)?.let { return "file://${it.absolutePath}" }
         }
+        val dataUri = listOf(att.localUri, att.url, path).firstNotNullOfOrNull { dataUriParts(it) }
+        if (dataUri != null) {
+            materializedArtifactFile(dataUri.second, att, dataUri.first)?.let { return "file://${it.absolutePath}" }
+        }
+        att.localUri?.takeIf { it.isNotBlank() }?.let { return it }
         return path.takeIf { it.isNotBlank() }
     }
 
-    /** [base64] cached once under a stable hashed name in cacheDir/artifact_media; null when it cannot decode. */
-    private fun materializedArtifactFile(base64: String, att: ChatAttachment): java.io.File? {
+    /** A data:<mime>;base64,<payload> uri split into mime (nullable) and payload, or null when it is not one. */
+    private fun dataUriParts(raw: String?): Pair<String?, String>? {
+        val s = raw?.trim().orEmpty()
+        if (!s.startsWith("data:")) return null
+        val comma = s.indexOf(";base64,")
+        if (comma < 0) return null
+        val mime = s.substring(5, comma).substringBefore(';').trim().takeIf { it.isNotBlank() }
+        val payload = s.substring(comma + 8).takeIf { it.isNotBlank() } ?: return null
+        return mime to payload
+    }
+
+    /** [base64] cached once under a stable hashed name in cacheDir/artifact_media; null when it cannot decode or store. */
+    private fun materializedArtifactFile(base64: String, att: ChatAttachment, mimeOverride: String? = null): java.io.File? {
         val bytes = try {
             android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
         } catch (e: IllegalArgumentException) {
             return null
         }
         if (bytes.isEmpty()) return null
-        val mime = att.mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val mime = (mimeOverride ?: att.mimeType)?.substringBefore(';')?.trim()?.lowercase().orEmpty()
         val ext = when (mime) {
             "image/png" -> "png"
             "image/jpeg", "image/jpg" -> "jpg"
@@ -1724,11 +1756,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .joinToString("") { "%02x".format(it) }.take(32)
         val dir = java.io.File(getApplication<Application>().cacheDir, "artifact_media")
         val file = java.io.File(dir, "$hash.$ext")
-        if (!file.isFile) {
-            dir.mkdirs()
-            file.writeBytes(bytes)
+        return try {
+            if (!file.isFile) {
+                dir.mkdirs()
+                file.writeBytes(bytes)
+            }
+            file
+        } catch (e: Exception) {
+            null
         }
-        return file
     }
 
     /** Loads the remote host's workspace directories (the fresh-chat folder picker on the Box). */
