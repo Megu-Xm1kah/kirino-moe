@@ -2712,7 +2712,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (isOpenCodeActive && activeRemoteTarget.value && online && wasOnline == false) remoteOpenCodeBackend.retryConnections()
                 if (isCodexActive && activeRemoteTarget.value && online && wasOnline == false) remoteCodexBackend.retryConnections()
                 if (isLocalEnabled && online && wasOnline == false) localBackend.retryConnections()
-                if (isDshEnabled && online && wasOnline == false) dshBackend.retryConnections()
+                // DSH lives on the remote Cloud host: a network blip must not auto-ping it while
+                // Auto-connect Cloud is off (an explicit user Retry/Refresh stays ungated)
+                if (isDshEnabled && online && wasOnline == false && dshPrefs.autoConnectCloud.value) dshBackend.retryConnections()
                 if (isClaudeEnabled) {
                     if (online && wasOnline == false) {
                         claudeAccount.refreshStatus()

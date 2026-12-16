@@ -7,6 +7,7 @@ import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.codex.CodexBridgeClient
 import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.codex.CodexPreferences
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshBridgeClient
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.DshJson
@@ -23,8 +24,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.JsonArray as KJsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -210,19 +209,23 @@ object McpManagerMcp {
 
     /** Successful lists per agent+host, short-lived so a repeated mcp_list does not re-probe slow harnesses. */
     private val CACHE_TTL_MS = 15_000L
-    private val cache = ConcurrentHashMap<CacheKey, CachedAgentList>()
-    // bumped on every invalidation; a probe started before it may not write stale data into the cache afterwards
-    private val cacheGeneration = AtomicLong(0)
+    // one lock guards the cache map, the generation counter and every check-then-insert on them
+    private val cacheLock = Any()
+    private val listCache = HashMap<CacheKey, CachedAgentList>()
+    // bumped under cacheLock on every invalidation: a probe that started before it may not write stale data
+    private var cacheGeneration = 0L
 
     /** Drops the cached list for [agent] (or every agent when null): called on every mutation and refresh. */
     private fun invalidateCache(agent: Agent? = null) {
-        cacheGeneration.incrementAndGet()
-        if (agent == null) cache.clear() else cache.keys.removeAll { it.agent == agent }
+        synchronized(cacheLock) {
+            cacheGeneration++
+            if (agent == null) listCache.clear() else listCache.keys.removeAll { it.agent == agent }
+        }
     }
 
-    /** The host identity an agent's list is probed against (the normalized remote URL for the Cloud host, "local" otherwise). */
-    private fun hostKeyFor(context: Context, agent: Agent): String = when (agent) {
-        Agent.DSH -> DshPreferences(context).remoteUrl.value.trim().trimEnd('/').lowercase().ifBlank { "local" }
+    /** The host identity an agent's list is probed against (the normalized remote host for Cloud, "local" otherwise). */
+    private fun hostKeyFor(agent: Agent, dshPrefs: DshPreferences?): String = when (agent) {
+        Agent.DSH -> CloudCooldownTracker.hostKeyFor(dshPrefs?.remoteUrl?.value).ifBlank { "local" }
         else -> "local"
     }
 
@@ -236,22 +239,31 @@ object McpManagerMcp {
                 async {
                     val entry = JSONObject().put("agent", agent.id)
                     val startedAt = System.currentTimeMillis()
-                    val now = startedAt
-                    val key = CacheKey(agent, hostKeyFor(context, agent))
-                    val hit = if (fresh) null else cache[key]?.takeIf { now - it.fetchedAtMs < CACHE_TTL_MS }
+                    // one prefs instance for this probe: the cache key host and the dsh call see the same remote config
+                    val dshPrefs = if (agent == Agent.DSH) DshPreferences(context) else null
+                    val hostKey = hostKeyFor(agent, dshPrefs)
+                    val key = CacheKey(agent, hostKey)
+                    val hit = if (fresh) null else synchronized(cacheLock) {
+                        listCache[key]?.takeIf { startedAt - it.fetchedAtMs < CACHE_TTL_MS }
+                    }
                     if (hit != null) {
                         entry.put("servers", JSONArray(hit.snapshot))
                         entry.put("cached", true)
                         entry.put("duration_ms", System.currentTimeMillis() - startedAt)
                     } else {
                         try {
-                            // capture the generation before probing: a mutation/refresh during the probe bumps it,
-                            // and this probe's (possibly stale) result must then not enter the cache
-                            val gen = cacheGeneration.get()
-                            val servers = listAgent(context, agent)
-                            if (cacheGeneration.get() == gen) {
-                                // only successful results are cached, so a recovered harness answers immediately
-                                cache[key] = CachedAgentList(servers.toString(), System.currentTimeMillis())
+                            // the generation is read under the same lock that bumps it and guards the insert below:
+                            // a mutation/refresh/cloud-switch during the probe makes this result skip the cache
+                            val gen = synchronized(cacheLock) { cacheGeneration }
+                            val servers = listAgent(context, agent, dshPrefs)
+                            synchronized(cacheLock) {
+                                // only store when nothing invalidated since the probe started AND the host this
+                                // probe was keyed for is still the configured one (a cloud switch mid-probe)
+                                val currentHost = hostKeyFor(agent, if (agent == Agent.DSH) DshPreferences(context) else null)
+                                if (cacheGeneration == gen && currentHost == hostKey) {
+                                    // only successful results are cached, so a recovered harness answers immediately
+                                    listCache[key] = CachedAgentList(servers.toString(), System.currentTimeMillis())
+                                }
                             }
                             entry.put("servers", servers)
                             entry.put("cached", false)
@@ -273,11 +285,12 @@ object McpManagerMcp {
         return json(JSONObject().put("agents", output))
     }
 
-    private suspend fun listAgent(context: Context, agent: Agent): JSONArray = when (agent) {
+    private suspend fun listAgent(context: Context, agent: Agent, dshPrefs: DshPreferences? = null): JSONArray = when (agent) {
         Agent.AGY -> agyList()
         Agent.OPENCODE -> openCodeList()
         Agent.CODEX -> codexList(context)
-        Agent.DSH -> dshList(context)
+        // the probe uses the same captured prefs whose URL produced this probe's cache key
+        Agent.DSH -> dshList(context, dshPrefs ?: DshPreferences(context))
     }
 
     private fun server(
@@ -499,8 +512,8 @@ object McpManagerMcp {
 
     // ---- DeepSeek Harness
 
-    private suspend fun dshList(context: Context): JSONArray {
-        val servers = DshBridgeClient(DshPreferences(context)).config().getOrThrow().mcp
+    private suspend fun dshList(context: Context, prefs: DshPreferences = DshPreferences(context)): JSONArray {
+        val servers = DshBridgeClient(prefs).config().getOrThrow().mcp
         return JSONArray().apply {
             for (s in servers) {
                 put(server(

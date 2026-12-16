@@ -356,6 +356,10 @@ class DshChatBackend(
 
     /** Leaves the chat on screen (another agent's chat opens). */
     fun detach() {
+        // leaving a DSH chat ends the explicit opt-in; with autoConnectCloud off, stop background
+        // polling and socket reconnects so we don't keep pinging Cloud behind the user's back
+        explicitRequest = false
+        if (!prefs.autoConnectCloud.value) stopBackgroundLoops()
         wantedId = null
         _isStreaming.value = false
         _isLoadingConversation.value = false
