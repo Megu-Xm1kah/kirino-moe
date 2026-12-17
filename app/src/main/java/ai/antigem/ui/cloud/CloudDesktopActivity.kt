@@ -3,6 +3,7 @@ package ai.antigem.ui.cloud
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -14,12 +15,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.theme.GeminiTheme
 
 
@@ -39,6 +45,7 @@ class CloudDesktopActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_TAB = "cloud.tab"
+        const val EXTRA_BOX_ID = "cloud.box"
         const val TAB_INSTABOX = 0
         const val TAB_COLAB = 1
 
@@ -47,11 +54,15 @@ class CloudDesktopActivity : ComponentActivity() {
             Intent(context, CloudDesktopActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-        /** Opens setup on [tab] ([TAB_INSTABOX] or [TAB_COLAB]), bringing its window forward. */
-        fun openSetup(context: Context, tab: Int) {
+        /**
+         * Opens setup on [tab] ([TAB_INSTABOX] or [TAB_COLAB]), bringing its window forward.
+         * [boxId] selects the box setup shows (a viewer link passes its own); null keeps the active one.
+         */
+        fun openSetup(context: Context, tab: Int, boxId: String? = null) {
             val launch = intent(context)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(EXTRA_TAB, tab)
+            if (!boxId.isNullOrBlank()) launch.putExtra(EXTRA_BOX_ID, boxId.trim())
             context.startActivity(launch)
         }
     }
@@ -62,11 +73,22 @@ class CloudDesktopActivity : ComponentActivity() {
     private var requestedTab by mutableStateOf(-1)
     private var requestedTabNonce by mutableStateOf(0)
 
+    /** The box setup shows; a viewer link can select its box, otherwise the registry's active one. */
+    private var activeBoxId by mutableStateOf("")
+
+    /** Makes [intent]'s box (if it carries one) the active box, then records which box setup shows. */
+    private fun adoptRequestedBox(intent: Intent) {
+        val requested = intent.getStringExtra(EXTRA_BOX_ID)?.trim()?.takeIf { it.isNotEmpty() }
+        val registry = BoxRegistry.of(this)
+        if (requested != null) registry.setActive(requested)
+        activeBoxId = registry.activeId.value
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // This window is always the portrait setup/hub; the desktop itself lives in
-        // CloudDesktopViewerActivity, a separate landscape Recents window that shares
-        // CloudDesktopSessionManager in this process.
+        // CloudDesktopViewerActivity, a separate landscape Recents window (one per box)
+        // that shares the InstaBox session holders in this process.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             // never over the lock screen, even if the manifest asked for it
@@ -84,14 +106,25 @@ class CloudDesktopActivity : ComponentActivity() {
 
         requestedTab = intent.tabExtra()
         if (requestedTab in TAB_INSTABOX..TAB_COLAB) requestedTabNonce++
+        adoptRequestedBox(intent)
+        CloudDesktopSessionManager.bind(this)
         setContent {
             GeminiTheme(darkTheme = true) {
+                val currentBoxId by remember { BoxRegistry.of(this@CloudDesktopActivity) }
+                    .activeId.collectAsState()
+                // Setup's own box selector can switch the active box: keep its session in step.
+                LaunchedEffect(currentBoxId) {
+                    CloudDesktopSessionManager.bind(this@CloudDesktopActivity)
+                }
                 BackHandler { finish() }
-                SetupScreen(
-                    initialTab = requestedTab,
-                    tabRequestNonce = requestedTabNonce,
-                    onClose = { finish() }
-                )
+                // A viewer link can switch boxes: rebuild setup so its fields read the new box.
+                key(activeBoxId) {
+                    SetupScreen(
+                        initialTab = requestedTab,
+                        tabRequestNonce = requestedTabNonce,
+                        onClose = { finish() }
+                    )
+                }
             }
         }
     }
@@ -104,6 +137,14 @@ class CloudDesktopActivity : ComponentActivity() {
             requestedTab = tab
             requestedTabNonce++
         }
+        adoptRequestedBox(intent)
+        CloudDesktopSessionManager.bind(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The active box can change while setup is in the background: show its session again.
+        CloudDesktopSessionManager.bind(this)
     }
 }
 
@@ -116,10 +157,33 @@ class CloudDesktopActivity : ComponentActivity() {
 class CloudDesktopViewerActivity : ComponentActivity() {
 
     companion object {
-        fun intent(context: Context): Intent =
-            Intent(context, CloudDesktopViewerActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        const val EXTRA_BOX_ID = "cloud.box"
+
+        /**
+         * Opens [boxId]'s desktop (the active box's when null) in its own Recents task. The
+         * manifest's document launch mode keeps one task per box, keyed by the data URI on
+         * older Androids and by the identifier on Android 10+.
+         */
+        fun intent(context: Context, boxId: String? = null): Intent {
+            val id = boxId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: BoxRegistry.of(context).activeId.value
+            return Intent(context, CloudDesktopViewerActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(EXTRA_BOX_ID, id)
+                data = Uri.parse("antigem-box://clouddesktop/${Uri.encode(id)}")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setIdentifier(id)
+            }
+        }
     }
+
+    /** The box this window shows; the launching intent's, else the active one. */
+    private val boxId: String by lazy {
+        getIntent().getStringExtra(EXTRA_BOX_ID)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: BoxRegistry.of(this).activeId.value
+    }
+
+    /** This box's own session: another box's desktop never shares it. */
+    private val session: CloudDesktopSessionHolder by lazy { CloudDesktopSessions.holder(boxId) }
 
     private val finishViewer: () -> Unit = { finishAndRemoveTask() }
 
@@ -143,18 +207,19 @@ class CloudDesktopViewerActivity : ComponentActivity() {
                 View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
 
-        CloudDesktopSessionManager.registerViewer(finishViewer)
+        session.registerViewer(finishViewer)
+        val boxName = BoxRegistry.of(this).boxes.value.firstOrNull { it.id == boxId }?.name ?: boxId
         setContent {
             GeminiTheme(darkTheme = true) {
                 BackHandler { openSetup() }
                 ViewerScreen(
-                    session = CloudDesktopSessionManager,
-                    connectingLabel = "InstaBox (${CloudDesktopPrefs.machine(this)})",
+                    session = session,
+                    connectingLabel = "InstaBox ($boxName)",
                     onOpenSetup = { openSetup() },
                     onDisconnect = {
-                        CloudDesktopSessionManager.stop()
+                        session.stop()
                         CloudDesktopActivity.openSetup(
-                            this@CloudDesktopViewerActivity, CloudDesktopActivity.TAB_INSTABOX
+                            this@CloudDesktopViewerActivity, CloudDesktopActivity.TAB_INSTABOX, boxId
                         )
                         finishAndRemoveTask()
                     }
@@ -163,19 +228,24 @@ class CloudDesktopViewerActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     private fun openSetup() {
-        CloudDesktopActivity.openSetup(this, CloudDesktopActivity.TAB_INSTABOX)
+        CloudDesktopActivity.openSetup(this, CloudDesktopActivity.TAB_INSTABOX, boxId)
     }
 
     override fun onResume() {
         super.onResume()
         // No-op when already Ready; recovers if stopped. The session and WebView are kept
         // alive across Recents/background and screen-off until explicit teardown.
-        CloudDesktopSessionManager.start(this)
+        session.start(this)
     }
 
     override fun onDestroy() {
-        CloudDesktopSessionManager.unregisterViewer(finishViewer)
+        session.unregisterViewer(finishViewer)
         super.onDestroy()
     }
 

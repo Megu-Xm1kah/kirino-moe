@@ -196,6 +196,8 @@
             android:theme="@style/Theme.Gemini"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
+        <!-- Document launch mode gives every box its own task in Recents (keyed by the intent's
+             per-box data URI); documentLaunchMode requires launchMode standard. -->
         <activity
             android:name=".ui.cloud.CloudDesktopViewerActivity"
             android:exported="false"
@@ -203,7 +205,7 @@
             android:label="InstaBox Desktop"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
-            android:launchMode="singleTask"
+            android:documentLaunchMode="intoExisting"
             android:taskAffinity="${applicationId}.clouddesktop.instabox"
             android:theme="@style/Theme.Gemini"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
