@@ -68,37 +68,41 @@ object CloudCooldownTracker {
         return "${u.scheme}://${u.host}:${u.port}"
     }
 
-    /** The box machine last resolved for each normalized host (see [canonicalKeyFor]). */
-    private val machineByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Every box machine resolved for each normalized host; more than one makes the host ambiguous. */
+    private val machinesByHost = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
 
     /**
      * A cooldown key that tells boxes apart even when they share a bridge host: the InstaBox machine name
      * combined with [hostKeyFor]'s normalized host. A blank part is left out, so a legacy single-box setup
-     * keeps exactly its old host key. The machine is remembered for its host, so URL-only callers (the
-     * bridge's HTTP and WebSocket paths) record under the same key.
+     * keeps exactly its old host key. A deadline recorded under the bare host before any machine was known is
+     * moved to the box's key here, once the box is resolved.
      */
     fun boxKeyFor(instaboxMachine: String, dshUrl: String): String {
         val machine = instaboxMachine.trim()
         val host = hostKeyFor(dshUrl)
-        if (machine.isNotEmpty() && host.isNotEmpty()) machineByHost[host] = machine
-        return when {
+        if (machine.isNotEmpty() && host.isNotEmpty()) {
+            machinesByHost.computeIfAbsent(host) { java.util.concurrent.CopyOnWriteArraySet<String>() }.add(machine)
+        }
+        val key = when {
             machine.isEmpty() -> host
             host.isEmpty() -> machine
             else -> "$machine@$host"
         }
+        migrateDeadline(host, key)
+        return key
     }
 
     /**
      * The canonical cooldown key for [dshUrl]: the active box's key while its scope names that host, else the
-     * machine already resolved for the host, else the plain host key. Lets a caller that only knows the URL
-     * share the deadline the cards, tools and relay record.
+     * one machine resolved for the host, else the plain host key. Several boxes on one host are never guessed
+     * between: the bare host key stays, so one box can never inherit another's deadline.
      */
     fun canonicalKeyFor(dshUrl: String?): String {
         val host = hostKeyFor(dshUrl)
         if (host.isEmpty()) return ""
         val scoped = _scopeKey.value
         if (scoped == host || scoped.endsWith("@$host")) return scoped
-        val machine = machineByHost[host] ?: return host
+        val machine = machinesByHost[host]?.singleOrNull() ?: return host
         return boxKeyFor(machine, dshUrl.orEmpty())
     }
 
@@ -171,6 +175,25 @@ object CloudCooldownTracker {
             return 0L
         }
         return left
+    }
+
+    /**
+     * Moves a deadline recorded under the bare host (before its box was resolved) to the box's own key,
+     * keeping the later one. A deadline already stored for another box on that host is never lowered or
+     * dropped, and the active scope follows the move so the countdown does not change.
+     */
+    @Synchronized
+    private fun migrateDeadline(from: String, to: String) {
+        if (from.isEmpty() || to.isEmpty() || from == to) return
+        val old = deadlines.remove(from) ?: return
+        val next = maxOf(deadlines[to] ?: 0L, old)
+        deadlines[to] = next
+        val live = next.takeIf { it > System.currentTimeMillis() }
+        when (_scopeKey.value) {
+            from -> { _scopeKey.value = to; _cooldownUntilMs.value = live }
+            to -> _cooldownUntilMs.value = live
+            else -> Unit
+        }
     }
 
     /** The cooldown's end as device-local "HH:mm" when one is active, else null. */

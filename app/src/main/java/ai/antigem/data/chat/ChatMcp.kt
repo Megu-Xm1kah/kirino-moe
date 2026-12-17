@@ -1439,7 +1439,7 @@ object ChatMcp {
         // the Cloud box must be awake first: check its cooldown and wake it (polling until running) BEFORE the
         // remote harnesses start, so a sleeping or cooling-down box never gets an early, doomed start
         if (explicitCloud || remote) {
-            val app = vm.getApplication()
+            val app = vm.getApplication<Application>()
             val requestedBox = resolveBox(app, args).getOrElse { return error(it.message ?: "Unknown box.") }
             cloudBoxGate(app, requestedBox)?.let { return it }
             // the active box can change while the wake wait polls, and the chat is created on the active
