@@ -63,14 +63,30 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.dsh.DshChatBackend
+import ai.antigem.data.agent.dsh.DshConnectionTest
+import ai.antigem.data.agent.dsh.DshJson
 import ai.antigem.data.agent.dsh.DshMcpRelayClient
+import ai.antigem.data.agent.dsh.DshMcpRelayStatus
 import ai.antigem.data.agent.dsh.DshState
+import ai.antigem.data.agent.dsh.DshStatus
 import ai.antigem.data.agent.dsh.RelayState
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
+import ai.antigem.data.agent.dsh.dshRemoteUrl
 import ai.antigem.data.box.Box
 import ai.antigem.data.box.BoxRegistry
 import ai.antigem.ui.claude.ClaudeCard
+import ai.antigem.ui.cloud.CloudDesktopSessions
 import ai.antigem.ui.components.DshAccent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.SettingsSectionList
@@ -224,31 +240,17 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         DshMcpRelayClient.syncConfig(context)
     }
 
-    // The shared client reads the active box, so a test of another box points it there for the
-    // check and puts the active box back afterwards (also when the check is cancelled).
+    // The probe takes the box's URL and token directly, so testing never touches the app's
+    // active box (the shared client keeps following it for chats and the relay).
     fun testSelected() {
-        val box = selected ?: return
-        val previous = registry.active.value
+        if (selected == null) return
+        val url = urlText
+        val token = tokenText
         testing = true
         testText = null
         scope.launch {
-            val r = try {
-                if (registry.activeId.value != box.id) {
-                    registry.setActive(box.id)
-                    prefs.setRemoteUrl(box.dshUrl)
-                    prefs.setRemoteToken(box.dshToken)
-                }
-                backend.client.testConnection()
-            } finally {
-                // Put the active box back, unless the list changed under us meanwhile.
-                val restore = registry.boxes.value.firstOrNull { it.id == previous?.id }
-                if (restore != null && restore.id != box.id && registry.activeId.value == box.id) {
-                    registry.setActive(restore.id)
-                    prefs.setRemoteUrl(restore.dshUrl)
-                    prefs.setRemoteToken(restore.dshToken)
-                }
-                testing = false
-            }
+            val r = probeDshConnection(url, token)
+            testing = false
             testFailed = r.isFailure
             testText = r.fold(
                 onSuccess = { t ->
@@ -498,6 +500,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
             text = { Text("${L.dsh.settings.remove} ${removeTarget.name}?") },
             confirmButton = {
                 TextButton(onClick = {
+                    // A running desktop of that box is stopped and dropped with it.
+                    CloudDesktopSessions.discard(removeTarget.id)
                     registry.remove(removeTarget.id)
                     registry.forgetInstaBoxKey(removeTarget.id)
                     syncActive()
@@ -767,3 +771,45 @@ private fun DshPermissionsPage(backend: DshChatBackend) {
         Muted(L.dsh.settings.permissionsAlways)
     }
 }
+
+/** The probe's HTTP client; the shared bridge client keeps following the active box. */
+private val probeHttp = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(60, TimeUnit.SECONDS)
+    .build()
+
+/**
+ * Test Connection for one box: the same checks as [DshBridgeClient.testConnection] (health, dsh status,
+ * relay state), but against the given URL and token, so a probe never points the app's active box at
+ * another box.
+ */
+private suspend fun probeDshConnection(remoteUrl: String, remoteToken: String): Result<DshConnectionTest> =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val base = dshRemoteBaseUrl(remoteUrl)
+                ?: error("Remote DeepSeek Harness is not configured: set its URL in Settings → DeepSeek Harness.")
+            val token = remoteToken.trim()
+            if (token.isBlank()) {
+                error("Remote DeepSeek Harness token is not set: set it in Settings → DeepSeek Harness.")
+            }
+            fun fetch(path: String): String {
+                val request = dshApplyAuth(Request.Builder().url(dshRemoteUrl(base, path)), base, token).get().build()
+                probeHttp.newCall(request).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (resp.code == 401) {
+                        error("Remote DeepSeek Harness rejected the token (401). Check it in Settings → DeepSeek Harness.")
+                    }
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}: ${text.trim().take(200)}")
+                    text
+                }
+            }
+            val health = DshJson.parseToJsonElement(fetch("/health")) as? JsonObject
+            val healthOk = (health?.get("ok") as? JsonPrimitive)?.content?.toBooleanStrictOrNull() == true
+            if (!healthOk) error("Bridge health check did not answer ok")
+            val harnesses = (health?.get("harnesses") as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
+            val status = DshJson.decodeFromString<DshStatus>(fetch("/api/dsh/status"))
+            val relay = DshJson.decodeFromString<DshMcpRelayStatus>(fetch("/api/dsh/mcp-relay/status"))
+            DshConnectionTest(healthOk = true, status = status, relay = relay, harnesses = harnesses)
+        }
+    }
