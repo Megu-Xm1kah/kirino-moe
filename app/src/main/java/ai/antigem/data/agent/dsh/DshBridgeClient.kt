@@ -68,6 +68,21 @@ object CloudCooldownTracker {
         return "${u.scheme}://${u.host}:${u.port}"
     }
 
+    /**
+     * A cooldown key that tells boxes apart even when they share a bridge host: the InstaBox machine name
+     * combined with [hostKeyFor]'s normalized host. A blank part is left out, so a legacy single-box setup
+     * keeps exactly its old host key.
+     */
+    fun boxKeyFor(instaboxMachine: String, dshUrl: String): String {
+        val machine = instaboxMachine.trim()
+        val host = hostKeyFor(dshUrl)
+        return when {
+            machine.isEmpty() -> host
+            host.isEmpty() -> machine
+            else -> "$machine@$host"
+        }
+    }
+
     /** The host identity of the configured remote bridge (the same key every caller uses). */
     fun currentHostKey(): String = hostKeyFor(DshPreferences.remoteSnapshot().first)
 

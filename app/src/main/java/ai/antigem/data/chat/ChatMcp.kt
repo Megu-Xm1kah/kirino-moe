@@ -2585,19 +2585,24 @@ object ChatMcp {
     )
 
     /**
-     * The box an optional `box` argument names (a box id or its InstaBox machine name), or the active box
-     * when it is blank. Null when the registry holds no box at all (the old single-box slots are then the
-     * fallback); an unknown name is a failure, never silently another box.
+     * The box an optional `box` argument names, or the active box when it is blank. Null when the registry
+     * holds no box at all (the old single-box slots are then the fallback). An exact box id wins over a
+     * machine name; two boxes sharing a machine name are an error, never a silent first match.
      */
     private fun resolveBox(context: Context, args: JSONObject): Result<Box?> {
         val registry = BoxRegistry.of(context)
         val raw = args.optString("box").trim()
         if (raw.isEmpty()) return Result.success(registry.active.value)
-        val box = registry.boxes.value.firstOrNull {
-            it.id.equals(raw, ignoreCase = true) || it.instaboxMachine.equals(raw, ignoreCase = true)
+        val boxes = registry.boxes.value
+        boxes.firstOrNull { it.id.equals(raw, ignoreCase = true) }?.let { return Result.success(it) }
+        val byMachine = boxes.filter { it.instaboxMachine.equals(raw, ignoreCase = true) }
+        return when {
+            byMachine.size == 1 -> Result.success(byMachine.first())
+            byMachine.size > 1 -> Result.failure(IllegalArgumentException(
+                "Box \"$raw\" is ambiguous: ${byMachine.size} boxes use that InstaBox machine name; pass the box id instead."
+            ))
+            else -> Result.failure(IllegalArgumentException("Unknown box \"$raw\": pass a box id or its InstaBox machine name."))
         }
-        return box?.let { Result.success(it) }
-            ?: Result.failure(IllegalArgumentException("Unknown box \"$raw\": pass a box id or its InstaBox machine name."))
     }
 
     /** The Cloud Desktop machine and key for [box] (null: the old single-box slots when no box exists). */
@@ -2632,8 +2637,8 @@ object ChatMcp {
             return error("Could not read the Cloud machine's status: ${e.message ?: "InstaBox unreachable"}")
         }
         val state = status.state.lowercase()
-        // the same normalized host key the bridge and relay clients use, so the Cloud tab reads one cooldown
-        val hostKey = CloudCooldownTracker.hostKeyFor(box?.dshUrl ?: DshPreferences(context).remoteUrl.value)
+        // the same machine+host key the relay uses, so the Cloud tab reads one cooldown per box
+        val hostKey = CloudCooldownTracker.boxKeyFor(machine, box?.dshUrl ?: DshPreferences(context).remoteUrl.value)
         CloudCooldownTracker.recordUntilIso(status.cooldownUntil, hostKey)
         val uptime = if (state == "running") isoMillis(status.runStartedAt)
             ?.let { ((System.currentTimeMillis() - it).coerceAtLeast(0L)) / 60_000L } else null
@@ -2831,13 +2836,19 @@ object ChatMcp {
 
     /**
      * Before starting a Cloud chat: checks the InstaBox machine of the box the call names (the active box by
-     * default). A machine still in cooldown answers a structured cooldown error (never waits or fails slowly);
-     * a suspended machine is resumed (a resume failure is a structured error, never swallowed) and its status
-     * is then polled until it reports running (failing cleanly on cooldown or timeout) so the chat starts on a
-     * live box. An unconfigured box or an unreachable InstaBox falls through to the normal flow.
+     * default). A box argument naming a non-active box is refused here, before anything is woken, because the
+     * chat itself is created on the active backend. A machine still in cooldown answers a structured cooldown
+     * error (never waits or fails slowly); a suspended machine is resumed (a resume failure is a structured
+     * error, never swallowed) and its status is then polled until it reports running (failing cleanly on
+     * cooldown or timeout) so the chat starts on a live box. An unconfigured box or an unreachable InstaBox
+     * falls through to the normal flow.
      */
     private suspend fun cloudBoxGate(context: Context, args: JSONObject): JSONObject? {
         val box = resolveBox(context, args).getOrElse { return error(it.message ?: "Unknown box.") }
+        val activeId = BoxRegistry.of(context).activeId.value
+        if (box != null && box.id != activeId) {
+            return error("Box \"${box.name}\" is not active. Make it active in Settings → DeepSeek Harness → Server before starting a chat on it.")
+        }
         val (machine, apiKey) = cloudTarget(context, box) ?: return null
         fun cooldownError(until: String) = json(JSONObject().apply {
             put("error", "Cloud box is cooling down until $until")

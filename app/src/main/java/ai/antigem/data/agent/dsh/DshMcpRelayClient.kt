@@ -8,6 +8,7 @@ import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.remote.AndroidLocalBridgeServer
 import ai.antigem.data.remote.KirinoMcpAccess
 import ai.antigem.data.remote.LocalServerAuth
+import ai.antigem.ui.cloud.CloudDesktopPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -183,6 +184,9 @@ object DshMcpRelayClient {
         val sp = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
         val registry = BoxRegistry.of(context)
         fun readConfig(active: Box? = registry.active.value) = RelayConfig(
+            // the same machine resolution as ChatMcp's cloud tools: the box's machine, else the legacy slot
+            machine = active?.instaboxMachine?.trim()?.ifBlank { CloudDesktopPrefs.DEFAULT_MACHINE }
+                ?: CloudDesktopPrefs.machine(context).trim(),
             url = active?.dshUrl ?: sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
             token = active?.dshToken ?: sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
             relayEnabled = sp.getBoolean(DshPreferences.KEY_MCP_RELAY, true),
@@ -213,7 +217,7 @@ object DshMcpRelayClient {
                     // autoConnectCloud off: close the relay cleanly and stay idle (no background reconnects)
                     _state.value = RelayState.Disabled
                 } else {
-                    val job = scope.launch { connectLoop(cfg.url, cfg.token) }
+                    val job = scope.launch { connectLoop(cfg.url, cfg.token, cfg.machine) }
                     synchronized(lock) { connJob = job }
                 }
             }
@@ -224,20 +228,21 @@ object DshMcpRelayClient {
     }
 
     private data class RelayConfig(
+        val machine: String,
         val url: String,
         val token: String,
         val relayEnabled: Boolean,
         val autoConnect: Boolean
     )
 
-    private suspend fun connectLoop(url: String, token: String) {
+    private suspend fun connectLoop(url: String, token: String, machine: String) {
         val base = dshRemoteBaseUrl(url)
         if (base == null) {
             _state.value = RelayState.Error("Remote DeepSeek Harness URL '$url' is not a valid http(s) URL")
             return
         }
-        // the same normalized host key DshBridgeClient and the Cloud tab use
-        val hostKey = CloudCooldownTracker.hostKeyFor(url)
+        // the same machine+host key the Cloud tab uses: one box's cooldown never backs off another box's dials
+        val hostKey = CloudCooldownTracker.boxKeyFor(machine, url)
         var backoffMs = 1_000L
         while (currentCoroutineContext().isActive) {
             // autoConnectCloud can be turned off without the watcher cancelling us yet (or before the

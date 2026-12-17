@@ -74,10 +74,14 @@ class BoxRegistry private constructor(context: Context) {
         }
     }
 
-    /** Drops the box [id]; its encrypted key blob is left for [forgetInstaBoxKey]. */
+    /**
+     * Drops the box [id]; its encrypted key blob is left for [forgetInstaBoxKey]. The last box is never
+     * removed: the app always keeps one target, so nothing falls back to the old single-box slots.
+     */
     fun remove(id: String) {
         synchronized(lock) {
             val current = _boxes.value
+            if (current.size <= 1) return
             val next = current.filterNot { it.id == id }
             if (next.size == current.size) return
             val active = _activeId.value.takeIf { a -> a != id && next.any { it.id == a } }
