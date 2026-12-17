@@ -220,11 +220,21 @@ private fun RemoteDshCard(backend: DshChatBackend) {
     var testing by remember { mutableStateOf(false) }
     var testText by remember { mutableStateOf<String?>(null) }
     var testFailed by remember { mutableStateOf(false) }
+    // The box the running/last probe was for: its result is only shown while that box is selected.
+    var testBoxId by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     var renamingId by remember { mutableStateOf<String?>(null) }
     var removingId by remember { mutableStateOf<String?>(null) }
     var draftName by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    // A probe belongs to one box: switching boxes drops its busy state and its result.
+    LaunchedEffect(selectedId) {
+        testing = false
+        testFailed = false
+        testText = null
+        testBoxId = null
+    }
 
     // The bridge client reads DshPreferences' flows, so the active box is pushed there too.
     fun syncActive() {
@@ -243,13 +253,16 @@ private fun RemoteDshCard(backend: DshChatBackend) {
     // The probe takes the box's URL and token directly, so testing never touches the app's
     // active box (the shared client keeps following it for chats and the relay).
     fun testSelected() {
-        if (selected == null) return
+        val box = selected ?: return
         val url = urlText
         val token = tokenText
         testing = true
+        testBoxId = box.id
         testText = null
         scope.launch {
             val r = probeDshConnection(url, token)
+            // Switched box or started another probe meanwhile: this result is stale.
+            if (testBoxId != box.id) return@launch
             testing = false
             testFailed = r.isFailure
             testText = r.fold(
