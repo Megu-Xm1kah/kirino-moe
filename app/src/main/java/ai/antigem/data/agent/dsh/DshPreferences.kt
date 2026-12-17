@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.dsh
 
 import android.content.Context
+import ai.antigem.data.box.BoxRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,7 +12,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * (Settings → DeepSeek Harness → Providers).
  */
 class DshPreferences(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+    private val registry: BoxRegistry get() = BoxRegistry.of(appContext)
 
     private val _model = MutableStateFlow(prefs.getString(KEY_MODEL, "").orEmpty())
     val model: StateFlow<String> = _model.asStateFlow()
@@ -32,16 +35,20 @@ class DshPreferences(context: Context) {
 
     // ---- remote dsh-bridge (Phase 2A: dsh runs on a Linux host, not in Termux) ----
 
-    private val _remoteUrl = MutableStateFlow(prefs.getString(KEY_REMOTE_URL, "").orEmpty())
+    private val _remoteUrl = MutableStateFlow(
+        registry.active.value?.dshUrl ?: prefs.getString(KEY_REMOTE_URL, "").orEmpty()
+    )
     /**
-     * Base URL of the remote dsh-bridge, e.g. `https://xxx.instabox…/?_token=abc` (instabox-port embeds its
-     * access token as a query parameter; it is sent as `Authorization: Bearer`, never in the request URL — see
-     * `dshApplyAuth`) or `http://127.0.0.1:4196`. Blank = not set up.
+     * Base URL of the active box's remote dsh-bridge, e.g. `https://xxx.instabox…/?_token=abc` (instabox-port
+     * embeds its access token as a query parameter; it is sent as `Authorization: Bearer`, never in the request
+     * URL — see `dshApplyAuth`) or `http://127.0.0.1:4196`. Blank = not set up.
      */
     val remoteUrl: StateFlow<String> = _remoteUrl.asStateFlow()
 
-    private val _remoteToken = MutableStateFlow(prefs.getString(KEY_REMOTE_TOKEN, "").orEmpty())
-    /** The `DSH_BRIDGE_TOKEN` the remote dsh-bridge requires (sent as `Authorization: Bearer …`). */
+    private val _remoteToken = MutableStateFlow(
+        registry.active.value?.dshToken ?: prefs.getString(KEY_REMOTE_TOKEN, "").orEmpty()
+    )
+    /** The `DSH_BRIDGE_TOKEN` the active box's remote dsh-bridge requires (sent as `Authorization: Bearer …`). */
     val remoteToken: StateFlow<String> = _remoteToken.asStateFlow()
 
     private val _mcpRelayEnabled = MutableStateFlow(prefs.getBoolean(KEY_MCP_RELAY, true))
@@ -174,14 +181,24 @@ class DshPreferences(context: Context) {
 
     fun setRemoteUrl(url: String) {
         val v = url.trim()
-        prefs.edit().putString(KEY_REMOTE_URL, v).apply()
+        val box = registry.active.value
+        if (box != null) {
+            registry.updateDshHost(box.id, v, box.dshToken)
+        } else {
+            prefs.edit().putString(KEY_REMOTE_URL, v).apply()
+        }
         _remoteUrl.value = v
         noteRemoteConfig(v, _remoteToken.value)
     }
 
     fun setRemoteToken(token: String) {
         val v = token.trim()
-        prefs.edit().putString(KEY_REMOTE_TOKEN, v).apply()
+        val box = registry.active.value
+        if (box != null) {
+            registry.updateDshHost(box.id, box.dshUrl, v)
+        } else {
+            prefs.edit().putString(KEY_REMOTE_TOKEN, v).apply()
+        }
         _remoteToken.value = v
         noteRemoteConfig(_remoteUrl.value, v)
     }
@@ -247,6 +264,17 @@ class DshPreferences(context: Context) {
             autoConnectCloudSnapshot ?: context.applicationContext
                 .getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
                 .getBoolean(KEY_AUTO_CONNECT_CLOUD, true)
+
+        /** The old single-box remote slots; only migration and the empty-registry fallback read them. */
+        internal fun legacyRemoteUrl(context: Context): String =
+            context.applicationContext
+                .getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+                .getString(KEY_REMOTE_URL, "").orEmpty()
+
+        internal fun legacyRemoteToken(context: Context): String =
+            context.applicationContext
+                .getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
+                .getString(KEY_REMOTE_TOKEN, "").orEmpty()
 
         private val _boxOpenCodeIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())
         private val _boxCodexIdsSnapshot = MutableStateFlow<Set<String>>(emptySet())

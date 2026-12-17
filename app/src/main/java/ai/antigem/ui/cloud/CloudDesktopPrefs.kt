@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import ai.antigem.data.box.BoxRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -49,7 +50,7 @@ object CloudDesktopPrefs {
     const val DEFAULT_COLAB_RESOLUTION = DEFAULT_RESOLUTION
     val COLAB_RESOLUTION_PRESETS = RESOLUTION_PRESETS
 
-    private const val PREFS = "cloud_desktop"
+    internal const val PREFS = "cloud_desktop"
     private const val KEY_MACHINE = "machine"
     private const val KEY_SECRET = "private_key"
     private const val KEY_SPEED = "speed"
@@ -77,14 +78,24 @@ object CloudDesktopPrefs {
 
     // ---------------------------------------------------------------- machine and viewer
 
-    fun machine(context: Context): String =
-        prefs(context).getString(KEY_MACHINE, null)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: DEFAULT_MACHINE
+    /** The active box's InstaBox machine; the old single-box slot is read only while no box exists. */
+    fun machine(context: Context): String {
+        val active = BoxRegistry.of(context).active.value
+        if (active != null) {
+            return active.instaboxMachine.trim().takeIf { it.isNotEmpty() } ?: DEFAULT_MACHINE
+        }
+        return legacyMachine(context) ?: DEFAULT_MACHINE
+    }
 
     fun setMachine(context: Context, machine: String) {
-        prefs(context).edit()
-            .putString(KEY_MACHINE, machine.trim().ifEmpty { DEFAULT_MACHINE })
-            .apply()
+        val value = machine.trim().ifEmpty { DEFAULT_MACHINE }
+        val registry = BoxRegistry.of(context)
+        val active = registry.active.value
+        if (active != null) {
+            registry.updateInstaBoxMachine(active.id, value)
+        } else {
+            prefs(context).edit().putString(KEY_MACHINE, value).apply()
+        }
     }
 
     fun speed(context: Context): Float =
@@ -273,28 +284,58 @@ object CloudDesktopPrefs {
 
     // ---------------------------------------------------------------- private key
 
-    /** Whether a key is stored (it can still fail to decrypt if its Keystore key is gone). */
-    fun hasKey(context: Context): Boolean =
-        !prefs(context).getString(KEY_SECRET, null).isNullOrEmpty()
+    /** The old single-box machine slot; only migration and the empty-registry fallback read it. */
+    internal fun legacyMachine(context: Context): String? =
+        prefs(context).getString(KEY_MACHINE, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** The old single-box encrypted key blob; it is never deleted. */
+    internal fun legacyKeyBlob(context: Context): String? =
+        prefs(context).getString(KEY_SECRET, null)?.takeIf { it.isNotEmpty() }
+
+    /** Whether the active box has a key (it can still fail to decrypt if its Keystore key is gone). */
+    fun hasKey(context: Context): Boolean {
+        val registry = BoxRegistry.of(context)
+        val active = registry.active.value
+        return if (active != null) registry.hasInstaBoxKey(active.id)
+        else !legacyKeyBlob(context).isNullOrEmpty()
+    }
 
     /**
-     * The saved key, decrypted, or null when none is saved or it can't be read any more (the
+     * The active box's saved key, decrypted, or null when none is saved or it can't be read any more (the
      * Keystore key was deleted, or the stored text was changed). The caller should not keep it.
      */
     fun loadKey(context: Context): String? {
-        val blob = prefs(context).getString(KEY_SECRET, null) ?: return null
-        return runCatching {
-            val bytes = Base64.decode(blob, Base64.NO_WRAP)
-            require(bytes.size > IV_BYTES)
-            val key = wrappingKey(create = false) ?: return@runCatching null
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
-        }.getOrNull()
+        val registry = BoxRegistry.of(context)
+        val active = registry.active.value
+        return if (active != null) registry.loadInstaBoxKey(active.id)
+        else legacyKeyBlob(context)?.let { decryptKeyBlob(it) }
     }
 
-    /** Encrypts and stores [key]; the plaintext is not written anywhere. */
+    /** Encrypts and stores [key] for the active box; the plaintext is not written anywhere. */
     fun saveKey(context: Context, key: String) {
+        val registry = BoxRegistry.of(context)
+        val active = registry.active.value
+        if (active != null) {
+            registry.saveInstaBoxKey(active.id, key)
+        } else {
+            prefs(context).edit().putString(KEY_SECRET, encryptKeyBlob(key)).apply()
+        }
+    }
+
+    /** Drops the active box's saved key and, when no box has one left, the Keystore key that wraps it. */
+    fun forgetKey(context: Context) {
+        val registry = BoxRegistry.of(context)
+        val active = registry.active.value
+        if (active != null) {
+            registry.forgetInstaBoxKey(active.id)
+        } else {
+            prefs(context).edit().remove(KEY_SECRET).apply()
+            deleteWrappingKey()
+        }
+    }
+
+    /** Encrypts [key] with the app's Keystore wrapping key and returns the Base64 blob. */
+    internal fun encryptKeyBlob(key: String): String {
         val plain = key.trim().toByteArray(Charsets.UTF_8)
         try {
             require(plain.isNotEmpty()) { "The private key is empty" }
@@ -303,16 +344,24 @@ object CloudDesktopPrefs {
             val iv = cipher.iv
             check(iv.size == IV_BYTES) { "Unexpected IV" }
             val encrypted = cipher.doFinal(plain)
-            val blob = Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
-            prefs(context).edit().putString(KEY_SECRET, blob).apply()
+            return Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
         } finally {
             plain.fill(0)
         }
     }
 
-    /** Drops the saved key and the Keystore key that wraps it; it cannot be recovered. */
-    fun forgetKey(context: Context) {
-        prefs(context).edit().remove(KEY_SECRET).apply()
+    /** Decrypts a blob made by [encryptKeyBlob], or null when it can't be read any more. */
+    internal fun decryptKeyBlob(blob: String): String? = runCatching {
+        val bytes = Base64.decode(blob, Base64.NO_WRAP)
+        require(bytes.size > IV_BYTES)
+        val key = wrappingKey(create = false) ?: return@runCatching null
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+        String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+    }.getOrNull()
+
+    /** Drops the Keystore key that wraps every saved key blob; they cannot be recovered. */
+    internal fun deleteWrappingKey() {
         runCatching {
             KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS)
         }
