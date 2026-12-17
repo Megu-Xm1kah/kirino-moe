@@ -17,9 +17,9 @@ enum class CloudViewerState { Idle, Starting, Ready, Failed }
 
 /**
  * Owns one provider's local server for as long as its session runs, shared in-process by the
- * setup and viewer windows (all activities run in the `:clouddesktop` process). InstaBox has
- * one holder per box ([CloudDesktopSessions]) and Colab its own, so several desktops can run
- * side by side in separate Recents windows. Opening runs on a background thread; closing is immediate (the
+ * setup and viewer windows (all activities run in the app process). InstaBox has one holder
+ * per box ([CloudDesktopSessions]) and Colab its own, so several desktops can run side by
+ * side in separate Recents windows. Opening runs on a background thread; closing is immediate (the
  * server's close only closes sockets and workers, it does not wait for a start). The UI only
  * sees [state], [baseUrl] and [error]. [stop] alone never closes the viewer window (the
  * viewer's own ticket renewal stops and restarts); [stopAndCloseViewer] also finishes it via
@@ -200,28 +200,28 @@ private fun instaBoxServer(app: Context, boxId: String): CloudDesktopServer {
         ?: if (registry.boxes.value.isEmpty()) CloudDesktopPrefs.machine(app)
         else CloudDesktopPrefs.DEFAULT_MACHINE
     val key = registry.loadInstaBoxKey(boxId)
-        ?: if (registry.boxes.value.isEmpty()) CloudDesktopPrefs.loadKey(app) else null
+        ?: (if (registry.boxes.value.isEmpty()) CloudDesktopPrefs.loadKey(app) else null)
         ?: throw IllegalStateException("The saved private key can't be read. Enter it again in Settings.")
     return CloudDesktopServer(app, CloudDesktopBackend.InstaBox(machine, key))
 }
 
 /**
  * The setup screen's InstaBox session: the active box's holder. The setup code has always
- * called this object, so it stays as a thin facade over the per-box holders; [bind] points
- * it at the active box (CloudDesktopActivity calls it before showing setup and on resume).
+ * called this object, so it stays as a thin facade over the per-box holders. [bind] hands it
+ * the process context; the holder itself is resolved on every use, never cached, because the
+ * active box can change while setup is open.
  */
 object CloudDesktopSessionManager {
-    private var bound by mutableStateOf<CloudDesktopSessionHolder?>(null)
+    private var appContext: Context? = null
+
+    /** Hands the facade this process's application context (CloudDesktopActivity calls it). */
+    fun bind(context: Context) {
+        appContext = context.applicationContext
+    }
 
     private val holder: CloudDesktopSessionHolder
-        get() = bound ?: CloudDesktopSessions.holder(CloudDesktopPrefs.DEFAULT_MACHINE)
-
-    /** Points setup at the active box's session and returns that holder. */
-    fun bind(context: Context): CloudDesktopSessionHolder {
-        val next = CloudDesktopSessions.activeHolder(context)
-        if (bound !== next) bound = next
-        return next
-    }
+        get() = appContext?.let { CloudDesktopSessions.activeHolder(it) }
+            ?: CloudDesktopSessions.holder(CloudDesktopPrefs.DEFAULT_MACHINE)
 
     val state: CloudViewerState get() = holder.state
     val baseUrl: String? get() = holder.baseUrl

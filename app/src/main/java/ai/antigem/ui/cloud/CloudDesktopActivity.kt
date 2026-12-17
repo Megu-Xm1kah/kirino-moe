@@ -15,12 +15,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -73,15 +71,10 @@ class CloudDesktopActivity : ComponentActivity() {
     private var requestedTab by mutableStateOf(-1)
     private var requestedTabNonce by mutableStateOf(0)
 
-    /** The box setup shows; a viewer link can select its box, otherwise the registry's active one. */
-    private var activeBoxId by mutableStateOf("")
-
-    /** Makes [intent]'s box (if it carries one) the active box, then records which box setup shows. */
+    /** Makes [intent]'s box (if it carries one) the active box; nothing about the registry is cached. */
     private fun adoptRequestedBox(intent: Intent) {
-        val requested = intent.getStringExtra(EXTRA_BOX_ID)?.trim()?.takeIf { it.isNotEmpty() }
-        val registry = BoxRegistry.of(this)
-        if (requested != null) registry.setActive(requested)
-        activeBoxId = registry.activeId.value
+        val requested = intent.getStringExtra(EXTRA_BOX_ID)?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        BoxRegistry.of(this).setActive(requested)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,14 +103,12 @@ class CloudDesktopActivity : ComponentActivity() {
         CloudDesktopSessionManager.bind(this)
         setContent {
             GeminiTheme(darkTheme = true) {
-                val currentBoxId by remember { BoxRegistry.of(this@CloudDesktopActivity) }
+                // The registry is the live source (never a cached list): setup follows its active box.
+                val activeBoxId by BoxRegistry.of(this@CloudDesktopActivity)
                     .activeId.collectAsState()
-                // Setup's own box selector can switch the active box: keep its session in step.
-                LaunchedEffect(currentBoxId) {
-                    CloudDesktopSessionManager.bind(this@CloudDesktopActivity)
-                }
                 BackHandler { finish() }
-                // A viewer link can switch boxes: rebuild setup so its fields read the new box.
+                // A box switch (the selector or a viewer link) rebuilds setup so every field reads
+                // the new box; rememberSaveable state must not survive it.
                 key(activeBoxId) {
                     SetupScreen(
                         initialTab = requestedTab,
@@ -138,13 +129,6 @@ class CloudDesktopActivity : ComponentActivity() {
             requestedTabNonce++
         }
         adoptRequestedBox(intent)
-        CloudDesktopSessionManager.bind(this)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // The active box can change while setup is in the background: show its session again.
-        CloudDesktopSessionManager.bind(this)
     }
 }
 
@@ -265,7 +249,7 @@ class CloudDesktopViewerActivity : ComponentActivity() {
 
 /**
  * The Colab desktop window: its own landscape Recents task alongside setup and the InstaBox
- * viewer, sharing the `:clouddesktop` process but not its session. Leaving it (Back, or the
+ * viewer, sharing the app process but not its session. Leaving it (Back, or the
  * viewer's `./setup` link) opens setup without stopping the Colab session; Disconnect stops it.
  */
 class ColabDesktopViewerActivity : ComponentActivity() {

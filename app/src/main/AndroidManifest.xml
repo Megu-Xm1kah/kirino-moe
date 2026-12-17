@@ -182,12 +182,13 @@
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="stateHidden|adjustResize" />
 
-        <!-- Cloud Desktop: the remote desktop of a cloud machine, in its own task like the terminal and in its own
-             process, so the main process's WebView debugging can never inspect this window -->
+        <!-- Cloud Desktop: the remote desktop of a cloud machine, in its own task like the terminal.
+             It stays in the app process: the box registry is a process-wide singleton, and a separate
+             process keeps a stale copy (setup would show an old box and its saves could overwrite
+             newer settings from the main app). -->
         <activity
             android:name=".ui.cloud.CloudDesktopActivity"
             android:exported="false"
-            android:process=":clouddesktop"
             android:label="Cloud Desktop"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
@@ -201,7 +202,6 @@
         <activity
             android:name=".ui.cloud.CloudDesktopViewerActivity"
             android:exported="false"
-            android:process=":clouddesktop"
             android:label="InstaBox Desktop"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
@@ -213,7 +213,6 @@
         <activity
             android:name=".ui.cloud.ColabDesktopViewerActivity"
             android:exported="false"
-            android:process=":clouddesktop"
             android:label="Colab Desktop"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
