@@ -224,6 +224,50 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         DshMcpRelayClient.syncConfig(context)
     }
 
+    // The shared client reads the active box, so a test of another box points it there for the
+    // check and puts the active box back afterwards (also when the check is cancelled).
+    fun testSelected() {
+        val box = selected ?: return
+        val previous = registry.active.value
+        testing = true
+        testText = null
+        scope.launch {
+            val r = try {
+                if (registry.activeId.value != box.id) {
+                    registry.setActive(box.id)
+                    prefs.setRemoteUrl(box.dshUrl)
+                    prefs.setRemoteToken(box.dshToken)
+                }
+                backend.client.testConnection()
+            } finally {
+                // Put the active box back, unless the list changed under us meanwhile.
+                val restore = registry.boxes.value.firstOrNull { it.id == previous?.id }
+                if (restore != null && restore.id != box.id && registry.activeId.value == box.id) {
+                    registry.setActive(restore.id)
+                    prefs.setRemoteUrl(restore.dshUrl)
+                    prefs.setRemoteToken(restore.dshToken)
+                }
+                testing = false
+            }
+            testFailed = r.isFailure
+            testText = r.fold(
+                onSuccess = { t ->
+                    val st = t.status
+                    buildString {
+                        append(L.dsh.settings.connectionHealth).append(" OK")
+                        append(" · dsh ").append(st.version.ifBlank { "?" })
+                        if (st.running) append(" · ").append(L.dsh.settings.stateRunning)
+                        append(" · Node ").append(st.node_version.ifBlank { "?" })
+                        append(" · ").append(L.dsh.settings.mcpRelay).append(": ")
+                            .append(if (t.relay.connected) L.dsh.settings.relayConnected else L.dsh.settings.relayDisconnected)
+                        if (t.relay.port > 0) append(" (").append(t.relay.host).append(':').append(t.relay.port).append(')')
+                    }
+                },
+                onFailure = { e -> "${L.dsh.settings.connectionFailed}: ${e.message}" }
+            )
+        }
+    }
+
     fun uniqueId(name: String): String {
         val base = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "box" }
         var id = base
@@ -269,7 +313,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
             SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.remove, keywords = "box machine server delete", page = "SERVER") {
                 TextButton(
                     onClick = { removingId = selected?.id },
-                    enabled = selected != null
+                    // Keep at least one box to configure and test.
+                    enabled = selected != null && boxes.size > 1
                 ) { Text(L.dsh.settings.remove) }
             }
             SearchableSetting(SettingsSection.DSH_PAGE, L.common.active, keywords = "set active box machine switch use", page = "SERVER") {
@@ -364,31 +409,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.testConnection, keywords = "test connection health check diagnose", page = "SERVER") {
         Column {
         Button(
-            onClick = {
-                testing = true
-                testText = null
-                scope.launch {
-                    val r = backend.client.testConnection()
-                    testing = false
-                    testFailed = r.isFailure
-                    testText = r.fold(
-                        onSuccess = { t ->
-                            val st = t.status
-                            buildString {
-                                append(L.dsh.settings.connectionHealth).append(" OK")
-                                append(" · dsh ").append(st.version.ifBlank { "?" })
-                                if (st.running) append(" · ").append(L.dsh.settings.stateRunning)
-                                append(" · Node ").append(st.node_version.ifBlank { "?" })
-                                append(" · ").append(L.dsh.settings.mcpRelay).append(": ")
-                                    .append(if (t.relay.connected) L.dsh.settings.relayConnected else L.dsh.settings.relayDisconnected)
-                                if (t.relay.port > 0) append(" (").append(t.relay.host).append(':').append(t.relay.port).append(')')
-                            }
-                        },
-                        onFailure = { e -> "${L.dsh.settings.connectionFailed}: ${e.message}" }
-                    )
-                }
-            },
-            enabled = !testing,
+            onClick = { testSelected() },
+            enabled = !testing && selected != null,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
         ) { Text(if (testing) L.dsh.settings.testing else L.dsh.settings.testConnection) }
@@ -479,6 +501,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
                     registry.remove(removeTarget.id)
                     registry.forgetInstaBoxKey(removeTarget.id)
                     syncActive()
+                    // Show the box that is active now, with its host, right away.
+                    selectedId = registry.activeId.value
                     removingId = null
                 }) { Text(L.dsh.settings.remove) }
             },

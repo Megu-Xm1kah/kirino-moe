@@ -228,7 +228,10 @@ internal fun SetupScreen(
         hasKey = CloudDesktopPrefs.hasKey(context)
         setupError = null
         serverStatus = null
+        // Drop any in-flight status fetch (and its loading state): a keyless box starts no
+        // new fetch, so it would otherwise stay on "Checking…" forever.
         statusRequestId++
+        statusLoading = false
         if (hasKey && machine.isNotBlank()) refreshServerStatus()
     }
 
