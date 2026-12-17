@@ -1,7 +1,10 @@
 package ai.antigem.data.agent.dsh
 
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -9,6 +12,12 @@ import org.junit.Test
  * even when both boxes share the same bridge host.
  */
 class BoxCooldownKeyTest {
+    @Before
+    fun resetTracker() {
+        // Each test uses its own host, and an empty scope starts the flows clean.
+        CloudCooldownTracker.switchScope("")
+    }
+
     @Test
     fun sameMachineAndHost_sameKey() {
         val a = CloudCooldownTracker.boxKeyFor("kirino-lab", "https://bridge.example.com")
@@ -75,4 +84,80 @@ class BoxCooldownKeyTest {
         // An unparsable URL has no host, so the machine alone identifies the box.
         assertEquals("kirino-lab", CloudCooldownTracker.boxKeyFor("kirino-lab", "not a url"))
     }
+
+    // ---------------------------------------------------------------- deadline migration
+
+    @Test
+    fun resolvingABox_movesTheBareHostDeadlineAndKeepsTheLaterOne() {
+        val url = "https://migrate.example.com"
+        val host = "https://migrate.example.com:443"
+        val box = "kirino-lab@$host"
+        val earlier = future(5)
+        val later = future(30)
+
+        // The box already has a later deadline, and an earlier one sits under the bare host.
+        CloudCooldownTracker.recordUntilIso(iso(later), box)
+        CloudCooldownTracker.switchScope(host)
+        CloudCooldownTracker.recordUntilIso(iso(earlier), host)
+        assertEquals(earlier, CloudCooldownTracker.cooldownUntilMs.value)
+
+        val key = CloudCooldownTracker.boxKeyFor("kirino-lab", url)
+
+        assertEquals(box, key)
+        // The move keeps the later deadline and carries the scope with it.
+        assertEquals(box, CloudCooldownTracker.scopeKey.value)
+        assertEquals(later, CloudCooldownTracker.cooldownUntilMs.value)
+        assertEquals(0L, CloudCooldownTracker.remainingMs(host))
+    }
+
+    @Test
+    fun canonicalKey_resolvesTheOnlyBoxAndMigratesItsHostDeadline() {
+        val url = "https://canonical.example.com"
+        val host = "https://canonical.example.com:443"
+        val box = "kirino-lab@$host"
+        CloudCooldownTracker.boxKeyFor("kirino-lab", url) // the box is known for the host
+        CloudCooldownTracker.switchScope("https://elsewhere.example.com:443")
+        CloudCooldownTracker.recordUntilIso(iso(future(15)), host)
+
+        assertEquals(box, CloudCooldownTracker.canonicalKeyFor(url))
+        assertEquals(0L, CloudCooldownTracker.remainingMs(host))
+        assertTrue(CloudCooldownTracker.remainingMs(box) > 0L)
+    }
+
+    @Test
+    fun ambiguousHost_isNotAssignedToOneBox() {
+        val url = "https://ambiguous.example.com"
+        val host = "https://ambiguous.example.com:443"
+        CloudCooldownTracker.boxKeyFor("machine-a", url)
+        CloudCooldownTracker.boxKeyFor("machine-b", url)
+        CloudCooldownTracker.switchScope("https://elsewhere.example.com:443")
+        CloudCooldownTracker.recordUntilIso(iso(future(10)), host)
+
+        assertEquals(host, CloudCooldownTracker.canonicalKeyFor(url))
+        assertTrue(CloudCooldownTracker.remainingMs(host) > 0L)
+        assertEquals(0L, CloudCooldownTracker.remainingMs("machine-a@$host"))
+        assertEquals(0L, CloudCooldownTracker.remainingMs("machine-b@$host"))
+    }
+
+    @Test
+    fun anotherBoxsMigration_neverLowersOrDropsADeadline() {
+        val url = "https://two-boxes.example.com"
+        val host = "https://two-boxes.example.com:443"
+        val boxA = "machine-a@$host"
+        val boxB = "machine-b@$host"
+
+        CloudCooldownTracker.recordUntilIso(iso(future(30)), boxA)
+        CloudCooldownTracker.switchScope(host)
+        CloudCooldownTracker.recordUntilIso(iso(future(5)), host)
+
+        CloudCooldownTracker.boxKeyFor("machine-b", url) // migrates the host deadline to B only
+
+        assertEquals(0L, CloudCooldownTracker.remainingMs(host))
+        assertTrue(CloudCooldownTracker.remainingMs(boxA) > 20 * 60_000L)
+        assertTrue(CloudCooldownTracker.remainingMs(boxB) > 0L)
+    }
+
+    private fun future(minutes: Long): Long = System.currentTimeMillis() + minutes * 60_000L
+
+    private fun iso(ms: Long): String = Instant.ofEpochMilli(ms).toString()
 }
