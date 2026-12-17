@@ -1,15 +1,23 @@
 package opencode
 
-// Tests of the cloud adapter's pure mappings: the v2 JSON shapes (Session.Info, Session.Message.Info,
-// Permission.Request, Form.Info) to the cloudmcp contract. No opencode server is started.
+// Tests of the cloud adapter: the v2 JSON shapes (Session.Info, Session.Message.Info, Permission.Request,
+// Form.Info) to the cloudmcp contract, and the adapter's calls against a fake HTTP API. No opencode server is
+// started: the API is an httptest server.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"gemini-server/pkg/cloudmcp"
@@ -418,5 +426,245 @@ func TestNewMessageID(t *testing.T) {
 				t.Errorf("id %q: %q is not base62", id, r)
 			}
 		}
+	}
+}
+
+// ------------------------------------------------------------------ calls against a fake API
+
+// fakeCloud points a Cloud at an httptest server standing in for `opencode serve`: a live exited channel makes
+// the manager look running, so Manager.Call goes straight to the server instead of starting a process.
+func fakeCloud(t *testing.T, h http.HandlerFunc) *Cloud {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	m.port = port
+	m.cmd = &exec.Cmd{}
+	m.exited = make(chan struct{})
+	return NewCloud(m)
+}
+
+// apiLog records the requests a fake API saw, safely across the server's goroutine.
+type apiLog struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (l *apiLog) add(r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	call := r.Method + " " + r.URL.RequestURI()
+	if len(body) > 0 {
+		call += " " + string(body)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, call)
+}
+
+func (l *apiLog) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.calls...)
+}
+
+func TestListReturnsSubAgentSessions(t *testing.T) {
+	log := &apiLog{}
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		if r.URL.Path != "/api/session" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"data":[
+			{"id":"ses_root","time":{"created":1,"updated":20}},
+			{"id":"ses_child","parentID":"ses_root","time":{"created":2,"updated":10}}
+		],"cursor":{}}`)
+	})
+	got, err := c.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "ses_root" || got[1].ID != "ses_child" {
+		t.Fatalf("List() = %+v, want the chat and the sub-agent session under it", got)
+	}
+	for _, call := range log.all() {
+		if strings.Contains(call, "parentID") {
+			t.Fatalf("List asked for top-level chats only: %q", call)
+		}
+	}
+}
+
+func TestStatusContextUsage(t *testing.T) {
+	tests := []struct {
+		name      string
+		session   string
+		usage     string
+		usageCode int
+		wantUsed  int64
+		wantLimit int64
+	}{
+		{
+			name:      "the endpoint answers without token totals",
+			session:   `{"data":{"id":"ses_1","time":{"created":1,"updated":2}}}`,
+			usage:     `{"data":{"estimatedTotal":1200,"window":{"limit":200000}}}`,
+			usageCode: http.StatusOK,
+			wantUsed:  1200,
+			wantLimit: 200000,
+		},
+		{
+			name:      "the window limit survives a zero estimate",
+			session:   `{"data":{"id":"ses_1","time":{"created":1,"updated":2}}}`,
+			usage:     `{"data":{"estimatedTotal":0,"window":{"limit":128000}}}`,
+			usageCode: http.StatusOK,
+			wantLimit: 128000,
+		},
+		{
+			name:      "a failed read is unknown, not the session's cumulative totals",
+			session:   `{"data":{"id":"ses_1","tokens":{"input":900,"output":100},"time":{"created":1,"updated":2}}}`,
+			usage:     `{"error":"no context usage"}`,
+			usageCode: http.StatusInternalServerError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/session/ses_1":
+					fmt.Fprint(w, tt.session)
+				case "/api/experimental/session/ses_1/context/usage":
+					w.WriteHeader(tt.usageCode)
+					fmt.Fprint(w, tt.usage)
+				default:
+					fmt.Fprint(w, `{"data":[]}`)
+				}
+			})
+			st, err := c.Status(context.Background(), "ses_1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.ContextUsed != tt.wantUsed || st.ContextLimit != tt.wantLimit {
+				t.Fatalf("context = %d/%d, want %d/%d", st.ContextUsed, st.ContextLimit, tt.wantUsed, tt.wantLimit)
+			}
+		})
+	}
+}
+
+func TestNewAppliesEffortWithoutModel(t *testing.T) {
+	log := &apiLog{}
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		switch r.URL.Path {
+		case "/api/session":
+			fmt.Fprint(w, `{"data":{"id":"ses_1","model":{"id":"default","providerID":"prov"},"time":{"created":1,"updated":2}}}`)
+		case "/api/session/ses_1/model":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := c.New(context.Background(), cloudmcp.NewParams{Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := modelRef{ID: "default", ProviderID: "prov", Variant: "high"}
+	var switched modelBody
+	found := false
+	for _, call := range log.all() {
+		rest, ok := strings.CutPrefix(call, "POST /api/session/ses_1/model ")
+		if !ok {
+			continue
+		}
+		found = true
+		if err := json.Unmarshal([]byte(rest), &switched); err != nil {
+			t.Fatalf("model body %q: %v", rest, err)
+		}
+	}
+	if !found {
+		t.Fatal("New did not switch the new session's model to apply the effort")
+	}
+	if switched.Model != want {
+		t.Fatalf("model switch = %+v, want %+v", switched.Model, want)
+	}
+	if got.Model != "prov/default" {
+		t.Fatalf("Session.Model = %q, want prov/default", got.Model)
+	}
+}
+
+func TestNewReportsEffortSwitchError(t *testing.T) {
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			fmt.Fprint(w, `{"data":{"id":"ses_1","model":{"id":"default","providerID":"prov"}}}`)
+		case "/api/session/ses_1/model":
+			http.Error(w, "unknown variant", http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	if _, err := c.New(context.Background(), cloudmcp.NewParams{Effort: "ultra"}); err == nil {
+		t.Fatal("New() must report a failed effort switch")
+	}
+}
+
+func TestMessagesPagesForText(t *testing.T) {
+	log := &apiLog{}
+	toolStep := func(id string, created int) string {
+		return fmt.Sprintf(`{"id":%q,"type":"assistant","time":{"created":%d},"content":[{"type":"tool","id":"t-%s","name":"shell"}]}`, id, created, id)
+	}
+	newest := strings.Join([]string{toolStep("m4", 40), toolStep("m3", 30), toolStep("m2", 20)}, ",")
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		if r.URL.Path != "/api/session/ses_1/message" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("cursor") == "" {
+			fmt.Fprintf(w, `{"data":[%s],"cursor":{"next":"older"}}`, newest)
+			return
+		}
+		fmt.Fprint(w, `{"data":[
+			{"id":"a2","type":"assistant","time":{"created":200},"content":[{"type":"text","text":"answer"}]},
+			{"id":"u1","type":"user","time":{"created":100},"text":"question"}
+		],"cursor":{}}`)
+	})
+	got, err := c.Messages(context.Background(), "ses_1", 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []cloudmcp.Message{
+		{Role: "user", Text: "question", Time: 100},
+		{Role: "assistant", Text: "answer", Time: 200},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Messages() = %+v, want %+v", got, want)
+	}
+	if calls := log.all(); len(calls) != 2 {
+		t.Fatalf("message list read %d pages, want the newest then one older: %v", len(calls), calls)
+	}
+}
+
+func TestMessagesStopsOnEndlessCursor(t *testing.T) {
+	log := &apiLog{}
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
+		if r.URL.Path != "/api/session/ses_1/message" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"m1","type":"assistant","time":{"created":1},"content":[{"type":"tool","id":"t","name":"shell"}]}],"cursor":{"next":"again"}}`)
+	})
+	if _, err := c.Messages(context.Background(), "ses_1", 5, 0); err != nil {
+		t.Fatal(err)
+	}
+	if calls := log.all(); len(calls) != messageListMaxPages {
+		t.Fatalf("read %d pages of an endless cursor, want the cap %d", len(calls), messageListMaxPages)
 	}
 }

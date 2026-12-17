@@ -39,12 +39,11 @@ func NewCloud(m *Manager) *Cloud { return &Cloud{m: m} }
 // Name is the agent name used in tool arguments.
 func (c *Cloud) Name() string { return cloudAgent }
 
-// List returns every top-level session on this host, newest first. The API pages 200 sessions at a time and
-// answers cursor.next until the last page, so every page is read.
+// List returns every session on this host, newest first, sub-agent sessions included (the app nests them under
+// their chat). The API pages 200 sessions at a time and answers cursor.next until the last page, so every page is read.
 func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
-	// parentID=null: only top-level chats, not the sub-agent sessions the task tool makes (as the app lists them).
 	return listSessions(ctx, func(ctx context.Context, cursor string) (sessionPage, error) {
-		path := "/api/session?limit=" + strconv.Itoa(sessionListPageSize) + "&parentID=null"
+		path := "/api/session?limit=" + strconv.Itoa(sessionListPageSize)
 		if cursor != "" {
 			path += "&cursor=" + url.QueryEscape(cursor)
 		}
@@ -75,6 +74,23 @@ func (c *Cloud) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Session
 	}
 	if res.Data.ID == "" {
 		return cloudmcp.Session{}, errors.New("opencode: session create returned no id")
+	}
+	// An effort is a model variant, and the create body carries it only with a model: when only an effort was
+	// asked for, apply it to the model the new session got.
+	if effort := strings.TrimSpace(p.Effort); effort != "" && body.Model == nil {
+		var ref modelRef
+		if res.Data.Model != nil {
+			ref = *res.Data.Model
+		}
+		if ref.ID == "" {
+			return cloudmcp.Session{}, errors.New("opencode: cannot apply the effort: the new session has no model")
+		}
+		ref.Variant = effort
+		path := "/api/session/" + url.PathEscape(res.Data.ID) + "/model"
+		if err := c.m.Call(ctx, http.MethodPost, path, modelBody{Model: ref}, nil); err != nil {
+			return cloudmcp.Session{}, fmt.Errorf("opencode: setting effort %q: %w", effort, err)
+		}
+		res.Data.Model = &ref
 	}
 	// The title is applied after the create, as the app does (POST /session has no title in the body it sends).
 	// Best effort: a title that cannot be saved must not lose the session that was made.
@@ -111,17 +127,14 @@ func (c *Cloud) Status(ctx context.Context, id string) (cloudmcp.Status, error) 
 	}
 	_ = c.m.Call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(id)+"/form", nil, &forms)
 	st := statusOf(info, perms.Data, forms.Data)
-	st.ContextUsed, st.ContextLimit = c.contextUsage(ctx, id, info.Tokens)
+	st.ContextUsed, st.ContextLimit = c.contextUsage(ctx, id)
 	return st, nil
 }
 
 // contextUsage reads how full the session's context window is (the same call the app makes for its context chip).
-// Without any token data there is nothing to report; if OpenCode cannot answer, the session's own token counts are
-// still a good estimate of what is used.
-func (c *Cloud) contextUsage(ctx context.Context, id string, tokens *tokenUsage) (used, limit int64) {
-	if !hasTokens(tokens) {
-		return 0, 0
-	}
+// The endpoint is the only source of context usage: the session's token totals are cumulative usage over every
+// turn, not what the window holds now, so they are no fallback. A read that fails stays unknown.
+func (c *Cloud) contextUsage(ctx context.Context, id string) (used, limit int64) {
 	var res struct {
 		Data struct {
 			EstimatedTotal int64 `json:"estimatedTotal"`
@@ -131,25 +144,56 @@ func (c *Cloud) contextUsage(ctx context.Context, id string, tokens *tokenUsage)
 		} `json:"data"`
 	}
 	path := "/api/experimental/session/" + url.PathEscape(id) + "/context/usage?topItems=1"
-	if err := c.m.Call(ctx, http.MethodGet, path, nil, &res); err == nil && res.Data.EstimatedTotal > 0 {
-		return res.Data.EstimatedTotal, res.Data.Window.Limit
+	if err := c.m.Call(ctx, http.MethodGet, path, nil, &res); err != nil {
+		return 0, 0
 	}
-	return tokensUsed(tokens), 0
+	return res.Data.EstimatedTotal, res.Data.Window.Limit
 }
 
-// Messages returns the newest messages, oldest first, each text cut to maxChars (0 = whole).
+// The message API caps one page at 200; one Messages call reads at most 10 pages.
+const (
+	maxMessagePageSize  = 200
+	messageListMaxPages = 10
+)
+
+// Messages returns the newest messages, oldest first, each text cut to maxChars (0 = whole). A page holds raw
+// messages (tool steps, markers), so older pages are read until limit text messages are collected: the newest page
+// alone can hold no text at all, and a page boundary can fall inside a turn.
 func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([]cloudmcp.Message, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	var res struct {
-		Data []messageInfo `json:"data"`
+	pageSize := limit
+	if pageSize > maxMessagePageSize {
+		pageSize = maxMessagePageSize
 	}
-	path := "/api/session/" + url.PathEscape(id) + "/message?limit=" + strconv.Itoa(limit) + "&order=desc"
-	if err := c.m.Call(ctx, http.MethodGet, path, nil, &res); err != nil {
-		return nil, err
+	out := []cloudmcp.Message{}
+	cursor := ""
+	for pages := 0; pages < messageListMaxPages; pages++ {
+		var res struct {
+			Data   []messageInfo `json:"data"`
+			Cursor struct {
+				Next string `json:"next"`
+			} `json:"cursor"`
+		}
+		path := "/api/session/" + url.PathEscape(id) + "/message?limit=" + strconv.Itoa(pageSize) + "&order=desc"
+		if cursor != "" {
+			path += "&cursor=" + url.QueryEscape(cursor)
+		}
+		if err := c.m.Call(ctx, http.MethodGet, path, nil, &res); err != nil {
+			return nil, err
+		}
+		// the page is newest first; its mapped messages are oldest first, so they go before what was read already
+		out = append(messagesOf(res.Data, maxChars), out...)
+		if len(out) >= limit || res.Cursor.Next == "" {
+			break
+		}
+		cursor = res.Cursor.Next
 	}
-	return messagesOf(res.Data, maxChars), nil
+	if len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
 }
 
 // Model switches a session's model and optional reasoning effort (OpenCode calls the effort a variant).
@@ -538,19 +582,6 @@ func cutText(s string, maxChars int) string {
 		return s
 	}
 	return string(r[:maxChars])
-}
-
-// hasTokens: the session has run something, so its context can be measured.
-func hasTokens(t *tokenUsage) bool {
-	return t != nil && t.Input+t.Output+t.Reasoning+t.Cache.Read+t.Cache.Write > 0
-}
-
-// tokensUsed estimates the context from the session's own totals, when the context endpoint cannot answer.
-func tokensUsed(t *tokenUsage) int64 {
-	if t == nil {
-		return 0
-	}
-	return t.Input + t.Output + t.Reasoning + t.Cache.Read + t.Cache.Write
 }
 
 // firstNonEmpty is the first value that is not blank.
