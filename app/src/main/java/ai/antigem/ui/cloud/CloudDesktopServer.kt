@@ -44,8 +44,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
- * A machine as InstaBox reports it: its [id], display [name], lowercased [state], and the optional
- * cooldown / run-window fields (ISO-8601 UTC strings, [maxRunMinutes] in minutes) when present.
+ * A machine as InstaBox reports it: its [id], display [name], lowercased [state], the optional
+ * cooldown / run-window fields (ISO-8601 UTC strings, [maxRunMinutes] in minutes), and the hardware
+ * spec ([vcpus], [memMiB], [rootDiskGiB], [persistentDiskGiB]) with the [templateId] and whether the
+ * persistent disk is [storageSynced], when present.
  */
 data class MachineStatus(
     val id: String,
@@ -53,7 +55,13 @@ data class MachineStatus(
     val state: String,
     val cooldownUntil: String? = null,
     val runStartedAt: String? = null,
-    val maxRunMinutes: Int? = null
+    val maxRunMinutes: Int? = null,
+    val vcpus: Int? = null,
+    val memMiB: Int? = null,
+    val rootDiskGiB: Int? = null,
+    val persistentDiskGiB: Int? = null,
+    val templateId: String? = null,
+    val storageSynced: Boolean? = null
 )
 
 /**
@@ -230,6 +238,9 @@ class CloudDesktopServer(
                 }
                 val id = json.optString("id").trim()
                 if (!MACHINE_ID.matches(id)) throw CloudException("InstaBox returned an invalid machine id")
+                val spec = json.optJSONObject("spec")
+                val template = json.optJSONObject("template")
+                val storage = json.optJSONObject("storage")
                 return MachineStatus(
                     id = id,
                     name = json.optString("name"),
@@ -238,7 +249,13 @@ class CloudDesktopServer(
                     runStartedAt = json.optString("runStartedAt").takeIf { it.isNotBlank() },
                     maxRunMinutes = if (json.has("maxRunMinutes") && !json.isNull("maxRunMinutes")) {
                         json.optInt("maxRunMinutes").takeIf { it > 0 }
-                    } else null
+                    } else null,
+                    vcpus = spec?.optInt("vcpus")?.takeIf { it > 0 },
+                    memMiB = spec?.optInt("memMiB")?.takeIf { it > 0 },
+                    rootDiskGiB = spec?.optInt("rootDiskGiB")?.takeIf { it > 0 },
+                    persistentDiskGiB = spec?.optInt("persistentDiskGiB")?.takeIf { it > 0 },
+                    templateId = template?.optString("id")?.takeIf { it.isNotBlank() },
+                    storageSynced = storage?.let { if (it.has("synced")) it.optBoolean("synced") else null }
                 )
             }
         }

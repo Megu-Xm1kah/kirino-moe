@@ -68,6 +68,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -836,10 +837,12 @@ fun AgentStatusMenu(
     val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
     // Phone | Cloud tabs (only when a Cloud host is configured): each tab lists strictly its own harnesses.
-    // The default follows the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
-    var cloudTab by remember { mutableStateOf(false) }
+    // The tab the user picked is kept across open/close (and rotation); only the very first open follows
+    // the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
+    var cloudTab by rememberSaveable { mutableStateOf(false) }
+    var cloudTabPicked by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(expanded) {
-        if (expanded) {
+        if (expanded && !cloudTabPicked) {
             cloudTab = vm?.activeRemoteTarget?.value == true ||
                 vm?.currentConversation?.value?.agent == AgentKind.DSH
         }
@@ -1033,7 +1036,7 @@ fun AgentStatusMenu(
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
             if (showTabs) {
                 Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 1.dp)) {
-                    PhoneCloudTabs(cloudSelected = cloudTab, onSelect = { cloudTab = it })
+                    PhoneCloudTabs(cloudSelected = cloudTab, onSelect = { cloudTabPicked = true; cloudTab = it })
                 }
             }
             if (onCloudTab && vm != null) {
@@ -1086,7 +1089,6 @@ fun AgentStatusMenu(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
-                            onDismiss()
                             showStopAllCloudConfirm = true
                         },
                         spokenLabel = L.agents.agentStatusUi.stopAll
@@ -1096,7 +1098,6 @@ fun AgentStatusMenu(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
-                            onDismiss()
                             vm?.let { v ->
                                 if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.restartServer()
                                 if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.restartServer()
@@ -1110,7 +1111,6 @@ fun AgentStatusMenu(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
-                            onDismiss()
                             showStopAllConfirm = true
                         },
                         spokenLabel = L.agents.agentStatusUi.stopAll
@@ -1120,7 +1120,6 @@ fun AgentStatusMenu(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
-                            onDismiss()
                             val vm = viewModel
                             if (vm == null) {
                                 LocalServerManager.startServer(context)
@@ -1134,8 +1133,8 @@ fun AgentStatusMenu(
                                 val enabledSnapshot = enabledAgents
                                 // startServer also clears the manager's own stopped-by-user marker
                                 LocalServerManager.startServer(context)
-                                // In the view-model scope, not a composition scope: this outlives the menu
-                                // being dismissed (onDismiss above) and keeps polling after it closes.
+                                // In the view-model scope, not a composition scope: this keeps polling
+                                // even if the menu is closed while the restart is in flight.
                                 vm.viewModelScope.launch {
                                     // Running here only means the session was spawned; the bridge HTTP
                                     // endpoint may not accept requests yet, so readiness is verified per
@@ -1172,9 +1171,8 @@ fun AgentStatusMenu(
                 activeEntries.forEach {
                     AgentStatusRow(
                         it,
-                        onActionDone = { onDismiss() },
+                        onActionDone = {},
                         onStopRequest = { e ->
-                            onDismiss()
                             stopEntry = e
                         },
                         showCloudBadge = !onCloudTab,
@@ -1207,7 +1205,6 @@ fun AgentStatusMenu(
                         Modifier
                             .fillMaxWidth()
                             .clickable(role = Role.Button) {
-                                onDismiss()
                                 onRestartServer()
                             }
                             .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -1605,6 +1602,35 @@ private fun InstaBoxStatusBar(
                         )
                     }
                 }
+            }
+            // the hardware spec InstaBox reports (vCPU, RAM, persistent disk, template)
+            val specText = listOfNotNull(
+                status?.vcpus?.let { "$it vCPU" },
+                status?.memMiB?.let { mib ->
+                    val gib = mib / 1024f
+                    if (gib % 1f == 0f) "${gib.toInt()} GiB"
+                    else String.format(java.util.Locale.US, "%.1f GiB", gib)
+                },
+                status?.persistentDiskGiB?.let { "$it GiB disk" },
+                status?.templateId
+            ).joinToString(" · ")
+            if (specText.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    specText,
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (status?.storageSynced == false) {
+                Text(
+                    "Disk syncing…",
+                    fontSize = 10.5.sp,
+                    color = Color(0xFFF59E0B),
+                    maxLines = 1
+                )
             }
             // thin session-cap bar while running and a cap is known
             if (state == "running" && capMinutes != null) {
