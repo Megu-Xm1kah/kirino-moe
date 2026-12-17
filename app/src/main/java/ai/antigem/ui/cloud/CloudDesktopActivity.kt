@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -164,12 +165,22 @@ class CloudDesktopViewerActivity : ComponentActivity() {
             ?: BoxRegistry.of(this).activeId.value
     }
 
-    /** This box's own session: another box's desktop never shares it. */
-    private val session: CloudDesktopSessionHolder by lazy {
-        CloudDesktopSessions.holder(this@CloudDesktopViewerActivity, boxId)
-    }
+    /** This box's session for its current machine; replaced when the box points at another machine. */
+    private var session by mutableStateOf<CloudDesktopSessionHolder?>(null)
 
     private val finishViewer: () -> Unit = { finishAndRemoveTask() }
+
+    /** The holder for the box's current machine, re-registering this window when it changed. */
+    private fun resolveSession(): CloudDesktopSessionHolder {
+        val next = CloudDesktopSessions.holder(this, boxId)
+        val current = session
+        if (current !== next) {
+            current?.unregisterViewer(finishViewer)
+            next.registerViewer(finishViewer)
+            session = next
+        }
+        return next
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,23 +201,32 @@ class CloudDesktopViewerActivity : ComponentActivity() {
                 View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
 
-        session.registerViewer(finishViewer)
+        resolveSession()
         val boxName = BoxRegistry.of(this).boxes.value.firstOrNull { it.id == boxId }?.name ?: boxId
         setContent {
             GeminiTheme(darkTheme = true) {
-                BackHandler { openSetup() }
-                ViewerScreen(
-                    session = session,
-                    connectingLabel = "InstaBox ($boxName)",
-                    onOpenSetup = { openSetup() },
-                    onDisconnect = {
-                        session.stop()
-                        CloudDesktopActivity.openSetup(
-                            this@CloudDesktopViewerActivity, CloudDesktopActivity.TAB_INSTABOX, boxId
-                        )
-                        finishAndRemoveTask()
+                val active = session
+                if (active != null) {
+                    // WebView debugging is process-wide: re-assert it off when a page loads too,
+                    // not only on resume (WebDebug may enable it for the browser in between).
+                    val baseUrl = active.baseUrl
+                    LaunchedEffect(baseUrl) {
+                        if (baseUrl != null) WebView.setWebContentsDebuggingEnabled(false)
                     }
-                )
+                    BackHandler { openSetup() }
+                    ViewerScreen(
+                        session = active,
+                        connectingLabel = "InstaBox ($boxName)",
+                        onOpenSetup = { openSetup() },
+                        onDisconnect = {
+                            active.stop()
+                            CloudDesktopActivity.openSetup(
+                                this@CloudDesktopViewerActivity, CloudDesktopActivity.TAB_INSTABOX, boxId
+                            )
+                            finishAndRemoveTask()
+                        }
+                    )
+                }
             }
         }
     }
@@ -225,13 +245,12 @@ class CloudDesktopViewerActivity : ComponentActivity() {
         // Re-asserted every resume (WebDebug can turn process-wide debugging back on); the
         // remote desktop must never be inspectable. WebDebug is never touched here.
         WebView.setWebContentsDebuggingEnabled(false)
-        // No-op when already Ready; recovers if stopped. The session and WebView are kept
-        // alive across Recents/background and screen-off until explicit teardown.
-        session.start(this)
+        // The box may now point at another machine: follow it instead of the old connected session.
+        resolveSession().start(this)
     }
 
     override fun onDestroy() {
-        session.unregisterViewer(finishViewer)
+        session?.unregisterViewer(finishViewer)
         super.onDestroy()
     }
 
@@ -286,6 +305,12 @@ class ColabDesktopViewerActivity : ComponentActivity() {
         ColabDesktopSessionManager.registerViewer(finishViewer)
         setContent {
             GeminiTheme(darkTheme = true) {
+                // WebView debugging is process-wide: re-assert it off when a page loads too,
+                // not only on resume (WebDebug may enable it for the browser in between).
+                val baseUrl = ColabDesktopSessionManager.baseUrl
+                LaunchedEffect(baseUrl) {
+                    if (baseUrl != null) WebView.setWebContentsDebuggingEnabled(false)
+                }
                 BackHandler { openSetup() }
                 ViewerScreen(
                     session = ColabDesktopSessionManager,

@@ -187,14 +187,20 @@ object CloudDesktopSessions {
     fun holder(context: Context, boxId: String): CloudDesktopSessionHolder {
         watchBoxes(context)
         val id = boxId.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_MACHINE }
-        val machine = machineOf(context, id)
-        return synchronized(holders) {
-            holders.getOrPut(SessionKey(id, machine)) {
+        val key = SessionKey(id, machineOf(context, id))
+        val stale = mutableListOf<CloudDesktopSessionHolder>()
+        val current = synchronized(holders) {
+            // The box now points at another machine: never hand back the old machine's session.
+            holders.keys.filter { it.boxId == id && it != key }
+                .forEach { holders.remove(it)?.let(stale::add) }
+            holders.getOrPut(key) {
                 CloudDesktopSessionHolder("cloud-desktop-instabox-$id") { app ->
                     instaBoxServer(app, id)
                 }
             }
         }
+        stale.forEach { runCatching { it.stop() } }
+        return current
     }
 
     /** The active box's holder: what the setup screen shows and controls. */
