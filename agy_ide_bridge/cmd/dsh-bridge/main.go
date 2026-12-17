@@ -1029,6 +1029,12 @@ const cloudMCPStartupAllowance = 180 * time.Second
 // waiting.
 const cloudMCPWriteMargin = 30 * time.Second
 
+// cloudMCPReadTimeout bounds reading one request, headers and body. The HTTP
+// write deadline is armed when the headers are read, before the body, while the
+// MCP request deadline starts inside the handler: the body read therefore eats
+// into the write margin and must be added to the write budget.
+const cloudMCPReadTimeout = 30 * time.Second
+
 // newCloudMCPServer builds the loopback /mcp/cloud server. baseCtx is the parent
 // of every request context, so cancelling it aborts in-flight MCP calls.
 func newCloudMCPServer(port int, handler http.Handler, baseCtx context.Context) *http.Server {
@@ -1040,14 +1046,15 @@ func newCloudMCPServer(port int, handler http.Handler, baseCtx context.Context) 
 		},
 		ReadHeaderTimeout: 10 * time.Second,
 		// Small JSON bodies: slow clients must not hold a connection forever.
-		ReadTimeout: 30 * time.Second,
+		ReadTimeout: cloudMCPReadTimeout,
 		// One cloud_chat_prompt call can span an OpenCode cold start (~45 s),
 		// prompt submission and the full cloudMCPWaitBudget wait, so the
 		// handler's request deadline is the wait budget plus
-		// cloudMCPStartupAllowance. The write deadline starts before the handler
-		// runs, so WriteTimeout must exceed that deadline by cloudMCPWriteMargin
-		// or the timeout error response can never be written.
-		WriteTimeout:   cloudMCPWaitBudget + cloudMCPStartupAllowance + cloudMCPWriteMargin,
+		// cloudMCPStartupAllowance. The write deadline is armed before the body
+		// is read, so WriteTimeout must exceed that deadline by the read budget
+		// and cloudMCPWriteMargin or the timeout error response can never be
+		// written.
+		WriteTimeout:   cloudMCPReadTimeout + cloudMCPWaitBudget + cloudMCPStartupAllowance + cloudMCPWriteMargin,
 		IdleTimeout:    120 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 	}

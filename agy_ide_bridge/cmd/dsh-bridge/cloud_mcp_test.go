@@ -133,7 +133,8 @@ func TestParseConfigCloudMCPPort(t *testing.T) {
 
 // The cloud MCP server must bound slow clients and leave room for the 120 s
 // wait of cloud_chat_prompt (pkg/cloudmcp's defaultWaitTimeout) plus the
-// startup/submission work around it.
+// startup/submission work around it. The write deadline is armed before the
+// body is read, so the read budget counts against it too.
 func TestCloudMCPServerTimeouts(t *testing.T) {
 	srv := newCloudMCPServer(8768, http.NewServeMux(), context.Background())
 	if srv.Addr != "127.0.0.1:8768" {
@@ -149,8 +150,13 @@ func TestCloudMCPServerTimeouts(t *testing.T) {
 			t.Errorf("%s = %v, want a positive timeout", name, got)
 		}
 	}
-	if min := cloudMCPWaitBudget + cloudMCPStartupAllowance + cloudMCPWriteMargin; srv.WriteTimeout < min {
-		t.Errorf("WriteTimeout = %v, must cover the MCP wait budget, the startup/submission allowance and the write margin (%v)", srv.WriteTimeout, min)
+	if srv.ReadTimeout != cloudMCPReadTimeout {
+		t.Errorf("ReadTimeout = %v, want %v", srv.ReadTimeout, cloudMCPReadTimeout)
+	}
+	// The write deadline covers the body read (bounded by ReadTimeout) and then
+	// the handler's deadline, so the margin is only real when all of them fit.
+	if min := cloudMCPReadTimeout + cloudMCPWaitBudget + cloudMCPStartupAllowance + cloudMCPWriteMargin; srv.WriteTimeout < min {
+		t.Errorf("WriteTimeout = %v, must cover the read timeout, the MCP wait budget, the startup/submission allowance and the write margin (%v)", srv.WriteTimeout, min)
 	}
 	if srv.MaxHeaderBytes <= 0 {
 		t.Errorf("MaxHeaderBytes = %d, want a positive cap", srv.MaxHeaderBytes)
