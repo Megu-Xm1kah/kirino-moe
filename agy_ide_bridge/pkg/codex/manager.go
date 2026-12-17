@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gemini-server/pkg/attention"
@@ -45,6 +46,10 @@ const (
 	// the bridge re-subscribes when the chat is used again).
 	idleUnsubscribe = 30 * time.Minute
 )
+
+// stdinWriteTimeout bounds one JSON-RPC write to app-server's stdin: a child that stops reading must not block a
+// handler (and the /mcp/cloud request deadline) forever. A variable so tests can shorten it.
+var stdinWriteTimeout = 30 * time.Second
 
 // clientVersion is reported to app-server in `initialize`.
 var clientVersion = "1.0.0"
@@ -131,6 +136,8 @@ type process struct {
 	stdin   io.WriteCloser
 	writeMu sync.Mutex
 	exited  chan struct{}
+	// dead: a write stalled, so the stream may hold half a JSON line and the process must not be reused
+	dead atomic.Bool
 
 	mu      sync.Mutex
 	nextID  int64
@@ -323,6 +330,9 @@ func (m *Manager) Version(bin string) string {
 // --- process lifecycle -------------------------------------------------------------------------
 
 func (p *process) alive() bool {
+	if p.dead.Load() {
+		return false
+	}
 	select {
 	case <-p.exited:
 		return false
@@ -498,7 +508,7 @@ func (m *Manager) start() (*process, error) {
 		}
 		return nil, fmt.Errorf("codex app-server did not start: %w", err)
 	}
-	if err := m.write(p, map[string]interface{}{"method": "initialized"}); err != nil {
+	if err := m.write(ctx, p, map[string]interface{}{"method": "initialized"}); err != nil {
 		m.stopProcess(p)
 		return nil, err
 	}
@@ -577,18 +587,80 @@ func (m *Manager) StopAll() { m.Stop() }
 
 // --- JSON-RPC ----------------------------------------------------------------------------------
 
-func (m *Manager) write(p *process, v interface{}) error {
+// write sends one JSON-RPC message to p's stdin. It gives up when ctx is already done, and bounds the write itself:
+// a child that stops reading stdin would otherwise block the caller forever, past any request deadline.
+func (m *Manager) write(ctx context.Context, p *process, v interface{}) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	p.writeMu.Lock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.lockWrite(ctx); err != nil {
+		return err
+	}
 	defer p.writeMu.Unlock()
 	if !p.alive() {
 		return errors.New("codex app-server is not running")
 	}
-	_, err = p.stdin.Write(append(b, '\n'))
+	line := append(b, '\n')
+	f, ok := p.stdin.(*os.File)
+	if !ok {
+		_, err = p.stdin.Write(line)
+		return err
+	}
+	deadline := time.Now().Add(stdinWriteTimeout)
+	callerBound := false
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline, callerBound = d, true
+	}
+	start := time.Now()
+	_ = f.SetWriteDeadline(deadline)
+	n, err := f.Write(line)
+	_ = f.SetWriteDeadline(time.Time{})
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if n == 0 && callerBound {
+			// The caller's own deadline cut the write short before a byte reached the pipe: the stream is
+			// intact, so keep the process for the next request instead of stopping the shared app-server.
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			return err
+		}
+		// A timed-out write can leave half a JSON line in the pipe, so the stream can no longer be trusted:
+		// mark the process dead and stop it instead of letting the next request talk to it.
+		p.dead.Store(true)
+		_ = p.stdin.Close()
+		if p.cmd != nil && p.cmd.Process != nil {
+			procgroup.Terminate(p.cmd.Process.Pid, true)
+		}
+		return fmt.Errorf("codex app-server stopped reading stdin: write stalled for %s", time.Since(start).Round(time.Millisecond))
+	}
 	return err
+}
+
+// lockWrite takes the stdin write lock, giving up when ctx is done first. A write that loses the race
+// unlocks as soon as the current writer is done, so nothing stays locked past one bounded write.
+func (p *process) lockWrite(ctx context.Context) error {
+	if p.writeMu.TryLock() {
+		return nil
+	}
+	locked := make(chan struct{})
+	go func() {
+		p.writeMu.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+		return nil
+	case <-ctx.Done():
+		go func() {
+			<-locked
+			p.writeMu.Unlock()
+		}()
+		return ctx.Err()
+	}
 }
 
 // call sends one request to p and waits for its answer.
@@ -608,7 +680,7 @@ func (m *Manager) call(ctx context.Context, p *process, method string, params in
 	if params != nil {
 		msg["params"] = params
 	}
-	if err := m.write(p, msg); err != nil {
+	if err := m.write(ctx, p, msg); err != nil {
 		return nil, err
 	}
 	select {
@@ -722,7 +794,7 @@ func threadIDOf(params json.RawMessage) string {
 
 func (m *Manager) onServerRequest(p *process, msg wireMessage, line []byte) {
 	if !appHandledRequests[msg.Method] {
-		_ = m.write(p, map[string]interface{}{"id": msg.ID, "error": map[string]interface{}{"code": -32601, "message": "not supported by AntiGem: " + msg.Method}})
+		_ = m.write(context.Background(), p, map[string]interface{}{"id": msg.ID, "error": map[string]interface{}{"code": -32601, "message": "not supported by AntiGem: " + msg.Method}})
 		return
 	}
 	tid := threadIDOf(msg.Params)
@@ -820,7 +892,7 @@ func (m *Manager) ReplyRequest(key string, result json.RawMessage, rpcErr *RPCEr
 		}
 		msg["result"] = result
 	}
-	return m.write(p, msg)
+	return m.write(context.Background(), p, msg)
 }
 
 // PendingRequests lists the server→client requests still waiting for an answer, oldest first.

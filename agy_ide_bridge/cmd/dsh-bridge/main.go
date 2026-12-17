@@ -35,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"gemini-server/pkg/cloudmcp"
 	"gemini-server/pkg/codex"
 	bridgecfg "gemini-server/pkg/config"
 	"gemini-server/pkg/dsh"
@@ -61,9 +62,14 @@ Flags (env fallback in parentheses):
   --mcp-relay-port <port>
                       loopback MCP relay listen port (DSH_MCP_RELAY_PORT, default 8767;
                       0 disables the local relay listener)
+  --cloud-mcp-port <port>
+                      loopback /mcp/cloud MCP listen port (DSH_CLOUD_MCP_PORT, default 8768;
+                      0 disables the local cloud MCP listener)
 
 The MCP relay forwards allowlisted local calls (/chat, /kirino/...) to the phone
 over GET /api/dsh/mcp-relay; GET /api/dsh/mcp-relay/status reports its state.
+The /mcp/cloud endpoint on 127.0.0.1 serves the cloud_chat_* MCP tools, which let
+the harnesses on this host orchestrate each other over loopback.
 
 Authentication on /api/dsh/*, /api/opencode/* and /api/codex/* accepts any of: "Authorization: Bearer <token>",
 "X-Dsh-Token: <token>", the framed bridge header (a header named x-ag<token>_9qx,
@@ -71,6 +77,13 @@ as the bridge validates it, or "X-Ag-Token: <token>"), or "?token=<token>".
 `
 
 var errHelp = errors.New("help requested")
+
+const (
+	// defaultCloudMCPPort is the loopback /mcp/cloud listener port; 0 disables it.
+	defaultCloudMCPPort = 8768
+	// cloudMCPHost is fixed: the /mcp/cloud endpoint is loopback-only, never 0.0.0.0.
+	cloudMCPHost = "127.0.0.1"
+)
 
 type config struct {
 	host      string
@@ -84,6 +97,9 @@ type config struct {
 	// reach the phone's MCP endpoints; port 0 disables that listener.
 	mcpRelayHost string
 	mcpRelayPort int
+
+	// cloudMCPPort is the loopback /mcp/cloud MCP listener; 0 disables it.
+	cloudMCPPort int
 }
 
 // parseConfig resolves flags over env over defaults. getenv is os.Getenv in
@@ -102,6 +118,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 	cfg.dshBin = getenv("DSH_BIN")
 	cfg.mcpRelayHost = getenv("DSH_MCP_RELAY_HOST")
 	mcpRelayPortStr := getenv("DSH_MCP_RELAY_PORT")
+	cloudMCPPortStr := getenv("DSH_CLOUD_MCP_PORT")
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -109,7 +126,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		switch name {
 		case "h", "help":
 			return cfg, errHelp
-		case "host", "port", "token", "home", "workspace", "dsh-bin", "mcp-relay-host", "mcp-relay-port":
+		case "host", "port", "token", "home", "workspace", "dsh-bin", "mcp-relay-host", "mcp-relay-port", "cloud-mcp-port":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return cfg, fmt.Errorf("flag --%s needs a value", name)
@@ -134,6 +151,8 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 				cfg.mcpRelayHost = value
 			case "mcp-relay-port":
 				mcpRelayPortStr = value
+			case "cloud-mcp-port":
+				cloudMCPPortStr = value
 			}
 		default:
 			return cfg, fmt.Errorf("unknown flag %q (see --help)", arg)
@@ -160,6 +179,14 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		return cfg, fmt.Errorf("invalid --mcp-relay-port %q", mcpRelayPortStr)
 	}
 	cfg.mcpRelayPort = mcpRelayPort
+	if cloudMCPPortStr == "" {
+		cloudMCPPortStr = strconv.Itoa(defaultCloudMCPPort)
+	}
+	cloudMCPPort, err := strconv.Atoi(strings.TrimSpace(cloudMCPPortStr))
+	if err != nil || cloudMCPPort < 0 || cloudMCPPort > 65535 {
+		return cfg, fmt.Errorf("invalid --cloud-mcp-port %q", cloudMCPPortStr)
+	}
+	cfg.cloudMCPPort = cloudMCPPort
 	if cfg.mcpRelayHost = strings.TrimSpace(cfg.mcpRelayHost); cfg.mcpRelayHost == "" {
 		cfg.mcpRelayHost = defaultMCPRelayHost
 	}
@@ -970,6 +997,75 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 		codex.NewManager(cfg.home, cfg.workspace, ""))
 }
 
+// newCloudMCPHandler mounts exactly /mcp/cloud: the native MCP endpoint the
+// harnesses on this host call over loopback to orchestrate each other. The
+// adapters wrap the managers the daemon already runs; nothing here starts a
+// harness.
+func newCloudMCPHandler(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp/cloud", cloudmcp.NewServer(
+		opencode.NewCloud(openCodeMgr),
+		codex.NewCloud(codexMgr),
+		dsh.NewCloud(mgr),
+	))
+	return mux
+}
+
+// cloudMCPWaitBudget is the bounded wait of cloud_chat_prompt; the HTTP write
+// timeout must leave room for it plus the reply. It duplicates
+// defaultWaitTimeout in pkg/cloudmcp and must stay in sync with it (cmd may
+// import pkg, never the reverse).
+const cloudMCPWaitBudget = 120 * time.Second
+
+// cloudMCPStartupAllowance covers the work around that wait in a single tool
+// call: an OpenCode cold start (up to ~45 s), prompt submission, and margin for
+// a slow harness, so the write timeout cannot expire before the wait budget.
+// It duplicates startupAllowance in pkg/cloudmcp and must stay in sync with it.
+const cloudMCPStartupAllowance = 180 * time.Second
+
+// cloudMCPWriteMargin is extra write time past the handler's request deadline,
+// so a timed-out handler can still write its error response: the write deadline
+// starts before the handler runs (body read, routing), not when it starts
+// waiting.
+const cloudMCPWriteMargin = 30 * time.Second
+
+// newCloudMCPServer builds the loopback /mcp/cloud server. baseCtx is the parent
+// of every request context, so cancelling it aborts in-flight MCP calls.
+func newCloudMCPServer(port int, handler http.Handler, baseCtx context.Context) *http.Server {
+	return &http.Server{
+		Addr:    net.JoinHostPort(cloudMCPHost, strconv.Itoa(port)),
+		Handler: handler,
+		BaseContext: func(net.Listener) context.Context {
+			return baseCtx
+		},
+		ReadHeaderTimeout: 10 * time.Second,
+		// Small JSON bodies: slow clients must not hold a connection forever.
+		ReadTimeout: 30 * time.Second,
+		// One cloud_chat_prompt call can span an OpenCode cold start (~45 s),
+		// prompt submission and the full cloudMCPWaitBudget wait, so the
+		// handler's request deadline is the wait budget plus
+		// cloudMCPStartupAllowance. The write deadline starts before the handler
+		// runs, so WriteTimeout must exceed that deadline by cloudMCPWriteMargin
+		// or the timeout error response can never be written.
+		WriteTimeout:   cloudMCPWaitBudget + cloudMCPStartupAllowance + cloudMCPWriteMargin,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 64 << 10,
+	}
+}
+
+// shutdownCloudMCP quiesces the /mcp/cloud server: it cancels the contexts of
+// in-flight requests first (so no handler keeps driving a manager), then stops
+// accepting new ones and waits up to grace for the handlers to return.
+// Connections still open after that are force-closed.
+func shutdownCloudMCP(srv *http.Server, cancel context.CancelFunc, grace time.Duration) {
+	cancel()
+	ctx, cancelShutdown := context.WithTimeout(context.Background(), grace)
+	defer cancelShutdown()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+	}
+}
+
 func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) error {
 	relay := newMCPRelay(cfg)
 	srv := &http.Server{
@@ -995,6 +1091,23 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 			return err
 		}
 	}
+	var cloudSrv *http.Server
+	var cloudLn net.Listener
+	var cloudCancel context.CancelFunc
+	if cfg.cloudMCPPort > 0 {
+		cloudBaseCtx, cancel := context.WithCancel(context.Background())
+		cloudCancel = cancel
+		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandler(mgr, openCodeMgr, codexMgr), cloudBaseCtx)
+		cloudLn, err = net.Listen("tcp", cloudSrv.Addr)
+		if err != nil {
+			cancel()
+			_ = ln.Close()
+			if relayLn != nil {
+				_ = relayLn.Close()
+			}
+			return err
+		}
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 	var relayErrCh chan error
@@ -1002,11 +1115,22 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		relayErrCh = make(chan error, 1)
 		go func() { relayErrCh <- relaySrv.Serve(relayLn) }()
 	}
+	var cloudErrCh chan error
+	if cloudSrv != nil {
+		cloudErrCh = make(chan error, 1)
+		go func() { cloudErrCh <- cloudSrv.Serve(cloudLn) }()
+	}
 
-	// shutdown stops the dsh, OpenCode and Codex subprocesses, closes the phone
-	// relay socket (its pending local requests fail with 502), then drains both
-	// HTTP servers.
+	// shutdown quiesces the /mcp/cloud listener first: no new requests are
+	// accepted and in-flight ones are cancelled and drained, so none of them can
+	// Ensure (restart) a harness subprocess while it is being stopped. Then it
+	// stops the dsh, OpenCode and Codex subprocesses, closes the phone relay
+	// socket (its pending local requests fail with 502), and drains the HTTP
+	// servers.
 	shutdown := func() {
+		if cloudSrv != nil {
+			shutdownCloudMCP(cloudSrv, cloudCancel, 5*time.Second)
+		}
 		if mgr != nil {
 			mgr.StopAll()
 		}
@@ -1036,11 +1160,17 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		if relayErrCh != nil {
 			<-relayErrCh
 		}
+		if cloudErrCh != nil {
+			<-cloudErrCh
+		}
 		return nil
 	case err := <-errCh:
 		shutdown()
 		if relayErrCh != nil {
 			<-relayErrCh
+		}
+		if cloudErrCh != nil {
+			<-cloudErrCh
 		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -1049,6 +1179,19 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	case err := <-relayErrCh:
 		shutdown()
 		<-errCh
+		if cloudErrCh != nil {
+			<-cloudErrCh
+		}
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case err := <-cloudErrCh:
+		shutdown()
+		<-errCh
+		if relayErrCh != nil {
+			<-relayErrCh
+		}
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
@@ -1076,6 +1219,10 @@ func runMain(args []string, getenv func(string) string) int {
 	if cfg.mcpRelayPort > 0 {
 		fmt.Printf("dsh-bridge mcp relay listening on http://%s\n",
 			net.JoinHostPort(cfg.mcpRelayHost, strconv.Itoa(cfg.mcpRelayPort)))
+	}
+	if cfg.cloudMCPPort > 0 {
+		fmt.Printf("dsh-bridge cloud mcp listening on http://%s/mcp/cloud\n",
+			net.JoinHostPort(cloudMCPHost, strconv.Itoa(cfg.cloudMCPPort)))
 	}
 	if err := serveWithManagers(ctx, cfg, mgr, openCodeMgr, codexMgr); err != nil {
 		fmt.Fprintf(os.Stderr, "dsh-bridge: %v\n", err)
