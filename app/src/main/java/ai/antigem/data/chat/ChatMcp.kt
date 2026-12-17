@@ -1439,7 +1439,14 @@ object ChatMcp {
         // the Cloud box must be awake first: check its cooldown and wake it (polling until running) BEFORE the
         // remote harnesses start, so a sleeping or cooling-down box never gets an early, doomed start
         if (explicitCloud || remote) {
-            cloudBoxGate(vm.getApplication(), args)?.let { return it }
+            val app = vm.getApplication()
+            val requestedBox = resolveBox(app, args).getOrElse { return error(it.message ?: "Unknown box.") }
+            cloudBoxGate(app, requestedBox)?.let { return it }
+            // the active box can change while the wake wait polls, and the chat is created on the active
+            // backend: never silently start it on a box the caller did not ask for
+            if (requestedBox != null && BoxRegistry.of(app).activeId.value != requestedBox.id) {
+                return error("The active box changed while the Cloud box was waking. Retry the chat on the box that is active now.")
+            }
         }
         if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
@@ -2835,21 +2842,25 @@ object ChatMcp {
     }
 
     /**
-     * Before starting a Cloud chat: checks the InstaBox machine of the box the call names (the active box by
-     * default). A box argument naming a non-active box is refused here, before anything is woken, because the
-     * chat itself is created on the active backend. A machine still in cooldown answers a structured cooldown
-     * error (never waits or fails slowly); a suspended machine is resumed (a resume failure is a structured
-     * error, never swallowed) and its status is then polled until it reports running (failing cleanly on
-     * cooldown or timeout) so the chat starts on a live box. An unconfigured box or an unreachable InstaBox
-     * falls through to the normal flow.
+     * Before starting a Cloud chat: checks the InstaBox machine of [box] (null: the old single-box slots).
+     * A box that is no longer active is refused here, before anything is woken, because the chat itself is
+     * created on the active backend; a switch during the wake wait aborts the same way. A machine still in
+     * cooldown answers a structured cooldown error (never waits or fails slowly); a suspended machine is
+     * resumed (a resume failure is a structured error, never swallowed) and its status is then polled until
+     * it reports running (failing cleanly on cooldown or timeout) so the chat starts on a live box. An
+     * unconfigured box or an unreachable InstaBox falls through to the normal flow.
      */
-    private suspend fun cloudBoxGate(context: Context, args: JSONObject): JSONObject? {
-        val box = resolveBox(context, args).getOrElse { return error(it.message ?: "Unknown box.") }
+    private suspend fun cloudBoxGate(context: Context, box: Box?): JSONObject? {
         val activeId = BoxRegistry.of(context).activeId.value
         if (box != null && box.id != activeId) {
             return error("Box \"${box.name}\" is not active. Make it active in Settings → DeepSeek Harness → Server before starting a chat on it.")
         }
         val (machine, apiKey) = cloudTarget(context, box) ?: return null
+        fun switchedError() = error("The active box changed while the Cloud box was waking. Retry the chat on the box that is active now.")
+        fun activeChanged(): Boolean {
+            val requested = box ?: return false
+            return BoxRegistry.of(context).activeId.value != requested.id
+        }
         fun cooldownError(until: String) = json(JSONObject().apply {
             put("error", "Cloud box is cooling down until $until")
             put("error_kind", "cooldown")
@@ -2862,6 +2873,7 @@ object ChatMcp {
         val status = withContext(Dispatchers.IO) {
             runCatching { ai.antigem.ui.cloud.CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
         } ?: return null
+        if (activeChanged()) return switchedError()
         val cooldown = status.cooldownUntil?.trim().orEmpty()
         if (cooldown.isNotBlank() && isFuture(cooldown)) return cooldownError(cooldown)
         if (status.state.equals("running", ignoreCase = true)) return null
@@ -2879,6 +2891,7 @@ object ChatMcp {
         // wait for the machine to actually come up (at most ~30s; 1500ms between checks)
         val deadline = System.currentTimeMillis() + 30_000L
         while (System.currentTimeMillis() < deadline) {
+            if (activeChanged()) return switchedError()
             val now = withContext(Dispatchers.IO) {
                 runCatching { ai.antigem.ui.cloud.CloudDesktopServer.fetchMachineStatus(machine, apiKey) }.getOrNull()
             }

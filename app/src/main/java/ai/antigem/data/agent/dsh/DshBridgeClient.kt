@@ -68,19 +68,38 @@ object CloudCooldownTracker {
         return "${u.scheme}://${u.host}:${u.port}"
     }
 
+    /** The box machine last resolved for each normalized host (see [canonicalKeyFor]). */
+    private val machineByHost = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /**
      * A cooldown key that tells boxes apart even when they share a bridge host: the InstaBox machine name
      * combined with [hostKeyFor]'s normalized host. A blank part is left out, so a legacy single-box setup
-     * keeps exactly its old host key.
+     * keeps exactly its old host key. The machine is remembered for its host, so URL-only callers (the
+     * bridge's HTTP and WebSocket paths) record under the same key.
      */
     fun boxKeyFor(instaboxMachine: String, dshUrl: String): String {
         val machine = instaboxMachine.trim()
         val host = hostKeyFor(dshUrl)
+        if (machine.isNotEmpty() && host.isNotEmpty()) machineByHost[host] = machine
         return when {
             machine.isEmpty() -> host
             host.isEmpty() -> machine
             else -> "$machine@$host"
         }
+    }
+
+    /**
+     * The canonical cooldown key for [dshUrl]: the active box's key while its scope names that host, else the
+     * machine already resolved for the host, else the plain host key. Lets a caller that only knows the URL
+     * share the deadline the cards, tools and relay record.
+     */
+    fun canonicalKeyFor(dshUrl: String?): String {
+        val host = hostKeyFor(dshUrl)
+        if (host.isEmpty()) return ""
+        val scoped = _scopeKey.value
+        if (scoped == host || scoped.endsWith("@$host")) return scoped
+        val machine = machineByHost[host] ?: return host
+        return boxKeyFor(machine, dshUrl.orEmpty())
     }
 
     /** The host identity of the configured remote bridge (the same key every caller uses). */
@@ -643,8 +662,8 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         dshApplyAuth(Request.Builder().url(url), remoteBase(), requireToken())
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        // the tracker is scoped to this bridge's normalized host, so switching servers never carries a cooldown over
-        val hostKey = CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value)
+        // the same canonical key the cards, tools and relay use: one cooldown per box, never per bare host
+        val hostKey = CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value)
         client.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
@@ -747,7 +766,8 @@ class DshBridgeClient(private val prefs: DshPreferences) {
      * socket closes; the caller reconnects with the last sequence number it saw.
      */
     fun events(since: Long): Flow<DshSocketEvent> = callbackFlow {
-        val hostKey = CloudCooldownTracker.hostKeyFor(prefs.remoteUrl.value)
+        // the same canonical key the cards, tools and relay use: one cooldown per box, never per bare host
+        val hostKey = CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value)
         val wsUrl = url("/ws?since=$since").replaceFirst("http", "ws")
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
