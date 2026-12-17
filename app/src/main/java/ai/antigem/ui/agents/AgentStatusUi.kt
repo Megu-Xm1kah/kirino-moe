@@ -1607,9 +1607,8 @@ private fun InstaBoxStatusBar(
             val specText = listOfNotNull(
                 status?.vcpus?.let { "$it vCPU" },
                 status?.memMiB?.let { mib ->
-                    val gib = mib / 1024f
-                    if (gib % 1f == 0f) "${gib.toInt()} GiB"
-                    else String.format(java.util.Locale.US, "%.1f GiB", gib)
+                    if (mib % 1024 == 0) "${mib / 1024} GiB"
+                    else String.format(java.util.Locale.US, "%.1f GiB", mib / 1024f)
                 },
                 status?.persistentDiskGiB?.let { "$it GiB disk" },
                 status?.templateId

@@ -254,8 +254,10 @@ class CloudDesktopServer(
                     memMiB = spec?.optInt("memMiB")?.takeIf { it > 0 },
                     rootDiskGiB = spec?.optInt("rootDiskGiB")?.takeIf { it > 0 },
                     persistentDiskGiB = spec?.optInt("persistentDiskGiB")?.takeIf { it > 0 },
-                    templateId = template?.optString("id")?.takeIf { it.isNotBlank() },
-                    storageSynced = storage?.let { if (it.has("synced")) it.optBoolean("synced") else null }
+                    templateId = template?.takeIf { it.has("id") && !it.isNull("id") }
+                        ?.optString("id")?.trim()?.takeIf { it.isNotBlank() },
+                    storageSynced = storage?.takeIf { it.has("synced") && !it.isNull("synced") }
+                        ?.optBoolean("synced")
                 )
             }
         }
