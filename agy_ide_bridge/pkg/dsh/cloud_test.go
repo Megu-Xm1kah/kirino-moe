@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -450,6 +451,66 @@ func TestWriteCallerDeadlineMidWriteStops(t *testing.T) {
 	}
 	if p.alive() {
 		t.Fatal("a half-written line must stop the process")
+	}
+}
+
+// TestWriteCancelStopsStalledStdin: a canceled caller context stops a write already blocked on a full pipe (not
+// only one that has not started), keeps the process (nothing was written) and clears the deadline for the next one.
+func TestWriteCancelStopsStalledStdin(t *testing.T) {
+	old := stdinWriteTimeout
+	stdinWriteTimeout = 10 * time.Second
+	t.Cleanup(func() { stdinWriteTimeout = old })
+
+	p, pr := testProcess(t)
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	fillPipe(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.write(ctx, p, strings.Repeat("x", 1<<20)) }()
+	time.Sleep(50 * time.Millisecond) // let it block on the full pipe
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("write() after cancel = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write() did not stop after the context was canceled")
+	}
+	if p.dead.Load() || !p.alive() {
+		t.Fatal("a canceled write with nothing written must not stop the process")
+	}
+	// the deadline is cleared: once the pipe drains, the next write goes through
+	go func() { _, _ = io.Copy(io.Discard, pr) }()
+	if err := m.write(context.Background(), p, "next"); err != nil {
+		t.Fatalf("write() after a canceled one = %v, want it to work", err)
+	}
+}
+
+// TestWriteQueuedAfterCancelWritesNothing: a write whose context ends while it waits for the lock must not be sent
+// once the lock frees, even when the select hands it the lock anyway.
+func TestWriteQueuedAfterCancelWritesNothing(t *testing.T) {
+	p, pr := testProcess(t)
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	p.writeMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.write(ctx, p, "hello") }()
+	time.Sleep(50 * time.Millisecond) // it is queued on the lock
+	cancel()
+	p.writeMu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("write() = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write() did not return")
+	}
+	_ = pr.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	buf := make([]byte, 64)
+	if n, _ := pr.Read(buf); n > 0 {
+		t.Fatalf("a canceled write delivered %q", buf[:n])
 	}
 }
 

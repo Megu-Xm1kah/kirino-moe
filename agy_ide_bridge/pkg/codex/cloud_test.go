@@ -61,6 +61,28 @@ func TestSessionsFromList(t *testing.T) {
 	}
 }
 
+// TestListReportsABadPage: a malformed thread/list answer is an error, never an empty (partial) list.
+func TestListReportsABadPage(t *testing.T) {
+	c, _ := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
+		return json.RawMessage(`[]`), nil // not a thread/list object
+	})
+	done := make(chan struct{})
+	var got []cloudmcp.Session
+	var err error
+	go func() {
+		got, err = c.List(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("List() did not return")
+	}
+	if err == nil {
+		t.Fatalf("List() = %#v, want an error for a malformed page", got)
+	}
+}
+
 func TestListThreads(t *testing.T) {
 	sess := func(id string, updated int64) cloudmcp.Session {
 		return cloudmcp.Session{ID: id, Agent: "codex", UpdatedAt: updated}
@@ -370,6 +392,39 @@ func TestMessagesFromTurns(t *testing.T) {
 	}
 	if got := messagesFromTurns(json.RawMessage(`bad`), 5, 5); got != nil {
 		t.Fatalf("bad json should map to nil, got %#v", got)
+	}
+}
+
+// TestMessagesPagesUntilEnoughText: one turn page can hold no user/assistant text (tool traffic, reasoning), so
+// older pages are read until limit messages are collected; a page that already has enough ends the walk.
+func TestMessagesPagesUntilEnoughText(t *testing.T) {
+	c, f := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
+		var p map[string]interface{}
+		_ = json.Unmarshal(params, &p)
+		if p["cursor"] == nil {
+			return json.RawMessage(`{"data":[{"startedAt":2,"items":[{"type":"reasoning","text":"hmm"}]}],"nextCursor":"older"}`), nil
+		}
+		return json.RawMessage(`{"data":[{"startedAt":1,"items":[{"type":"userMessage","content":[{"type":"text","text":"one"}]}]}],"nextCursor":null}`), nil
+	})
+	msgs, err := c.Messages(context.Background(), "t1", 5, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Text != "one" {
+		t.Fatalf("Messages() = %#v, want the older page's message", msgs)
+	}
+	if n := countRequests(f, "thread/turns/list"); n != 2 {
+		t.Fatalf("thread/turns/list sent %d times, want 2", n)
+	}
+
+	c2, f2 := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
+		return json.RawMessage(`{"data":[{"startedAt":1,"items":[{"type":"userMessage","content":[{"type":"text","text":"one"}]}]}],"nextCursor":"older"}`), nil
+	})
+	if msgs, err := c2.Messages(context.Background(), "t1", 1, 0); err != nil || len(msgs) != 1 {
+		t.Fatalf("Messages() = %#v, %v", msgs, err)
+	}
+	if n := countRequests(f2, "thread/turns/list"); n != 1 {
+		t.Fatalf("thread/turns/list sent %d times, want 1 once enough text was read", n)
 	}
 }
 
@@ -959,6 +1014,66 @@ func TestWriteCallerDeadlineMidWriteStops(t *testing.T) {
 	}
 	if p.alive() {
 		t.Fatal("a half-written line must stop the process")
+	}
+}
+
+// TestWriteCancelStopsStalledStdin: a canceled caller context stops a write already blocked on a full pipe (not
+// only one that has not started), keeps the process (nothing was written) and clears the deadline for the next one.
+func TestWriteCancelStopsStalledStdin(t *testing.T) {
+	old := stdinWriteTimeout
+	stdinWriteTimeout = 10 * time.Second
+	t.Cleanup(func() { stdinWriteTimeout = old })
+
+	p, pr := testProcess(t)
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	fillPipe(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.write(ctx, p, strings.Repeat("x", 1<<20)) }()
+	time.Sleep(50 * time.Millisecond) // let it block on the full pipe
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("write() after cancel = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write() did not stop after the context was canceled")
+	}
+	if p.dead.Load() || !p.alive() {
+		t.Fatal("a canceled write with nothing written must not stop the process")
+	}
+	// the deadline is cleared: once the pipe drains, the next write goes through
+	go func() { _, _ = io.Copy(io.Discard, pr) }()
+	if err := m.write(context.Background(), p, "next"); err != nil {
+		t.Fatalf("write() after a canceled one = %v, want it to work", err)
+	}
+}
+
+// TestWriteQueuedAfterCancelWritesNothing: a write whose context ends while it waits for the lock must not be sent
+// once the lock frees, even when the select hands it the lock anyway.
+func TestWriteQueuedAfterCancelWritesNothing(t *testing.T) {
+	p, pr := testProcess(t)
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	p.writeMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.write(ctx, p, "hello") }()
+	time.Sleep(50 * time.Millisecond) // it is queued on the lock
+	cancel()
+	p.writeMu.Unlock()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("write() = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("write() did not return")
+	}
+	_ = pr.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	buf := make([]byte, 64)
+	if n, _ := pr.Read(buf); n > 0 {
+		t.Fatalf("a canceled write delivered %q", buf[:n])
 	}
 }
 

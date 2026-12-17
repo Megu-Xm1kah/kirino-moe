@@ -54,7 +54,7 @@ func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
 		if err != nil {
 			return threadPage{}, err
 		}
-		return pageFromList(res), nil
+		return pageFromList(res)
 	})
 }
 
@@ -143,7 +143,11 @@ func (c *Cloud) Status(ctx context.Context, id string) (cloudmcp.Status, error) 
 	return st, nil
 }
 
-// Messages returns the latest user and assistant texts of a thread, oldest first.
+// turnListMaxPages caps one Messages call: a thread is read page by page until enough text messages are read.
+const turnListMaxPages = 10
+
+// Messages returns the latest user and assistant texts of a thread, oldest first. One turn page can hold only
+// tool traffic or reasoning, so older pages are read until limit messages are collected (or the thread's start).
 func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([]cloudmcp.Message, error) {
 	if limit <= 0 {
 		limit = 20
@@ -155,17 +159,35 @@ func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([
 	if turnLimit > 100 {
 		turnLimit = 100
 	}
-	params, err := json.Marshal(map[string]interface{}{
-		"threadId": id, "limit": turnLimit, "itemsView": "full", "sortDirection": "desc",
-	})
-	if err != nil {
-		return nil, err
+	out := []cloudmcp.Message{}
+	cursor := ""
+	for pages := 0; pages < turnListMaxPages; pages++ {
+		params := map[string]interface{}{
+			"threadId": id, "limit": turnLimit, "itemsView": "full", "sortDirection": "desc",
+		}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.m.Call(ctx, "thread/turns/list", raw)
+		if err != nil {
+			return nil, err
+		}
+		page, next := turnsPage(res, maxChars)
+		// each page is older than the one before: its messages go first.
+		out = append(page, out...)
+		if len(out) >= limit || next == "" {
+			break
+		}
+		cursor = next
 	}
-	res, err := c.m.Call(ctx, "thread/turns/list", params)
-	if err != nil {
-		return nil, err
+	if len(out) > limit {
+		out = out[len(out)-limit:]
 	}
-	return messagesFromTurns(res, limit, maxChars), nil
+	return out, nil
 }
 
 // Model switches the thread's model (thread/settings/update) and its effort when the app-server takes it there.
@@ -371,14 +393,15 @@ func listThreads(ctx context.Context, fetch func(context.Context, string) (threa
 }
 
 // pageFromList maps one thread/list answer ({data: [thread…], nextCursor}) to its sessions, newest first, and the
-// cursor of the next page ("" on the last).
-func pageFromList(raw json.RawMessage) threadPage {
+// cursor of the next page ("" on the last). A malformed answer is an error: treating it as an empty last page would
+// silently return a partial list.
+func pageFromList(raw json.RawMessage) (threadPage, error) {
 	var page struct {
 		Data       []json.RawMessage `json:"data"`
 		NextCursor string            `json:"nextCursor"`
 	}
-	if json.Unmarshal(raw, &page) != nil {
-		return threadPage{}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return threadPage{}, fmt.Errorf("codex: reading a thread/list page: %w", err)
 	}
 	out := make([]cloudmcp.Session, 0, len(page.Data))
 	for _, t := range page.Data {
@@ -387,12 +410,16 @@ func pageFromList(raw json.RawMessage) threadPage {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
-	return threadPage{Sessions: out, Next: page.NextCursor}
+	return threadPage{Sessions: out, Next: page.NextCursor}, nil
 }
 
-// sessionsFromList maps a thread/list answer ({data: [thread…]}) to sessions, newest first.
+// sessionsFromList maps a thread/list answer ({data: [thread…]}) to sessions, newest first (none when it is malformed).
 func sessionsFromList(raw json.RawMessage) []cloudmcp.Session {
-	return pageFromList(raw).Sessions
+	page, err := pageFromList(raw)
+	if err != nil {
+		return nil
+	}
+	return page.Sessions
 }
 
 // sessionFromThreadResult maps a thread/start answer ({thread, model, modelProvider}).
@@ -579,17 +606,18 @@ func questionOf(p map[string]interface{}) (string, []string) {
 	return text, labels
 }
 
-// messagesFromTurns maps a thread/turns/list answer (newest turn first) to user/assistant messages, oldest first,
-// keeping the last limit and cutting every text to maxChars.
-func messagesFromTurns(raw json.RawMessage, limit, maxChars int) []cloudmcp.Message {
+// turnsPage maps a thread/turns/list answer (newest turn first) to user/assistant messages, oldest first, each text
+// cut to maxChars, and returns the cursor of the older page ("" on the last).
+func turnsPage(raw json.RawMessage, maxChars int) ([]cloudmcp.Message, string) {
 	var page struct {
 		Data []struct {
 			StartedAt int64             `json:"startedAt"`
 			Items     []json.RawMessage `json:"items"`
 		} `json:"data"`
+		NextCursor string `json:"nextCursor"`
 	}
 	if json.Unmarshal(raw, &page) != nil {
-		return nil
+		return nil, ""
 	}
 	var out []cloudmcp.Message
 	for i := len(page.Data) - 1; i >= 0; i-- {
@@ -605,6 +633,12 @@ func messagesFromTurns(raw json.RawMessage, limit, maxChars int) []cloudmcp.Mess
 			out = append(out, msg)
 		}
 	}
+	return out, page.NextCursor
+}
+
+// messagesFromTurns maps one page and keeps the last limit messages.
+func messagesFromTurns(raw json.RawMessage, limit, maxChars int) []cloudmcp.Message {
+	out, _ := turnsPage(raw, maxChars)
 	if limit > 0 && len(out) > limit {
 		out = out[len(out)-limit:]
 	}

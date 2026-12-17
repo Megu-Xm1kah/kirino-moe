@@ -642,6 +642,10 @@ func (m *Manager) write(ctx context.Context, p *process, v interface{}) error {
 		return err
 	}
 	defer p.writeMu.Unlock()
+	// The lock can be won only after ctx ended (lockWrite races Done with the lock): write nothing then.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !p.alive() {
 		return errors.New("dsh is not running")
 	}
@@ -658,12 +662,23 @@ func (m *Manager) write(ctx context.Context, p *process, v interface{}) error {
 	}
 	start := time.Now()
 	_ = f.SetWriteDeadline(deadline)
+	// A canceled ctx must also stop a write already blocked on a full pipe, not only one that has not
+	// started: move the deadline to now when ctx ends. Wait for that before clearing it again, or a late
+	// callback could leave the file with an expired deadline for the next write.
+	deadlineSet := make(chan struct{})
+	stopWatch := context.AfterFunc(ctx, func() {
+		defer close(deadlineSet)
+		_ = f.SetWriteDeadline(time.Now())
+	})
 	n, err := f.Write(line)
+	if !stopWatch() {
+		<-deadlineSet
+	}
 	_ = f.SetWriteDeadline(time.Time{})
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		if n == 0 && callerBound {
-			// The caller's own deadline cut the write short before a byte reached the pipe: the stream is
-			// intact, so keep the process for the next request instead of stopping the shared dsh.
+		if n == 0 && (callerBound || ctx.Err() != nil) {
+			// Nothing reached the pipe: the stream is intact, so keep the process for the next request
+			// instead of stopping the shared dsh on the caller's expiry.
 			if cerr := ctx.Err(); cerr != nil {
 				return cerr
 			}
