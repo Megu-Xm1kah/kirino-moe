@@ -1,6 +1,7 @@
 package ai.antigem.ui.dsh
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +66,8 @@ import ai.antigem.data.agent.dsh.DshChatBackend
 import ai.antigem.data.agent.dsh.DshMcpRelayClient
 import ai.antigem.data.agent.dsh.DshState
 import ai.antigem.data.agent.dsh.RelayState
+import ai.antigem.data.box.Box
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.DshAccent
 import kotlinx.coroutines.launch
@@ -180,27 +185,108 @@ private fun Muted(text: String, modifier: Modifier = Modifier) =
 private fun RemoteDshCard(backend: DshChatBackend) {
     val context = LocalContext.current
     val prefs = backend.prefs
-    val remoteUrl by prefs.remoteUrl.collectAsState()
-    val remoteToken by prefs.remoteToken.collectAsState()
+    val registry = remember { BoxRegistry.of(context) }
+    val boxes by registry.boxes.collectAsState()
+    val activeId by registry.activeId.collectAsState()
     val relayEnabled by prefs.mcpRelayEnabled.collectAsState()
     val relayState by DshMcpRelayClient.state.collectAsState()
-    var urlText by remember(remoteUrl) { mutableStateOf(remoteUrl) }
-    var tokenText by remember(remoteToken) { mutableStateOf(remoteToken) }
+    var selectedId by remember { mutableStateOf(activeId) }
+    // Follow the list: keep the selection while it exists, else the active box, else the first.
+    LaunchedEffect(boxes, activeId) {
+        if (boxes.none { it.id == selectedId }) {
+            selectedId = boxes.firstOrNull { it.id == activeId }?.id
+                ?: boxes.firstOrNull()?.id.orEmpty()
+        }
+    }
+    val selected = boxes.firstOrNull { it.id == selectedId }
+    var urlText by remember(selectedId, selected?.dshUrl) { mutableStateOf(selected?.dshUrl.orEmpty()) }
+    var tokenText by remember(selectedId, selected?.dshToken) { mutableStateOf(selected?.dshToken.orEmpty()) }
     var testing by remember { mutableStateOf(false) }
     var testText by remember { mutableStateOf<String?>(null) }
     var testFailed by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var renamingId by remember { mutableStateOf<String?>(null) }
+    var removingId by remember { mutableStateOf<String?>(null) }
+    var draftName by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    // The bridge client reads DshPreferences' flows, so the active box is pushed there too.
+    fun syncActive() {
+        val box = registry.active.value ?: return
+        prefs.setRemoteUrl(box.dshUrl)
+        prefs.setRemoteToken(box.dshToken)
+    }
+
+    fun saveHost(url: String, token: String) {
+        val box = selected ?: return
+        registry.updateDshHost(box.id, url, token)
+        if (box.id == activeId) syncActive()
+        DshMcpRelayClient.syncConfig(context)
+    }
+
+    fun uniqueId(name: String): String {
+        val base = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "box" }
+        var id = base
+        var n = 2
+        while (boxes.any { it.id == id }) {
+            id = "$base-$n"
+            n++
+        }
+        return id
+    }
 
     ClaudeCard {
         Text(L.dsh.settings.remoteServer, fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Muted(L.dsh.settings.remoteServerSubtitle)
         Spacer(Modifier.height(10.dp))
+        // One chip per box, a check on the active one; picking one edits that box below.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            boxes.forEach { box ->
+                FilterChip(
+                    selected = box.id == selectedId,
+                    onClick = { selectedId = box.id },
+                    label = { Text(box.name) },
+                    leadingIcon = if (box.id == activeId) {
+                        { Icon(Icons.Outlined.Check, L.common.active, Modifier.size(16.dp)) }
+                    } else null
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SearchableSetting(SettingsSection.DSH_PAGE, L.common.add, keywords = "box machine server create", page = "SERVER") {
+                TextButton(onClick = { draftName = ""; adding = true }) { Text(L.common.add) }
+            }
+            SearchableSetting(SettingsSection.DSH_PAGE, L.common.rename, keywords = "box machine server name", page = "SERVER") {
+                TextButton(
+                    onClick = { selected?.let { draftName = it.name; renamingId = it.id } },
+                    enabled = selected != null
+                ) { Text(L.common.rename) }
+            }
+            SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.remove, keywords = "box machine server delete", page = "SERVER") {
+                TextButton(
+                    onClick = { removingId = selected?.id },
+                    enabled = selected != null
+                ) { Text(L.dsh.settings.remove) }
+            }
+            SearchableSetting(SettingsSection.DSH_PAGE, L.common.active, keywords = "set active box machine switch use", page = "SERVER") {
+                TextButton(
+                    onClick = { selected?.let { box -> registry.setActive(box.id); syncActive() } },
+                    enabled = selected != null && selected.id != activeId
+                ) { Text(L.common.active) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         SearchableSetting(SettingsSection.DSH_PAGE, L.dsh.settings.remoteUrl, hint = L.dsh.settings.remoteUrlHint, keywords = "remote url address instabox bridge host", page = "SERVER") {
         Column {
         Text(L.dsh.settings.remoteUrl, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = urlText,
             onValueChange = { urlText = it },
+            enabled = selected != null,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             supportingText = { Text(L.dsh.settings.remoteUrlHint, fontSize = 11.sp) },
@@ -208,11 +294,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         )
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             Button(
-                onClick = {
-                    prefs.setRemoteUrl(urlText)
-                    DshMcpRelayClient.syncConfig(context)
-                },
-                enabled = urlText.trim() != remoteUrl,
+                onClick = { saveHost(urlText, selected?.dshToken.orEmpty()) },
+                enabled = selected != null && urlText.trim() != selected.dshUrl,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
             ) { Text(L.common.save) }
@@ -226,6 +309,7 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         OutlinedTextField(
             value = tokenText,
             onValueChange = { tokenText = it },
+            enabled = selected != null,
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -234,11 +318,8 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         )
         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
             Button(
-                onClick = {
-                    prefs.setRemoteToken(tokenText)
-                    DshMcpRelayClient.syncConfig(context)
-                },
-                enabled = tokenText.trim() != remoteToken,
+                onClick = { saveHost(selected?.dshUrl.orEmpty(), tokenText) },
+                enabled = selected != null && tokenText.trim() != selected.dshToken,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
             ) { Text(L.common.save) }
@@ -322,6 +403,89 @@ private fun RemoteDshCard(backend: DshChatBackend) {
         }
         }
         }
+    }
+
+    if (adding) {
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text(L.common.add) },
+            text = {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    label = { Text(L.common.name) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = draftName.trim()
+                        if (name.isNotEmpty()) {
+                            val id = uniqueId(name)
+                            registry.upsert(Box(id = id, name = name, instaboxMachine = "", dshUrl = "", dshToken = ""))
+                            selectedId = id
+                            adding = false
+                        }
+                    },
+                    enabled = draftName.trim().isNotEmpty()
+                ) { Text(L.common.add) }
+            },
+            dismissButton = {
+                TextButton(onClick = { adding = false }) { Text(L.dsh.settings.cancel) }
+            }
+        )
+    }
+
+    val renameTarget = boxes.firstOrNull { it.id == renamingId }
+    if (renamingId != null && renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { renamingId = null },
+            title = { Text(L.common.rename) },
+            text = {
+                OutlinedTextField(
+                    value = draftName,
+                    onValueChange = { draftName = it },
+                    label = { Text(L.common.name) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val name = draftName.trim()
+                        if (name.isNotEmpty()) {
+                            registry.upsert(renameTarget.copy(name = name))
+                            renamingId = null
+                        }
+                    },
+                    enabled = draftName.trim().isNotEmpty()
+                ) { Text(L.common.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingId = null }) { Text(L.dsh.settings.cancel) }
+            }
+        )
+    }
+
+    val removeTarget = boxes.firstOrNull { it.id == removingId }
+    if (removingId != null && removeTarget != null) {
+        AlertDialog(
+            onDismissRequest = { removingId = null },
+            title = { Text(L.dsh.settings.remove) },
+            text = { Text("${L.dsh.settings.remove} ${removeTarget.name}?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    registry.remove(removeTarget.id)
+                    registry.forgetInstaBoxKey(removeTarget.id)
+                    syncActive()
+                    removingId = null
+                }) { Text(L.dsh.settings.remove) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removingId = null }) { Text(L.dsh.settings.cancel) }
+            }
+        )
     }
 }
 

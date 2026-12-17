@@ -64,6 +64,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import ai.antigem.data.box.BoxRegistry
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +112,10 @@ internal fun SetupScreen(
 ) {
     val context = LocalContext.current
     val localView = LocalView.current
+    // The boxes this app can talk to; the active one is what every card below works on.
+    val boxRegistry = remember { BoxRegistry.of(context) }
+    val boxes by boxRegistry.boxes.collectAsState()
+    val activeBoxId by boxRegistry.activeId.collectAsState()
     var machine by rememberSaveable { mutableStateOf(CloudDesktopPrefs.machine(context)) }
     var speed by rememberSaveable { mutableStateOf(CloudDesktopPrefs.speed(context)) }
     var resolution by rememberSaveable { mutableStateOf(CloudDesktopPrefs.resolution(context)) }
@@ -207,6 +213,23 @@ internal fun SetupScreen(
             statusLoading = false
             serverStatus = result.fold({ it.state }, { "Couldn't check" })
         }
+    }
+
+    // Switches the active box; the machine, key and status below all follow it.
+    fun selectBox(id: String) {
+        if (id == activeBoxId) return
+        // Keep the machine name edited on the box being left.
+        if (machine != CloudDesktopPrefs.machine(context)) CloudDesktopPrefs.setMachine(context, machine)
+        boxRegistry.setActive(id)
+        machine = CloudDesktopPrefs.machine(context)
+        key = ""
+        keyVisible = false
+        revealedSaved = false
+        hasKey = CloudDesktopPrefs.hasKey(context)
+        setupError = null
+        serverStatus = null
+        statusRequestId++
+        if (hasKey && machine.isNotBlank()) refreshServerStatus()
     }
 
     fun saveColabPrefs(): Boolean {
@@ -818,6 +841,24 @@ internal fun SetupScreen(
             }
             Spacer(Modifier.height(14.dp))
         } else {
+        // Box selector: every machine the app knows; the active one drives the card below.
+        if (boxes.isNotEmpty()) {
+            Text("Machines", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                boxes.forEach { box ->
+                    FilterChip(
+                        selected = box.id == activeBoxId,
+                        onClick = { selectBox(box.id) },
+                        label = { Text(box.name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         // Live status: Kirino's own session plus the InstaBox machine, with the actions.
         val desktopState = CloudDesktopSessionManager.state
         val desktopRunning = desktopState == CloudViewerState.Ready ||
