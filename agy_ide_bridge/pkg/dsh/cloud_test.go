@@ -487,17 +487,47 @@ func TestWriteCancelStopsStalledStdin(t *testing.T) {
 	}
 }
 
-// TestWriteQueuedAfterCancelWritesNothing: a write whose context ends while it waits for the lock must not be sent
-// once the lock frees, even when the select hands it the lock anyway.
+// lateCancel is a context the test drives: Done never fires, so lockWrite's lock case always wins, and Err reports
+// Canceled only once the test arms it. That makes "the lock was won after the caller gave up" deterministic: the
+// check before the lock sees nil, the check after it sees Canceled.
+type lateCancel struct {
+	first chan struct{} // closed when the pre-lock check ran
+	armed chan struct{} // closed by the test to report Canceled
+}
+
+func newLateCancel() *lateCancel {
+	return &lateCancel{first: make(chan struct{}), armed: make(chan struct{})}
+}
+
+func (c *lateCancel) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *lateCancel) Done() <-chan struct{}       { return nil }
+func (c *lateCancel) Value(any) any               { return nil }
+func (c *lateCancel) Err() error {
+	select {
+	case <-c.first:
+		select {
+		case <-c.armed:
+			return context.Canceled
+		default:
+			return nil
+		}
+	default:
+		close(c.first)
+		return nil
+	}
+}
+
+// TestWriteQueuedAfterCancelWritesNothing: a write whose caller gave up while it waited for the lock must not be
+// sent once the lock frees, even though the lock case wins the race.
 func TestWriteQueuedAfterCancelWritesNothing(t *testing.T) {
 	p, pr := testProcess(t)
 	m := NewManager(t.TempDir(), t.TempDir(), "")
 	p.writeMu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := newLateCancel()
 	done := make(chan error, 1)
 	go func() { done <- m.write(ctx, p, "hello") }()
-	time.Sleep(50 * time.Millisecond) // it is queued on the lock
-	cancel()
+	<-ctx.first // the pre-lock check passed: the write is (or will be) queued on the lock
+	close(ctx.armed)
 	p.writeMu.Unlock()
 	select {
 	case err := <-done:

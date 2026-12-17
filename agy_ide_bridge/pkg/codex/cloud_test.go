@@ -61,25 +61,62 @@ func TestSessionsFromList(t *testing.T) {
 	}
 }
 
-// TestListReportsABadPage: a malformed thread/list answer is an error, never an empty (partial) list.
+// TestListReportsABadPage: a malformed thread/list answer is an error, never an empty (partial) list. `{}` matters:
+// it decodes without error, so only a check of the data field catches it.
 func TestListReportsABadPage(t *testing.T) {
-	c, _ := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
-		return json.RawMessage(`[]`), nil // not a thread/list object
-	})
-	done := make(chan struct{})
-	var got []cloudmcp.Session
-	var err error
-	go func() {
-		got, err = c.List(context.Background())
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("List() did not return")
+	for _, answer := range []string{`[]`, `{}`, `{"data":null}`} {
+		t.Run(answer, func(t *testing.T) {
+			c, _ := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
+				return json.RawMessage(answer), nil
+			})
+			done := make(chan struct{})
+			var got []cloudmcp.Session
+			var err error
+			go func() {
+				got, err = c.List(context.Background())
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("List() did not return")
+			}
+			if err == nil {
+				t.Fatalf("List() = %#v, want an error for a malformed page", got)
+			}
+		})
 	}
-	if err == nil {
-		t.Fatalf("List() = %#v, want an error for a malformed page", got)
+}
+
+// TestMessagesReportsABadPage: a malformed second turn page is an error, not a silent end of the history. `{}`
+// matters: it decodes without error, so only a check of the data field catches it.
+func TestMessagesReportsABadPage(t *testing.T) {
+	for _, answer := range []string{`{}`, `{"data":null}`, `{"data":5}`} {
+		t.Run(answer, func(t *testing.T) {
+			calls := 0
+			c, _ := newFakeCloud(t, func(method string, params json.RawMessage) (json.RawMessage, *RPCError) {
+				calls++
+				if calls == 1 {
+					return json.RawMessage(`{"data":[{"startedAt":2,"items":[{"type":"reasoning","text":"hmm"}]}],"nextCursor":"older"}`), nil
+				}
+				return json.RawMessage(answer), nil
+			})
+			done := make(chan struct{})
+			var msgs []cloudmcp.Message
+			var err error
+			go func() {
+				msgs, err = c.Messages(context.Background(), "t1", 5, 0)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Messages() did not return")
+			}
+			if err == nil {
+				t.Fatalf("Messages() = %#v, want an error for a malformed page", msgs)
+			}
+		})
 	}
 }
 
@@ -1050,17 +1087,47 @@ func TestWriteCancelStopsStalledStdin(t *testing.T) {
 	}
 }
 
-// TestWriteQueuedAfterCancelWritesNothing: a write whose context ends while it waits for the lock must not be sent
-// once the lock frees, even when the select hands it the lock anyway.
+// lateCancel is a context the test drives: Done never fires, so lockWrite's lock case always wins, and Err reports
+// Canceled only once the test arms it. That makes "the lock was won after the caller gave up" deterministic: the
+// check before the lock sees nil, the check after it sees Canceled.
+type lateCancel struct {
+	first chan struct{} // closed when the pre-lock check ran
+	armed chan struct{} // closed by the test to report Canceled
+}
+
+func newLateCancel() *lateCancel {
+	return &lateCancel{first: make(chan struct{}), armed: make(chan struct{})}
+}
+
+func (c *lateCancel) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *lateCancel) Done() <-chan struct{}       { return nil }
+func (c *lateCancel) Value(any) any               { return nil }
+func (c *lateCancel) Err() error {
+	select {
+	case <-c.first:
+		select {
+		case <-c.armed:
+			return context.Canceled
+		default:
+			return nil
+		}
+	default:
+		close(c.first)
+		return nil
+	}
+}
+
+// TestWriteQueuedAfterCancelWritesNothing: a write whose caller gave up while it waited for the lock must not be
+// sent once the lock frees, even though the lock case wins the race.
 func TestWriteQueuedAfterCancelWritesNothing(t *testing.T) {
 	p, pr := testProcess(t)
 	m := NewManager(t.TempDir(), t.TempDir(), "")
 	p.writeMu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := newLateCancel()
 	done := make(chan error, 1)
 	go func() { done <- m.write(ctx, p, "hello") }()
-	time.Sleep(50 * time.Millisecond) // it is queued on the lock
-	cancel()
+	<-ctx.first // the pre-lock check passed: the write is (or will be) queued on the lock
+	close(ctx.armed)
 	p.writeMu.Unlock()
 	select {
 	case err := <-done:
