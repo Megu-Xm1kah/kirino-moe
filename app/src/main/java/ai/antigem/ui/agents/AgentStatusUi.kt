@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -100,6 +101,7 @@ import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
 import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
 import ai.antigem.data.preferences.AuthPreferences
@@ -831,8 +833,16 @@ fun AgentStatusMenu(
     val enabledAgents by (vm?.enabledAgents ?: agentPrefs.enabled).collectAsState()
     val dshRemoteUrl by (vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).collectAsState()
     val dshRemoteToken by (vm?.dshPrefs?.remoteToken ?: dshPrefs.remoteToken).collectAsState()
-    // the Cloud host key follows the live remote URL (never a snapshot remembered by context)
-    val cloudHostKey = CloudCooldownTracker.hostKeyFor(dshRemoteUrl)
+    // the box list and the active box drive the Cloud cards (each box has its own machine, key and
+    // cooldown identity); the legacy single-box slot is the fallback while the registry has no box
+    val boxRegistry = remember(context) { BoxRegistry.of(context) }
+    val boxes by boxRegistry.boxes.collectAsState()
+    val activeBoxId by boxRegistry.activeId.collectAsState()
+    val activeBox = boxes.firstOrNull { it.id == activeBoxId }
+    // each box has its own cooldown identity (its machine plus its own dsh host); the active box's
+    // drives the shared tracker scope, and the legacy slot is the fallback while no box exists
+    val activeBoxHostKey = activeBox?.let { boxCooldownKey(it.instaboxMachine, it.dshUrl) }
+        ?: boxCooldownKey(CloudDesktopPrefs.machine(context), dshRemoteUrl)
     // a Cloud host counts as configured only with both its URL and bridge token (like the chat screens)
     val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
@@ -849,11 +859,9 @@ fun AgentStatusMenu(
     }
     val showTabs = cloudConfigured && vm != null
     val onCloudTab = showTabs && cloudTab
-    // Cloud settings can change while the app runs: reload the machine and its key each time the menu
-    // opens (or the tab/URL changes) so a new machine/URL takes effect without restarting the app
-    val cloudMachineName = remember(context, expanded, cloudTab, dshRemoteUrl) { CloudDesktopPrefs.machine(context) }
-    val cloudApiKey = remember(context, expanded, cloudTab, dshRemoteUrl) { CloudDesktopPrefs.loadKey(context) }
-    LaunchedEffect(cloudMachineName, cloudHostKey) { cloudMachineState = null }
+    // the active box can change while the menu is open (a card was tapped): drop the previous box's
+    // machine state so the Cloud rows never describe the wrong box
+    LaunchedEffect(activeBoxId, activeBoxHostKey) { cloudMachineState = null }
     LaunchedEffect(expanded, onCloudTab) {
         // live Cloud statuses need the remote backends running: start them on demand (idempotent)
         if (expanded && onCloudTab && vm != null) {
@@ -979,7 +987,7 @@ fun AgentStatusMenu(
     // long raw error ("Sandbox offline: it is paused…", "machine is cooling down…"). Replace those
     // walls with one clean muted status per row and keep the Cloud rows compact.
     val cloudCooldownUntil by CloudCooldownTracker.cooldownUntilMs.collectAsState()
-    val cloudCooling = cloudCooldownUntil != null && CloudCooldownTracker.remainingMs(cloudHostKey) > 0L
+    val cloudCooling = cloudCooldownUntil != null && CloudCooldownTracker.remainingMs(activeBoxHostKey) > 0L
     val cloudSuspended = cloudMachineState?.lowercase() == "suspended"
     val cloudPausedDetail = when {
         cloudSuspended -> "Box suspended"
@@ -1040,23 +1048,69 @@ fun AgentStatusMenu(
                 }
             }
             if (onCloudTab && vm != null) {
-                InstaBoxStatusBar(
-                    machine = cloudMachineName,
-                    hostKey = cloudHostKey,
-                    apiKey = cloudApiKey,
-                    scope = vm.viewModelScope,
-                    onMachineStateChanged = { cloudMachineState = it },
-                    // dismiss the menu first so the desktop opens on a clear screen
-                    onOpenCloudDesktop = onOpenCloudDesktop?.let { open -> { onDismiss(); open() } },
-                    onWakeComplete = {
-                        // the box just came up: refresh the Cloud agent rows so they stop showing the paused error
-                        vm.viewModelScope.launch {
-                            if (AgentKind.OPENCODE in enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
-                            if (AgentKind.CODEX in enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
-                            if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
+                // one card per box, the active one first and full-size; the others stay compact and
+                // become active when tapped, each with its own machine, key and cooldown scope
+                val orderedBoxes = remember(boxes, activeBoxId) {
+                    boxes.sortedBy { if (it.id == activeBoxId) 0 else 1 }
+                }
+                val refreshCloudAgents: () -> Unit = {
+                    vm.viewModelScope.launch {
+                        if (AgentKind.OPENCODE in enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
+                        if (AgentKind.CODEX in enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
+                        if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
+                    }
+                }
+                if (orderedBoxes.isEmpty()) {
+                    // no box left: the legacy single-box slots are still the fallback
+                    val legacyMachine = remember(context, expanded, cloudTab, dshRemoteUrl) {
+                        CloudDesktopPrefs.machine(context)
+                    }
+                    InstaBoxStatusBar(
+                        machine = legacyMachine,
+                        hostKey = boxCooldownKey(legacyMachine, dshRemoteUrl),
+                        apiKey = remember(context, expanded, cloudTab, dshRemoteUrl) {
+                            CloudDesktopPrefs.loadKey(context)
+                        },
+                        scope = vm.viewModelScope,
+                        onMachineStateChanged = { cloudMachineState = it },
+                        // dismiss the menu first so the desktop opens on a clear screen
+                        onOpenCloudDesktop = onOpenCloudDesktop?.let { open -> { onDismiss(); open() } },
+                        onWakeComplete = refreshCloudAgents
+                    )
+                } else {
+                    orderedBoxes.forEach { box ->
+                        key(box.id) {
+                            val isActive = box.id == activeBoxId
+                            InstaBoxStatusBar(
+                                machine = box.instaboxMachine,
+                                hostKey = boxCooldownKey(box.instaboxMachine, box.dshUrl),
+                                apiKey = remember(box.id, box.instaboxMachine, expanded) {
+                                    boxRegistry.loadInstaBoxKey(box.id)
+                                },
+                                scope = vm.viewModelScope,
+                                active = isActive,
+                                compact = !isActive,
+                                onSelect = if (isActive) null else ({ boxRegistry.setActive(box.id) }),
+                                onMachineStateChanged = { state ->
+                                    if (boxRegistry.activeId.value == box.id) cloudMachineState = state
+                                },
+                                // dismiss the menu first so the desktop opens on a clear screen; another
+                                // box's desktop makes that box active before it opens
+                                onOpenCloudDesktop = onOpenCloudDesktop?.let { open ->
+                                    {
+                                        if (!isActive) boxRegistry.setActive(box.id)
+                                        onDismiss()
+                                        open()
+                                    }
+                                },
+                                onWakeComplete = {
+                                    // the box just came up: refresh the Cloud rows of the box they describe
+                                    if (boxRegistry.activeId.value == box.id) refreshCloudAgents()
+                                }
+                            )
                         }
                     }
-                )
+                }
             } else if (!onCloudTab && vm != null) {
                 PhoneStatusHeader()
             }
@@ -1387,10 +1441,20 @@ private suspend fun awaitMachineSettled(
 }
 
 /**
+ * A box's cooldown identity: its InstaBox machine plus its own dsh host. Two boxes on different
+ * machines (or different dsh hosts) never share a deadline, and one box always maps to one key.
+ */
+private fun boxCooldownKey(machine: String, dshUrl: String): String =
+    "${machine.trim().lowercase()}@${CloudCooldownTracker.hostKeyFor(dshUrl)}"
+
+/**
  * Compact InstaBox status card of the Cloud tab: the saved machine's name and live state (Running
  * with ticking uptime / session cap and a thin progress bar, Suspended, or Cooling down with a live
  * countdown), with a one-tap Sleep pill while running and a Wake pill while suspended (disabled
  * until an active cooldown expires). All network work runs on Dispatchers.IO.
+ *
+ * One card per box: only the [active] box owns the shared cooldown scope, the others read their own
+ * host's deadline, stay [compact] and are selected by tapping ([onSelect]).
  */
 @Composable
 private fun InstaBoxStatusBar(
@@ -1398,48 +1462,73 @@ private fun InstaBoxStatusBar(
     hostKey: String,
     apiKey: String?,
     scope: kotlinx.coroutines.CoroutineScope,
+    active: Boolean = true,
+    compact: Boolean = false,
+    onSelect: (() -> Unit)? = null,
     onMachineStateChanged: (String?) -> Unit = {},
     onWakeComplete: () -> Unit = {},
     onOpenCloudDesktop: (() -> Unit)? = null
 ) {
-    if (machine.isBlank() || apiKey.isNullOrBlank()) return
+    if (machine.isBlank()) return
+    val key = apiKey?.takeIf { it.isNotBlank() }
     var status by remember(machine) { mutableStateOf<MachineStatus?>(null) }
     var error by remember(machine) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val cooldownUntilMs by CloudCooldownTracker.cooldownUntilMs.collectAsState()
+    val scopedCooldownMs by CloudCooldownTracker.cooldownUntilMs.collectAsState()
     // the bar's own copy of the deadline too: a fetched machine status can carry one directly
     var localCooldownMs by remember(machine) { mutableStateOf<Long?>(null) }
-    val effectiveCooldownMs = cooldownUntilMs ?: localCooldownMs
+    // a card that is not the tracker's scope cannot use its shared flow: keep this host's deadline here
+    var hostCooldownMs by remember(hostKey) { mutableStateOf<Long?>(null) }
+    val effectiveCooldownMs = if (active) {
+        scopedCooldownMs ?: localCooldownMs
+    } else {
+        listOfNotNull(localCooldownMs, hostCooldownMs).maxOrNull()
+    }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var refreshToken by remember { mutableStateOf(0) }
 
     fun applyStatus(fetched: MachineStatus) {
         val ms = fetched.cooldownUntil?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
-        // the same normalized remote host key the bridge and relay clients use
+        // recorded under this box's own host key (machine + dsh URL), never another box's
         CloudCooldownTracker.recordUntilIso(fetched.cooldownUntil, hostKey)
         localCooldownMs = ms
         status = fetched
         onMachineStateChanged(fetched.state.lowercase())
     }
 
-    // scope to the configured remote host (not the machine name): a host/box switch drops a previous
-    // host's cooldown and its stale status
+    // only the active card owns the tracker's scope: a non-active card switching it would break the
+    // active box's countdown
+    LaunchedEffect(active, hostKey) {
+        if (active) CloudCooldownTracker.switchScope(hostKey)
+    }
+    // a host/box switch drops that box's stale status and cooldown copy
     LaunchedEffect(hostKey, machine) {
-        CloudCooldownTracker.switchScope(hostKey)
         localCooldownMs = null
+        hostCooldownMs = null
         error = null
         status = null
         onMachineStateChanged(null)
     }
+    // a card that becomes active republishes the state it already knows, without a refetch
+    LaunchedEffect(active) {
+        if (active) onMachineStateChanged(status?.state?.lowercase())
+    }
     // fetch on open, and refresh after Sleep/Wake or a cooldown expiry; the cooldown of the answer is recorded too
     LaunchedEffect(hostKey, machine, refreshToken) {
+        val k = key ?: return@LaunchedEffect
         error = null
         try {
-            val fetched = withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }
+            val fetched = withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, k) }
             applyStatus(fetched)
         } catch (e: Exception) {
             error = e.message ?: "InstaBox unreachable"
         }
+    }
+    // non-active cards have no shared flow: re-read their host's per-host deadline on each tick
+    LaunchedEffect(active, hostKey, now, localCooldownMs) {
+        if (active) return@LaunchedEffect
+        val left = CloudCooldownTracker.remainingMs(hostKey)
+        hostCooldownMs = if (left > 0L) System.currentTimeMillis() + left else null
     }
     // a cooldown shown in the bar must flip back to the live state when it expires, so tick while one is active
     LaunchedEffect(effectiveCooldownMs) {
@@ -1492,6 +1581,7 @@ private fun InstaBoxStatusBar(
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     }
     val stateLabel = when {
+        key == null -> "No API key"
         cooling -> "Cooling down · ${cooldownLeftLabel ?: "0m left"}${coolingLabel?.let { " · until $it" } ?: ""}"
         state == "running" && capMinutes != null ->
             "Running · ${formatMinutes(elapsedMinutes)} / ${formatMinutes(capMinutes.toLong())}"
@@ -1503,11 +1593,17 @@ private fun InstaBoxStatusBar(
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (active) 0.45f else 0.30f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outline.copy(alpha = if (active) 0.16f else 0.10f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 4.dp)
+            .then(if (onSelect != null) Modifier.clickable(role = Role.Button) { onSelect() } else Modifier)
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Memory, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(8.dp))
@@ -1541,18 +1637,19 @@ private fun InstaBoxStatusBar(
                         text = "Wake",
                         color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else ai.antigem.theme.AppColors.success,
                         onClick = {
-                            if (!cooling && !busy) {
+                            if (!cooling && !busy && key != null) {
                                 busy = true
                                 error = null
                                 scope.launch {
+                                    val k = key ?: return@launch
                                     val result = runCatching {
-                                        withContext(Dispatchers.IO) { CloudDesktopServer.resumeMachine(machine, apiKey) }
+                                        withContext(Dispatchers.IO) { CloudDesktopServer.resumeMachine(machine, k) }
                                     }
                                     result.onSuccess { fresh ->
                                         applyStatus(fresh)
                                         // a transitional state (starting/resuming/pending) settles asynchronously:
                                         // poll until it reaches a steady state before offering Sleep again
-                                        val settled = awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) }
+                                        val settled = awaitMachineSettled(machine, k, fresh) { applyStatus(it) }
                                         applyStatus(settled)
                                         if (settled.state.lowercase() == "running") onWakeComplete()
                                     }.onFailure { error = it.message ?: "Could not wake the machine" }
@@ -1567,16 +1664,17 @@ private fun InstaBoxStatusBar(
                         // Sleep is the quiet/destructive action: amber, distinct from the green Wake pill
                         color = Color(0xFFF59E0B),
                         onClick = {
-                            if (!busy) {
+                            if (!busy && key != null) {
                                 busy = true
                                 error = null
                                 scope.launch {
+                                    val k = key ?: return@launch
                                     val result = runCatching {
-                                        withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, apiKey) }
+                                        withContext(Dispatchers.IO) { CloudDesktopServer.suspendMachine(machine, k) }
                                     }
                                     result.onSuccess { fresh ->
                                         applyStatus(fresh)
-                                        applyStatus(awaitMachineSettled(machine, apiKey, fresh) { applyStatus(it) })
+                                        applyStatus(awaitMachineSettled(machine, k, fresh) { applyStatus(it) })
                                     }.onFailure { error = it.message ?: "Could not sleep the machine" }
                                     busy = false
                                 }
@@ -1613,7 +1711,7 @@ private fun InstaBoxStatusBar(
                 status?.persistentDiskGiB?.let { "$it GiB disk" },
                 status?.templateId
             ).joinToString(" · ")
-            if (specText.isNotEmpty()) {
+            if (!compact && specText.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     specText,
@@ -1623,7 +1721,7 @@ private fun InstaBoxStatusBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (status?.storageSynced == false) {
+            if (!compact && status?.storageSynced == false) {
                 Text(
                     "Disk syncing…",
                     fontSize = 10.5.sp,
@@ -1632,7 +1730,7 @@ private fun InstaBoxStatusBar(
                 )
             }
             // thin session-cap bar while running and a cap is known
-            if (state == "running" && capMinutes != null) {
+            if (!compact && state == "running" && capMinutes != null) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { usageFraction },
@@ -1642,7 +1740,7 @@ private fun InstaBoxStatusBar(
                     drawStopIndicator = {}
                 )
             }
-            if (error != null && status != null) {
+            if (!compact && error != null && status != null) {
                 Text(
                     error!!,
                     fontSize = 10.5.sp,
