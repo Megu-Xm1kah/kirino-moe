@@ -88,8 +88,6 @@ class CloudDesktopActivity : ComponentActivity() {
             setShowWhenLocked(false)
             setTurnScreenOn(false)
         }
-        WebView.setWebContentsDebuggingEnabled(false)
-
         // Autofill apps (password managers, the system's autofill service) never see the key field.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(AutofillManager::class.java)?.cancel()
@@ -167,7 +165,9 @@ class CloudDesktopViewerActivity : ComponentActivity() {
     }
 
     /** This box's own session: another box's desktop never shares it. */
-    private val session: CloudDesktopSessionHolder by lazy { CloudDesktopSessions.holder(boxId) }
+    private val session: CloudDesktopSessionHolder by lazy {
+        CloudDesktopSessions.holder(this@CloudDesktopViewerActivity, boxId)
+    }
 
     private val finishViewer: () -> Unit = { finishAndRemoveTask() }
 
@@ -182,7 +182,6 @@ class CloudDesktopViewerActivity : ComponentActivity() {
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
-        WebView.setWebContentsDebuggingEnabled(false)
 
         // Autofill apps never see the remote desktop.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -223,6 +222,9 @@ class CloudDesktopViewerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-asserted every resume (WebDebug can turn process-wide debugging back on); the
+        // remote desktop must never be inspectable. WebDebug is never touched here.
+        WebView.setWebContentsDebuggingEnabled(false)
         // No-op when already Ready; recovers if stopped. The session and WebView are kept
         // alive across Recents/background and screen-off until explicit teardown.
         session.start(this)
@@ -273,7 +275,6 @@ class ColabDesktopViewerActivity : ComponentActivity() {
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
-        WebView.setWebContentsDebuggingEnabled(false)
 
         // Autofill apps never see the remote desktop.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -308,6 +309,9 @@ class ColabDesktopViewerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-asserted every resume (WebDebug can turn process-wide debugging back on); the
+        // remote desktop must never be inspectable. WebDebug is never touched here.
+        WebView.setWebContentsDebuggingEnabled(false)
         // No-op when already Ready; recovers if stopped. The session and WebView are kept
         // alive across Recents/background and screen-off until explicit teardown.
         ColabDesktopSessionManager.start(this)

@@ -9,6 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import ai.antigem.data.box.BoxRegistry
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /** In-process desktop sessions shared by the setup/viewer Recents windows, plus ticket-lifetime constants. */
 
@@ -172,13 +178,18 @@ open class CloudDesktopSessionHolder(
  * (each in its own Recents task) without sharing a local server.
  */
 object CloudDesktopSessions {
-    private val holders = mutableMapOf<String, CloudDesktopSessionHolder>()
+    private data class SessionKey(val boxId: String, val machine: String)
 
-    /** The session holder for [boxId], created on first use. */
-    fun holder(boxId: String): CloudDesktopSessionHolder {
+    private val holders = mutableMapOf<SessionKey, CloudDesktopSessionHolder>()
+    private var watcher: Job? = null
+
+    /** The holder for [boxId] on its current machine, created on first use. */
+    fun holder(context: Context, boxId: String): CloudDesktopSessionHolder {
+        watchBoxes(context)
         val id = boxId.trim().ifEmpty { CloudDesktopPrefs.DEFAULT_MACHINE }
+        val machine = machineOf(context, id)
         return synchronized(holders) {
-            holders.getOrPut(id) {
+            holders.getOrPut(SessionKey(id, machine)) {
                 CloudDesktopSessionHolder("cloud-desktop-instabox-$id") { app ->
                     instaBoxServer(app, id)
                 }
@@ -188,7 +199,44 @@ object CloudDesktopSessions {
 
     /** The active box's holder: what the setup screen shows and controls. */
     fun activeHolder(context: Context): CloudDesktopSessionHolder =
-        holder(BoxRegistry.of(context).activeId.value)
+        holder(context, BoxRegistry.of(context).activeId.value)
+
+    /**
+     * Stops and forgets every session of [boxId] (on any machine it was keyed by). Its viewer
+     * window is finished too, so a removed box cannot reconnect from Recents.
+     */
+    fun discard(boxId: String) {
+        val id = boxId.trim()
+        if (id.isEmpty()) return
+        val dropped = synchronized(holders) {
+            holders.keys.filter { it.boxId == id }.mapNotNull { holders.remove(it) }
+        }
+        dropped.forEach { runCatching { it.stopAndCloseViewer() } }
+    }
+
+    private fun machineOf(context: Context, boxId: String): String =
+        BoxRegistry.of(context).boxes.value.firstOrNull { it.id == boxId }
+            ?.instaboxMachine?.trim()?.takeIf { it.isNotEmpty() }
+            ?: CloudDesktopPrefs.DEFAULT_MACHINE
+
+    /**
+     * Follows the registry for this process's lifetime: a box removed in Settings drops its
+     * desktop session. Started with the first holder; ids never seen in the registry (the
+     * legacy single-box fallback) are never dropped.
+     */
+    private fun watchBoxes(context: Context) {
+        if (watcher != null) return
+        val app = context.applicationContext
+        watcher = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob()).launch {
+            var known = emptySet<String>()
+            var first = true
+            BoxRegistry.of(app).boxes.collect { boxes ->
+                val ids = boxes.mapTo(mutableSetOf<String>()) { it.id }
+                if (first) first = false else (known - ids).forEach { discard(it) }
+                known = ids
+            }
+        }
+    }
 }
 
 /** The InstaBox backend for [boxId]: that box's machine and its own encrypted key. */
@@ -219,9 +267,15 @@ object CloudDesktopSessionManager {
         appContext = context.applicationContext
     }
 
+    /** Only used before [bind] (setup binds first): the old single-box session. */
+    private val unboundHolder by lazy {
+        CloudDesktopSessionHolder("cloud-desktop-instabox") { app ->
+            instaBoxServer(app, CloudDesktopPrefs.DEFAULT_MACHINE)
+        }
+    }
+
     private val holder: CloudDesktopSessionHolder
-        get() = appContext?.let { CloudDesktopSessions.activeHolder(it) }
-            ?: CloudDesktopSessions.holder(CloudDesktopPrefs.DEFAULT_MACHINE)
+        get() = appContext?.let { CloudDesktopSessions.activeHolder(it) } ?: unboundHolder
 
     val state: CloudViewerState get() = holder.state
     val baseUrl: String? get() = holder.baseUrl
