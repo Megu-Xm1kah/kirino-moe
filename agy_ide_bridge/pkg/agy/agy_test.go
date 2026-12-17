@@ -1,0 +1,346 @@
+package agy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gemini-server/pkg/cloudmcp"
+)
+
+// newTestManager starts the fake ACP server (this test binary re-run with
+// Manager.Args) and returns the manager plus the fake's request log path.
+func newTestManager(t *testing.T) (*Manager, string) {
+	t.Helper()
+	t.Setenv("AGY_FAKE_ACP", "1")
+	logPath := filepath.Join(t.TempDir(), "fake.log")
+	t.Setenv("AGY_FAKE_LOG", logPath)
+	m := NewManager(t.TempDir(), t.TempDir(), os.Args[0])
+	m.Args = []string{"-test.run=TestFakeACP"}
+	m.IdleTimeout = 0
+	t.Cleanup(m.StopAll)
+	return m, logPath
+}
+
+// waitStatus polls a session until it reports state, and fails after 5 s.
+func waitStatus(t *testing.T, m *Manager, id, state string) cloudmcp.Status {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last cloudmcp.Status
+	for time.Now().Before(deadline) {
+		st, err := m.Status(context.Background(), id)
+		if err != nil {
+			t.Fatalf("Status(%s): %v", id, err)
+		}
+		last = st
+		if st.State == state {
+			return st
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("session %s stayed %q, want %q", id, last.State, state)
+	return last
+}
+
+func TestListReturnsSessionsNewestFirst(t *testing.T) {
+	m, _ := newTestManager(t)
+	list, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("List() = %d sessions, want 2: %+v", len(list), list)
+	}
+	if list[0].ID != "s-newer" || list[1].ID != "s-older" {
+		t.Fatalf("List() order = [%s %s], want [s-newer s-older]", list[0].ID, list[1].ID)
+	}
+	if list[0].Agent != "agy" || list[0].UpdatedAt <= list[1].UpdatedAt {
+		t.Fatalf("List() entries = %+v, want agent agy and newer first", list)
+	}
+}
+
+func TestNewPromptStatusMessages(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	sess, err := m.New(ctx, cloudmcp.NewParams{Workspace: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.ID == "" || sess.Agent != "agy" || sess.Directory != dir {
+		t.Fatalf("New() = %+v, want an agy session in %s", sess, dir)
+	}
+	if err := m.Prompt(ctx, sess.ID, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := m.Status(ctx, sess.ID); err != nil || st.State != "running" {
+		t.Fatalf("Status() right after Prompt = %+v, %v, want running", st, err)
+	}
+	waitStatus(t, m, sess.ID, "idle")
+	msgs, err := m.Messages(ctx, sess.ID, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[0].Text != "hello" || msgs[1].Role != "assistant" || msgs[1].Text != "echo: hello" {
+		t.Fatalf("Messages() = %+v, want the user prompt and the merged assistant reply", msgs)
+	}
+}
+
+func TestPromptRefusedWhileBusy(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	sess, err := m.New(ctx, cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Prompt(ctx, sess.ID, "wait for me"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, sess.ID, "running")
+	if err := m.Prompt(ctx, sess.ID, "second"); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("second Prompt() = %v, want an already-running error", err)
+	}
+	if err := m.Cancel(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, sess.ID, "idle")
+}
+
+func TestCancelStopsTurnNotProcess(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	sess, err := m.New(ctx, cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Prompt(ctx, sess.ID, "wait for the cancel"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, sess.ID, "running")
+	if err := m.Cancel(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, sess.ID, "idle")
+	if !m.Running() {
+		t.Fatal("a cancelled turn must not stop agy")
+	}
+	// the same session is usable again
+	if err := m.Prompt(ctx, sess.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, m, sess.ID, "idle")
+}
+
+func TestPermissionWaitingAndReply(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	sess, err := m.New(ctx, cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Prompt(ctx, sess.ID, "perm please"); err != nil {
+		t.Fatal(err)
+	}
+	st := waitStatus(t, m, sess.ID, "waiting")
+	if st.WaitingOn != "echo hi" {
+		t.Fatalf("waiting on %q, want the tool call title", st.WaitingOn)
+	}
+	if len(st.Options) != 2 || st.Options[0] != "Allow" || st.Options[1] != "Deny" {
+		t.Fatalf("options = %v, want [Allow Deny]", st.Options)
+	}
+	s := m.session(sess.ID)
+	s.mu.Lock()
+	key := s.permOrder[0]
+	s.mu.Unlock()
+	if err := m.ReplyPermission(ctx, sess.ID, key, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReplyPermission(ctx, sess.ID, key, "allow"); err == nil {
+		t.Fatal("a second reply to the same permission must fail")
+	}
+	waitStatus(t, m, sess.ID, "idle")
+	msgs, err := m.Messages(ctx, sess.ID, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != "assistant" || !strings.Contains(last.Text, "permission: allow") {
+		t.Fatalf("last message = %+v, want the permission answer", last)
+	}
+}
+
+func TestMessagesLoadsHistory(t *testing.T) {
+	m, _ := newTestManager(t)
+	ctx := context.Background()
+	msgs, err := m.Messages(ctx, "s-older", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[0].Text != "hello from history" ||
+		msgs[1].Role != "assistant" || msgs[1].Text != "hi from history" {
+		t.Fatalf("Messages() from a load replay = %+v", msgs)
+	}
+	one, err := m.Messages(ctx, "s-older", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(one) != 1 || one[0].Text != "hi from history" {
+		t.Fatalf("Messages(limit=1) = %+v, want only the newest", one)
+	}
+	cut, err := m.Messages(ctx, "s-older", 10, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cut[0].Text != "hell…" || cut[1].Text != "hi f…" {
+		t.Fatalf("Messages(maxChars=5) = %+v, want 5-rune cuts", cut)
+	}
+}
+
+func TestModelSwitch(t *testing.T) {
+	m, logPath := newTestManager(t)
+	ctx := context.Background()
+	sess, err := m.New(ctx, cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.Model(ctx, sess.ID, "fake-model", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ID != sess.ID || res.Model != "fake-model" || res.Effort != "high" {
+		t.Fatalf("Model() = %+v", res)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"session/set_model", `"modelId":"fake-model"`, "session/set_config_option", `"configId":"thought_level"`, `"value":"high"`} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("the ACP log does not contain %q:\n%s", want, log)
+		}
+	}
+	if _, err := m.Model(ctx, sess.ID, "", ""); err == nil {
+		t.Fatal("Model() without a model or effort must fail")
+	}
+}
+
+func TestContextCancellationKeepsProcess(t *testing.T) {
+	m, _ := newTestManager(t)
+	t.Setenv("AGY_FAKE_SLOW_LIST", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := m.List(ctx); !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		t.Fatalf("List() with an expiring context = %v, want a context error", err)
+	}
+	if !m.Running() {
+		t.Fatal("a caller cancellation must not stop a healthy agy")
+	}
+	if _, err := m.List(context.Background()); err != nil {
+		t.Fatalf("List() after the cancellation = %v, want the process to keep serving", err)
+	}
+}
+
+func TestWriteStopsOnStalledStdin(t *testing.T) {
+	old := stdinWriteTimeout
+	stdinWriteTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { stdinWriteTimeout = old })
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pr.Close() })
+	p := &process{stdin: pw, exited: make(chan struct{}), calls: map[int64]chan rpcResult{}}
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	start := time.Now()
+	err = m.write(context.Background(), p, strings.Repeat("x", 1<<20))
+	if err == nil || !strings.Contains(err.Error(), "stalled") {
+		t.Fatalf("write() error = %v, want a stall error", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("write() took %s, want it bounded", elapsed)
+	}
+	if p.alive() {
+		t.Fatal("the process is still alive after a stalled write")
+	}
+}
+
+func TestWriteSkipsDoneContext(t *testing.T) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pr.Close() })
+	p := &process{stdin: pw, exited: make(chan struct{}), calls: map[int64]chan rpcResult{}}
+	m := NewManager(t.TempDir(), t.TempDir(), "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.write(ctx, p, strings.Repeat("x", 1<<20)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("write() with a done context = %v, want context.Canceled", err)
+	}
+	if p.dead.Load() {
+		t.Fatal("a caller cancellation must not mark the process dead")
+	}
+}
+
+func TestHTTPRoutes(t *testing.T) {
+	m, _ := newTestManager(t)
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	get := func(path string) map[string]interface{} {
+		t.Helper()
+		res, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]interface{}
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatalf("%s is not JSON: %v", path, err)
+		}
+		return out
+	}
+	if out := get("/api/agy/status"); out["success"] != true || out["installed"] != true {
+		t.Fatalf("GET /api/agy/status = %v", out)
+	}
+	if out := get("/api/agy/sessions"); out["success"] != true {
+		t.Fatalf("GET /api/agy/sessions = %v", out)
+	}
+	// a session action on an id agy does not know is a harness error, not a crash
+	if out := get("/api/agy/sessions/s-older"); out["success"] != true {
+		t.Fatalf("GET /api/agy/sessions/s-older = %v", out)
+	}
+	res, err := http.Get(srv.URL + "/api/agy/nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api/agy/nope = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestParseTimeAndCutText(t *testing.T) {
+	if got := parseTime("2026-01-02T03:04:05Z"); got != time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli() {
+		t.Fatalf("parseTime = %d", got)
+	}
+	if got := parseTime("not a time"); got != 0 {
+		t.Fatalf("parseTime(bad) = %d, want 0", got)
+	}
+	if got := cutText("hello", 10); got != "hello" {
+		t.Fatalf("cutText = %q", got)
+	}
+	if got := cutText("hello", 4); got != "hel…" {
+		t.Fatalf("cutText = %q", got)
+	}
+	if got := cutText("hello", 1); got != "…" {
+		t.Fatalf("cutText = %q", got)
+	}
+}

@@ -35,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"gemini-server/pkg/agy"
 	"gemini-server/pkg/cloudmcp"
 	"gemini-server/pkg/codex"
 	bridgecfg "gemini-server/pkg/config"
@@ -57,6 +58,7 @@ Flags (env fallback in parentheses):
   --workspace <dir>   workspace dir (DSH_BRIDGE_WORKSPACE, default /data/workspace if it
                       exists, else the home dir)
   --dsh-bin <path>    dsh executable to run instead of auto-discovery (DSH_BIN)
+  --agy-bin <path>    agy executable to run instead of auto-discovery (AGY_BIN)
   --mcp-relay-host <addr>
                       loopback MCP relay listen host (DSH_MCP_RELAY_HOST, default 127.0.0.1)
   --mcp-relay-port <port>
@@ -92,6 +94,7 @@ type config struct {
 	home      string
 	workspace string
 	dshBin    string
+	agyBin    string
 
 	// mcpRelayHost/mcpRelayPort are the loopback HTTP listener dsh calls to
 	// reach the phone's MCP endpoints; port 0 disables that listener.
@@ -116,6 +119,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 	cfg.token = getenv("DSH_BRIDGE_TOKEN")
 	cfg.workspace = getenv("DSH_BRIDGE_WORKSPACE")
 	cfg.dshBin = getenv("DSH_BIN")
+	cfg.agyBin = getenv("AGY_BIN")
 	cfg.mcpRelayHost = getenv("DSH_MCP_RELAY_HOST")
 	mcpRelayPortStr := getenv("DSH_MCP_RELAY_PORT")
 	cloudMCPPortStr := getenv("DSH_CLOUD_MCP_PORT")
@@ -126,7 +130,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		switch name {
 		case "h", "help":
 			return cfg, errHelp
-		case "host", "port", "token", "home", "workspace", "dsh-bin", "mcp-relay-host", "mcp-relay-port", "cloud-mcp-port":
+		case "host", "port", "token", "home", "workspace", "dsh-bin", "agy-bin", "mcp-relay-host", "mcp-relay-port", "cloud-mcp-port":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return cfg, fmt.Errorf("flag --%s needs a value", name)
@@ -147,6 +151,8 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 				cfg.workspace = value
 			case "dsh-bin":
 				cfg.dshBin = value
+			case "agy-bin":
+				cfg.agyBin = value
 			case "mcp-relay-host":
 				cfg.mcpRelayHost = value
 			case "mcp-relay-port":
@@ -211,6 +217,7 @@ func parseConfig(args []string, getenv func(string) string) (config, error) {
 		}
 	}
 	cfg.dshBin = strings.TrimSpace(cfg.dshBin)
+	cfg.agyBin = strings.TrimSpace(cfg.agyBin)
 	return cfg, nil
 }
 
@@ -812,6 +819,12 @@ func newHandlerWithRelay(cfg config, mgr *dsh.Manager, relay *mcpRelay) http.Han
 // The exact /api/dsh/mcp-relay* patterns win over the /api/dsh/ subtree in
 // ServeMux, so the dsh manager never sees them.
 func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, relay *mcpRelay) http.Handler {
+	return newHandlerWithAgy(cfg, mgr, openCodeMgr, codexMgr, agy.NewManager(cfg.home, cfg.workspace, cfg.agyBin), relay)
+}
+
+// newHandlerWithAgy is newHandlerWithManagers with the agy manager explicit, so
+// serve() can stop the exact process it mounted.
+func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, relay *mcpRelay) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
@@ -841,6 +854,17 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 	codexAuthed := authMiddleware(cfg.token, codexWorkspaceMiddleware(cfg.workspace, codexHandler))
 	mux.Handle("/api/codex", codexAuthed)
 	mux.Handle("/api/codex/", codexAuthed)
+	var agyHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "agy is not available"})
+	})
+	if agyMgr != nil {
+		agyHandler = agyMgr
+	}
+	agyAuthed := authMiddleware(cfg.token, agyHandler)
+	mux.Handle("/api/agy", agyAuthed)
+	mux.Handle("/api/agy/", agyAuthed)
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
@@ -1002,11 +1026,17 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 // adapters wrap the managers the daemon already runs; nothing here starts a
 // harness.
 func newCloudMCPHandler(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
+	return newCloudMCPHandlerWithAgy(mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""))
+}
+
+// newCloudMCPHandlerWithAgy is newCloudMCPHandler with the agy manager explicit.
+func newCloudMCPHandlerWithAgy(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp/cloud", cloudmcp.NewServer(
 		opencode.NewCloud(openCodeMgr),
 		codex.NewCloud(codexMgr),
 		dsh.NewCloud(mgr),
+		agy.NewCloud(agyMgr),
 	))
 	return mux
 }
@@ -1075,9 +1105,10 @@ func shutdownCloudMCP(srv *http.Server, cancel context.CancelFunc, grace time.Du
 
 func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) error {
 	relay := newMCPRelay(cfg)
+	agyMgr := agy.NewManager(cfg.home, cfg.workspace, cfg.agyBin)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandlerWithManagers(cfg, mgr, openCodeMgr, codexMgr, relay),
+		Handler:           newHandlerWithAgy(cfg, mgr, openCodeMgr, codexMgr, agyMgr, relay),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -1104,7 +1135,7 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	if cfg.cloudMCPPort > 0 {
 		cloudBaseCtx, cancel := context.WithCancel(context.Background())
 		cloudCancel = cancel
-		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandler(mgr, openCodeMgr, codexMgr), cloudBaseCtx)
+		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandlerWithAgy(mgr, openCodeMgr, codexMgr, agyMgr), cloudBaseCtx)
 		cloudLn, err = net.Listen("tcp", cloudSrv.Addr)
 		if err != nil {
 			cancel()
@@ -1146,6 +1177,9 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		}
 		if codexMgr != nil {
 			codexMgr.StopAll()
+		}
+		if agyMgr != nil {
+			agyMgr.StopAll()
 		}
 		relay.Close()
 		if relaySrv != nil {
