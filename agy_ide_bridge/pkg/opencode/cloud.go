@@ -76,19 +76,21 @@ func (c *Cloud) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Session
 		return cloudmcp.Session{}, errors.New("opencode: session create returned no id")
 	}
 	// An effort is a model variant, and the create body carries it only with a model: when only an effort was
-	// asked for, apply it to the model the new session got.
+	// asked for, apply it to the model the new session got. The session exists already, so a failure returns it
+	// (and names it in the error): a retry can use that id instead of creating a duplicate.
 	if effort := strings.TrimSpace(p.Effort); effort != "" && body.Model == nil {
+		created := sessionOf(res.Data)
 		var ref modelRef
 		if res.Data.Model != nil {
 			ref = *res.Data.Model
 		}
 		if ref.ID == "" {
-			return cloudmcp.Session{}, errors.New("opencode: cannot apply the effort: the new session has no model")
+			return created, fmt.Errorf("opencode: session %s was created but effort %q cannot be applied: it has no model", res.Data.ID, effort)
 		}
 		ref.Variant = effort
 		path := "/api/session/" + url.PathEscape(res.Data.ID) + "/model"
 		if err := c.m.Call(ctx, http.MethodPost, path, modelBody{Model: ref}, nil); err != nil {
-			return cloudmcp.Session{}, fmt.Errorf("opencode: setting effort %q: %w", effort, err)
+			return created, fmt.Errorf("opencode: session %s was created but setting effort %q failed: %w", res.Data.ID, effort, err)
 		}
 		res.Data.Model = &ref
 	}
@@ -163,10 +165,9 @@ func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([
 	if limit <= 0 {
 		limit = 20
 	}
-	pageSize := limit
-	if pageSize > maxMessagePageSize {
-		pageSize = maxMessagePageSize
-	}
+	// A full page whatever limit is: a page of raw messages is mostly steps and markers, so a page as small
+	// as limit would spend the page cap without finding one line of text.
+	pageSize := maxMessagePageSize
 	out := []cloudmcp.Message{}
 	cursor := ""
 	for pages := 0; pages < messageListMaxPages; pages++ {

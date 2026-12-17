@@ -598,19 +598,51 @@ func TestNewAppliesEffortWithoutModel(t *testing.T) {
 	}
 }
 
-func TestNewReportsEffortSwitchError(t *testing.T) {
+func TestNewKeepsSessionOnEffortError(t *testing.T) {
+	log := &apiLog{}
+	var mu sync.Mutex
+	modelCalls := 0
 	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		log.add(r)
 		switch r.URL.Path {
 		case "/api/session":
 			fmt.Fprint(w, `{"data":{"id":"ses_1","model":{"id":"default","providerID":"prov"}}}`)
 		case "/api/session/ses_1/model":
-			http.Error(w, "unknown variant", http.StatusBadRequest)
+			mu.Lock()
+			modelCalls++
+			first := modelCalls == 1
+			mu.Unlock()
+			if first {
+				http.Error(w, "unknown variant", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
 		}
 	})
-	if _, err := c.New(context.Background(), cloudmcp.NewParams{Effort: "ultra"}); err == nil {
+	got, err := c.New(context.Background(), cloudmcp.NewParams{Effort: "ultra"})
+	if err == nil {
 		t.Fatal("New() must report a failed effort switch")
+	}
+	if got.ID != "ses_1" {
+		t.Fatalf("New() on error = %+v, want the created session ses_1 kept reachable", got)
+	}
+	if !strings.Contains(err.Error(), "ses_1") {
+		t.Fatalf("error %q does not name the created session", err)
+	}
+	// Retrying on the id the error names must not create the session again.
+	if _, err := c.Model(context.Background(), got.ID, "prov/default", "high"); err != nil {
+		t.Fatal(err)
+	}
+	creates := 0
+	for _, call := range log.all() {
+		if strings.HasPrefix(call, "POST /api/session ") || call == "POST /api/session" {
+			creates++
+		}
+	}
+	if creates != 1 {
+		t.Fatalf("created %d sessions, want one: %v", creates, log.all())
 	}
 }
 
@@ -648,6 +680,45 @@ func TestMessagesPagesForText(t *testing.T) {
 	}
 	if calls := log.all(); len(calls) != 2 {
 		t.Fatalf("message list read %d pages, want the newest then one older: %v", len(calls), calls)
+	}
+}
+
+func TestMessagesFindsTextBehindToolSteps(t *testing.T) {
+	// Newest first: ten tool-only steps, then the user message that started the turn.
+	queue := make([]string, 0, 11)
+	for i := 0; i < 10; i++ {
+		queue = append(queue, fmt.Sprintf(`{"id":"m%d","type":"assistant","time":{"created":%d},"content":[{"type":"tool","id":"t%d","name":"shell"}]}`, i, 50-i, i))
+	}
+	queue = append(queue, `{"id":"u1","type":"user","time":{"created":10},"text":"question"}`)
+	var mu sync.Mutex
+	c := fakeCloud(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/session/ses_1/message" {
+			http.NotFound(w, r)
+			return
+		}
+		// Honor the requested page size, so a limit-sized page really holds only tool steps.
+		mu.Lock()
+		n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page := queue
+		if n > 0 && n < len(page) {
+			page = page[:n]
+		}
+		queue = queue[len(page):]
+		next := len(queue) > 0
+		mu.Unlock()
+		if next {
+			fmt.Fprintf(w, `{"data":[%s],"cursor":{"next":"more"}}`, strings.Join(page, ","))
+			return
+		}
+		fmt.Fprintf(w, `{"data":[%s],"cursor":{}}`, strings.Join(page, ","))
+	})
+	got, err := c.Messages(context.Background(), "ses_1", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []cloudmcp.Message{{Role: "user", Text: "question", Time: 10}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Messages() = %+v, want the user message behind the tool steps", got)
 	}
 }
 
