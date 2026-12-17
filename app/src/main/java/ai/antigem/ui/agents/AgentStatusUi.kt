@@ -110,6 +110,7 @@ import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
+import ai.antigem.ui.cloud.CloudDesktopActivity
 import ai.antigem.ui.cloud.CloudDesktopPrefs
 import ai.antigem.ui.cloud.CloudDesktopServer
 import ai.antigem.ui.cloud.MachineStatus
@@ -841,12 +842,13 @@ fun AgentStatusMenu(
     val activeBox = boxes.firstOrNull { it.id == activeBoxId }
     // each box has its own cooldown identity (its machine plus its own dsh host); the active box's
     // drives the shared tracker scope, and the legacy slot is the fallback while no box exists
-    val activeBoxHostKey = activeBox?.let { boxCooldownKey(it.instaboxMachine, it.dshUrl) }
-        ?: boxCooldownKey(CloudDesktopPrefs.machine(context), dshRemoteUrl)
+    val activeBoxHostKey = activeBox?.let { CloudCooldownTracker.boxKeyFor(it.instaboxMachine, it.dshUrl) }
+        ?: CloudCooldownTracker.boxKeyFor(CloudDesktopPrefs.machine(context), dshRemoteUrl)
     // a Cloud host counts as configured only with both its URL and bridge token (like the chat screens)
     val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
-    // Phone | Cloud tabs (only when a Cloud host is configured): each tab lists strictly its own harnesses.
+    // Phone | Cloud tabs: shown whenever a box exists (even an unconfigured one, whose card offers
+    // setup) or a Cloud host is configured; each tab lists strictly its own harnesses.
     // The tab the user picked is kept across open/close (and rotation); only the very first open follows
     // the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
     var cloudTab by rememberSaveable { mutableStateOf(false) }
@@ -857,7 +859,7 @@ fun AgentStatusMenu(
                 vm?.currentConversation?.value?.agent == AgentKind.DSH
         }
     }
-    val showTabs = cloudConfigured && vm != null
+    val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured)
     val onCloudTab = showTabs && cloudTab
     // the active box can change while the menu is open (a card was tapped): drop the previous box's
     // machine state so the Cloud rows never describe the wrong box
@@ -1067,12 +1069,17 @@ fun AgentStatusMenu(
                     }
                     InstaBoxStatusBar(
                         machine = legacyMachine,
-                        hostKey = boxCooldownKey(legacyMachine, dshRemoteUrl),
+                        hostKey = CloudCooldownTracker.boxKeyFor(legacyMachine, dshRemoteUrl),
                         apiKey = remember(context, expanded, cloudTab, dshRemoteUrl) {
                             CloudDesktopPrefs.loadKey(context)
                         },
                         scope = vm.viewModelScope,
+                        title = legacyMachine,
                         onMachineStateChanged = { cloudMachineState = it },
+                        onOpenSettings = {
+                            onDismiss()
+                            CloudDesktopActivity.openSetup(context, CloudDesktopActivity.TAB_INSTABOX)
+                        },
                         // dismiss the menu first so the desktop opens on a clear screen
                         onOpenCloudDesktop = onOpenCloudDesktop?.let { open -> { onDismiss(); open() } },
                         onWakeComplete = refreshCloudAgents
@@ -1083,14 +1090,20 @@ fun AgentStatusMenu(
                             val isActive = box.id == activeBoxId
                             InstaBoxStatusBar(
                                 machine = box.instaboxMachine,
-                                hostKey = boxCooldownKey(box.instaboxMachine, box.dshUrl),
+                                hostKey = CloudCooldownTracker.boxKeyFor(box.instaboxMachine, box.dshUrl),
                                 apiKey = remember(box.id, box.instaboxMachine, expanded) {
                                     boxRegistry.loadInstaBoxKey(box.id)
                                 },
                                 scope = vm.viewModelScope,
                                 active = isActive,
                                 compact = !isActive,
+                                title = box.instaboxMachine.ifBlank { box.name },
                                 onSelect = if (isActive) null else ({ boxRegistry.setActive(box.id) }),
+                                onOpenSettings = {
+                                    if (!isActive) boxRegistry.setActive(box.id)
+                                    onDismiss()
+                                    CloudDesktopActivity.openSetup(context, CloudDesktopActivity.TAB_INSTABOX, box.id)
+                                },
                                 onMachineStateChanged = { state ->
                                     if (boxRegistry.activeId.value == box.id) cloudMachineState = state
                                 },
@@ -1441,20 +1454,14 @@ private suspend fun awaitMachineSettled(
 }
 
 /**
- * A box's cooldown identity: its InstaBox machine plus its own dsh host. Two boxes on different
- * machines (or different dsh hosts) never share a deadline, and one box always maps to one key.
- */
-private fun boxCooldownKey(machine: String, dshUrl: String): String =
-    "${machine.trim().lowercase()}@${CloudCooldownTracker.hostKeyFor(dshUrl)}"
-
-/**
  * Compact InstaBox status card of the Cloud tab: the saved machine's name and live state (Running
  * with ticking uptime / session cap and a thin progress bar, Suspended, or Cooling down with a live
  * countdown), with a one-tap Sleep pill while running and a Wake pill while suspended (disabled
  * until an active cooldown expires). All network work runs on Dispatchers.IO.
  *
  * One card per box: only the [active] box owns the shared cooldown scope, the others read their own
- * host's deadline, stay [compact] and are selected by tapping ([onSelect]).
+ * host's deadline, stay [compact] and are selected by tapping ([onSelect]). A box without a machine
+ * or key still gets a card: it reads "Not configured" and offers [onOpenSettings].
  */
 @Composable
 private fun InstaBoxStatusBar(
@@ -1464,13 +1471,16 @@ private fun InstaBoxStatusBar(
     scope: kotlinx.coroutines.CoroutineScope,
     active: Boolean = true,
     compact: Boolean = false,
+    title: String = machine,
     onSelect: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     onMachineStateChanged: (String?) -> Unit = {},
     onWakeComplete: () -> Unit = {},
     onOpenCloudDesktop: (() -> Unit)? = null
 ) {
-    if (machine.isBlank()) return
     val key = apiKey?.takeIf { it.isNotBlank() }
+    // a box with no machine or no key still gets a card: it just offers Cloud settings instead
+    val configured = machine.isNotBlank() && key != null
     var status by remember(machine) { mutableStateOf<MachineStatus?>(null) }
     var error by remember(machine) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -1515,6 +1525,7 @@ private fun InstaBoxStatusBar(
     }
     // fetch on open, and refresh after Sleep/Wake or a cooldown expiry; the cooldown of the answer is recorded too
     LaunchedEffect(hostKey, machine, refreshToken) {
+        if (!configured) return@LaunchedEffect
         val k = key ?: return@LaunchedEffect
         error = null
         try {
@@ -1581,7 +1592,7 @@ private fun InstaBoxStatusBar(
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     }
     val stateLabel = when {
-        key == null -> "No API key"
+        !configured -> "Not configured"
         cooling -> "Cooling down · ${cooldownLeftLabel ?: "0m left"}${coolingLabel?.let { " · until $it" } ?: ""}"
         state == "running" && capMinutes != null ->
             "Running · ${formatMinutes(elapsedMinutes)} / ${formatMinutes(capMinutes.toLong())}"
@@ -1609,7 +1620,7 @@ private fun InstaBoxStatusBar(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        machine,
+                        title.ifBlank { "Unconfigured box" },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1633,6 +1644,14 @@ private fun InstaBoxStatusBar(
                     Spacer(Modifier.width(8.dp))
                 }
                 when {
+                    !configured -> {
+                        if (onOpenSettings != null) AgentActionPill(
+                            text = "Set up",
+                            color = Color(0xFF38BDF8),
+                            onClick = { onOpenSettings?.invoke() },
+                            spokenLabel = "Open Cloud settings"
+                        )
+                    }
                     state == "suspended" -> AgentActionPill(
                         text = "Wake",
                         color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else ai.antigem.theme.AppColors.success,
@@ -1683,7 +1702,7 @@ private fun InstaBoxStatusBar(
                         spokenLabel = "Sleep $machine"
                     )
                 }
-                if (onOpenCloudDesktop != null) {
+                if (configured && onOpenCloudDesktop != null) {
                     // one tap from the card to the desktop itself, next to the Wake/Sleep pill
                     Spacer(Modifier.width(6.dp))
                     Box(
