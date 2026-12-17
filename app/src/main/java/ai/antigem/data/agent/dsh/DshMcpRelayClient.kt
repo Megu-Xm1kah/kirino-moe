@@ -3,6 +3,8 @@ package ai.antigem.data.agent.dsh
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import ai.antigem.data.box.Box
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.remote.AndroidLocalBridgeServer
 import ai.antigem.data.remote.KirinoMcpAccess
 import ai.antigem.data.remote.LocalServerAuth
@@ -17,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -140,10 +143,12 @@ object DshMcpRelayClient {
         .build()
 
     /**
-     * Points the relay at the saved remote config and (re)starts its watcher: the connection follows
-     * [DshPreferences.remoteUrl] / [DshPreferences.remoteToken] / [DshPreferences.mcpRelayEnabled] as they
-     * change, messages arrive while enabled and configured, and the socket closes when they stop being.
-     * Idempotent; called by the chat backend when DSH starts and by Settings after a save.
+     * Points the relay at the saved remote config and (re)starts its watcher: the connection follows the
+     * active box's host/token in [BoxRegistry] (and the legacy [DshPreferences.remoteUrl] /
+     * [DshPreferences.remoteToken] slots while no box exists), [DshPreferences.mcpRelayEnabled] and
+     * [DshPreferences.autoConnectCloud] as they change, messages arrive while enabled and configured, and
+     * the socket closes when they stop being. Idempotent; called by the chat backend when DSH starts and by
+     * Settings after a save.
      */
     fun syncConfig(context: Context) {
         val ctx = context.applicationContext
@@ -168,15 +173,18 @@ object DshMcpRelayClient {
     }
 
     /**
-     * Follows the saved remote config by watching the `dsh_prefs` file itself: every [DshPreferences] instance
-     * writes the same file but only its own flows update, so a listener on the file sees saves made through any
-     * of them (the ViewModel's, Settings', ours).
+     * Follows the saved remote config. The URL and token belong to the active box in [BoxRegistry] now (the
+     * `dsh_prefs` file keeps only the relay switches and the old single-box slots), so the registry is watched
+     * too: a box switch, or a host/token edit on the active box, reconnects the relay. The file listener stays
+     * because [DshPreferences] instances write the same file but only update their own flows, and the switches
+     * (plus the legacy slots while no box exists) live there.
      */
     private suspend fun watchConfig(context: Context) {
         val sp = context.applicationContext.getSharedPreferences("dsh_prefs", Context.MODE_PRIVATE)
-        fun readConfig() = RelayConfig(
-            url = sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
-            token = sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
+        val registry = BoxRegistry.of(context)
+        fun readConfig(active: Box? = registry.active.value) = RelayConfig(
+            url = active?.dshUrl ?: sp.getString(DshPreferences.KEY_REMOTE_URL, "").orEmpty(),
+            token = active?.dshToken ?: sp.getString(DshPreferences.KEY_REMOTE_TOKEN, "").orEmpty(),
             relayEnabled = sp.getBoolean(DshPreferences.KEY_MCP_RELAY, true),
             autoConnect = sp.getBoolean(DshPreferences.KEY_AUTO_CONNECT_CLOUD, true)
         )
@@ -189,6 +197,12 @@ object DshMcpRelayClient {
             }
         }
         sp.registerOnSharedPreferenceChangeListener(listener)
+        // the registry persists to another prefs file, invisible to the listener above: follow the active id
+        // and the boxes list (the latter also carries host/token edits on the active box)
+        val boxWatch = scope.launch {
+            combine(registry.activeId, registry.boxes) { id, boxes -> boxes.firstOrNull { it.id == id } }
+                .collect { box -> config.value = readConfig(box) }
+        }
         try {
             config.collect { cfg ->
                 synchronized(lock) {
@@ -204,6 +218,7 @@ object DshMcpRelayClient {
                 }
             }
         } finally {
+            boxWatch.cancel()
             sp.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }

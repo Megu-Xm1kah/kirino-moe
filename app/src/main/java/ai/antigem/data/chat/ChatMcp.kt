@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import ai.antigem.data.agent.ChatModes
+import ai.antigem.data.box.Box
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
@@ -314,16 +316,20 @@ object ChatMcp {
             listOf("remote_path"),
             "remote_path" to prop("string", "Absolute path of the file on the Cloud box (must start with /data/)"),
             "dest_name" to prop("string", "File name inside /sdcard/Download/ (optional; defaults to the remote file's name)"),
-            "overwrite" to prop("boolean", "Overwrite an existing file in /sdcard/Download/ (default false)")))
+            "overwrite" to prop("boolean", "Overwrite an existing file in /sdcard/Download/ (default false)"),
+            "box" to prop("string", "Box to pull from: its id or InstaBox machine name (optional; default the active box)")))
         put(tool("cloud_status",
             "Read the Cloud InstaBox machine's live state: running (with uptime and the remaining session cap), " +
                 "suspended, or cooling down. Also returns the cooldown deadline the Cloud tab shows, so a caller " +
-                "can tell whether waking it now would be refused."))
+                "can tell whether waking it now would be refused.",
+            emptyList(),
+            "box" to prop("string", "Box to read: its id or InstaBox machine name (optional; default the active box)")))
         put(tool("cloud_sleep",
             "Suspend (power off) the Cloud InstaBox machine, the same action as the Cloud tab's Sleep pill. " +
                 "With wait=true it polls until the machine reaches a steady state and reports suspended=true.",
             emptyList(),
-            "wait" to prop("boolean", "Poll until the sleep settles instead of returning at once (default true)")))
+            "wait" to prop("boolean", "Poll until the sleep settles instead of returning at once (default true)"),
+            "box" to prop("string", "Box to suspend: its id or InstaBox machine name (optional; default the active box)")))
     })
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
@@ -356,8 +362,8 @@ object ChatMcp {
             "chat_wait" -> wait(vm, args)
             "chat_models" -> models(vm, args)
             "chat_kv" -> kv(context, vm, args)
-            "cloud_pull_file" -> pullCloudFile(args)
-            "cloud_status" -> cloudStatus(context)
+            "cloud_pull_file" -> pullCloudFile(context, args)
+            "cloud_status" -> cloudStatus(context, args)
             "cloud_sleep" -> cloudSleep(context, args)
             else -> error("Unknown chat tool \"$name\".")
         }
@@ -1433,7 +1439,7 @@ object ChatMcp {
         // the Cloud box must be awake first: check its cooldown and wake it (polling until running) BEFORE the
         // remote harnesses start, so a sleeping or cooling-down box never gets an early, doomed start
         if (explicitCloud || remote) {
-            cloudBoxGate(vm.getApplication())?.let { return it }
+            cloudBoxGate(vm.getApplication(), args)?.let { return it }
         }
         if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
@@ -2578,10 +2584,32 @@ object ChatMcp {
         "HTTP 401", "HTTP 409", "HTTP 429", "HTTP 50"
     )
 
-    /** The Cloud Desktop machine and key from Settings, or a clear error when either is missing. */
-    private fun cloudTarget(context: Context): Pair<String, String>? =
-        CloudDesktopPrefs.machine(context).trim().takeIf { it.isNotBlank() }
+    /**
+     * The box an optional `box` argument names (a box id or its InstaBox machine name), or the active box
+     * when it is blank. Null when the registry holds no box at all (the old single-box slots are then the
+     * fallback); an unknown name is a failure, never silently another box.
+     */
+    private fun resolveBox(context: Context, args: JSONObject): Result<Box?> {
+        val registry = BoxRegistry.of(context)
+        val raw = args.optString("box").trim()
+        if (raw.isEmpty()) return Result.success(registry.active.value)
+        val box = registry.boxes.value.firstOrNull {
+            it.id.equals(raw, ignoreCase = true) || it.instaboxMachine.equals(raw, ignoreCase = true)
+        }
+        return box?.let { Result.success(it) }
+            ?: Result.failure(IllegalArgumentException("Unknown box \"$raw\": pass a box id or its InstaBox machine name."))
+    }
+
+    /** The Cloud Desktop machine and key for [box] (null: the old single-box slots when no box exists). */
+    private fun cloudTarget(context: Context, box: Box?): Pair<String, String>? {
+        if (box != null) {
+            val machine = box.instaboxMachine.trim().ifBlank { CloudDesktopPrefs.DEFAULT_MACHINE }
+            val key = BoxRegistry.of(context).loadInstaBoxKey(box.id)?.trim().orEmpty()
+            return if (key.isBlank()) null else machine to key
+        }
+        return CloudDesktopPrefs.machine(context).trim().takeIf { it.isNotBlank() }
             ?.let { machine -> CloudDesktopPrefs.loadKey(context)?.trim()?.takeIf { it.isNotBlank() }?.let { machine to it } }
+    }
 
     /** ISO-8601 → epoch ms; null when the stamp is missing or unreadable. */
     private fun isoMillis(iso: String?): Long? {
@@ -2592,8 +2620,9 @@ object ChatMcp {
     }
 
     /** `cloud_status`: the machine's live state, uptime, remaining session cap and cooldown (read only). */
-    private suspend fun cloudStatus(context: Context): JSONObject {
-        val (machine, apiKey) = cloudTarget(context)
+    private suspend fun cloudStatus(context: Context, args: JSONObject): JSONObject {
+        val box = resolveBox(context, args).getOrElse { return error(it.message ?: "Unknown box.") }
+        val (machine, apiKey) = cloudTarget(context, box)
             ?: return error("Cloud InstaBox machine or API key is not configured.")
         val status = try {
             withContext(Dispatchers.IO) { CloudDesktopServer.fetchMachineStatus(machine, apiKey) }
@@ -2604,7 +2633,7 @@ object ChatMcp {
         }
         val state = status.state.lowercase()
         // the same normalized host key the bridge and relay clients use, so the Cloud tab reads one cooldown
-        val hostKey = CloudCooldownTracker.hostKeyFor(DshPreferences(context).remoteUrl.value)
+        val hostKey = CloudCooldownTracker.hostKeyFor(box?.dshUrl ?: DshPreferences(context).remoteUrl.value)
         CloudCooldownTracker.recordUntilIso(status.cooldownUntil, hostKey)
         val uptime = if (state == "running") isoMillis(status.runStartedAt)
             ?.let { ((System.currentTimeMillis() - it).coerceAtLeast(0L)) / 60_000L } else null
@@ -2625,7 +2654,8 @@ object ChatMcp {
 
     /** `cloud_sleep`: suspends the machine, waiting (bounded) for a transitional state to settle. */
     private suspend fun cloudSleep(context: Context, args: JSONObject): JSONObject {
-        val (machine, apiKey) = cloudTarget(context)
+        val box = resolveBox(context, args).getOrElse { return error(it.message ?: "Unknown box.") }
+        val (machine, apiKey) = cloudTarget(context, box)
             ?: return error("Cloud InstaBox machine or API key is not configured.")
         val wait = args.optBoolean("wait", true)
         var status = try {
@@ -2662,7 +2692,7 @@ object ChatMcp {
      * not a plain file name. An existing destination is only overwritten with overwrite=true. Returns the
      * local path, byte length, verified SHA-256 hex digest and a markdown link, or a structured error.
      */
-    private suspend fun pullCloudFile(args: JSONObject): JSONObject {
+    private suspend fun pullCloudFile(context: Context, args: JSONObject): JSONObject {
         val remote = args.optString("remote_path").trim()
         val invalid = when {
             remote.isBlank() -> "remote_path is required."
@@ -2701,7 +2731,12 @@ object ChatMcp {
             return json(JSONObject().put("error", "Destination file already exists; pass overwrite=true or choose another dest_name"))
         }
         // the single-use verified route on the box: streams with X-Content-Sha256 so the phone can prove the bytes
-        val (remoteUrlRaw, remoteTokenRaw) = DshPreferences.remoteSnapshot()
+        val box = resolveBox(context, args).getOrElse {
+            return json(JSONObject().put("error", it.message ?: "Unknown box."))
+        }
+        // the same box the other cloud tools act on; with no box at all, the old single-box slots
+        val (remoteUrlRaw, remoteTokenRaw) = box?.let { it.dshUrl to it.dshToken }
+            ?: (DshPreferences.legacyRemoteUrl(context) to DshPreferences.legacyRemoteToken(context))
         val base = dshRemoteBaseUrl(remoteUrlRaw)
         val token = remoteTokenRaw.trim()
         if (base == null || token.isBlank()) {
@@ -2795,16 +2830,15 @@ object ChatMcp {
     }
 
     /**
-     * Before starting a Cloud chat: checks the InstaBox machine in CloudDesktopPrefs. A machine still in
-     * cooldown answers a structured cooldown error (never waits or fails slowly); a suspended machine is
-     * resumed (a resume failure is a structured error, never swallowed) and its status is then polled
-     * until it reports running (failing cleanly on cooldown or timeout) so the chat starts on a live box.
-     * Prefs unset or an unreachable InstaBox falls through to the normal flow.
+     * Before starting a Cloud chat: checks the InstaBox machine of the box the call names (the active box by
+     * default). A machine still in cooldown answers a structured cooldown error (never waits or fails slowly);
+     * a suspended machine is resumed (a resume failure is a structured error, never swallowed) and its status
+     * is then polled until it reports running (failing cleanly on cooldown or timeout) so the chat starts on a
+     * live box. An unconfigured box or an unreachable InstaBox falls through to the normal flow.
      */
-    private suspend fun cloudBoxGate(context: Context): JSONObject? {
-        val machine = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.machine(context) }.getOrNull().orEmpty()
-        val apiKey = runCatching { ai.antigem.ui.cloud.CloudDesktopPrefs.loadKey(context) }.getOrNull().orEmpty()
-        if (machine.isBlank() || apiKey.isBlank()) return null
+    private suspend fun cloudBoxGate(context: Context, args: JSONObject): JSONObject? {
+        val box = resolveBox(context, args).getOrElse { return error(it.message ?: "Unknown box.") }
+        val (machine, apiKey) = cloudTarget(context, box) ?: return null
         fun cooldownError(until: String) = json(JSONObject().apply {
             put("error", "Cloud box is cooling down until $until")
             put("error_kind", "cooldown")

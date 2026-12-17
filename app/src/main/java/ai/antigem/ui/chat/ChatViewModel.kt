@@ -8,6 +8,8 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import ai.antigem.data.box.Box
+import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.PromptExpansion
@@ -94,6 +96,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val dshPrefs = ai.antigem.data.agent.dsh.DshPreferences(application)
     val dshBackend = ai.antigem.data.agent.dsh.DshChatBackend(application, viewModelScope, store, dshPrefs, toolPreviews = true)
 
+    /** Every machine the app can talk to and which one is active; the prefs above read the active box from it. */
+    private val boxRegistry = BoxRegistry.of(application)
+
     private val _cloudWorkspaces = MutableStateFlow<List<String>>(emptyList())
     /** The remote host's workspace directories (root first), loaded on demand for the fresh-chat folder picker. */
     val cloudWorkspaces: StateFlow<List<String>> = _cloudWorkspaces.asStateFlow()
@@ -116,10 +121,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val first = lastHost == null
                 lastHost = host
                 if (first) return@collect
-                _cloudWorkspaces.value = emptyList()
-                _selectedCloudWorkspace.value = null
-                _isLoadingCloudWorkspaces.value = false
-                cloudWorkspacesGen.incrementAndGet()
+                cloudHostChanged()
             }
         }
     }
@@ -191,13 +193,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         conv != null && (conv.title == "New Chat" || conv.id.startsWith("codex-new-"))
 
     /**
+     * Whether the active box has both a bridge URL and token. The registry is the source of truth; the prefs
+     * flows are only the fallback while no box exists (the old single-box slots).
+     */
+    private fun remoteConfigured(box: Box?): Boolean =
+        if (box != null) box.dshUrl.isNotBlank() && box.dshToken.isNotBlank()
+        else dshPrefs.remoteUrl.value.isNotBlank() && dshPrefs.remoteToken.value.isNotBlank()
+
+    private val remoteBoxConfigured: Flow<Boolean> = combine(
+        boxRegistry.active, dshPrefs.remoteUrl, dshPrefs.remoteToken
+    ) { box, url, token ->
+        if (box != null) box.dshUrl.isNotBlank() && box.dshToken.isNotBlank()
+        else url.isNotBlank() && token.isNotBlank()
+    }
+
+    /**
      * Whether the chat on screen runs on the Box: a pinned Box chat always does; a fresh OpenCode/Codex chat
      * follows the Phone/Box toggle ([setNewChatRemoteTarget]); every other chat stays on this phone.
      */
     val activeRemoteTarget: StateFlow<Boolean> = combine(
         store.currentConversation,
         combine(dshPrefs.boxOpenCodeIds, dshPrefs.boxCodexIds, dshPrefs.newChatBoxTarget) { oc, cx, newBox -> Triple(oc, cx, newBox) },
-        combine(dshPrefs.remoteUrl, dshPrefs.remoteToken) { url, token -> url.isNotBlank() && token.isNotBlank() }
+        remoteBoxConfigured
     ) { conv, boxIds, remoteConfigured ->
         val (openCodeIds, codexIds, newBox) = boxIds
         when (conv?.agent) {
@@ -218,9 +235,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ensureRemoteBackendStarted(newChatAgent.value)
     }
 
-    /** True when a remote (Box) host is configured: its URL and bridge token are both set. */
-    fun isRemoteBoxConfigured(): Boolean =
-        dshPrefs.remoteUrl.value.isNotBlank() && dshPrefs.remoteToken.value.isNotBlank()
+    /** True when the active box has a remote bridge URL and token (the legacy slots while no box exists). */
+    fun isRemoteBoxConfigured(): Boolean = remoteConfigured(boxRegistry.active.value)
 
     /** Starts a Box backend on demand (no-op when no remote host is configured or its agent is turned off). */
     fun ensureRemoteHarnessStarted(agent: AgentKind) = ensureRemoteBackendStarted(agent)
@@ -1768,10 +1784,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The active box's bridge URL (the old single-box slot while no box exists). */
+    private fun remoteHost(): String =
+        boxRegistry.active.value?.dshUrl?.trim() ?: dshPrefs.remoteUrl.value.trim()
+
+    /** Drops the cached remote workspace tree: a box or host change makes it stale. */
+    private fun cloudHostChanged() {
+        _cloudWorkspaces.value = emptyList()
+        _selectedCloudWorkspace.value = null
+        _isLoadingCloudWorkspaces.value = false
+        cloudWorkspacesGen.incrementAndGet()
+    }
+
     /** Loads the remote host's workspace directories (the fresh-chat folder picker on the Box). */
     fun refreshCloudWorkspaces() {
         val gen = cloudWorkspacesGen.incrementAndGet()
-        val host = dshPrefs.remoteUrl.value.trim()
+        val host = remoteHost()
         viewModelScope.launch {
             if (host.isBlank()) {
                 _cloudWorkspaces.value = emptyList()
@@ -1781,7 +1809,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val result = dshBackend.client.listWorkspaces()
                 // a host change (or a newer refresh) while this was in flight makes its answer stale
-                if (cloudWorkspacesGen.get() == gen && dshPrefs.remoteUrl.value.trim() == host) {
+                if (cloudWorkspacesGen.get() == gen && remoteHost() == host) {
                     result.onSuccess { _cloudWorkspaces.value = it }
                 }
             } finally {
@@ -2661,6 +2689,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             cm?.registerDefaultNetworkCallback(networkCallback)
         } catch (e: Exception) {
             android.util.Log.w("ChatViewModel", "Could not register network callback: ${e.message}")
+        }
+
+        // another box became active: the prefs flows snapshot the box they were built on, so point them at
+        // the new one, drop the old host's workspace list and let the Box backends dial it again
+        viewModelScope.launch {
+            var lastId: String? = null
+            combine(boxRegistry.activeId, boxRegistry.active) { id, active -> id to active }.collect { (id, active) ->
+                if (id == lastId) return@collect
+                // the registry publishes the id just before the box: wait until the pair agrees
+                if (active?.id != id && boxRegistry.boxes.value.any { it.id == id }) return@collect
+                val first = lastId == null
+                lastId = id
+                if (first) return@collect
+                if (active != null) {
+                    dshPrefs.setRemoteUrl(active.dshUrl)
+                    dshPrefs.setRemoteToken(active.dshToken)
+                }
+                cloudHostChanged()
+                dshBackend.retryConnections()
+                remoteOpenCodeBackend.retryConnections()
+                remoteCodexBackend.retryConnections()
+            }
         }
 
         agyBackend.start()
