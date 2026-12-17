@@ -75,7 +75,8 @@ object CloudCooldownTracker {
      * A cooldown key that tells boxes apart even when they share a bridge host: the InstaBox machine name
      * combined with [hostKeyFor]'s normalized host. A blank part is left out, so a legacy single-box setup
      * keeps exactly its old host key. A deadline recorded under the bare host before any machine was known is
-     * moved to the box's key here, once the box is resolved.
+     * moved to the box's key here only when the host has exactly one known machine; with several boxes on it
+     * the deadline stays on the bare host key (all of them keep reading it as the fallback) until it expires.
      */
     fun boxKeyFor(instaboxMachine: String, dshUrl: String): String {
         val machine = instaboxMachine.trim()
@@ -88,7 +89,8 @@ object CloudCooldownTracker {
             host.isEmpty() -> machine
             else -> "$machine@$host"
         }
-        migrateDeadline(host, key)
+        // an ambiguous bare-host deadline belongs to no single box: never assign it to one
+        if (machinesByHost[host].orEmpty().size == 1) migrateDeadline(host, key)
         return key
     }
 
