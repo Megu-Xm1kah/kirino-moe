@@ -28,6 +28,7 @@ import (
 	"gemini-server/pkg/claude"
 	"gemini-server/pkg/codex"
 	"gemini-server/pkg/config"
+	"gemini-server/pkg/fx"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/hub"
 	"gemini-server/pkg/localllm"
@@ -445,6 +446,11 @@ func main() {
 		codexMgr = codex.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customCodexBin)
 		mux.Handle("/api/codex/", codexMgr)
 	}
+
+	// fx: the fx-ds ACP agent, one process per WebSocket connection at /api/fx/acp
+	fxMgr := fx.NewManager(cfg.HomeDir, cfg.WorkspaceDir)
+	mux.Handle("/api/fx", fxMgr)
+	mux.Handle("/api/fx/", fxMgr)
 
 	// What every Claude / OpenCode / Codex chat waits for and how its turns end, sent to the app over /ws as it
 	// changes (its notifications, in-app banner and floating pet), and answers given outside the chat
@@ -872,6 +878,7 @@ func main() {
 	if codexMgr != nil {
 		codexMgr.StopAll()
 	}
+	fxMgr.StopAll()
 	agyWeb.Close()
 	if hubMgr != nil {
 		hubMgr.Stop()

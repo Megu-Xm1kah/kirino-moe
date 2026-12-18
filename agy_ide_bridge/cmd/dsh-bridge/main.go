@@ -40,6 +40,7 @@ import (
 	"gemini-server/pkg/codex"
 	bridgecfg "gemini-server/pkg/config"
 	"gemini-server/pkg/dsh"
+	"gemini-server/pkg/fx"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/opencode"
 	"gemini-server/pkg/security"
@@ -825,6 +826,12 @@ func newHandlerWithManagers(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.
 // newHandlerWithAgy is newHandlerWithManagers with the agy manager explicit, so
 // serve() can stop the exact process it mounted.
 func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, relay *mcpRelay) http.Handler {
+	return newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fx.NewManager(cfg.home, cfg.workspace), relay)
+}
+
+// newHandlerWithFx is newHandlerWithAgy with the fx manager explicit: fx runs
+// one process per WebSocket connection, so serve() stops the ones it mounted.
+func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, fxMgr *fx.Manager, relay *mcpRelay) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
@@ -865,6 +872,18 @@ func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manag
 	agyAuthed := authMiddleware(cfg.token, agyHandler)
 	mux.Handle("/api/agy", agyAuthed)
 	mux.Handle("/api/agy/", agyAuthed)
+	// fx: the fx-ds ACP agent, one process per WebSocket connection at /api/fx/acp
+	var fxHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "fx is not available"})
+	})
+	if fxMgr != nil {
+		fxHandler = fxMgr
+	}
+	fxAuthed := authMiddleware(cfg.token, fxHandler)
+	mux.Handle("/api/fx", fxAuthed)
+	mux.Handle("/api/fx/", fxAuthed)
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
@@ -1106,9 +1125,10 @@ func shutdownCloudMCP(srv *http.Server, cancel context.CancelFunc, grace time.Du
 func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) error {
 	relay := newMCPRelay(cfg)
 	agyMgr := agy.NewManager(cfg.home, cfg.workspace, cfg.agyBin)
+	fxMgr := fx.NewManager(cfg.home, cfg.workspace)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandlerWithAgy(cfg, mgr, openCodeMgr, codexMgr, agyMgr, relay),
+		Handler:           newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fxMgr, relay),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -1181,6 +1201,7 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		if agyMgr != nil {
 			agyMgr.StopAll()
 		}
+		fxMgr.StopAll()
 		relay.Close()
 		if relaySrv != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
