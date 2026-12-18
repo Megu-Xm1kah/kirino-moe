@@ -274,6 +274,8 @@ class FxTranscript(var conversationId: String = "") {
 
     /** The chat UI draws a tool card where its marker is in the message text: one marker per card, in order. */
     private fun Entry.marker(id: String) {
+        // a held-back line belongs before the marker, never after it
+        flushPending(this)
         val tag = "<!-- tool_call:$id -->"
         if (text.contains(tag)) return
         if (text.isNotEmpty() && !text.endsWith("\n")) text.append('\n')
@@ -335,7 +337,11 @@ class FxTranscript(var conversationId: String = "") {
 
     /** Ends the interception: what is still held goes to the thought block if it is a notice, else the reply. */
     private fun flushPending(entry: Entry) {
-        if (entry.pending.isEmpty()) return
+        if (entry.pending.isEmpty()) {
+            // nothing held, but the reply has started: later notices are not startup ones
+            entry.diagnosticsDone = true
+            return
+        }
         val rest = entry.pending.toString()
         entry.pending.clear()
         if (!entry.diagnosticsDone && isStartupDiagnostic(rest.trimEnd('\n'))) {
@@ -346,10 +352,13 @@ class FxTranscript(var conversationId: String = "") {
         entry.diagnosticsDone = true
     }
 
-    private fun isStartupDiagnostic(line: String): Boolean {
-        val l = line.trimStart()
-        return l.startsWith("skill discovery warning:") || l.startsWith("[context] skill descriptions shortened:")
-    }
+    /**
+     * Only fx's confirmed startup notices, exactly as they lead a line: a reply that merely talks about
+     * them (or starts with the bare phrase) is normal assistant text and stays in the reply.
+     */
+    private fun isStartupDiagnostic(line: String): Boolean =
+        line.startsWith("skill discovery warning: candidate \"") ||
+            line.startsWith("[context] skill descriptions shortened:")
 
     private fun attachmentLabel(a: ChatAttachment): String = when {
         a.isImage -> "[image: ${a.name}]"

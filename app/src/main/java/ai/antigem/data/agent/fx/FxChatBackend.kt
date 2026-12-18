@@ -248,10 +248,14 @@ class FxChatBackend(
      * While a turn runs the reconnect waits for its end: the turn is never cancelled.
      */
     private fun requestReconnect() {
-        if (synchronized(lock) { running.isNotEmpty() }) {
-            synchronized(lock) { reconnectPending = true }
-            return
+        // one block: a turn starting between the check and the flag would leave the reconnect lost
+        val busy = synchronized(lock) {
+            if (running.isNotEmpty()) {
+                reconnectPending = true
+                true
+            } else false
         }
+        if (busy) return
         cancelPermissions(null)
         disconnect()
         _state.value = FxState.IDLE
