@@ -20,11 +20,11 @@ import (
 )
 
 // AgentSkills serves /api/agent-skills/…: the skills each agent loads from its own user folder (Claude Code,
-// Codex, Antigravity, OpenCode, DeepSeek Harness), added from GitHub repositories, and Antigravity plugins installed from GitHub
+// Codex, Antigravity, OpenCode, DeepSeek Harness, fx), added from GitHub repositories, and Antigravity plugins installed from GitHub
 // with agy's own installer. Repositories are downloaded file by file (or as one archive when the GitHub API is
 // out of requests), so git is not needed.
 //
-//	GET  /?agent=claude|codex|agy|opencode   → {dir, skills:[{id, name, description, path, kind, source?}]}
+//	GET  /?agent=claude|codex|agy|opencode|fx   → {dir, skills:[{id, name, description, path, kind, source?}]}
 //	POST /inspect {source, agent?}               → {repo, ref, subpath, skills:[{path, id, name, description, exists, same_source}], plugin_kinds}
 //	POST /install {agent, source, paths, replace} → {installed:[id], replaced:[id]}   (paths empty = every skill found)
 //	POST /update  {agent, id}                    → {id}   (downloads it again from where it came from)
@@ -113,6 +113,13 @@ func (a *AgentSkills) skillsDir(agent string) (string, error) {
 			return filepath.Join(d, "opencode", "skills"), nil
 		}
 		return filepath.Join(a.home, ".config", "opencode", "skills"), nil
+	case "fx":
+		// fx's own profile folder (FX_HOME, ~/.fx by default): fx loads it before the
+		// other agents' folders it also reads.
+		if d := os.Getenv("FX_HOME"); d != "" {
+			return filepath.Join(d, "skills"), nil
+		}
+		return filepath.Join(a.home, ".fx", "skills"), nil
 	}
 	return "", fmt.Errorf("Unknown agent %q", agent)
 }
@@ -458,6 +465,10 @@ func (a *AgentSkills) setEnabled(ctx context.Context, agent, id string, enabled 
 		return a.Toggles.OpenCodeSet(ctx, id, enabled)
 	case "agy":
 		return a.moveSkillAside(agent, id, enabled)
+	case "fx":
+		// fx has no switch for one skill (its settings schema has none): the folder is
+		// what it loads, so say that instead of pretending to toggle it.
+		return errors.New("fx has no per-skill switch: remove the skill to stop loading it")
 	}
 	return fmt.Errorf("Unknown agent %q", agent)
 }
