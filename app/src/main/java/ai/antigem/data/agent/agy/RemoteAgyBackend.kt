@@ -136,7 +136,7 @@ private data class SessionAnswer(val success: Boolean = false, val error: String
 private data class SessionsAnswer(val success: Boolean = false, val error: String? = null, val sessions: List<AgyRemoteSession> = emptyList())
 
 @Serializable
-private data class ModelsAnswer(val success: Boolean = false, val error: String? = null, val models: List<AgyRemoteModel> = emptyList(), val current: String = "")
+private data class ModelsAnswer(val success: Boolean? = null, val error: String? = null, val models: List<AgyRemoteModel> = emptyList(), val current: String = "")
 
 @Serializable
 private data class MessagesAnswer(val success: Boolean = false, val error: String? = null, val messages: List<AgyRemoteMessage> = emptyList())
@@ -230,7 +230,8 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
 
     suspend fun models(): Result<Pair<List<AgyRemoteModel>, String>> = runCatching {
         val a = DshJson.decodeFromString<ModelsAnswer>(execute(get("/models")))
-        if (!a.success) error(a.error ?: "AGY did not list its models")
+        // the bridge may answer just {current, models}: only an explicit failure (or an error without success) fails
+        if (a.success == false || (a.success == null && a.error != null)) error(a.error ?: "AGY did not list its models")
         a.models to a.current
     }
 
@@ -402,6 +403,9 @@ class RemoteAgyBackend(
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
+    private val _modelsLoaded = MutableStateFlow(false)
+    /** `/api/agy/models` answered at least once: an empty list is then "no models", not "still loading". */
+    val modelsLoaded: StateFlow<Boolean> = _modelsLoaded.asStateFlow()
 
     // ---- approvals (the bridge's pending permissions, shown in the app's approval panel)
     private val _permissions = MutableStateFlow<List<AgyRemotePermission>>(emptyList())
@@ -526,20 +530,22 @@ class RemoteAgyBackend(
 
     /** `GET /api/agy/models`: the catalog AGY last answered, with the current model. */
     suspend fun refreshModels() {
-        if (_isRefreshingModels.value) return
-        _isRefreshingModels.value = true
+        if (!_isRefreshingModels.compareAndSet(false, true)) return
+        _modelsError.value = null
         try {
             client.models()
                 .onSuccess { (models, current) ->
-                    _modelsError.value = null
-                    _availableModels.value = models.map {
-                        AiModel(id = it.modelId, displayName = it.name.ifBlank { it.modelId }, description = "AGY Cloud")
+                    _modelsLoaded.value = true
+                    _availableModels.value = models.mapNotNull {
+                        val id = it.modelId.trim()
+                        if (id.isEmpty()) null
+                        else AiModel(id = id, displayName = it.name.ifBlank { id }, description = "AGY Cloud")
                     }
                     if (_selectedModelId.value.isBlank()) {
                         setModelValue(current.ifBlank { _availableModels.value.firstOrNull()?.id.orEmpty() })
                     }
                 }
-                .onFailure { _modelsError.value = it.message }
+                .onFailure { _modelsError.value = it.message ?: "Could not read the models from the Cloud host." }
         } finally {
             _isRefreshingModels.value = false
         }
@@ -553,10 +559,13 @@ class RemoteAgyBackend(
 
     /** The model picker's choice: remembered for new chats and applied to the open chat. */
     fun selectModel(modelId: String) {
+        if (modelId.isBlank()) return
         setModelValue(modelId)
         val id = attachedId?.takeIf { !isDraft(it) } ?: return
         backendScope.launch {
-            client.setModel(id, modelId).onFailure { _conversationError.value = it.message }
+            client.setModel(id, modelId)
+                .onSuccess { result -> result.model.takeIf { it.isNotBlank() }?.let(::setModelValue) }
+                .onFailure { _conversationError.value = it.message }
         }
     }
 

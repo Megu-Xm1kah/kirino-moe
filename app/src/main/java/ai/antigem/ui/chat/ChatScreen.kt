@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import ai.antigem.ui.components.label
 import androidx.compose.foundation.layout.*
@@ -1209,6 +1210,17 @@ fun ChatScreen(
     val remoteAgyState by viewModel.remoteAgyBackend.state.collectAsState()
     val remoteAgyStatus by viewModel.remoteAgyBackend.status.collectAsState()
     val remoteAgyModel by viewModel.remoteAgyBackend.selectedModelId.collectAsState()
+    val remoteAgyModels by viewModel.remoteAgyBackend.availableModels.collectAsState()
+    val remoteAgyModelsLoaded by viewModel.remoteAgyBackend.modelsLoaded.collectAsState()
+    val remoteAgyModelsError by viewModel.remoteAgyBackend.modelsError.collectAsState()
+    val remoteAgyModelsRefreshing by viewModel.remoteAgyBackend.isRefreshingModels.collectAsState()
+    // A Cloud AGY chat's picker and chip read the Box backend; the phone hub's catalog stays for Phone AGY.
+    val agyModelId = if (agyOnBox) remoteAgyModel else selectedModelId
+    val agyModelChoices = if (agyOnBox) remoteAgyModels else enabledModels
+    // the Box bridge is asked when the sheet opens before its catalog ever loaded (never the hub)
+    LaunchedEffect(showModelSelector, agyOnBox, remoteAgyModelsLoaded) {
+        if (showModelSelector && agyOnBox && !remoteAgyModelsLoaded) viewModel.remoteAgyBackend.refreshModels()
+    }
     val remoteAgyEntry = if (cloudAgyOn) {
         ai.antigem.ui.agents.remoteAgyStatusEntry(
             state = remoteAgyState, status = remoteAgyStatus, model = remoteAgyModel, serverRestarting = false,
@@ -2111,6 +2123,17 @@ fun ChatScreen(
                 selectedModelId.isNotBlank() -> viewModel.dshBackend.modelLabel(selectedModelId)
                 isRefreshingModels -> L.chat.screen.loadingModels
                 dshModelsError != null -> L.chat.screen.noModels
+                else -> L.chat.screen.chooseModel
+            },
+            family = ai.antigem.domain.model.ModelFamily.OTHER
+        )
+    } else if (agyOnBox) {
+        agyModelChoices.find { it.id == agyModelId || it.key == agyModelId } ?: AiModel(
+            id = agyModelId.ifBlank { "agy-cloud" },
+            displayName = when {
+                remoteAgyModelsRefreshing -> L.chat.screen.loadingModels
+                remoteAgyModelsError != null -> L.chat.screen.modelsUnavailable
+                agyModelId.isNotBlank() -> agyModelId
                 else -> L.chat.screen.chooseModel
             },
             family = ai.antigem.domain.model.ModelFamily.OTHER
@@ -4488,6 +4511,20 @@ fun ChatScreen(
             openCodeBackend,
             onOpenSettings = { settingsPages.openCode = ai.antigem.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
+    } else if (showModelSelector && agyOnBox) {
+        AgyCloudModelSheet(
+            models = remoteAgyModels,
+            selectedModelId = remoteAgyModel,
+            loading = remoteAgyModelsRefreshing || (!remoteAgyModelsLoaded && remoteAgyModelsError == null),
+            loaded = remoteAgyModelsLoaded,
+            error = remoteAgyModelsError,
+            onRefresh = { scope.launch { viewModel.remoteAgyBackend.refreshModels() } },
+            onSelectModel = { modelId ->
+                viewModel.remoteAgyBackend.selectModel(modelId)
+                showModelSelector = false
+            },
+            onDismiss = { showModelSelector = false }
+        )
     } else if (showModelSelector) {
         ModelSelectorBottomSheet(
             selectedModelId = selectedModelId,
@@ -5531,4 +5568,151 @@ private fun TerminatedToolDialog(
             }
         }
     )
+}
+
+/**
+ * The model picker of an AGY chat on the Cloud host: the bridge's `/api/agy/models` catalog, never the phone
+ * hub's. Its states are the honest ones of that call: loading, an empty catalog, and an unreachable bridge
+ * (with the bridge's own message); refresh asks the bridge again.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgyCloudModelSheet(
+    models: List<AiModel>,
+    selectedModelId: String,
+    loading: Boolean,
+    loaded: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onSelectModel: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val sheetState = ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = (maxHeight - statusBarTop).coerceAtLeast(0.dp))
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 16.dp)
+                    .navigationBarsPadding()
+            ) {
+                ai.antigem.ui.agents.AgentSheetHeader(
+                    ai.antigem.domain.model.AgentKind.AGY,
+                    title = L.common.selectModel,
+                    detail = when {
+                        models.isNotEmpty() -> "${models.size} models"
+                        error != null -> L.chat.screen.modelsUnavailable
+                        loading -> L.chat.screen.loadingModels
+                        loaded -> L.chat.screen.noModels
+                        else -> L.chat.screen.loadingModels
+                    },
+                    refreshing = loading,
+                    onRefresh = onRefresh
+                )
+                if (models.isNotEmpty()) {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        if (error != null) {
+                            item(key = "models_error") {
+                                AgyCloudModelsNote(error, isError = true, onRetry = onRefresh)
+                            }
+                        }
+                        items(models, key = { it.id }) { model ->
+                            AgyCloudModelRow(
+                                model = model,
+                                selected = model.id == selectedModelId,
+                                onSelect = { onSelectModel(model.id) }
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(14.dp))
+                    when {
+                        error != null -> AgyCloudModelsNote(error, isError = true, onRetry = onRefresh)
+                        loading || !loaded -> AgyCloudModelsNote(L.chat.screen.loadingModels, showSpinner = true)
+                        else -> AgyCloudModelsNote(L.models.modelSelectorBottom.noModelsLoaded2, onRetry = onRefresh)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgyCloudModelsNote(
+    text: String,
+    isError: Boolean = false,
+    showSpinner: Boolean = false,
+    onRetry: (() -> Unit)? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = AppColors.card,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(18.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (showSpinner) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.height(10.dp))
+            }
+            Text(
+                text,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onRetry) { Text(if (isError) L.common.retry else L.common.refresh) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgyCloudModelRow(model: AiModel, selected: Boolean, onSelect: () -> Unit) {
+    val accent = ai.antigem.ui.components.AgyAccent
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(14.dp),
+        color = AppColors.card,
+        border = BorderStroke(
+            if (selected) 1.5.dp else 1.dp,
+            if (selected) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+        ),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).semantics { this.selected = selected }
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    model.displayName.ifBlank { model.id },
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (model.description.isNotBlank()) {
+                    Text(
+                        model.description,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (selected) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Filled.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
 }
