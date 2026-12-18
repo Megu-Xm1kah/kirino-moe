@@ -909,7 +909,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 localBackend.detach()
                 dshBackend.detach()
                 if (dshPrefs.newChatBoxTarget.value && dshPrefs.isRemoteConfigured()) {
-                    ensureRemoteBackendStarted(AgentKind.FX)
+                    // Startup also creates this blank chat. Only an explicit Start, target switch or send overrides auto-connect.
+                    if (AgentKind.FX in enabledAgents.value) remoteFxBackend.start()
                     fxBackend.detach()
                     remoteFxBackend.startNewChat()
                     // pinned at once (the Box backend's list pins the adopted id too)
