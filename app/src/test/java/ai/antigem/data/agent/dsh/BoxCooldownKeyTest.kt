@@ -145,6 +145,11 @@ class BoxCooldownKeyTest {
         assertEquals(host, CloudCooldownTracker.canonicalKeyFor(url))
         assertEquals(host, CloudCooldownTracker.scopeKey.value)
         assertTrue(CloudCooldownTracker.remainingMs(host) > 0L)
+        assertTrue(CloudCooldownTracker.remainingMs(boxA) > 0L)
+        assertTrue(CloudCooldownTracker.remainingMs(boxB) > 0L)
+
+        // Neither box key owns the deadline: once the bare host one is cleared, both read zero.
+        CloudCooldownTracker.clear(host)
         assertEquals(0L, CloudCooldownTracker.remainingMs(boxA))
         assertEquals(0L, CloudCooldownTracker.remainingMs(boxB))
     }
