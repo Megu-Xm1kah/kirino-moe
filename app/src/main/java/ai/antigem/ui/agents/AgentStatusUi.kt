@@ -101,6 +101,8 @@ import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
+import ai.antigem.data.agent.fx.FxPreferences
+import ai.antigem.data.agent.fx.FxState
 import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.box.BoxRegistry
@@ -506,35 +508,45 @@ fun dshStatusEntry(
 
 /** fx's status: its ACP bridge state, with the provider the next process runs. */
 fun fxStatusEntry(
-    state: ai.antigem.data.agent.fx.FxState,
+    state: FxState,
     provider: String,
     onStart: () -> Unit,
+    onRestart: () -> Unit = onStart,
     onStop: () -> Unit
 ): AgentStatusEntry {
     val color = when (state) {
-        ai.antigem.data.agent.fx.FxState.READY -> SystemStatus.READY.dotColor
-        ai.antigem.data.agent.fx.FxState.CHECKING -> SystemStatus.STARTING.dotColor
-        ai.antigem.data.agent.fx.FxState.ERROR -> ClaudeStatus.ERROR.dotColor
+        FxState.READY -> SystemStatus.READY.dotColor
+        FxState.CHECKING -> SystemStatus.STARTING.dotColor
+        FxState.ERROR, FxState.OUTDATED -> ClaudeStatus.ERROR.dotColor
         else -> SystemStatus.OFFLINE.dotColor
     }
     val label = when (state) {
-        ai.antigem.data.agent.fx.FxState.READY -> L.common.ready
-        ai.antigem.data.agent.fx.FxState.CHECKING -> L.common.starting
-        ai.antigem.data.agent.fx.FxState.ERROR -> L.common.retry
-        else -> L.common.stopped
+        FxState.IDLE -> L.fx.state.idle
+        FxState.CHECKING -> L.fx.state.checking
+        FxState.READY -> L.fx.state.ready
+        FxState.OFFLINE -> L.fx.state.offline
+        FxState.DISABLED -> L.fx.state.disabled
+        FxState.OUTDATED -> L.fx.state.outdated
+        FxState.ERROR -> L.fx.state.error
     }
     val action = when (state) {
-        ai.antigem.data.agent.fx.FxState.OFFLINE, ai.antigem.data.agent.fx.FxState.DISABLED,
-        ai.antigem.data.agent.fx.FxState.OUTDATED -> AgentStatusAction(L.common.start, onStart)
-        ai.antigem.data.agent.fx.FxState.ERROR -> AgentStatusAction(L.common.retry, onStart)
+        FxState.IDLE, FxState.OFFLINE, FxState.DISABLED -> AgentStatusAction(L.common.start, onStart)
+        // the bridge itself has to change, so a plain start would only fail again
+        FxState.OUTDATED -> AgentStatusAction(L.common.restart, onRestart)
+        FxState.ERROR -> AgentStatusAction(L.common.retry, onStart)
         else -> null
     }
+    val providerLabel = when (provider) {
+        FxPreferences.PROVIDER_NANO -> L.fx.provider.nano
+        FxPreferences.PROVIDER_SAIL -> L.fx.provider.sail
+        else -> provider
+    }
     return AgentStatusEntry(
-        AgentKind.FX, label, color, "Provider: $provider", action,
-        pending = state == ai.antigem.data.agent.fx.FxState.CHECKING,
-        isReady = state == ai.antigem.data.agent.fx.FxState.READY,
-        running = state == ai.antigem.data.agent.fx.FxState.READY,
-        onStart = onStart, onRestart = onStart, onStop = onStop
+        AgentKind.FX, label, color, "${L.fx.settings.provider}: $providerLabel", action,
+        pending = state == FxState.CHECKING,
+        isReady = state == FxState.READY,
+        running = state == FxState.READY,
+        onStart = onStart, onRestart = onRestart, onStop = onStop
     )
 }
 
@@ -1046,6 +1058,7 @@ fun AgentStatusMenu(
             if (AgentKind.AGY in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.AGY)
             if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
             if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
+            if (AgentKind.FX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.FX)
         }
     }
     // Explicitly local and remote backend flows, collected directly so each tab always reflects its own
@@ -1055,6 +1068,11 @@ fun AgentStatusMenu(
     val localCxState = vm?.let { it.codexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
     val localCxStatus = vm?.let { it.codexBackend.status.collectAsState().value }
     val localCxAccount = vm?.let { it.codexBackend.account.collectAsState().value }
+    // fx: each tab reads its own backend directly, never the chat on screen (entries follow the routed one)
+    val localFxState = vm?.let { it.fxBackend.state.collectAsState().value } ?: FxState.CHECKING
+    val localFxProvider = vm?.let { it.fxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
+    val remoteFxState = vm?.let { it.remoteFxBackend.state.collectAsState().value } ?: FxState.CHECKING
+    val remoteFxProvider = vm?.let { it.remoteFxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
     val remoteOcState = vm?.let { it.remoteOpenCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
     val remoteOcStatus = vm?.let { it.remoteOpenCodeBackend.status.collectAsState().value }
     val remoteCxState = vm?.let { it.remoteCodexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
@@ -1123,6 +1141,20 @@ fun AgentStatusMenu(
                     onStop = { vm.codexBackend.stopServer() }
                 )
             },
+            if (AgentKind.FX in enabledAgents) fxStatusEntry(
+                state = localFxState, provider = localFxProvider,
+                onStart = { startLocalHarness(context, vm, AgentKind.FX) },
+                onRestart = {
+                    // an outdated bridge has to be replaced, not just re-dialed; otherwise stop, then start
+                    if (vm.fxBackend.state.value == FxState.OUTDATED) {
+                        startLocalHarness(context, vm, AgentKind.FX)
+                    } else {
+                        vm.fxBackend.stop()
+                        vm.fxBackend.start(explicit = true)
+                    }
+                },
+                onStop = { vm.fxBackend.stop() }
+            ) else null,
             entries.find { it.agent == AgentKind.LOCAL }
         )
     }
@@ -1171,6 +1203,15 @@ fun AgentStatusMenu(
                 onStart = { vm.dshBackend.restartServer() },
                 onRestart = { vm.dshBackend.restartServer() },
                 onStop = { vm.dshBackend.stopServer() }
+            ) else null,
+            if (AgentKind.FX in enabledAgents) fxStatusEntry(
+                state = remoteFxState, provider = remoteFxProvider,
+                onStart = { vm.remoteFxBackend.start(explicit = true) },
+                onRestart = {
+                    vm.remoteFxBackend.stop()
+                    vm.remoteFxBackend.start(explicit = true)
+                },
+                onStop = { vm.remoteFxBackend.stop() }
             ) else null
         )
     }
@@ -1187,7 +1228,7 @@ fun AgentStatusMenu(
     }
     val activeCloudEntries = if (cloudPausedDetail != null) {
         cloudEntries.map { e ->
-            if (e.agent == AgentKind.AGY || e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH) {
+            if (e.agent == AgentKind.AGY || e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH || e.agent == AgentKind.FX) {
                 e.copy(detail = cloudPausedDetail)
             } else e
         }
@@ -1206,17 +1247,22 @@ fun AgentStatusMenu(
         serverStatus is LocalServerStatus.Idle || serverStatus is LocalServerStatus.Error
     val anyHarnessRunning = phoneEntries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
         vm?.openCodeBackend?.status?.value?.running == true ||
-        vm?.codexBackend?.status?.value?.running == true
+        vm?.codexBackend?.status?.value?.running == true ||
+        localFxState == FxState.READY
     val localHarnessRunning = !serverStoppedOrOffline && (serverRunning || anyHarnessRunning)
+    // fx has no stopped-by-user latch: anything but ready or starting means Start All should offer to start it
+    val fxNeedsStart = AgentKind.FX in enabledAgents &&
+        localFxState != FxState.READY && localFxState != FxState.CHECKING
     val anyLatched = phoneEntries.any {
         (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.stoppedByUser
     } ||
         vm?.claudeAccount?.status?.value?.stopped_by_user == true ||
         vm?.openCodeBackend?.status?.value?.stopped_by_user == true ||
-        vm?.codexBackend?.status?.value?.stopped_by_user == true
+        vm?.codexBackend?.status?.value?.stopped_by_user == true ||
+        fxNeedsStart
     val showStopAllAction = localBulkActions && localHarnessRunning
     val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
-        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
+        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES || it == AgentKind.FX } &&
         (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
     // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host.
     val showCloudStopAllAction = onCloudTab && cloudEntries.any { it.running }
@@ -1360,6 +1406,7 @@ fun AgentStatusMenu(
                                 if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.restartServer()
                                 if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.restartServer()
                                 if (AgentKind.DSH in enabledAgents) v.dshBackend.restartServer()
+                                if (AgentKind.FX in enabledAgents) v.remoteFxBackend.start(explicit = true)
                             }
                         },
                         spokenLabel = L.agents.agentStatusUi.startAll
@@ -1414,6 +1461,11 @@ fun AgentStatusMenu(
                                         (freshCodexStoppedByUser(vm) ?: codexLatched)
                                     ) {
                                         vm.codexBackend.restartServer()
+                                    }
+                                    if (AgentKind.FX in enabledSnapshot &&
+                                        vm.fxBackend.state.value != FxState.READY
+                                    ) {
+                                        vm.fxBackend.start(explicit = true)
                                     }
                                 }
                             }
@@ -1499,6 +1551,9 @@ fun AgentStatusMenu(
                                     if (AgentKind.DSH in enabledAgents) {
                                         runCatching { v.dshBackend.refreshStatus() }
                                     }
+                                    if (AgentKind.FX in enabledAgents) {
+                                        v.remoteFxBackend.start(explicit = true)
+                                    }
                                 }
                             }
                         }
@@ -1546,6 +1601,8 @@ fun AgentStatusMenu(
                     // OpenCode and Codex cleanly, so no per-harness stop requests are fired at the bridge
                     // being torn down — and the routed cloud OpenCode/Codex entries are never touched.
                     val vm = viewModel
+                    // fx first: its socket close also ends its agent process in the bridge
+                    vm?.fxBackend?.stop()
                     val claudeStatus = vm?.claudeAccount?.status?.value
                     val claudeRunning = claudeStatus != null && claudeStatus.installed && !claudeStatus.stopped_by_user
                     val stopClaudeFirst = vm != null && AgentKind.CLAUDE in enabledAgents &&
@@ -1585,6 +1642,7 @@ fun AgentStatusMenu(
                         if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.stopServer()
                         if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.stopServer()
                         if (AgentKind.DSH in enabledAgents) v.dshBackend.stopServer()
+                        if (AgentKind.FX in enabledAgents) v.remoteFxBackend.stop()
                     }
                 }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
             },
@@ -2285,7 +2343,9 @@ fun startLocalHarness(context: Context, viewModel: ChatViewModel, agent: AgentKi
     val disabledByFlags = (agent == AgentKind.OPENCODE &&
         viewModel.openCodeBackend.state.value == OpenCodeState.DISABLED) ||
         (agent == AgentKind.CODEX && viewModel.codexBackend.state.value == CodexState.DISABLED) ||
-        (agent == AgentKind.CLAUDE && viewModel.claudeAccount.state.value == ClaudeStatus.BRIDGE_OUTDATED)
+        (agent == AgentKind.CLAUDE && viewModel.claudeAccount.state.value == ClaudeStatus.BRIDGE_OUTDATED) ||
+        // the running bridge has no fx route (an older build): restart it before starting fx
+        (agent == AgentKind.FX && viewModel.fxBackend.state.value == FxState.OUTDATED)
     if (disabledByFlags) {
         // The bridge was launched without this harness (auto-start selection), or is too old for Claude:
         // a restart brings it back. Await the restart itself first — checking status for Running right
@@ -2310,7 +2370,7 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
         AgentKind.OPENCODE -> viewModel.openCodeBackend.restartServer()
         AgentKind.CODEX -> viewModel.codexBackend.restartServer()
         AgentKind.DSH -> viewModel.dshBackend.restartServer()
-        AgentKind.FX -> viewModel.fxBackendForScreen.start(explicit = true)
+        AgentKind.FX -> viewModel.fxBackend.start(explicit = true)
         AgentKind.LOCAL -> Unit
     }
 }
@@ -2340,7 +2400,8 @@ private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKi
         AgentKind.CODEX -> if ((freshCodexStoppedByUser(viewModel) ?: viewModel.codexBackend.status.value?.stopped_by_user) == true) {
             viewModel.codexBackend.restartServer()
         }
-        AgentKind.DSH, AgentKind.FX, AgentKind.LOCAL -> Unit
+        AgentKind.DSH, AgentKind.LOCAL -> Unit
+        AgentKind.FX -> viewModel.fxBackend.start(explicit = true)
     }
 }
 
