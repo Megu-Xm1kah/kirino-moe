@@ -82,7 +82,7 @@ fun AgentKind.accent(): Color = when (this) {
 /**
  * Picker for the agent of a new chat: a row of round badges (the agent's letters in its color, its name below, a ring
  * on the chosen one). Shows only [agents] (the enabled ones) and nothing when there is a single one; [statusColors]
- * adds each agent's status dot and [statusLabels] its status for TalkBack ("Codex, Not installed"). More agents than
+ * adds each agent's status ring and [statusLabels] its status for TalkBack ("Codex, Not installed"). More agents than
  * fit the width scroll sideways.
  */
 @Composable
@@ -93,7 +93,7 @@ fun AgentPicker(
     agents: Collection<AgentKind> = AgentKind.entries,
     statusColors: Map<AgentKind, Color> = emptyMap(),
     statusLabels: Map<AgentKind, String> = emptyMap(),
-    /** Harnesses the user stopped: their badge shows a power icon instead of the status dot. */
+    /** Harnesses the user stopped: their badge shows a power icon instead of the status ring. */
     stoppedAgents: Set<AgentKind> = emptySet()
 ) {
     if (agents.size < 2) return
@@ -162,16 +162,22 @@ private fun AgentBadge(
             .semantics { contentDescription = description }
             .padding(vertical = 4.dp)
     ) {
-        // the ring around the chosen agent, 2dp off its circle
+        // the mark inside its rings: the status ring hugs the mark, the chosen agent's accent ring sits on the
+        // outer edge, so a selected unavailable agent shows both and they never read as one
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(52.dp)
                 .clearAndSetSemantics {}
-                .then(if (isSelected) Modifier.border(2.dp, accent, CircleShape) else Modifier)
         ) {
-            // the harness mark itself, with the status dot when there is one (a power badge when stopped)
-            AgentMark(agent, size = 44.dp, statusColor = if (stopped) null else statusColor)
+            // the harness mark itself, without the corner dot: its status is the ring around it
+            AgentMark(agent, size = 44.dp)
+            if (!stopped && statusColor != null) {
+                Box(Modifier.size(48.dp).border(2.dp, statusColor, CircleShape))
+            }
+            if (isSelected) {
+                Box(Modifier.size(52.dp).border(2.dp, accent, CircleShape))
+            }
             if (stopped) {
                 Box(
                     modifier = Modifier

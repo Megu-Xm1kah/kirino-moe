@@ -1179,6 +1179,28 @@ fun ChatScreen(
         agentEntries.firstOrNull { it.agent == a }?.onStart?.invoke()
     }
 
+    // The Cloud box can be asleep while this phone's own servers stay green. Its shared machine cooldown
+    // (CloudCooldownTracker, fed by the gateway's own answers) and an unreachable DSH gateway are the state
+    // the app already has: no new poller here.
+    val cloudCooldownUntil by ai.antigem.data.agent.dsh.CloudCooldownTracker.cooldownUntilMs.collectAsState()
+    // the same machine + host key the Cloud tab and the relay read
+    val cloudHostKey = ai.antigem.data.agent.dsh.CloudCooldownTracker.canonicalKeyFor(dshRemoteUrl)
+    val cloudCooling = cloudCooldownUntil != null &&
+        ai.antigem.data.agent.dsh.CloudCooldownTracker.remainingMs(cloudHostKey) > 0L
+    // a suspended box answers nothing: its DSH gateway goes unreachable too (unless the user stopped it)
+    val cloudBoxUnreachable = dshStatus?.stopped_by_user != true &&
+        (dshState == ai.antigem.data.agent.dsh.DshState.OFFLINE ||
+            dshState == ai.antigem.data.agent.dsh.DshState.ERROR)
+    val cloudAsleep = isRemoteBoxConfigured && newChatBoxTarget && (cloudCooling || cloudBoxUnreachable)
+    // the new-chat picker: while the Cloud box is asleep every Cloud harness mark says so (muted ring,
+    // "Asleep" for TalkBack) instead of a Ready borrowed from a backend that cannot even reach the box
+    val pickerStatusColors = if (cloudAsleep) {
+        newChatPickerAgents.associateWith { ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor }
+    } else agentEntries.associate { it.agent to it.color }
+    val pickerStatusLabels = if (cloudAsleep) {
+        newChatPickerAgents.associateWith { "Asleep" }
+    } else agentEntries.associate { it.agent to it.label }
+
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (ai.antigem.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
         when (cmd) {
@@ -3031,8 +3053,8 @@ fun ChatScreen(
                                                 onSelect = pickAgent,
                                                 modifier = Modifier.padding(top = 16.dp),
                                                 agents = newChatPickerAgents,
-                                                statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label },
+                                                statusColors = pickerStatusColors,
+                                                statusLabels = pickerStatusLabels,
                                                 stoppedAgents = stoppedAgents
                                             )
                                             // Teams: this empty chat can be a team member's new chat instead
@@ -3077,8 +3099,8 @@ fun ChatScreen(
                                         onSelect = pickAgent,
                                         modifier = Modifier.padding(top = 16.dp),
                                         agents = newChatPickerAgents,
-                                        statusColors = agentEntries.associate { it.agent to it.color },
-                                        statusLabels = agentEntries.associate { it.agent to it.label },
+                                        statusColors = pickerStatusColors,
+                                        statusLabels = pickerStatusLabels,
                                         stoppedAgents = stoppedAgents
                                     )
                                 }
@@ -3306,8 +3328,8 @@ fun ChatScreen(
                                                 onSelect = pickAgent,
                                                 modifier = Modifier.padding(top = 16.dp),
                                                 agents = newChatPickerAgents,
-                                                statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label },
+                                                statusColors = pickerStatusColors,
+                                                statusLabels = pickerStatusLabels,
                                                 stoppedAgents = stoppedAgents
                                             )
                                             // Teams: this empty chat can be a team member's new chat instead
