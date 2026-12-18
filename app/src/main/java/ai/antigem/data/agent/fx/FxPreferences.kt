@@ -39,7 +39,7 @@ internal fun fxPhoneBridgeUrl(url: String, remoteMode: Boolean, defaultLocalUrl:
 
 /**
  * fx choices the app remembers: which provider a new connection runs ([PROVIDER_NANO] or [PROVIDER_SAIL]), the
- * model and effort picked last, and the ACP permission mode.
+ * model, effort and speed picked last, and the ACP permission mode.
  *
  * [remote] picks the machine this instance talks to, with no fallback: true is only the selected Box's bridge,
  * false is only this phone's own bridge. The Box URL and token are read live from the active Box
@@ -137,17 +137,36 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     fun currentModel(): String = prefs.getString(KEY_MODEL_PREFIX + currentProvider(), "").orEmpty()
 
     private val _effort = MutableStateFlow(currentEffort())
-    /** The reasoning effort picked last; blank = the model's default. Applied only when fx advertises an effort option. */
+    /**
+     * The reasoning effort picked last; blank = the model's default. Applied live when fx advertises an
+     * effort option, else as the launch flag of the next process.
+     */
     val effort: StateFlow<String> = _effort.asStateFlow()
 
     fun setEffort(effort: String) {
-        val value = effort.trim()
+        val value = normalizeEffort(effort)
         prefs.edit().putString(KEY_EFFORT_PREFIX + currentProvider(), value).apply()
         _effort.value = value
     }
 
     /** The effort saved for the current provider, read live (see [currentModel]). */
-    fun currentEffort(): String = prefs.getString(KEY_EFFORT_PREFIX + currentProvider(), "").orEmpty()
+    fun currentEffort(): String = normalizeEffort(prefs.getString(KEY_EFFORT_PREFIX + currentProvider(), null))
+
+    private val _speed = MutableStateFlow(currentSpeed())
+    /**
+     * The speed picked last: [SPEED_STANDARD], [SPEED_FAST] or [SPEED_ULTRAFAST]. It is a launch flag
+     * (`--fast` / `--ultrafast`), so a change needs a new fx process.
+     */
+    val speed: StateFlow<String> = _speed.asStateFlow()
+
+    fun setSpeed(speed: String) {
+        val value = normalizeSpeed(speed)
+        prefs.edit().putString(KEY_SPEED, value).apply()
+        _speed.value = value
+    }
+
+    /** The speed as saved now (see [currentProvider]). */
+    fun currentSpeed(): String = normalizeSpeed(prefs.getString(KEY_SPEED, null))
 
     private val _permissionMode = sharedPermissionMode(prefs.getString(KEY_PERMISSION_MODE, null))
     /**
@@ -219,6 +238,15 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         const val MODE_FULL_ACCESS = "full-access"
         val MODES = listOf(MODE_ASK, MODE_AUTO, MODE_FULL_ACCESS)
 
+        const val SPEED_STANDARD = "standard"
+        const val SPEED_FAST = "fast"
+        const val SPEED_ULTRAFAST = "ultrafast"
+        val SPEEDS = listOf(SPEED_STANDARD, SPEED_FAST, SPEED_ULTRAFAST)
+
+        /** The levels the bridge's `--effort` accepts; "auto" is fx's own default (no flag). */
+        val EFFORT_FALLBACK = listOf("low", "medium", "high", "xhigh", "max")
+        val LAUNCH_EFFORTS = listOf("auto") + EFFORT_FALLBACK
+
         private const val PREFS = "fx_prefs"
         private const val KEY_PROVIDER = "provider"
         /** The old global slots (migrated to the current provider's key) and the per-provider ones. */
@@ -227,6 +255,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         private const val KEY_MODEL_PREFIX = "model_"
         private const val KEY_EFFORT_PREFIX = "effort_"
         private const val KEY_PERMISSION_MODE = "permission_mode"
+        private const val KEY_SPEED = "speed"
         private const val KEY_CONFIG_PREFIX = "config_"
 
         /** One permission mode for the whole process: every backend instance (phone, Box, Teams) sees a change. */
@@ -264,6 +293,24 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         fun normalizeMode(value: String?): String {
             val v = value?.trim()?.lowercase().orEmpty()
             return if (v in MODES) v else MODE_ASK
+        }
+
+        /**
+         * A saved effort: trimmed, and the known launch levels in their canonical lowercase. Any other value
+         * (an ACP-only level) is kept as it came; blank is fx's default.
+         */
+        fun normalizeEffort(value: String?): String {
+            val v = value?.trim().orEmpty()
+            return LAUNCH_EFFORTS.firstOrNull { it.equals(v, ignoreCase = true) } ?: v
+        }
+
+        /** [effort] as the bridge's `--effort` takes it, or "" for fx's default (blank or "auto"). */
+        fun launchEffort(effort: String?): String =
+            normalizeEffort(effort).lowercase().takeIf { it in EFFORT_FALLBACK }.orEmpty()
+
+        fun normalizeSpeed(value: String?): String {
+            val v = value?.trim()?.lowercase().orEmpty()
+            return if (v in SPEEDS) v else SPEED_STANDARD
         }
     }
 }

@@ -2,6 +2,7 @@ package ai.antigem.ui.fx
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,10 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
@@ -226,8 +231,9 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
 }
 
 /**
- * The fx composer's pills: the permission mode and the reasoning effort, the two options the backend can
- * really change. They open the app's native picker sheets and are read-only while a turn runs.
+ * The fx composer's pills: the permission mode, the provider, the reasoning effort and the speed, plus a
+ * Compact action. They open the app's native picker sheets and are read-only while a turn runs. The row
+ * scrolls sideways, so the pills never overflow on a narrow screen.
  */
 @Composable
 fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
@@ -237,13 +243,20 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
     val permission = fxNextPermission(permissionPref, acpMode)
     val efforts by fx.efforts.collectAsState()
     val effort by fx.effort.collectAsState()
+    // fx 0.0.20 advertises no effort option (it is a launch flag): the bridge's levels are still offered
+    val effortChoices = efforts.ifEmpty { FxPreferences.EFFORT_FALLBACK }
     // a remembered effort the current model does not offer is not shown as if it applied
-    val shownEffort = fxComposerEffort(efforts, effort)
+    val shownEffort = fxComposerEffort(effortChoices, effort)
+    val provider by fx.provider.collectAsState()
+    val speed by fx.prefs.speed.collectAsState()
     val busy by fx.isCurrentChatActivelyRunning.collectAsState()
     var permissionSheet by remember { mutableStateOf(false) }
+    var providerSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
+    var speedSheet by remember { mutableStateOf(false) }
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -254,14 +267,30 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             highlighted = permission != FxPreferences.MODE_ASK,
             onClick = if (busy) null else ({ permissionSheet = true })
         )
-        if (efforts.isNotEmpty()) {
-            ControlChip(
-                text = L.fx.composer.effortValue(shownEffort.ifBlank { L.fx.composer.default }),
-                icon = Icons.Outlined.Speed,
-                color = FxAccent,
-                onClick = if (busy) null else ({ effortSheet = true })
-            )
-        }
+        ControlChip(
+            text = providerName(provider),
+            icon = Icons.Outlined.Cloud,
+            color = FxAccent,
+            onClick = if (busy) null else ({ providerSheet = true })
+        )
+        ControlChip(
+            text = L.fx.composer.effortValue(shownEffort.ifBlank { L.common.auto }),
+            icon = Icons.Outlined.Speed,
+            color = FxAccent,
+            onClick = if (busy) null else ({ effortSheet = true })
+        )
+        ControlChip(
+            text = L.common.speed + " · " + speedName(speed),
+            icon = Icons.Outlined.Bolt,
+            color = FxAccent,
+            onClick = if (busy) null else ({ speedSheet = true })
+        )
+        ControlChip(
+            text = L.local.chatUi.compact,
+            icon = Icons.Outlined.Compress,
+            color = FxAccent,
+            onClick = if (busy) null else ({ fx.sendCompact() })
+        )
     }
     if (permissionSheet) {
         ClaudePickerSheet(
@@ -284,13 +313,34 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             }
         }
     }
+    if (providerSheet) {
+        ClaudePickerSheet(
+            L.fx.settings.provider, L.fx.settings.providerHint,
+            { providerSheet = false }, agent = AgentKind.FX
+        ) {
+            FxPreferences.PROVIDERS.forEach { id ->
+                PickerOption(
+                    title = providerName(id),
+                    description = if (id == FxPreferences.PROVIDER_SAIL) L.fx.settings.sailDetail else L.fx.settings.nanoDetail,
+                    color = FxAccent,
+                    selected = provider == id,
+                    onClick = {
+                        if (!busy) {
+                            fx.setProvider(id)
+                            providerSheet = false
+                        }
+                    }
+                )
+            }
+        }
+    }
     if (effortSheet) {
         ClaudePickerSheet(
             L.fx.sheet.effortTitle, L.fx.sheet.effortHint,
             { effortSheet = false }, agent = AgentKind.FX
         ) {
             PickerOption(
-                title = L.fx.composer.default,
+                title = L.common.auto,
                 description = L.fx.sheet.effortDefault,
                 color = FxAccent,
                 selected = shownEffort.isBlank(),
@@ -301,7 +351,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                     }
                 }
             )
-            efforts.forEach { id ->
+            effortChoices.filter { it != "auto" }.forEach { id ->
                 PickerOption(
                     title = id,
                     description = "",
@@ -311,6 +361,27 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                         if (!busy) {
                             fx.selectEffort(id)
                             effortSheet = false
+                        }
+                    }
+                )
+            }
+        }
+    }
+    if (speedSheet) {
+        ClaudePickerSheet(
+            L.common.speed, "",
+            { speedSheet = false }, agent = AgentKind.FX
+        ) {
+            FxPreferences.SPEEDS.forEach { id ->
+                PickerOption(
+                    title = speedName(id),
+                    description = "",
+                    color = FxAccent,
+                    selected = speed == id,
+                    onClick = {
+                        if (!busy) {
+                            fx.setSpeed(id)
+                            speedSheet = false
                         }
                     }
                 )
@@ -374,6 +445,13 @@ internal fun fxComposerEffort(efforts: List<String>, effort: String): String =
 @Composable
 private fun providerName(provider: String): String =
     if (provider == FxPreferences.PROVIDER_SAIL) L.fx.provider.sail else L.fx.provider.nano
+
+/** The speed's short name (no fx i18n entry yet: the values are fx's own flag names). */
+private fun speedName(speed: String): String = when (speed) {
+    FxPreferences.SPEED_FAST -> "Fast"
+    FxPreferences.SPEED_ULTRAFAST -> "Ultrafast"
+    else -> "Standard"
+}
 
 @Composable
 private fun permissionName(mode: String): String = when (mode) {

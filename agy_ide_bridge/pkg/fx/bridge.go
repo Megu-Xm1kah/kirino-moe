@@ -2,11 +2,12 @@
 //
 // The app talks to fx over one WebSocket: GET /api/fx/acp?provider=nano|sail,
 // behind the bridge's token like every other route. Each connection starts one
-// `fx-ds <provider> acp --ask` and relays it: every text frame is one raw ACP
-// JSON-RPC object (JSON-RPC 2.0 over stdio, one object per line), both ways.
-// fx-ds picks the provider's base URL, model and key from ~/.fx and the app's
-// config; the bridge never reads or logs a key. The process and everything it
-// started end when the connection does.
+// `fx-ds <provider> acp --ask` (plus the validated effort/fast/ultrafast flags)
+// and relays it: every text frame is one raw ACP JSON-RPC object (JSON-RPC 2.0
+// over stdio, one object per line), both ways. fx-ds picks the provider's base
+// URL, model and key from ~/.fx and the app's config; the bridge never reads or
+// logs a key. The process and everything it started end when the connection
+// does.
 package fx
 
 import (
@@ -14,6 +15,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -53,6 +55,65 @@ const (
 const terminateGrace = 4 * time.Second
 
 var errFrameTooLarge = errors.New("ACP line is too large")
+
+// effortLevels are the values --effort accepts. "auto" is the agent's own
+// default, so it adds no flag.
+var effortLevels = map[string]bool{
+	"auto": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
+}
+
+// launchFlags are the optional launch flags of one connection, already
+// validated. A nil bool means the query did not give it: no flag.
+type launchFlags struct {
+	effort    string
+	fast      *bool
+	ultrafast *bool
+}
+
+// parseLaunchFlags reads effort/fast/ultrafast from the query. Each is
+// optional, but a value outside its allowlist (or a repeated one) is an
+// error: nothing from a query reaches fx unchecked.
+func parseLaunchFlags(q url.Values) (launchFlags, error) {
+	var flags launchFlags
+	if values, ok := q["effort"]; ok {
+		if len(values) != 1 {
+			return flags, errors.New("effort must be given once")
+		}
+		level := values[0]
+		switch {
+		case level == "" || level == "auto":
+			// the agent's default: no flag
+		case effortLevels[level]:
+			flags.effort = level
+		default:
+			return flags, errors.New(`effort must be one of "auto", "low", "medium", "high", "xhigh" or "max"`)
+		}
+	}
+	for _, name := range []string{"fast", "ultrafast"} {
+		values, ok := q[name]
+		if !ok {
+			continue
+		}
+		if len(values) != 1 {
+			return flags, fmt.Errorf("%s must be given once", name)
+		}
+		var value bool
+		switch values[0] {
+		case "true":
+			value = true
+		case "false":
+			value = false
+		default:
+			return flags, fmt.Errorf(`%s must be "true" or "false"`, name)
+		}
+		if name == "fast" {
+			flags.fast = &value
+		} else {
+			flags.ultrafast = &value
+		}
+	}
+	return flags, nil
+}
 
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  64 << 10,
@@ -109,7 +170,8 @@ func (m *Manager) ResolveBinary() string {
 
 // ServeHTTP routes /api/fx/.
 //
-//	GET /api/fx/acp?provider=nano|sail   WebSocket: one ACP process per connection
+//	GET /api/fx/acp?provider=nano|sail[&effort=<level>][&fast=true|false][&ultrafast=true|false]
+//	    WebSocket: one ACP process per connection
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/fx"), "/")
 	if path != "/acp" {
@@ -168,7 +230,14 @@ func (m *Manager) serveACP(w http.ResponseWriter, r *http.Request) {
 	}
 	provider := providers[0]
 
-	cmd, err := m.command(provider)
+	// Optional launch flags: strict allowlists, never a pass-through.
+	flags, err := parseLaunchFlags(r.URL.Query())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
+		return
+	}
+
+	cmd, err := m.command(provider, flags)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{"success": false, "error": err.Error()})
 		return
@@ -198,13 +267,31 @@ func (m *Manager) serveACP(w http.ResponseWriter, r *http.Request) {
 	s.relay()
 }
 
-// command builds `fx-ds <provider> acp --ask`. Direct argv, never a shell.
-func (m *Manager) command(provider string) (*exec.Cmd, error) {
+// command builds `fx-ds <provider> acp --ask` plus the validated launch flags.
+// Direct argv, never a shell.
+func (m *Manager) command(provider string, flags launchFlags) (*exec.Cmd, error) {
 	bin := m.ResolveBinary()
 	if bin == "" {
 		return nil, errors.New("fx-ds not found (put it in ~/.local/bin, set FX_DS_BIN, or install it)")
 	}
 	args := []string{provider, "acp", "--ask"}
+	if flags.effort != "" {
+		args = append(args, "--effort", flags.effort)
+	}
+	if flags.fast != nil {
+		if *flags.fast {
+			args = append(args, "--fast")
+		} else {
+			args = append(args, "--no-fast")
+		}
+	}
+	if flags.ultrafast != nil {
+		if *flags.ultrafast {
+			args = append(args, "--ultrafast")
+		} else {
+			args = append(args, "--no-ultrafast")
+		}
+	}
 	cmd := exec.Command(bin, args...)
 	if interp := scriptInterpreter(bin); interp != "" {
 		// The script's #! names an interpreter this machine does not have:

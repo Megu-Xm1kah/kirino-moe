@@ -33,6 +33,10 @@ class FxTranscript(var conversationId: String = "") {
         val tools = LinkedHashMap<String, ToolCall>()
         val attachments = ArrayList<ChatAttachment>()
         var streaming = true
+        /** Leading startup notices not sorted yet: a line can arrive in pieces across chunks. */
+        val pending = StringBuilder()
+        var sawDiagnostic = false
+        var diagnosticsDone = false
     }
 
     private val entries = ArrayList<Entry>()
@@ -50,7 +54,10 @@ class FxTranscript(var conversationId: String = "") {
 
     /** Nothing is streaming any more (the turn ended, was stopped or the connection closed). */
     fun finishTurn() {
-        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.streaming = false
+        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
+            flushPending(it)
+            it.streaming = false
+        }
     }
 
     /** The prompt the app sent: ACP does not echo it live, so it is added here (history replay brings its own). */
@@ -60,7 +67,10 @@ class FxTranscript(var conversationId: String = "") {
         entry.attachments.addAll(attachments)
         entry.streaming = false
         // a reply that follows is a new message
-        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.streaming = false
+        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
+            flushPending(it)
+            it.streaming = false
+        }
         entries.add(entry)
     }
 
@@ -68,7 +78,10 @@ class FxTranscript(var conversationId: String = "") {
         val entry = entries.lastOrNull()?.takeIf {
             it.role == MessageRole.USER && it.streaming && (messageId == null || it.id == messageId)
         } ?: Entry(messageId ?: "fxu_" + UUID.randomUUID(), MessageRole.USER, System.currentTimeMillis()).also {
-            entries.lastOrNull { e -> e.role == MessageRole.ASSISTANT }?.streaming = false
+            entries.lastOrNull { e -> e.role == MessageRole.ASSISTANT }?.let { prev ->
+                flushPending(prev)
+                prev.streaming = false
+            }
             entries.add(it)
         }
         appendContent(entry, content)
@@ -78,7 +91,13 @@ class FxTranscript(var conversationId: String = "") {
         val last = entries.lastOrNull()
         val entry = last?.takeIf { it.role == MessageRole.ASSISTANT && it.streaming }
             ?: Entry("fxa_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis()).also { entries.add(it) }
-        appendContent(entry, content)
+        if (content != null && content.str("type") == "text") {
+            appendAgentText(entry, content.str("text").orEmpty())
+        } else {
+            // anything that is not text is real content: what was held back ends here
+            flushPending(entry)
+            appendContent(entry, content)
+        }
     }
 
     fun onThoughtChunk(content: JsonObject?) {
@@ -178,7 +197,10 @@ class FxTranscript(var conversationId: String = "") {
 
     /** An error the chat shows as the assistant's message (connection, prompt refused, process gone). */
     fun addError(title: String, detail: String) {
-        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.streaming = false
+        entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
+            flushPending(it)
+            it.streaming = false
+        }
         val entry = Entry("fxe_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis(), local = true)
         entry.text.append(title)
         if (detail.isNotBlank()) {
@@ -239,7 +261,7 @@ class FxTranscript(var conversationId: String = "") {
         id = entry.id,
         conversationId = conversationId,
         role = entry.role,
-        content = entry.text.toString(),
+        content = entry.text.toString() + entry.pending,
         thoughtText = entry.thought.toString().takeIf { it.isNotBlank() },
         toolCalls = entry.tools.values.toList(),
         isStreaming = entry.streaming && entry.role == MessageRole.ASSISTANT,
@@ -270,6 +292,63 @@ class FxTranscript(var conversationId: String = "") {
             }
             else -> content.str("text")?.let { entry.text.append(it) }
         }
+    }
+
+    /**
+     * fx writes its startup notices into the same agent text stream as the answer. While a reply has not
+     * started yet, whole lines are sorted: a diagnostic line goes to the thought block, the blank line after
+     * the notices is folded in too, and the first real line ends the interception (everything after it stays
+     * in the reply untouched). A line split across chunks waits in [Entry.pending].
+     */
+    private fun appendAgentText(entry: Entry, chunk: String) {
+        if (entry.diagnosticsDone) {
+            entry.text.append(chunk)
+            return
+        }
+        entry.pending.append(chunk)
+        var start = 0
+        while (true) {
+            val newline = entry.pending.indexOf('\n', start)
+            if (newline < 0) break
+            val line = entry.pending.substring(start, newline)
+            start = newline + 1
+            if (isStartupDiagnostic(line)) {
+                entry.thought.append(line).append('\n')
+                entry.sawDiagnostic = true
+                continue
+            }
+            if (line.isBlank() && entry.sawDiagnostic) {
+                entry.thought.append('\n')
+                entry.diagnosticsDone = true
+                break
+            }
+            entry.text.append(line).append('\n')
+            entry.diagnosticsDone = true
+            break
+        }
+        entry.pending.delete(0, start)
+        if (entry.diagnosticsDone) {
+            entry.text.append(entry.pending)
+            entry.pending.clear()
+        }
+    }
+
+    /** Ends the interception: what is still held goes to the thought block if it is a notice, else the reply. */
+    private fun flushPending(entry: Entry) {
+        if (entry.pending.isEmpty()) return
+        val rest = entry.pending.toString()
+        entry.pending.clear()
+        if (!entry.diagnosticsDone && isStartupDiagnostic(rest.trimEnd('\n'))) {
+            entry.thought.append(rest)
+        } else {
+            entry.text.append(rest)
+        }
+        entry.diagnosticsDone = true
+    }
+
+    private fun isStartupDiagnostic(line: String): Boolean {
+        val l = line.trimStart()
+        return l.startsWith("skill discovery warning:") || l.startsWith("[context] skill descriptions shortened:")
     }
 
     private fun attachmentLabel(a: ChatAttachment): String = when {

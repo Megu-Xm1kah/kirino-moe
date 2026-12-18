@@ -103,10 +103,15 @@ internal fun fxModeOf(options: List<FxConfigOption>): String? =
     options.firstOrNull { it.id == "mode" || it.category == "mode" }?.currentValue?.takeIf { it.isNotBlank() }
 
 private val FX_EFFORT_IDS = setOf("effort", "reasoning_effort", "reasoning", "thinking", "thought_level")
+private val FX_SPEED_IDS = setOf("fast", "speed", "fast_mode", "ultrafast")
 
 /** The reasoning effort option, when this fx advertises one (0.0.20 does not: effort is a launch flag there). */
 internal fun fxEffortOption(options: List<FxConfigOption>): FxConfigOption? =
     options.firstOrNull { it.category == "thought_level" || it.id in FX_EFFORT_IDS }
+
+/** The speed option, when this fx advertises one (0.0.20 does not: speed is a launch flag there). */
+internal fun fxSpeedOption(options: List<FxConfigOption>): FxConfigOption? =
+    options.firstOrNull { it.category == "speed" || it.id in FX_SPEED_IDS }
 
 /**
  * The model fx-ds runs when nothing was picked yet: the verified default of the pinned launcher config
@@ -235,17 +240,18 @@ class FxChatBackend(
         // instance already saved the switch
         publishCachedOptions()
         if (!changed) return
-        backendScope.launch {
-            if (synchronized(lock) { running.isNotEmpty() }) {
-                synchronized(lock) { providerReconnectPending = true }
-                return@launch
-            }
-            reconnectForProvider()
-        }
+        backendScope.launch { requestReconnect() }
     }
 
-    /** Drops the old provider's process and state (called only when nothing runs). */
-    private fun reconnectForProvider() {
+    /**
+     * Drops the old process and state for a launch flag (provider, effort or speed) it cannot change live.
+     * While a turn runs the reconnect waits for its end: the turn is never cancelled.
+     */
+    private fun requestReconnect() {
+        if (synchronized(lock) { running.isNotEmpty() }) {
+            synchronized(lock) { reconnectPending = true }
+            return
+        }
         cancelPermissions(null)
         disconnect()
         _state.value = FxState.IDLE
@@ -308,8 +314,8 @@ class FxChatBackend(
     private val transcripts = HashMap<String, FxTranscript>()
     private val loadedSessions = HashSet<String>()
     private val running = HashSet<String>()
-    /** A provider switch came while a turn ran: reconnect when it ends (never cancel it). */
-    private var providerReconnectPending = false
+    /** A launch flag changed while a turn ran: reconnect when it ends (never cancel it). */
+    private var reconnectPending = false
     /** Chats with a send already being prepared (the ACP session is being made): a second message queues. */
     private val sending = HashSet<String>()
     private val drainAfterStop = HashSet<String>()
@@ -375,7 +381,7 @@ class FxChatBackend(
         synchronized(lock) {
             running.clear()
             drainAfterStop.clear()
-            providerReconnectPending = false
+            reconnectPending = false
             transcripts.clear()
             loadedSessions.clear()
             queues.clear()
@@ -1119,6 +1125,8 @@ class FxChatBackend(
             _availableModels.value = listOf(AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model))
             _selectedModelId.value = model
             _efforts.value = emptyList()
+            // each provider keeps its own effort: the pill must follow the provider that was just picked
+            _effort.value = prefs.currentEffort()
             return
         }
         val options = fxOptionsForPicker(cached, prefs.currentModel(), prefs.currentEffort(), prefs.permissionMode.value)
@@ -1132,12 +1140,19 @@ class FxChatBackend(
         model?.currentValue?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
         val effort = effortOption(options)
         _efforts.value = effort?.options.orEmpty().map { it.value }
-        effort?.currentValue?.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+        if (effort != null) {
+            effort.currentValue.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+        } else {
+            _effort.value = prefs.currentEffort()
+        }
         syncEfforts()
     }
 
     private fun effortOption(options: List<FxConfigOption> = _configOptions.value): FxConfigOption? =
         fxEffortOption(options)
+
+    private fun speedOption(options: List<FxConfigOption> = _configOptions.value): FxConfigOption? =
+        fxSpeedOption(options)
 
     private fun syncEfforts() {
         val list = _efforts.value
@@ -1287,14 +1302,44 @@ class FxChatBackend(
     }
 
     fun selectEffort(effort: String) {
-        val value = effort.trim()
+        val value = FxPreferences.normalizeEffort(effort)
+        val changed = _effort.value != value
         _effort.value = value
         prefs.setEffort(value)
+        if (!changed) return
         backendScope.launch {
-            val sid = attachedId ?: return@launch
-            val id = effortOption()?.id.orEmpty()
-            if (id.isBlank() || isLocalId(sid) || !client.isOpen) return@launch
-            runCatching { applyConfigOption(sid, id, value) }
+            val option = effortOption()
+            if (option != null) {
+                // this fx takes the effort live
+                val sid = attachedId ?: return@launch
+                if (isLocalId(sid) || !client.isOpen) return@launch
+                runCatching { applyConfigOption(sid, option.id, value) }
+                return@launch
+            }
+            // fx takes the effort at launch: a new process is needed, but never under a running turn
+            requestReconnect()
+        }
+    }
+
+    /**
+     * Picks the speed (standard, fast, ultrafast): a launch flag, applied live only when the session
+     * advertises it, else by reconnecting when idle (a running turn is never cancelled).
+     */
+    fun setSpeed(value: String) {
+        val next = FxPreferences.normalizeSpeed(value)
+        val changed = prefs.currentSpeed() != next
+        prefs.setSpeed(next)
+        if (!changed) return
+        backendScope.launch {
+            val option = speedOption()
+            if (option != null) {
+                val sid = attachedId
+                if (sid == null || isLocalId(sid) || !client.isOpen) return@launch
+                if (option.options.any { it.value == next } &&
+                    runCatching { applyConfigOption(sid, option.id, next) }.isSuccess
+                ) return@launch
+            }
+            requestReconnect()
         }
     }
 
@@ -1332,8 +1377,9 @@ class FxChatBackend(
             store.currentConversation.value?.takeIf { it.id == id }?.let { store.currentConversation.value = it.copy(modelId = model) }
         }
         effort?.takeIf { it.isNotBlank() }?.let { value ->
-            prefs.setEffort(value)
-            _effort.value = value
+            val normalized = FxPreferences.normalizeEffort(value)
+            prefs.setEffort(normalized)
+            _effort.value = normalized
         }
         syncEfforts()
         if (attachedId == id && client.isOpen && !isLocalId(id)) {
@@ -1364,6 +1410,15 @@ class FxChatBackend(
         if (conv.agent != AgentKind.FX) return false
         sendNow(conv, content, attachments)
         return true
+    }
+
+    /** Sends fx's `/compact`: the agent summarizes the chat so far to free context space. */
+    fun sendCompact() {
+        if (_isStreaming.value) {
+            _toasts.tryEmit("Stop the reply first")
+            return
+        }
+        sendMessage("/compact")
     }
 
     private fun sendNow(conv: Conversation, content: String, attachments: List<ChatAttachment>) {
@@ -1446,14 +1501,14 @@ class FxChatBackend(
             publishRunning()
             publishMessages(sessionId)
             onTurnFinished()
-            // a provider switch waited for this turn: replace the connection now, without cancelling anything
+            // a launch flag switch waited for this turn: replace the connection now, without cancelling anything
             val reconnect = synchronized(lock) {
-                if (running.isEmpty() && providerReconnectPending) {
-                    providerReconnectPending = false
+                if (running.isEmpty() && reconnectPending) {
+                    reconnectPending = false
                     true
                 } else false
             }
-            if (reconnect) reconnectForProvider()
+            if (reconnect) requestReconnect()
             if (drain || forceDrain) drainQueue(sessionId)
         }
     }

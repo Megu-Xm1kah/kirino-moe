@@ -179,6 +179,63 @@ done
 	}
 }
 
+func TestLaunchFlagsAreForwarded(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"none", "?provider=nano", "nano\nacp\n--ask\n"},
+		{"effort", "?provider=nano&effort=high", "nano\nacp\n--ask\n--effort\nhigh\n"},
+		{"effort auto", "?provider=nano&effort=auto", "nano\nacp\n--ask\n"},
+		{"effort empty", "?provider=nano&effort=", "nano\nacp\n--ask\n"},
+		{"fast", "?provider=sail&fast=true", "sail\nacp\n--ask\n--fast\n"},
+		{"no fast", "?provider=nano&fast=false", "nano\nacp\n--ask\n--no-fast\n"},
+		{"ultrafast", "?provider=nano&ultrafast=true", "nano\nacp\n--ask\n--ultrafast\n"},
+		{"no ultrafast", "?provider=nano&ultrafast=false", "nano\nacp\n--ask\n--no-ultrafast\n"},
+		{"all", "?provider=nano&effort=max&fast=true&ultrafast=false",
+			"nano\nacp\n--ask\n--effort\nmax\n--fast\n--no-ultrafast\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			argsFile := filepath.Join(t.TempDir(), "args")
+			t.Setenv("FX_TEST_ARGS", argsFile)
+			m := NewManager(t.TempDir(), "")
+			m.BinPath = fakeFxDs(t, `printf '%s\n' "$@" > "$FX_TEST_ARGS"
+while IFS= read -r line; do :; done
+`)
+			_ = dial(t, testServer(t, m), tc.query, nil).Close()
+			if args := string(waitFile(t, argsFile, 5*time.Second)); args != tc.want {
+				t.Fatalf("launcher args = %q, want %q", args, tc.want)
+			}
+		})
+	}
+}
+
+func TestLaunchFlagsAreStrict(t *testing.T) {
+	m := NewManager(t.TempDir(), "")
+	srv := testServer(t, m)
+	for _, query := range []string{
+		"?provider=nano&effort=extreme",
+		"?provider=nano&effort=High",
+		"?provider=nano&effort=high&effort=low",
+		"?provider=nano&fast=1",
+		"?provider=nano&fast=yes",
+		"?provider=nano&fast=TRUE",
+		"?provider=nano&fast=true&fast=false",
+		"?provider=nano&ultrafast=",
+	} {
+		resp, err := http.Get(srv.URL + "/api/fx/acp" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%q: status %d, want 400 (body %s)", query, resp.StatusCode, body)
+		}
+	}
+}
+
 func TestNonJSONStdoutIsDropped(t *testing.T) {
 	m := NewManager(t.TempDir(), "")
 	m.BinPath = fakeFxDs(t, `printf 'launcher noise\n'

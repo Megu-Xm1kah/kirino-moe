@@ -60,9 +60,36 @@ sealed class FxIncoming {
 /** The ACP JSON dialect: unknown fields are kept out of the way, absent values stay absent. */
 internal val FxJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; isLenient = true }
 
-/** `GET /api/fx/acp?provider=nano|sail` on the bridge, as the WebSocket URL. */
-internal fun fxAcpUrl(base: HttpUrl, provider: String): HttpUrl =
-    dshRemoteUrl(base, "/api/fx/acp", listOf("provider" to FxPreferences.normalizeProvider(provider)))
+/**
+ * `GET /api/fx/acp` on the bridge, as the WebSocket URL: the provider plus the launch flags the fx process
+ * takes ([effort], [speed] as fast/ultrafast). The bridge allowlists every value; an effort it does not know
+ * (an ACP-only level) is left out rather than rejected.
+ */
+internal fun fxAcpUrl(
+    base: HttpUrl,
+    provider: String,
+    effort: String = "",
+    speed: String = FxPreferences.SPEED_STANDARD
+): HttpUrl {
+    val query = ArrayList<Pair<String, String>>()
+    query.add("provider" to FxPreferences.normalizeProvider(provider))
+    FxPreferences.launchEffort(effort).takeIf { it.isNotEmpty() }?.let { query.add("effort" to it) }
+    when (FxPreferences.normalizeSpeed(speed)) {
+        FxPreferences.SPEED_FAST -> {
+            query.add("fast" to "true")
+            query.add("ultrafast" to "false")
+        }
+        FxPreferences.SPEED_ULTRAFAST -> {
+            query.add("fast" to "false")
+            query.add("ultrafast" to "true")
+        }
+        else -> {
+            query.add("fast" to "false")
+            query.add("ultrafast" to "false")
+        }
+    }
+    return dshRemoteUrl(base, "/api/fx/acp", query)
+}
 
 /** One incoming text frame as an event (a response included: it is settled in order by the collector). */
 internal fun fxIncomingOf(o: JsonObject): FxIncoming? {
@@ -186,7 +213,8 @@ class FxAcpClient(private val prefs: FxPreferences) {
             val (bridgeUrl, bridgeToken) = prefs.bridgeTarget()
             val url = bridgeUrl.toHttpUrlOrNull()
                 ?: throw FxUnavailableException("The fx bridge is not configured: set the server URL and token in Settings.", disabled = true)
-            val wsUrl = fxAcpUrl(url, provider).toString().replaceFirst("http", "ws")
+            val wsUrl = fxAcpUrl(url, provider, prefs.currentEffort(), prefs.currentSpeed())
+                .toString().replaceFirst("http", "ws")
             Triple(url, bridgeToken, wsUrl)
         } catch (e: FxUnavailableException) {
             return@withLock Result.failure(e)
