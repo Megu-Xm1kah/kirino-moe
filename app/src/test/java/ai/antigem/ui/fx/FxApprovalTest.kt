@@ -24,21 +24,41 @@ class FxApprovalTest {
             FxPermissionOption("always", "Always allow", "allow_always"),
             FxPermissionOption("once", "Allow once", "allow_once")
         )
-        assertEquals("once", fxAllowOption(p)?.optionId)
+        assertEquals("once", fxOneTimeAllow(p)?.optionId)
+        assertEquals("always", fxAlwaysAllow(p)?.optionId)
         assertFalse(fxIsPermanentAllow(p))
         assertTrue(fxHasOneTimeAllow(p))
     }
 
     @Test fun onlyAPermanentAllowIsMarkedPermanent() {
         val p = pending(FxPermissionOption("always", "Always allow", "allow_always"))
-        assertEquals("always", fxAllowOption(p)?.optionId)
+        assertNull(fxOneTimeAllow(p))
+        assertEquals("always", fxAlwaysAllow(p)?.optionId)
         assertTrue(fxIsPermanentAllow(p))
         assertFalse(fxHasOneTimeAllow(p))
     }
 
     @Test fun aRejectOnlyRequestHasNoAllow() {
-        val p = pending(FxPermissionOption("no", "Deny", "reject_once"))
-        assertNull(fxAllowOption(p))
+        val p = pending(
+            FxPermissionOption("no", "Deny", "reject_once"),
+            FxPermissionOption("never", "Never allow", "reject_always")
+        )
+        assertNull(fxOneTimeAllow(p))
+        assertNull(fxAlwaysAllow(p))
+        assertEquals("no", fxRejectOption(p)?.optionId)
+        assertFalse(fxIsPermanentAllow(p))
+        assertFalse(fxHasOneTimeAllow(p))
+    }
+
+    @Test fun unknownAllowVariantsAreNeverMatched() {
+        // the backend answers allow_once through approveTool and allow_always by explicit option id:
+        // any other allow spelling must not become either button
+        val p = pending(
+            FxPermissionOption("session", "Allow for the session", "allow_session"),
+            FxPermissionOption("project", "Allow for the project", "allow_project")
+        )
+        assertNull(fxOneTimeAllow(p))
+        assertNull(fxAlwaysAllow(p))
         assertFalse(fxIsPermanentAllow(p))
         assertFalse(fxHasOneTimeAllow(p))
     }
