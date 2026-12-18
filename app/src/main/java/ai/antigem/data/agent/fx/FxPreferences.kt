@@ -12,11 +12,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * fx choices the app remembers: which provider a new connection runs ([PROVIDER_NANO] or [PROVIDER_SAIL]), the
  * model and effort picked last, and the ACP permission mode.
  *
- * fx runs on the selected machine's existing bridge, so its URL and token are read live from the active Box
- * ([BoxRegistry]) - never stored again here - with this phone's own bridge when no Box is configured. Reading
- * live matters: switching machines changes them at once, while a prefs flow would keep the old host.
+ * [remote] picks the machine this instance talks to, with no fallback: true is only the selected Box's bridge,
+ * false is only this phone's own bridge. The Box URL and token are read live from the active Box
+ * ([BoxRegistry]) so switching machines changes them at once.
+ *
+ * The provider/model/effort/mode choices are shared by both instances (they describe fx, not a machine); the
+ * connection, its sessions and its history live in each [FxChatBackend] instance.
  */
-class FxPreferences(context: Context) {
+class FxPreferences(context: Context, val remote: Boolean = false) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val registry: BoxRegistry get() = BoxRegistry.of(appContext)
@@ -28,16 +31,18 @@ class FxPreferences(context: Context) {
         return DshPreferences.legacyRemoteUrl(appContext).trim() to DshPreferences.legacyRemoteToken(appContext).trim()
     }
 
-    /** Whether a machine (Box) bridge is configured; otherwise this phone's own bridge is used. */
-    fun isBoxConfigured(): Boolean = boxBridge().first.isNotBlank()
+    /** The bridge this instance dials: the Box's for a remote one, this phone's otherwise. Never the other. */
+    private fun bridge(): Pair<String, String> {
+        val box = boxBridge()
+        return bridgeFor(remote, box.first, box.second, AuthPreferences.currentBridgeHttpUrl)
+    }
 
-    /** The bridge to dial: the active Box's, or this phone's own bridge when no Box is configured. */
-    fun bridgeUrl(): String = boxBridge().first.ifBlank { AuthPreferences.currentBridgeHttpUrl.trim() }
+    fun bridgeUrl(): String = bridge().first
 
-    /** The bridge token: the Box's, or blank for this phone's bridge (its loopback routes need none). */
-    fun bridgeToken(): String = if (isBoxConfigured()) boxBridge().second else ""
+    /** The bridge token: the Box's for a remote instance, blank on this phone (its loopback routes need none). */
+    fun bridgeToken(): String = bridge().second
 
-    /** Whether a bridge (a Box's or this phone's) can be dialed at all. */
+    /** Whether a bridge can be dialed at all (a remote instance needs a configured Box). */
     fun isBridgeConfigured(): Boolean = bridgeUrl().isNotBlank()
 
     private val _provider = MutableStateFlow(normalizeProvider(prefs.getString(KEY_PROVIDER, null)))
@@ -49,6 +54,9 @@ class FxPreferences(context: Context) {
         prefs.edit().putString(KEY_PROVIDER, provider).apply()
         _provider.value = provider
     }
+
+    /** The provider as saved now: the phone and Box instances share one file, so a flow can lag behind it. */
+    fun currentProvider(): String = normalizeProvider(prefs.getString(KEY_PROVIDER, null))
 
     private val _model = MutableStateFlow(prefs.getString(KEY_MODEL, "").orEmpty())
     /** The ACP model id picked last; blank = the agent's own choice. */
@@ -83,6 +91,9 @@ class FxPreferences(context: Context) {
         _permissionMode.value = value
     }
 
+    /** The permission mode as saved now (see [currentProvider]). */
+    fun currentPermissionMode(): String = normalizeMode(prefs.getString(KEY_PERMISSION_MODE, null))
+
     companion object {
         const val PROVIDER_NANO = "nano"
         const val PROVIDER_SAIL = "sail"
@@ -98,6 +109,13 @@ class FxPreferences(context: Context) {
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
         private const val KEY_PERMISSION_MODE = "permission_mode"
+
+        /**
+         * The bridge URL and token for one instance: a remote one takes only the Box's, a phone one only this
+         * phone's (and no token: its loopback routes need none). A missing Box is never replaced by the phone.
+         */
+        fun bridgeFor(remote: Boolean, boxUrl: String, boxToken: String, phoneUrl: String): Pair<String, String> =
+            if (remote) boxUrl.trim() to boxToken.trim() else phoneUrl.trim() to ""
 
         /** Unknown or missing values fall back to the safe choice: nano and ask. */
         fun normalizeProvider(value: String?): String {

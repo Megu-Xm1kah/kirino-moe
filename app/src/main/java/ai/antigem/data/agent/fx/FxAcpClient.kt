@@ -152,7 +152,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
                 finish(c, FxIncoming.Closed(hint, disabled = disabled, outdated = outdated))
             }
         }
-        val request = if (prefs.isBoxConfigured()) {
+        val request = if (prefs.remote) {
             dshApplyAuth(Request.Builder().url(wsUrl), base, token)
         } else {
             // this phone's own bridge: loopback routes need no token

@@ -1,5 +1,7 @@
 package ai.antigem.data.agent.fx
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -89,5 +91,48 @@ class FxAcpClientTest {
         assertNotNull(event)
         event as FxIncoming.Request
         assertTrue(event.params.isEmpty())
+    }
+
+    @Test
+    fun bridgeFor_neverFallsBackToTheOtherMachine() {
+        assertEquals("https://box" to "box-token", FxPreferences.bridgeFor(true, " https://box ", " box-token ", "http://phone"))
+        assertEquals("http://phone" to "", FxPreferences.bridgeFor(false, "https://box", "box-token", " http://phone "))
+        // a remote instance without a Box has no bridge at all (never the phone)
+        assertEquals("" to "", FxPreferences.bridgeFor(true, "", "box-token", "http://phone"))
+        assertEquals("" to "box-token", FxPreferences.bridgeFor(true, " ", "box-token", "http://phone"))
+        // a phone instance never borrows the Box
+        assertEquals("http://phone" to "", FxPreferences.bridgeFor(false, "https://box", "box-token", "http://phone"))
+    }
+
+    @Test
+    fun sessionParams_carryTheMcpServersAndTheOptionalSystemPrompt() {
+        val servers = JsonArray(listOf(buildJsonObject {
+            put("type", "http")
+            put("name", "antigem_team")
+            put("url", "http://127.0.0.1:4196/team/s/t")
+            put("headers", JsonArray(listOf(buildJsonObject {
+                put("name", "X-Device-Id")
+                put("value", "device-1")
+            })))
+        }))
+        val plain = fxSessionParams("/work", servers, persona = null, supportsSystemPrompt = true)
+        assertEquals("/work", (plain["cwd"] as JsonPrimitive).content)
+        assertEquals(servers, plain["mcpServers"])
+        assertNull(plain["systemPrompt"])
+        assertNull(plain["sessionId"])
+
+        val team = fxSessionParams("/work", servers, persona = "You are Ada.", supportsSystemPrompt = true, sessionId = "s1")
+        assertEquals("s1", (team["sessionId"] as JsonPrimitive).content)
+        val prompt = team["systemPrompt"] as JsonObject
+        assertEquals("append", (prompt["mode"] as JsonPrimitive).content)
+        val block = (prompt["content"] as JsonArray).single() as JsonObject
+        assertEquals("text", (block["type"] as JsonPrimitive).content)
+        assertEquals("You are Ada.", (block["text"] as JsonPrimitive).content)
+    }
+
+    @Test
+    fun sessionParams_dropTheSystemPromptWhenUnsupportedOrBlank() {
+        assertNull(fxSessionParams("/w", JsonArray(emptyList()), "persona", supportsSystemPrompt = false)["systemPrompt"])
+        assertNull(fxSessionParams("/w", JsonArray(emptyList()), "   ", supportsSystemPrompt = true)["systemPrompt"])
     }
 }

@@ -50,7 +50,37 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+
+/** The ACP `systemPrompt` (append mode) that carries a team member's persona into its fx session. */
+internal fun fxSystemPrompt(persona: String): JsonObject = buildJsonObject {
+    put("mode", "append")
+    putJsonArray("content") {
+        add(buildJsonObject {
+            put("type", "text")
+            put("text", persona)
+        })
+    }
+}
+
+/**
+ * The params of `session/new` ([sessionId] null) or `session/load` / `session/resume`: the working folder, the
+ * ACP MCP servers (HTTP objects with their headers: credentials, never logged) and the team persona when the
+ * agent advertises a system prompt.
+ */
+internal fun fxSessionParams(
+    cwd: String,
+    mcpServers: JsonArray,
+    persona: String?,
+    supportsSystemPrompt: Boolean,
+    sessionId: String? = null
+): JsonObject = buildJsonObject {
+    sessionId?.let { put("sessionId", it) }
+    put("cwd", cwd)
+    put("mcpServers", mcpServers)
+    if (supportsSystemPrompt && !persona.isNullOrBlank()) put("systemPrompt", fxSystemPrompt(persona))
+}
 
 /** How usable the fx bridge is, as the chat and settings show it. */
 enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
@@ -128,8 +158,9 @@ class FxChatBackend(
     /** Switches the provider; the next connection runs the other fx process. */
     fun setProvider(value: String) {
         val next = FxPreferences.normalizeProvider(value)
-        if (prefs.provider.value == next) return
+        val changed = prefs.currentProvider() != next
         prefs.setProvider(next)
+        if (!changed) return
         backendScope.launch {
             val sid = attachedId
             if (sid != null && synchronized(lock) { sid in running }) {
@@ -216,6 +247,15 @@ class FxChatBackend(
     private val sessionModes = HashMap<String, List<FxMode>>()
     private val sessionModeIds = HashMap<String, String>()
     private val chosenModel = HashMap<String, Pair<String, String?>>()
+    /**
+     * Team context per session: the member's persona and the ACP MCP servers (HTTP objects with headers) its
+     * fx process connects to. In memory only, per backend instance: they carry credentials and belong to one
+     * machine's connection.
+     */
+    private class FxTeamContext(val persona: String, val servers: JsonArray)
+    private val teamContexts = HashMap<String, FxTeamContext>()
+    /** Sessions whose persona already went in a prompt (only when fx has no systemPrompt support). */
+    private val personaSent = HashSet<String>()
     private var agentCapabilities: JsonObject? = null
     private var sessionCapabilities: JsonObject? = null
 
@@ -255,6 +295,8 @@ class FxChatBackend(
             queues.clear()
             localConversations.clear()
             lastServerList = emptyList()
+            teamContexts.clear()
+            personaSent.clear()
         }
         _conversations.value = emptyList()
         _messages.value = emptyList()
@@ -295,7 +337,9 @@ class FxChatBackend(
 
     override fun onAppForegrounded() {
         if (!started || !prefs.isBridgeConfigured()) return
-        if (DshPreferences.isAutoConnectCloud(application)) refreshSessions()
+        // a remote instance must not wake a suspended Box behind the user's back
+        if (prefs.remote && !DshPreferences.isAutoConnectCloud(application)) return
+        refreshSessions()
     }
 
     private fun disconnect() {
@@ -316,7 +360,7 @@ class FxChatBackend(
         sessionLock.withLock {
             if (client.isOpen && initialized && connectedUrl == url) return
             _state.value = FxState.CHECKING
-            client.connect(prefs.provider.value).onFailure { e ->
+            client.connect(prefs.currentProvider()).onFailure { e ->
                 _state.value = when {
                     e is FxUnavailableException && e.disabled -> FxState.DISABLED
                     e is FxUnavailableException && e.outdated -> FxState.OUTDATED
@@ -664,11 +708,7 @@ class FxChatBackend(
             return@withLock id
         }
         transcriptOf(id).reset(id)
-        val params = buildJsonObject {
-            put("sessionId", id)
-            put("cwd", cwdOf(conv))
-            put("mcpServers", JsonArray(emptyList()))
-        }
+        val params = sessionParams(id, cwdOf(conv), withSessionId = true)
         val canLoad = (agentCapabilities?.get("loadSession") as? JsonPrimitive)?.booleanOrNull == true
         val canResume = sessionCapabilities?.containsKey("resume") == true
         val result = when {
@@ -690,10 +730,7 @@ class FxChatBackend(
         if (!isLocalId(conv.id)) return openSession(conv)
         return sessionLock.withLock {
             val localId = conv.id
-            val result = client.request("session/new", buildJsonObject {
-                put("cwd", cwdOf(conv))
-                put("mcpServers", JsonArray(emptyList()))
-            }, 60_000)
+            val result = client.request("session/new", sessionParams(localId, cwdOf(conv), withSessionId = false), 60_000)
             val sessionId = result.obj().str("sessionId") ?: throw FxRpcException("fx did not name the new session")
             adoptSession(localId, sessionId)
             applySessionConfig(sessionId, result)
@@ -713,6 +750,8 @@ class FxChatBackend(
             transcripts[sessionId] = (transcripts.remove(localId) ?: FxTranscript(localId)).also { it.retag(sessionId) }
             queues[sessionId] = queues.remove(localId).orEmpty().toMutableList()
             chosenModel.remove(localId)?.let { chosenModel[sessionId] = it }
+            teamContexts.remove(localId)?.let { teamContexts[sessionId] = it }
+            if (personaSent.remove(localId)) personaSent.add(sessionId)
             if (attachedId == localId) attachedId = sessionId
             localConversations[sessionId] = conv.copy(id = sessionId, sessionId = sessionId)
             localConversations.remove(localId)
@@ -723,6 +762,75 @@ class FxChatBackend(
         publishConversations()
         publishMessages(sessionId)
         publishQueue()
+    }
+
+    // ------------------------------------------------------------------ team context
+
+    private fun teamContextOf(id: String): FxTeamContext? = synchronized(lock) { teamContexts[id] }
+
+    /** Whether this fx advertises a system prompt (its persona can ride in session/new instead of the first prompt). */
+    private fun supportsSystemPrompt(): Boolean = sessionCapabilities?.containsKey("systemPrompt") == true
+
+    /**
+     * The team member's persona and MCP servers for chat [id], set before its first send (the persona goes to fx
+     * as a system prompt, the servers as ACP HTTP MCP servers on session/new and every load).
+     *
+     * A session that is already loaded is loaded again with them (its history replays, so nothing is lost); a
+     * running one gets them on its next load. They are kept per session and follow it when a fresh chat gets its
+     * ACP id; they are dropped with the chat and never persisted or logged (the servers carry credentials).
+     */
+    fun setTeamContext(id: String, persona: String, servers: JsonArray) {
+        val key = id.trim()
+        if (key.isEmpty()) return
+        synchronized(lock) { teamContexts[key] = FxTeamContext(persona.trim(), servers) }
+        backendScope.launch {
+            val reload = sessionLock.withLock {
+                val loaded = synchronized(lock) { key in loadedSessions && key !in running }
+                if (loaded) {
+                    runCatching { client.request("session/close", buildJsonObject { put("sessionId", key) }, 15_000) }
+                    synchronized(lock) {
+                        loadedSessions.remove(key)
+                        personaSent.remove(key)
+                    }
+                    transcriptOf(key).reset(key)
+                }
+                loaded
+            }
+            if (reload) {
+                runCatching { openSession(conversationOf(key)) }
+                    .onFailure { _conversationError.value = it.message }
+            }
+        }
+    }
+
+    /** Drops a chat's team context (its persona and servers) when the chat goes. */
+    fun clearTeamContext(id: String) {
+        synchronized(lock) {
+            teamContexts.remove(id)
+            personaSent.remove(id)
+        }
+    }
+
+    /** session/new or session/load params for [id]: its team servers and persona, plus the bridge's capabilities. */
+    private fun sessionParams(id: String, cwd: String, withSessionId: Boolean): JsonObject {
+        val context = teamContextOf(id)
+        return fxSessionParams(
+            cwd = cwd,
+            mcpServers = context?.servers ?: JsonArray(emptyList()),
+            persona = context?.persona,
+            supportsSystemPrompt = supportsSystemPrompt(),
+            sessionId = id.takeIf { withSessionId }
+        )
+    }
+
+    /**
+     * A persona for the next prompt, only when fx takes no system prompt: sent once per session as its own
+     * text block. Null when fx already got it at session creation (or there is no team context).
+     */
+    private fun takePersonaForPrompt(sessionId: String): String? {
+        if (supportsSystemPrompt()) return null
+        val persona = teamContextOf(sessionId)?.persona?.takeIf { it.isNotBlank() } ?: return null
+        synchronized(lock) { return if (personaSent.add(sessionId)) persona else null }
     }
 
     // ------------------------------------------------------------------ config options
@@ -815,7 +923,7 @@ class FxChatBackend(
     private suspend fun applyChatConfig(sessionId: String) {
         // the process holds one provider's key: a loaded chat saved on the other provider follows the selection
         val providerOption = configOf(sessionId).firstOrNull { it.id == "provider" }
-        val wantedProvider = when (prefs.provider.value) {
+        val wantedProvider = when (prefs.currentProvider()) {
             FxPreferences.PROVIDER_SAIL -> "sail"
             else -> "nanogpt-custom"
         }
@@ -836,7 +944,7 @@ class FxChatBackend(
         if (!effort.isNullOrBlank() && effortId.isNotBlank() && effort != currentConfigValue(sessionId, effortId)) {
             runCatching { applyConfigOption(sessionId, effortId, effort) }
         }
-        val mode = prefs.permissionMode.value
+        val mode = prefs.currentPermissionMode()
         val currentMode = synchronized(lock) { sessionModeIds[sessionId] }.orEmpty()
         if (mode.isNotBlank() && mode != currentMode) {
             runCatching {
@@ -1032,7 +1140,7 @@ class FxChatBackend(
             val transcript = transcriptOf(sessionId)
             publishRunning()
             publishMessages(sessionId)
-            val blocks = promptBlocks(text, attachments)
+            val blocks = promptBlocks(text, attachments, takePersonaForPrompt(sessionId))
             val result = client.request("session/prompt", buildJsonObject {
                 put("sessionId", sessionId)
                 put("prompt", JsonArray(blocks))
@@ -1065,7 +1173,7 @@ class FxChatBackend(
         backendScope.launch { send(conv, next.text, next.attachments) }
     }
 
-    private suspend fun promptBlocks(text: String, attachments: List<ChatAttachment>): List<JsonObject> {
+    private suspend fun promptBlocks(text: String, attachments: List<ChatAttachment>, persona: String? = null): List<JsonObject> {
         val blocks = ArrayList<JsonObject>()
         // the app's hidden context (global context, memory) goes in front of what was typed; fx names the chat
         // after its first lines, so the typed text goes first and the context after it as its own block
@@ -1077,6 +1185,8 @@ class FxChatBackend(
         } else if (text.isNotBlank()) {
             blocks.add(textBlock(text))
         }
+        // a team persona fx has no system prompt for goes with the first prompt
+        if (!persona.isNullOrBlank()) blocks.add(textBlock(persona))
         for (attachment in attachments) attachmentBlocks(attachment, blocks)
         if (blocks.isEmpty()) blocks.add(textBlock("See the attached file."))
         return blocks
@@ -1152,12 +1262,28 @@ class FxChatBackend(
         if (mime.isNotBlank()) put("mimeType", mime)
     }
 
+    /**
+     * Cancels [id]'s running turn and denies its waiting permissions, only when this backend runs that session:
+     * another chat's (or another machine's) session is never touched. A fresh chat with no ACP session yet does
+     * nothing.
+     */
+    fun interrupt(id: String) {
+        val target = id.trim()
+        if (target.isBlank() || isLocalId(target)) return
+        if (!synchronized(lock) { target in running || target in loadedSessions }) return
+        backendScope.launch {
+            cancelPermissions(target)
+            if (client.isOpen) client.notify("session/cancel", buildJsonObject { put("sessionId", target) })
+        }
+    }
+
     override fun stopStreaming() {
         val sessionId = attachedId ?: return
-        cancelPermissions(sessionId)
-        // a fresh chat has no ACP session yet: nothing to cancel on the agent
-        if (isLocalId(sessionId)) return
-        client.notify("session/cancel", buildJsonObject { put("sessionId", sessionId) })
+        if (isLocalId(sessionId)) {
+            cancelPermissions(sessionId)
+            return
+        }
+        interrupt(sessionId)
     }
 
     // ------------------------------------------------------------------ queue
@@ -1235,7 +1361,7 @@ class FxChatBackend(
         }
         val temp = FxAcpClient(prefs)
         return try {
-            temp.connect(prefs.provider.value).getOrThrow()
+            temp.connect(prefs.currentProvider()).getOrThrow()
             val transcript = FxTranscript(id)
             coroutineScope {
                 val collector = launch {
@@ -1260,11 +1386,14 @@ class FxChatBackend(
                 try {
                     temp.request("initialize", initializeParams(), 30_000)
                     val conv = conversationOf(id)
-                    temp.request("session/load", buildJsonObject {
-                        put("sessionId", id)
-                        put("cwd", cwdOf(conv))
-                        put("mcpServers", JsonArray(emptyList()))
-                    }, 120_000)
+                    // a read-only load: no team MCP servers are started for an export
+                    temp.request("session/load", fxSessionParams(
+                        cwd = cwdOf(conv),
+                        mcpServers = JsonArray(emptyList()),
+                        persona = null,
+                        supportsSystemPrompt = false,
+                        sessionId = id
+                    ), 120_000)
                 } finally {
                     // closing the socket ends the channel; the collector still reads every replayed update
                     temp.close()
@@ -1315,6 +1444,8 @@ class FxChatBackend(
                 queues.remove(id)
                 running.remove(id)
                 loadedSessions.remove(id)
+                teamContexts.remove(id)
+                personaSent.remove(id)
                 permissions.entries.removeAll { it.value.sessionId == id }
             }
             _pendingPermissions.value = synchronized(lock) { permissions.values.toList() }
@@ -1345,7 +1476,7 @@ class FxChatBackend(
     private fun cwdOf(conv: Conversation): String {
         workspacePath(conv)?.let { return it }
         // the phone's project path means nothing on a Box: its bridge root is the one path that exists there
-        if (!prefs.isBoxConfigured()) {
+        if (!prefs.remote) {
             ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path?.takeIf { it.isNotBlank() }?.let { return it }
         }
         return "/"
