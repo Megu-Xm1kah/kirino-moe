@@ -84,6 +84,49 @@ internal fun parseFxFrame(text: String): FxIncoming? =
     runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull()?.let { fxIncomingOf(it) }
 
 /**
+ * Requests waiting for an answer, and answers already received but not yet settled by the ordered collector.
+ * A disconnect fails only the requests with no answer; answers still queued stay for the collector, and a
+ * collector being replaced drops the rest so no caller waits forever.
+ */
+internal class FxResponseInbox<T : Any> {
+    private val pending = ConcurrentHashMap<Long, T>()
+    private val settling = ConcurrentHashMap<Long, T>()
+
+    fun add(id: Long, value: T) {
+        pending[id] = value
+    }
+
+    /** An answer frame arrived: it waits for the collector, in stream order. */
+    fun received(id: Long) {
+        pending.remove(id)?.let { settling[id] = it }
+    }
+
+    /** The collector reached the answer: its caller gets it. */
+    fun settle(id: Long): T? = settling.remove(id) ?: pending.remove(id)
+
+    /** The request ended (timeout, cancellation): forget it. */
+    fun forget(id: Long) {
+        pending.remove(id)
+        settling.remove(id)
+    }
+
+    /** Unanswered requests of a connection that ended. */
+    fun failPending(select: (T) -> Boolean): List<T> = take(pending, select)
+
+    /** Answers the collector never settled (it is being replaced): they must not wait forever. */
+    fun dropSettling(select: (T) -> Boolean = { true }): List<T> = take(settling, select)
+
+    private fun take(map: ConcurrentHashMap<Long, T>, select: (T) -> Boolean): List<T> {
+        val taken = ArrayList<T>()
+        for (key in map.keys.toList()) {
+            val value = map[key] ?: continue
+            if (select(value) && map.remove(key) != null) taken.add(value)
+        }
+        return taken
+    }
+}
+
+/**
  * The ACP side of an fx chat: one authenticated WebSocket to the bridge's `/api/fx/acp` (which runs one fx
  * process per connection), carrying one raw JSON-RPC object per text frame both ways.
  *
@@ -114,9 +157,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
 
     private val nextId = AtomicLong(1)
     private val nextConnId = AtomicLong(1)
-    private val pending = ConcurrentHashMap<Long, Pending>()
-    /** Responses already received but not yet settled by the ordered collector: a disconnect must not fail them. */
-    private val settling = ConcurrentHashMap<Long, Pending>()
+    private val inbox = FxResponseInbox<Pending>()
     private val connectLock = Mutex()
 
     private class Pending(val conn: Conn, val deferred: CompletableDeferred<JsonElement>)
@@ -215,7 +256,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val socket = c.socket ?: throw FxRpcException("The fx connection is not open")
         val id = nextId.getAndIncrement()
         val deferred = CompletableDeferred<JsonElement>()
-        pending[id] = Pending(c, deferred)
+        inbox.add(id, Pending(c, deferred))
         val frame = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", id)
@@ -223,14 +264,13 @@ class FxAcpClient(private val prefs: FxPreferences) {
             put("params", params)
         }
         if (!socket.send(frame.toString())) {
-            pending.remove(id)
+            inbox.forget(id)
             throw FxRpcException("Could not send to fx")
         }
         return try {
             if (timeoutMs == null) deferred.await() else withTimeout(timeoutMs) { deferred.await() }
         } finally {
-            pending.remove(id)
-            settling.remove(id)
+            inbox.forget(id)
         }
     }
 
@@ -292,7 +332,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val event = fxIncomingOf(o) ?: return
         // a received response is kept apart until the collector settles it: the socket ending
         // must not turn it into a failure first
-        if (event is FxIncoming.Response) pending.remove(event.id)?.let { settling[event.id] = it }
+        if (event is FxIncoming.Response) inbox.received(event.id)
         c.events.trySend(event)
     }
 
@@ -301,7 +341,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
      * update fx sent before the response was handled first.
      */
     fun settle(response: FxIncoming.Response) {
-        val waiting = settling.remove(response.id) ?: pending.remove(response.id) ?: return
+        val waiting = inbox.settle(response.id) ?: return
         val error = response.error
         if (error != null) {
             waiting.deferred.completeExceptionally(FxRpcException(error.message, error.code, error.data))
@@ -327,16 +367,20 @@ class FxAcpClient(private val prefs: FxPreferences) {
     /** Fails only the requests sent on [c]: a late callback of an old socket never touches the new one. */
     private fun failPending(c: Conn, reason: String, includeSettling: Boolean = false) {
         val error = FxRpcException(reason)
-        fun fail(map: ConcurrentHashMap<Long, Pending>) {
-            for (key in map.keys.toList()) {
-                val waiting = map[key] ?: continue
-                if (waiting.conn === c) map.remove(key)?.deferred?.completeExceptionally(error)
-            }
-        }
-        fail(pending)
+        inbox.failPending { it.conn === c }.forEach { it.deferred.completeExceptionally(error) }
         // a response already in the ordered stream still settles normally; only an intentional
         // close discards it
-        if (includeSettling) fail(settling)
+        if (includeSettling) inbox.dropSettling { it.conn === c }.forEach { it.deferred.completeExceptionally(error) }
+    }
+
+    /**
+     * A collector is being replaced: answers it had not settled yet (from connections other than the live
+     * one) are failed, so a prompt that already got its reply cannot wait forever.
+     */
+    internal fun failUnsettled(reason: String) {
+        val live = conn
+        val error = FxRpcException(reason)
+        inbox.dropSettling { it.conn !== live }.forEach { it.deferred.completeExceptionally(error) }
     }
 
     companion object {

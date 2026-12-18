@@ -176,4 +176,65 @@ class FxAcpClientTest {
         assertTrue(!FxChatBackend.isPhoneOnlyPath("/root/projects/kirino"))
         assertTrue(!FxChatBackend.isPhoneOnlyPath("/home/user"))
     }
+
+    @Test
+    fun configOnlyFullAccessRestoreIsNotAsk() {
+        // a restored session that only reports its mode through configOptions, without modes metadata
+        val restored = listOf(FxConfigOption(id = "mode", name = "Session Mode", category = "mode", currentValue = "full-access"))
+        val current = fxModeOf(restored)
+        assertEquals("full-access", current)
+        // Ask must be switched (or the prompt refused) before anything runs
+        assertEquals(FxModeAction.SET, fxModeAction("ask", current.orEmpty(), listOf("ask", "auto", "full-access")))
+        assertEquals(FxModeAction.REFUSE, fxModeAction("ask", current.orEmpty(), emptyList()))
+        assertNull(fxModeOf(emptyList()))
+    }
+
+    @Test
+    fun permissionMatching_explicitAndCrossChat() {
+        // no expected id: only the chat on screen
+        assertTrue(FxChatBackend.permissionMatches("s1", null, "s1"))
+        assertTrue(!FxChatBackend.permissionMatches("s2", null, "s1"))
+        assertTrue(!FxChatBackend.permissionMatches("s1", null, null))
+        // explicit id: that session, attached or not (a background Jarvis approval)
+        assertTrue(FxChatBackend.permissionMatches("s2", "s2", "s1"))
+        assertTrue(FxChatBackend.permissionMatches("s2", "s2", null))
+        assertTrue(!FxChatBackend.permissionMatches("s1", "s2", "s1"))
+        // a blank id never matches
+        assertTrue(!FxChatBackend.permissionMatches("s1", "", "s1"))
+    }
+
+    @Test
+    fun aReceivedAnswerSurvivesADisconnectAndSettlesInOrder() {
+        val inbox = FxResponseInbox<String>()
+        inbox.add(1L, "reply")
+        inbox.received(1L)
+        // the socket ended: an answer already received is not a failure
+        assertTrue(inbox.failPending { true }.isEmpty())
+        assertEquals("reply", inbox.settle(1L))
+        assertNull(inbox.settle(1L))
+    }
+
+    @Test
+    fun aReplacedCollectorDropsQueuedAnswers() {
+        val inbox = FxResponseInbox<String>()
+        inbox.add(1L, "reply")
+        inbox.received(1L)
+        // the collector was replaced before it settled the queued answer: it must not wait forever
+        assertEquals(listOf("reply"), inbox.dropSettling())
+        assertNull(inbox.settle(1L))
+    }
+
+    @Test
+    fun unansweredRequestsFailOnDisconnect() {
+        val inbox = FxResponseInbox<String>()
+        inbox.add(2L, "waiting")
+        assertEquals(listOf("waiting"), inbox.failPending { true })
+        assertNull(inbox.settle(2L))
+        // an intentional close forgets both kinds
+        inbox.add(3L, "again")
+        inbox.received(3L)
+        inbox.forget(3L)
+        assertTrue(inbox.failPending { true }.isEmpty())
+        assertTrue(inbox.dropSettling().isEmpty())
+    }
 }

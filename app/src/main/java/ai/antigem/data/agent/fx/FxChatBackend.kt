@@ -94,6 +94,13 @@ internal fun fxModeAction(requested: String, current: String, available: List<St
     else -> FxModeAction.SET
 }
 
+/**
+ * The ACP mode an option list reports (the "mode" select), or null when it has none. Used for live option
+ * updates and for session loading alike, so a restored full-access session is never read as Ask.
+ */
+internal fun fxModeOf(options: List<FxConfigOption>): String? =
+    options.firstOrNull { it.id == "mode" || it.category == "mode" }?.currentValue?.takeIf { it.isNotBlank() }
+
 /** How usable the fx bridge is, as the chat and settings show it. */
 enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
 
@@ -235,8 +242,6 @@ class FxChatBackend(
     @Volatile private var started = false
     @Volatile private var initialized = false
     @Volatile private var attachedId: String? = null
-    /** Stop was pressed: the next Start is explicit and may dial the Box even with auto-connect off. */
-    @Volatile private var stoppedByUser = false
     private var eventJob: Job? = null
     private var listJob: Job? = null
     private var skillsJob: Job? = null
@@ -277,21 +282,20 @@ class FxChatBackend(
 
     // ------------------------------------------------------------------ lifecycle
 
-    /** fx is enabled: read its chats and keep the bridge connection for this session. */
-    fun start() {
+    /**
+     * fx is enabled. [explicit] is a user's Start: it may dial the Box even with auto-connect off.
+     * Every background start (the default) respects auto-connect for a remote instance.
+     */
+    fun start(explicit: Boolean = false) {
         val retry = _state.value != FxState.READY && _state.value != FxState.CHECKING
         if (started && !retry) return
-        val manual = stoppedByUser
-        stoppedByUser = false
-        val first = !started
         started = true
         refreshSkills()
         if (!prefs.isBridgeConfigured()) {
             _state.value = FxState.IDLE
             return
         }
-        // a background start on the Box respects auto-connect; an explicit Start (or a retry) does not
-        if (prefs.remote && first && !manual && !DshPreferences.isAutoConnectCloud(application)) {
+        if (!explicit && prefs.remote && !DshPreferences.isAutoConnectCloud(application)) {
             _state.value = FxState.IDLE
             return
         }
@@ -302,7 +306,6 @@ class FxChatBackend(
     /** fx was turned off: close the process and forget its chats. */
     fun stop() {
         started = false
-        stoppedByUser = true
         attachedId = null
         listJob?.cancel(); listJob = null
         skillsJob?.cancel(); skillsJob = null
@@ -364,8 +367,10 @@ class FxChatBackend(
     }
 
     private fun disconnect() {
-        eventJob?.cancel(); eventJob = null
+        // close first: it fails every waiting reply (queued ones included), so none waits on a collector
+        // that is about to be cancelled
         client.close()
+        eventJob?.cancel(); eventJob = null
         initialized = false
         agentCapabilities = null
         sessionCapabilities = null
@@ -400,6 +405,8 @@ class FxChatBackend(
                 _modeId.value = ""
                 _availableModels.value = emptyList()
                 _efforts.value = emptyList()
+                // a reply already queued but not settled must not wait forever once its collector is replaced
+                client.failUnsettled("The fx connection was replaced")
                 eventJob?.cancel()
                 eventJob = backendScope.launch { client.events().collect { handleIncoming(it) } }
             }
@@ -556,7 +563,8 @@ class FxChatBackend(
         // A request nobody answers is denied: the turn is not left waiting forever.
         backendScope.launch {
             delay(PERMISSION_TIMEOUT_MS)
-            if (synchronized(lock) { permissions.containsKey(cardId) }) answerPermission(cardId, requireAttached = false) { null }
+            val pending = synchronized(lock) { permissions.remove(cardId) } ?: return@launch
+            respondPermission(pending) { null }
         }
     }
 
@@ -566,14 +574,30 @@ class FxChatBackend(
         })
     }
 
-    private fun answerPermission(cardId: String, requireAttached: Boolean = true, pick: (FxPendingPermission) -> String?) {
-        val pending = synchronized(lock) { permissions[cardId] } ?: return
-        if (requireAttached && pending.sessionId != attachedId) {
-            // a card of another chat (or a stale panel) is never answered from here
+    /**
+     * Answers a waiting permission after an atomic match and removal. [expectedSessionId] null means the
+     * chat on screen; an explicit id must match the pending session even when it is not attached.
+     */
+    private fun answerPermission(cardId: String, expectedSessionId: String?, pick: (FxPendingPermission) -> String?) {
+        var mismatch = false
+        val pending = synchronized(lock) {
+            val current = permissions[cardId] ?: return
+            if (!permissionMatches(current.sessionId, expectedSessionId, attachedId)) {
+                mismatch = true
+                null
+            } else {
+                permissions.remove(cardId)
+            }
+        }
+        if (mismatch) {
             _toasts.tryEmit("That permission belongs to another chat: open it to answer.")
             return
         }
-        synchronized(lock) { permissions.remove(cardId) }
+        if (pending == null) return
+        respondPermission(pending, pick)
+    }
+
+    private fun respondPermission(pending: FxPendingPermission, pick: (FxPendingPermission) -> String?) {
         val optionId = runCatching { pick(pending) }.getOrNull()
             ?.takeIf { id -> pending.options.any { it.optionId == id } }
         val result = if (optionId != null) buildJsonObject {
@@ -587,16 +611,22 @@ class FxChatBackend(
         client.respond(pending.requestId, result)
         _pendingPermissions.value = synchronized(lock) { permissions.values.toList() }
         val label = optionId?.let { id -> pending.options.firstOrNull { it.optionId == id }?.name ?: id } ?: "Cancelled"
-        transcriptOf(pending.sessionId).answerPermissionCard(cardId, label, optionId != null)
+        transcriptOf(pending.sessionId).answerPermissionCard(pending.cardId, label, optionId != null)
         publishMessages(pending.sessionId)
     }
 
-    /** Fails closed: every pending permission of [sessionId] (all when null) is answered cancelled. */
+    /** Fails closed: every pending permission of [sessionId] (all when null) is answered cancelled, unguarded. */
     private fun cancelPermissions(sessionId: String?) {
         val cards = synchronized(lock) {
             permissions.values.filter { sessionId == null || it.sessionId == sessionId }.map { it.cardId }
         }
-        cards.forEach { answerPermission(it, requireAttached = false) { null } }
+        cards.forEach { cardId ->
+            val pending = synchronized(lock) {
+                val current = permissions[cardId] ?: return@synchronized null
+                if (sessionId != null && current.sessionId != sessionId) null else permissions.remove(cardId)
+            } ?: return@forEach
+            respondPermission(pending) { null }
+        }
     }
 
     // ------------------------------------------------------------------ chats
@@ -933,15 +963,16 @@ class FxChatBackend(
 
     private fun applySessionConfig(sessionId: String, result: JsonElement) {
         val answer = result.obj() ?: JsonObject(emptyMap())
-        parseConfigOptions(answer)?.let { options ->
-            synchronized(lock) { sessionConfigs[sessionId] = options }
-        }
+        val options = parseConfigOptions(answer)
         val modesObject = answer.o("modes")
         val modes = modesObject.a("availableModes").orEmpty().mapNotNull { it.obj() }.map {
             FxMode(it.str("id").orEmpty(), it.str("name").orEmpty(), it.str("description").orEmpty())
         }.filter { it.id.isNotBlank() }
-        val modeId = modesObject.str("currentModeId").orEmpty()
+        // the modes list is not always sent: the mode option carries the same value (a restored
+        // full-access session must never be read as Ask)
+        val modeId = modesObject.str("currentModeId").orEmpty().ifBlank { options?.let { fxModeOf(it) }.orEmpty() }
         synchronized(lock) {
+            options?.let { sessionConfigs[sessionId] = it }
             if (modes.isNotEmpty()) sessionModes[sessionId] = modes
             if (modeId.isNotBlank()) sessionModeIds[sessionId] = modeId
         }
@@ -950,7 +981,7 @@ class FxChatBackend(
 
     private fun applyConfigOptions(sessionId: String, options: List<FxConfigOption>) {
         // a mode option is the agent's own report: keep the checked mode in step with it
-        val mode = options.firstOrNull { it.id == "mode" || it.category == "mode" }?.currentValue
+        val mode = fxModeOf(options)
         synchronized(lock) {
             sessionConfigs[sessionId] = options
             if (!mode.isNullOrBlank()) sessionModeIds[sessionId] = mode
@@ -1427,35 +1458,35 @@ class FxChatBackend(
     }
 
     /**
-     * Allows the action once. A request that only offers a permanent allow is left waiting (the chat card
-     * lists its options): a generic Allow never grants more than this one action.
+     * Allows the action once. [expectedSessionId] null answers the chat on screen; an id answers that exact
+     * pending session even in the background. A request that only offers a permanent allow is left waiting
+     * (the chat card lists its options): a generic Allow never grants more than this one action.
      */
-    fun approveTool(toolCall: ToolCall) {
+    fun approveTool(toolCall: ToolCall, expectedSessionId: String? = null) {
         val pending = synchronized(lock) { permissions[toolCall.id] } ?: return
-        val once = approveOptionOf(pending.options)
-        if (once == null) {
+        if (approveOptionOf(pending.options) == null) {
             _toasts.tryEmit("fx offers only a permanent permission here: pick it in the chat card")
             return
         }
-        answerPermission(toolCall.id) { once }
+        answerPermission(toolCall.id, expectedSessionId) { p -> approveOptionOf(p.options) }
     }
 
-    fun rejectTool(toolCall: ToolCall, reason: String? = null) {
-        answerPermission(toolCall.id) { pending ->
+    fun rejectTool(toolCall: ToolCall, reason: String? = null, expectedSessionId: String? = null) {
+        answerPermission(toolCall.id, expectedSessionId) { pending ->
             pending.options.firstOrNull { it.kind == "reject_once" }?.optionId
                 ?: pending.options.firstOrNull { it.kind.startsWith("reject") }?.optionId
         }
         Log.d(TAG, "rejected ${toolCall.id}: ${reason.orEmpty()}")
     }
 
-    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
-        answerPermission(toolCall.id) { pending ->
+    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>, expectedSessionId: String? = null) {
+        answerPermission(toolCall.id, expectedSessionId) { pending ->
             responses.firstOrNull()?.selectedOptionIds?.firstOrNull()
                 ?.takeIf { id -> pending.options.any { it.optionId == id } }
         }
     }
 
-    fun cancelChoices(toolCall: ToolCall) = answerPermission(toolCall.id) { null }
+    fun cancelChoices(toolCall: ToolCall) = answerPermission(toolCall.id, expectedSessionId = null) { null }
 
     /** Messages of a chat that is not open (export, share, memory). */
     suspend fun loadMessages(id: String): List<ChatMessage> {
@@ -1619,5 +1650,14 @@ class FxChatBackend(
         internal fun isPhoneOnlyPath(path: String): Boolean =
             path == "/" || path.startsWith("/data/user/") || path.startsWith("/data/data/") ||
                 path.startsWith("/storage/emulated/")
+
+        /**
+         * Whether an answer may act on a pending permission: [expectedSessionId] null is the chat on screen
+         * ([attachedSessionId]); an explicit id is that exact session even when it is not attached, and a blank
+         * id never matches.
+         */
+        internal fun permissionMatches(pendingSessionId: String, expectedSessionId: String?, attachedSessionId: String?): Boolean =
+            if (expectedSessionId == null) pendingSessionId == attachedSessionId
+            else expectedSessionId.isNotBlank() && pendingSessionId == expectedSessionId
     }
 }
