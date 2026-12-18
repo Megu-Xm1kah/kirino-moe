@@ -1438,6 +1438,8 @@ object ChatMcp {
             explicitPhone -> false
             parentConv != null && (parentConv.agent == AgentKind.DSH || vm.isBoxChatId(parentConv.id, parentConv.agent)) &&
                 vm.isRemoteBoxConfigured() -> true
+            // fx follows the selected Phone/Cloud target when nothing else names one
+            agent == AgentKind.FX && vm.dshPrefs.newChatBoxTarget.value && vm.isRemoteBoxConfigured() -> true
             else -> false
         }
         if (explicitCloud && agent !in setOf(AgentKind.DSH, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) {

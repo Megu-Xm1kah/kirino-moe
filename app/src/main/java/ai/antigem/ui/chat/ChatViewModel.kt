@@ -2944,8 +2944,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 cloudHostChanged()
                 dshBackend.retryConnections()
                 fxBackend.retryConnections()
-                if (isFxEnabled) remoteFxBackend.start()
-                remoteFxBackend.retryConnections()
+                // the Box changed: drop the connection to the old machine and dial the new one, never reuse it
+                remoteFxBackend.stop()
+                if (isFxEnabled) {
+                    remoteFxBackend.start()
+                    // reload this machine's history (start() only auto-connects when that setting is on)
+                    remoteFxBackend.refreshSessions()
+                }
                 remoteOpenCodeBackend.retryConnections()
                 remoteCodexBackend.retryConnections()
                 remoteAgyBackend.retryConnections()
@@ -2956,6 +2961,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             remoteFxBackend.conversations.collect { list ->
                 list.forEach { c -> if (c.id.isNotBlank()) dshPrefs.addBoxFxId(c.id) }
+            }
+        }
+
+        // the provider is one fx setting shared by both machines: a change on either instance reaches the other
+        // (the guard keeps the two collectors from echoing each other back and forth)
+        var syncingFxProvider = false
+        viewModelScope.launch {
+            fxBackend.provider.collect { p ->
+                if (syncingFxProvider || remoteFxBackend.provider.value == p) return@collect
+                syncingFxProvider = true
+                try { remoteFxBackend.setProvider(p) } finally { syncingFxProvider = false }
+            }
+        }
+        viewModelScope.launch {
+            remoteFxBackend.provider.collect { p ->
+                if (syncingFxProvider || fxBackend.provider.value == p) return@collect
+                syncingFxProvider = true
+                try { fxBackend.setProvider(p) } finally { syncingFxProvider = false }
             }
         }
 

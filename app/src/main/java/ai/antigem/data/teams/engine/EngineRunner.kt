@@ -110,13 +110,11 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.FX -> {
             val remote = vm.dshPrefs.newChatBoxTarget.value && vm.dshPrefs.isRemoteConfigured()
             val b = newFx(remote)
-            b.startNewChat()
-            delay(150)
-            val id = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the fx chat") }
-            s.folder?.let { b.setWorkspaceOfNewChat(it) }
-            s.model.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+            val (persona, servers) = fxTeamContext(s, remote)
+            // the permanent session id, with its persona and MCP servers attached before session/new
+            val id = runCatching { b.createChatNow(s.folder, s.model.ifBlank { null }, persona, servers) }
+                .getOrElse { b.stop(); throw it }
             if (remote) vm.dshPrefs.addBoxFxId(id)
-            b.setTeamContext(id, s.persona, fxMcpServers(s))
             FxSession(b, id)
         }
         AgentKind.AGY -> {
@@ -140,8 +138,11 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.DSH -> newDsh().also { it.selectConversation(nativeId) }.let { DshSession(it, nativeId) }
         AgentKind.FX -> {
             val remote = vm.fxBackendFor(nativeId) === vm.remoteFxBackend
-            newFx(remote).also { it.selectConversation(nativeId) }
-                .also { it.setTeamContext(nativeId, s.persona, fxMcpServers(s)) }
+            val (persona, servers) = fxTeamContext(s, remote)
+            // the team context goes in before the session resumes, so the load already carries it
+            newFx(remote)
+                .also { it.setTeamContext(nativeId, persona, servers) }
+                .also { it.selectConversation(nativeId) }
                 .let { FxSession(it, nativeId) }
         }
         AgentKind.AGY -> AgySession(vm, hub, nativeId, AgyHubClient.resolveModelEnum(s.model.ifBlank { vm.agyBackend.selectedModelId.value }))
@@ -174,25 +175,33 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
     ).also { it.start() }
 
     /**
-     * The member's scoped Teams MCP server for fx, as ACP HTTP MCP server objects: the same `/team/s/<token>`
-     * endpoint and device header the other harnesses get, never a token with wider access. Empty when the
-     * user turned Teams tools off for fx.
+     * The member's persona and ACP MCP servers for fx. On this phone: the scoped Teams server at
+     * `/team/s/<token>` with the device header (the same endpoint the other harnesses get, never a token with
+     * wider access). On the Box: no servers at all, because there is no scoped relay and the phone's loopback
+     * address and device id must never be sent there; the persona says so plainly.
      */
-    private fun fxMcpServers(s: Setup): JsonArray = buildJsonArray {
-        if (!TeamCore.teamMcpEnabled(AgentKind.FX)) return@buildJsonArray
-        add(buildJsonObject {
-            put("type", "http")
-            put("name", MCP_NAME)
-            put("url", "$baseUrl/team/s/${s.token}")
-            if (deviceHeaders.isNotEmpty()) put("headers", buildJsonArray {
-                deviceHeaders.forEach { (name, value) ->
-                    add(buildJsonObject {
-                        put("name", name)
-                        put("value", value)
-                    })
-                }
+    private fun fxTeamContext(s: Setup, remote: Boolean): Pair<String, JsonArray> {
+        if (!TeamCore.teamMcpEnabled(AgentKind.FX)) return s.persona to JsonArray(emptyList())
+        if (remote) {
+            val note = "This fx session runs on the Cloud Box, where the Teams tools are not available: " +
+                "do not call team_message, team_note or any other Teams tool. Answer in the chat; the team runner reads your reply."
+            return (s.persona.trimEnd() + "\n\n" + note) to JsonArray(emptyList())
+        }
+        return s.persona to buildJsonArray {
+            add(buildJsonObject {
+                put("type", "http")
+                put("name", MCP_NAME)
+                put("url", "$baseUrl/team/s/${s.token}")
+                if (deviceHeaders.isNotEmpty()) put("headers", buildJsonArray {
+                    deviceHeaders.forEach { (name, value) ->
+                        add(buildJsonObject {
+                            put("name", name)
+                            put("value", value)
+                        })
+                    }
+                })
             })
-        })
+        }
     }
 
     private fun headersJson() = JsonObject(deviceHeaders.mapValues { JsonPrimitive(it.value) })

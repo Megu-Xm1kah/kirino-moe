@@ -201,12 +201,9 @@ object JarvisTasks {
             AgentKind.LOCAL -> error("Jarvis can't run tasks in the on-device chat.")
             AgentKind.FX -> {
                 val b = newFxBackend(remote)
-                b.startNewChat()
-                delay(150)
-                val id = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                // the permanent session id comes from createChatNow, before the task is registered
+                val id = runCatching { b.createChatNow(projectPath, modelId) }.getOrElse { b.stop(); throw it }
                 if (remote) vm.dshPrefs.addBoxFxId(id)
-                projectPath?.let { b.setWorkspaceOfNewChat(it) }
-                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
                 b.sendMessage(prompt)
                 fxBackends[id] = b
                 attachedAt[id] = System.currentTimeMillis()

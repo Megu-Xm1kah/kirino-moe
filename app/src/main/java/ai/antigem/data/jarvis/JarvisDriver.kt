@@ -266,12 +266,9 @@ object JarvisDriver {
             AgentKind.FX -> {
                 if (chatMode != null) error("fx has no chat mode in Kirino.")
                 val b = newFx(remote)
-                b.startNewChat()
-                delay(150)
-                val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                // the permanent session id comes from createChatNow: no temporary id is ever registered
+                val chatId = runCatching { b.createChatNow(project, model) }.getOrElse { b.stop(); throw it }
                 if (remote) vm.dshPrefs.addBoxFxId(chatId)
-                project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
-                model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
                 withBackend({ b.stop() }) {
                     name?.let { b.renameConversation(chatId, it) }
                     if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))

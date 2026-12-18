@@ -2333,7 +2333,7 @@ object JarvisController {
             // the transcript's card id is what the backend answers the permission by
             val call = ToolCall(id = p.cardId, name = p.toolName.ifBlank { "fx" }, command = p.title)
             Perm(
-                key = "fx:${p.sessionId}:${p.cardId}", source = source, chatId = chatId,
+                key = "fx:${p.sessionId}:${p.cardId}", source = source, chatId = p.sessionId.ifBlank { chatId },
                 tool = p.toolName.ifBlank { "fx" },
                 summary = p.title.take(140), risk = Risk.NORMAL,
                 approve = { b.approveTool(call) },

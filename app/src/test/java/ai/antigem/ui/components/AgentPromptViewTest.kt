@@ -24,6 +24,7 @@ class AgentPromptViewTest {
         assertEquals(AgentKind.AGY, parseAgentPrompt("[from AGY chat ses_abc123]\nHi")?.agent)
         assertEquals(AgentKind.CLAUDE, parseAgentPrompt("[from claude chat $id] Hi")?.agent)
         assertEquals(AgentKind.DSH, parseAgentPrompt("[from dsh chat dsh_12345678] Hello")?.agent)
+        assertEquals(AgentKind.FX, parseAgentPrompt("[from fx chat fxl_12345678] Hello")?.agent)
     }
 
     @Test fun callbackFields() {

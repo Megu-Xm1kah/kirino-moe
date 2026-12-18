@@ -10774,6 +10774,8 @@
     "fx.state.disabled": "turned off on this bridge",
     "fx.state.outdated": "the bridge needs an update for fx",
     "fx.state.error": "error",
+    "fx.approval.alwaysAllow": "Always allow",
+    "fx.approval.alwaysAllowNote": "The agent offers no one-time allow here: approving grants this permission permanently.",
     "jarvis.controller.dshIsNotAvailableStateCheck": "DeepSeek Harness is not available: {state}. Check Settings, DeepSeek Harness.",
     "jarvis.controller.theModelImSetToModelDsh": "The model I'm set to, {model}, is not available in DeepSeek Harness anymore. Pick another one in Settings, Jarvis, Agent.",
     "jarvis.settings.addedToDsh": "Added to DeepSeek Harness",
