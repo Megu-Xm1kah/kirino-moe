@@ -38,12 +38,15 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,13 +62,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.data.core.CoreEntryKind
+import ai.antigem.data.core.CorePinnedStore
 import ai.antigem.data.core.CoreScope
 import ai.antigem.data.core.CoreStatus
+import ai.antigem.data.daemon.GitApiClient
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
@@ -115,11 +122,12 @@ fun CoreSidebar(
     viewModel: ChatViewModel? = null,
     conversations: List<Conversation> = emptyList(),
     projectPath: String? = null,
+    /** The project CI runs for (the active project); falls back to [projectPath]. */
+    ciProjectPath: String? = null,
     onOpenAgentsMenu: (AgentKind?) -> Unit = {},
     onAddBox: () -> Unit = {},
     onOpenFile: (path: String, scope: CoreScope, isDir: Boolean) -> Unit = { _, _, _ -> },
     onOpenFolder: (path: String, scope: CoreScope) -> Unit = { _, _ -> },
-    onAddPin: () -> Unit = {},
     onOpenSettings: (SettingsSection) -> Unit = {},
     onOpenChat: (String) -> Unit = {},
     onOpenLogs: () -> Unit = {},
@@ -128,9 +136,28 @@ fun CoreSidebar(
     // Kept across a close (the chat keeps them), reset by a new chat screen.
     var tab by remember { mutableStateOf(CoreTab.OVERVIEW) }
     var scope by remember { mutableStateOf(CoreScope.PHONE) }
+    // The machine the Add pin dialog writes to; null while it is closed.
+    var pinScope by remember { mutableStateOf<CoreScope?>(null) }
 
     // The stat cache belongs to one open (docs/right-sidebar.md, Refresh rules).
-    LaunchedEffect(visible) { if (visible) CoreStatus.clearCache() }
+    LaunchedEffect(visible) {
+        if (visible) CoreStatus.clearCache() else pinScope = null
+    }
+
+    // CI reads the active project's git repo and branch (GitApiClient goes through the bridge, which owns the
+    // project folder, so a remote project is read on its own machine). Only while the panel is open.
+    var ciRepo by remember(ciProjectPath, projectPath) { mutableStateOf<String?>(null) }
+    var ciBranch by remember(ciProjectPath, projectPath) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ciProjectPath, projectPath, visible, tab) {
+        if (!visible || tab != CoreTab.OVERVIEW) return@LaunchedEffect
+        val path = ciProjectPath?.takeIf { it.isNotBlank() }
+            ?: projectPath?.takeIf { it.isNotBlank() }
+            ?: return@LaunchedEffect
+        val config = runCatching { GitApiClient.getConfig(path) }.getOrNull()
+        val status = runCatching { GitApiClient.getStatus(path) }.getOrNull()
+        ciRepo = config?.remoteUrl?.let(::githubRepoOf)
+        ciBranch = status?.branch?.takeIf { it.isNotBlank() && it != "HEAD" }
+    }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         // min(400.dp, 92%) in portrait, capped at 420.dp on wide windows.
@@ -332,6 +359,8 @@ fun CoreSidebar(
                                     modifier = Modifier.fillMaxSize(),
                                     scope = scope,
                                     liveChats = liveChats,
+                                    ciRepo = ciRepo,
+                                    ciBranch = ciBranch,
                                     refreshKey = refreshKey,
                                     onOpenAgentsMenu = { agent -> onClose(); onOpenAgentsMenu(agent) },
                                     onOpenHarnessSettings = { agent -> onClose(); onOpenSettings(settingsSectionFor(agent)) },
@@ -355,8 +384,8 @@ fun CoreSidebar(
                                     refreshKey = refreshKey,
                                     onOpen = { path, fileScope, isDir -> onClose(); onOpenFile(path, fileScope, isDir) },
                                     onOpenFolder = { path, fileScope -> onClose(); onOpenFolder(path, fileScope) },
-                                    // the pin picker floats over the panel, so it stays open behind it
-                                    onAddPin = onAddPin
+                                    // the pin dialog floats over the panel, so it stays open behind it
+                                    onAddPin = { pinScope = scope }
                                 )
 
                                 CoreTab.MEMORY -> MemoryTab(
@@ -386,6 +415,98 @@ fun CoreSidebar(
             }
         }
     }
+
+    pinScope?.let { target ->
+        AddPinDialog(scope = target, onDismiss = { pinScope = null })
+    }
+}
+
+/** "owner/name" from a GitHub remote (https, ssh or git://), or null when it is not a GitHub URL. */
+private fun githubRepoOf(remoteUrl: String): String? {
+    val url = remoteUrl.trim().trimEnd('/').removeSuffix(".git")
+    if (url.isBlank()) return null
+    val tail = when {
+        "github.com/" in url -> url.substringAfter("github.com/")
+        "github.com:" in url -> url.substringAfter("github.com:")
+        else -> return null
+    }
+    val parts = tail.trim('/').split('/')
+    if (parts.size != 2 || parts.any { it.isBlank() }) return null
+    return "${parts[0]}/${parts[1]}"
+}
+
+/**
+ * The Add pin dialog: a path (and optional label) on [scope], with duplicate detection. A path already pinned on
+ * that machine is an error instead of a second pin ([CorePinnedStore.add] would return null anyway).
+ */
+@Composable
+private fun AddPinDialog(scope: CoreScope, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    remember(context) { CorePinnedStore.init(context) }
+    var path by remember(scope) { mutableStateOf("") }
+    var label by remember(scope) { mutableStateOf("") }
+    var kind by remember(scope) { mutableStateOf(CoreEntryKind.FILE) }
+    val clean = path.trim()
+    val duplicate = clean.isNotBlank() && CorePinnedStore.find(clean, scope) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Add pin",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Pin a file or folder on ${if (scope == CoreScope.PHONE) "this phone" else "kirino-lab"}.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = path,
+                    onValueChange = { path = it },
+                    label = { Text("Path") },
+                    singleLine = true,
+                    isError = duplicate,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (duplicate) {
+                    Text(
+                        text = "Already pinned on this machine.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text("Label (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SegmentedSelector(
+                    options = listOf(CoreEntryKind.FILE to "File", CoreEntryKind.FOLDER to "Folder"),
+                    selected = kind,
+                    accent = MaterialTheme.colorScheme.primary,
+                    onSelect = { kind = it }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = clean.isNotBlank() && !duplicate,
+                onClick = {
+                    if (CorePinnedStore.add(clean, label, kind, scope) != null) onDismiss()
+                }
+            ) { Text("Pin") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 /** The Settings page that sets up one harness, opened from the panel's harness tiles. */

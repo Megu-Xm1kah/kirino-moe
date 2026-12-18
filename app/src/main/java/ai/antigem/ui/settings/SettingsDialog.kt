@@ -3303,7 +3303,8 @@ private fun ChatHeaderIconsCard(
                     "files" -> L.settings.dialog.filesFileExplorer
                     "run" -> L.settings.dialog.runBuildRunCommands
                     "more" -> L.settings.dialog.chatMenuHeaderItem
-                    "core" -> "Core"
+                    // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
+                    "core" -> "Core panel"
                     else -> itemId
                 }
                 val itemIcon = when (itemId) {

@@ -711,6 +711,8 @@ fun ChatScreen(
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
     var statusMenuOpen by remember { mutableStateOf(false) }
+    // A harness tile names one agent: its row opens instead of dropping the choice into the full menu.
+    var focusedStatusAgent by remember { mutableStateOf<ai.antigem.domain.model.AgentKind?>(null) }
     // a chat's actions (rename, archive, export…): the sidebar's long-press sheet and the header's ⋮ menu share them
     val chatDrawerActions = remember(viewModel) {
         ai.antigem.ui.drawer.ClaudeDrawerActions(
@@ -2263,26 +2265,39 @@ fun ChatScreen(
     val currentUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
 
     // tapped paths that are not Markdown: text opens in the IDE, anything else (video, PDF, archive…) asks which app
+    val previewMarkdownFile: (String) -> Unit = { mdPath ->
+        scope.launch {
+            val content = try {
+                val f = File(mdPath)
+                if (f.exists()) f.readText() else (IdeApiClient.readFile(mdPath) ?: "")
+            } catch (e: Exception) {
+                IdeApiClient.readFile(mdPath) ?: ""
+            }
+            activeMarkdownDoc = mdPath to content
+        }
+    }
+    val showFolderInFiles: ((String) -> Unit)? = onNavigateToFiles?.let { showFiles ->
+        { folder: String ->
+            ai.antigem.data.files.ExplorerNav.open("screen", folder)
+            showFiles()
+        }
+    }
     val fileLinkOpener = ai.antigem.ui.files.rememberFileLinkOpener(
         onOpenedInIde = onNavigateToIde,
-        onPreviewMarkdown = { mdPath ->
-            scope.launch {
-                val content = try {
-                    val f = File(mdPath)
-                    if (f.exists()) f.readText() else (IdeApiClient.readFile(mdPath) ?: "")
-                } catch (e: Exception) {
-                    IdeApiClient.readFile(mdPath) ?: ""
-                }
-                activeMarkdownDoc = mdPath to content
-            }
-        },
-        onShowFolder = onNavigateToFiles?.let { showFiles ->
-            { folder: String ->
-                ai.antigem.data.files.ExplorerNav.open("screen", folder)
-                showFiles()
-            }
-        }
+        onPreviewMarkdown = previewMarkdownFile,
+        onShowFolder = showFolderInFiles
     )
+    // The Core panel names the machine of every path, so each scope gets an opener fixed to it: the shared opener
+    // follows the screen (bridge by default), which would read a phone path on the box and the box's on the phone.
+    val corePhoneOpener = remember(context, scope) { ai.antigem.ui.files.FileLinkOpener(context, scope) }
+    val coreLabOpener = remember(context, scope) { ai.antigem.ui.files.FileLinkOpener(context, scope) }
+    corePhoneOpener.side = ai.antigem.data.files.ExplorerSide.PHONE
+    coreLabOpener.side = ai.antigem.data.files.ExplorerSide.CLOUD
+    listOf(corePhoneOpener, coreLabOpener).forEach { opener ->
+        opener.onOpenedInIde = onNavigateToIde
+        opener.onPreviewMarkdown = previewMarkdownFile
+        opener.onShowFolder = showFolderInFiles
+    }
 
     // What the link handler needs, as it is when a link is tapped. The handler itself is made once: it goes to every
     // row through a static composition local, so a new one rebuilt the whole screen (it was made again whenever
@@ -2770,7 +2785,10 @@ fun ChatScreen(
                                                 onClickLabel = if (!isChatStarted) L.chat.screen.chooseProject else L.components.a11y.agentsStatus
                                             ) {
                                                 if (!isChatStarted) showProjectPickerDialog = true
-                                                else statusMenuOpen = true
+                                                else {
+                                                    focusedStatusAgent = null
+                                                    statusMenuOpen = true
+                                                }
                                             } else Modifier
                                         )
                                         .padding(start = if (showStatusDot) 4.dp else 10.dp, end = if (isChatStarted) 10.dp else 4.dp, top = 3.dp, bottom = 3.dp),
@@ -2898,29 +2916,62 @@ fun ChatScreen(
                                     },
                                     viewModel = viewModel
                                 )
-                                // the Core panel (right sidebar), a Chat Header Icons item, on by default
-                                if ("core" in chatHeaderItems) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) {
-                                                statusMenuOpen = false
-                                                titleMenuOpen = false
-                                                coreOpen = true
-                                                scope.launch { drawerState.close() }
-                                            },
-                                        contentAlignment = Alignment.Center
+                                // a harness tile names one agent: show that row, since the full menu has no
+                                // focus parameter (its Phone | Cloud tab still follows the chat)
+                                focusedStatusAgent?.let { focused ->
+                                    val focusedEntry = agentEntries.firstOrNull { it.agent == focused }
+                                    DropdownMenu(
+                                        expanded = true,
+                                        onDismissRequest = { focusedStatusAgent = null },
+                                        shape = RoundedCornerShape(16.dp),
+                                        containerColor = MaterialTheme.colorScheme.surface
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Dashboard,
-                                            contentDescription = "Core",
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(19.dp)
-                                        )
+                                        if (focusedEntry != null) {
+                                            ai.antigem.ui.agents.AgentStatusRow(
+                                                entry = focusedEntry,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                                onActionDone = { focusedStatusAgent = null },
+                                                // stopping asks first in the full menu: hand it over
+                                                onStopRequest = {
+                                                    focusedStatusAgent = null
+                                                    statusMenuOpen = true
+                                                }
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "This harness is not enabled.",
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
+                                }
+                            }
+                            // the Core panel (right sidebar), a Chat Header Icons item, on by default. A sibling
+                            // of the workspace pill, never over it (inside its Box the two would stack).
+                            if ("core" in chatHeaderItems) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button) {
+                                            statusMenuOpen = false
+                                            focusedStatusAgent = null
+                                            titleMenuOpen = false
+                                            coreOpen = true
+                                            scope.launch { drawerState.close() }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Dashboard,
+                                        contentDescription = "Core",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
                             // the floating window: one tap from any chat, hidden inside the window itself
@@ -4537,6 +4588,14 @@ fun ChatScreen(
     }
 
     // the Core panel (right sidebar): its content composes only while it is open
+    // The panel names the machine of every path (Phone or kirino-lab); each scope has its own opener, so a phone
+    // path is never read on the box and the box's path never on the phone.
+    fun openCorePath(path: String, fileScope: ai.antigem.data.core.CoreScope) {
+        when (fileScope) {
+            ai.antigem.data.core.CoreScope.PHONE -> corePhoneOpener.open(path)
+            ai.antigem.data.core.CoreScope.LAB -> coreLabOpener.open(path)
+        }
+    }
     CoreSidebar(
         visible = coreOpen,
         onClose = { coreOpen = false },
@@ -4546,8 +4605,17 @@ fun ChatScreen(
         projectPath = currentConv?.workspaceUri
             ?.takeIf { it.isNotBlank() }
             ?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
+        ciProjectPath = activeChatProject?.path?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
         // the panel closes before any of these run, so Back from them returns to the chat
-        onOpenAgentsMenu = { statusMenuOpen = true },
+        onOpenAgentsMenu = { agent ->
+            if (agent == null) {
+                focusedStatusAgent = null
+                statusMenuOpen = true
+            } else {
+                statusMenuOpen = false
+                focusedStatusAgent = agent
+            }
+        },
         onAddBox = {
             ai.antigem.ui.cloud.CloudDesktopActivity.openSetup(context, ai.antigem.ui.cloud.CloudDesktopActivity.TAB_INSTABOX)
         },
@@ -4557,12 +4625,7 @@ fun ChatScreen(
                     ai.antigem.data.files.ExplorerNav.open("screen", path)
                     onNavigateToFiles?.invoke()
                 }
-                fileScope == ai.antigem.data.core.CoreScope.PHONE -> fileLinkOpener.open(path)
-                else -> {
-                    // kirino-lab: the Files screen reads the box side; open the file's folder there
-                    ai.antigem.data.files.ExplorerNav.open("screen", path.substringBeforeLast('/'))
-                    onNavigateToFiles?.invoke()
-                }
+                else -> openCorePath(path, fileScope)
             }
         },
         onOpenFolder = { path, _ ->
@@ -4578,7 +4641,8 @@ fun ChatScreen(
             viewModel.selectConversation(id)
         },
         onOpenLogs = { showLocalServerOutputDialog = true },
-        onEditScript = { path -> fileLinkOpener.open(path) }
+        // the Run tab's scripts live on this phone's shell, not on the bridge machine
+        onEditScript = { path -> corePhoneOpener.open(path) }
     )
 
     // Antigravity cloud agents: projects and connections, preview, run a command
@@ -5143,6 +5207,9 @@ fun ChatScreen(
 
     // "Open with" sheet, archive contents and progress for tapped file paths
     ai.antigem.ui.files.FileLinkOpenerHost(fileLinkOpener)
+    // the Core panel's openers, one per machine (see openCorePath)
+    ai.antigem.ui.files.FileLinkOpenerHost(corePhoneOpener)
+    ai.antigem.ui.files.FileLinkOpenerHost(coreLabOpener)
 
     // File Details & Quick Action Dialog (Long press / metadata)
     activeFileDetailsPath?.let { path ->
