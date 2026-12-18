@@ -116,17 +116,23 @@ object CloudCooldownTracker {
 
     @Synchronized
     fun switchScope(hostKey: String) {
-        if (_scopeKey.value != hostKey) {
-            _scopeKey.value = hostKey
-            val now = System.currentTimeMillis()
-            val stored = deadlines[hostKey]
-            if (stored != null && stored > now) {
-                _cooldownUntilMs.value = stored
-            } else {
-                deadlines.remove(hostKey)
-                _cooldownUntilMs.value = null
-            }
-        }
+        if (_scopeKey.value == hostKey) return
+        _scopeKey.value = hostKey
+        // the existing cleanup: an expired deadline of this key is dropped on switch
+        val now = System.currentTimeMillis()
+        deadlines[hostKey]?.let { if (it <= now) deadlines.remove(hostKey) }
+        publishScopeEffective()
+    }
+
+    /**
+     * Republishes the active scope's cooldown as its effective deadline: its own key plus the bare-host
+     * fallback while several boxes share that host. Stored deadlines are never changed here.
+     */
+    @Synchronized
+    private fun publishScopeEffective() {
+        val key = _scopeKey.value
+        _cooldownUntilMs.value = if (key.isEmpty()) null
+        else effectiveUntilMs(key)?.takeIf { it > System.currentTimeMillis() }
     }
 
     /**
@@ -152,7 +158,7 @@ object CloudCooldownTracker {
         val next = maxOf(deadlines[key] ?: 0L, ms)
         deadlines[key] = next
         if (_scopeKey.value.isEmpty() && key.isNotEmpty()) _scopeKey.value = key
-        if (key == _scopeKey.value) _cooldownUntilMs.value = next
+        publishScopeEffective()
     }
 
     /** Clears the cooldown for [hostKey] without disturbing other hosts. */
@@ -160,47 +166,43 @@ object CloudCooldownTracker {
     fun clear(hostKey: String? = null) {
         val key = hostKey ?: _scopeKey.value
         deadlines.remove(key)
-        if (key == _scopeKey.value) _cooldownUntilMs.value = null
+        publishScopeEffective()
     }
 
     /**
-     * Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed.
-     * While several boxes share a host, a deadline left on the bare host key applies to all of them: the
-     * remaining time is the later of the box's own key and the bare host key.
+     * Milliseconds left in the cooldown (0 when none). While several boxes share a host, a deadline left
+     * on the bare host key applies to all of them: the remaining time is the later of the box's own key
+     * and the bare host key. A deadline that has passed is dropped here when read.
      */
     @Synchronized
     fun remainingMs(hostKey: String? = null): Long {
         val key = hostKey ?: _scopeKey.value
+        val now = System.currentTimeMillis()
         val until = effectiveUntilMs(key)
-        if (until == null) {
-            if (key == _scopeKey.value) _cooldownUntilMs.value = null
-            return 0L
+        if (until != null && until > now) return until - now
+        // the existing cleanup: expired deadlines are dropped when read
+        if (deadlines[key]?.let { it <= now } == true) deadlines.remove(key)
+        bareHostOf(key)?.let { host ->
+            if (deadlines[host]?.let { it <= now } == true) deadlines.remove(host)
         }
-        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (key == _scopeKey.value) _cooldownUntilMs.value = null
+        return 0L
     }
 
     /**
      * The deadline that applies to [key]: its own, or the later bare-host one while several boxes share
-     * that host. An expired deadline is dropped here, so an ambiguous one goes once it has passed.
+     * that host. Strictly read-only: an expired entry is ignored, never removed here (the cleanup paths
+     * drop it).
      */
     @Synchronized
     private fun effectiveUntilMs(key: String): Long? {
         val now = System.currentTimeMillis()
-        var until = deadlines[key]
-        if (until != null && until <= now) {
-            deadlines.remove(key)
-            until = null
-        }
+        val own = deadlines[key]?.takeIf { it > now }
         val host = bareHostOf(key)
-        if (host != null && machinesByHost[host].orEmpty().size > 1) {
-            val shared = deadlines[host]
-            if (shared != null && shared <= now) {
-                deadlines.remove(host)
-            } else if (shared != null && (until == null || shared > until)) {
-                until = shared
-            }
-        }
-        return until
+        val shared = if (host != null && machinesByHost[host].orEmpty().size > 1) {
+            deadlines[host]?.takeIf { it > now }
+        } else null
+        return listOfNotNull(own, shared).maxOrNull()
     }
 
     /** The bare host part of a canonical box key ("machine@host"), or null when [key] has no machine. */
@@ -211,6 +213,14 @@ object CloudCooldownTracker {
     }
 
     /**
+     * The effective deadline for [hostKey] (its own key plus the shared bare-host fallback), or null when
+     * none is active. Read-only; UI code uses it without owning a duration-based copy.
+     */
+    @Synchronized
+    fun effectiveDeadlineMs(hostKey: String? = null): Long? =
+        effectiveUntilMs(hostKey ?: _scopeKey.value)?.takeIf { it > System.currentTimeMillis() }
+
+    /**
      * Moves a deadline recorded under the bare host (before its box was resolved) to the box's own key,
      * keeping the later one. A deadline already stored for another box on that host is never lowered or
      * dropped, and the active scope follows the move so the countdown does not change.
@@ -219,14 +229,9 @@ object CloudCooldownTracker {
     private fun migrateDeadline(from: String, to: String) {
         if (from.isEmpty() || to.isEmpty() || from == to) return
         val old = deadlines.remove(from) ?: return
-        val next = maxOf(deadlines[to] ?: 0L, old)
-        deadlines[to] = next
-        val live = next.takeIf { it > System.currentTimeMillis() }
-        when (_scopeKey.value) {
-            from -> { _scopeKey.value = to; _cooldownUntilMs.value = live }
-            to -> _cooldownUntilMs.value = live
-            else -> Unit
-        }
+        deadlines[to] = maxOf(deadlines[to] ?: 0L, old)
+        if (_scopeKey.value == from) _scopeKey.value = to
+        publishScopeEffective()
     }
 
     /** The cooldown's end as device-local "HH:mm" when one is active (shared-host fallback included), else null. */

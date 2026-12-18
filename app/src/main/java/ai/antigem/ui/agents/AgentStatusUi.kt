@@ -1489,8 +1489,11 @@ private fun InstaBoxStatusBar(
     var localCooldownMs by remember(machine) { mutableStateOf<Long?>(null) }
     // a card that is not the tracker's scope cannot use its shared flow: keep this host's deadline here
     var hostCooldownMs by remember(hostKey) { mutableStateOf<Long?>(null) }
+    // every read path uses the same effective deadline: the card's own key plus the shared bare-host
+    // fallback (a host with several boxes), so the Wake pill never disagrees with the relay
     val effectiveCooldownMs = if (active) {
-        scopedCooldownMs ?: localCooldownMs
+        listOfNotNull(scopedCooldownMs, localCooldownMs, CloudCooldownTracker.effectiveDeadlineMs(hostKey))
+            .maxOrNull()
     } else {
         listOfNotNull(localCooldownMs, hostCooldownMs).maxOrNull()
     }
