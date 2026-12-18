@@ -807,7 +807,7 @@ private suspend fun probeDshConnection(remoteUrl: String, remoteToken: String): 
             }
             fun fetch(path: String): String {
                 val request = dshApplyAuth(Request.Builder().url(dshRemoteUrl(base, path)), base, token).get().build()
-                probeHttp.newCall(request).execute().use { resp ->
+                return probeHttp.newCall(request).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (resp.code == 401) {
                         error("Remote DeepSeek Harness rejected the token (401). Check it in Settings → DeepSeek Harness.")
