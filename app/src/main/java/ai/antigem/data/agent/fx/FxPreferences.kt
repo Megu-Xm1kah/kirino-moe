@@ -33,14 +33,18 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     /** The bridge this instance dials: the Box's for a remote one, this phone's otherwise. Never the other. */
     private fun bridge(): Pair<String, String> {
+        if (!remote) return bridgeFor(false, "", "", AuthPreferences.currentBridgeHttpUrl)
         val box = boxBridge()
-        return bridgeFor(remote, box.first, box.second, AuthPreferences.currentBridgeHttpUrl)
+        return bridgeFor(true, box.first, box.second, "")
     }
 
     fun bridgeUrl(): String = bridge().first
 
     /** The bridge token: the Box's for a remote instance, blank on this phone (its loopback routes need none). */
     fun bridgeToken(): String = bridge().second
+
+    /** Both together, read as one snapshot (a machine switch between two reads never mixes hosts). */
+    fun bridgeTarget(): Pair<String, String> = bridge()
 
     /** Whether a bridge can be dialed at all (a remote instance needs a configured Box). */
     fun isBridgeConfigured(): Boolean = bridgeUrl().isNotBlank()

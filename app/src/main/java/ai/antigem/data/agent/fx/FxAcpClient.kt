@@ -40,11 +40,20 @@ class FxUnavailableException(message: String, val disabled: Boolean = false, val
 /** fx answered a JSON-RPC error (or the connection closed under a request). */
 class FxRpcException(message: String, val code: Int? = null, val data: JsonElement? = null) : Exception(message)
 
-/** One JSON-RPC object the fx agent sent over the ACP socket (responses are matched by [FxAcpClient]). */
+/** One JSON-RPC error fx answered. */
+data class FxRpcError(val code: Int? = null, val message: String = "fx error", val data: JsonElement? = null)
+
+/** One JSON-RPC object the fx agent sent over the ACP socket. */
 sealed class FxIncoming {
     data object Opened : FxIncoming()
     data class Request(val id: JsonElement, val method: String, val params: JsonObject) : FxIncoming()
     data class Notification(val method: String, val params: JsonObject) : FxIncoming()
+    /**
+     * The answer to one of our requests. It travels through the same ordered stream as notifications, so the
+     * collector settles it only after every update fx sent before it was handled (a reply never completes
+     * ahead of its own last tool call).
+     */
+    data class Response(val id: Long, val result: JsonElement? = null, val error: FxRpcError? = null) : FxIncoming()
     data class Closed(val error: String?, val disabled: Boolean = false, val outdated: Boolean = false) : FxIncoming()
 }
 
@@ -55,12 +64,20 @@ internal val FxJson = Json { ignoreUnknownKeys = true; explicitNulls = false; en
 internal fun fxAcpUrl(base: HttpUrl, provider: String): HttpUrl =
     dshRemoteUrl(base, "/api/fx/acp", listOf("provider" to FxPreferences.normalizeProvider(provider)))
 
-/** One incoming text frame as an event; a response (it has an id and a result/error) is null, matched by the client. */
+/** One incoming text frame as an event (a response included: it is settled in order by the collector). */
 internal fun fxIncomingOf(o: JsonObject): FxIncoming? {
-    val method = o.str("method") ?: return null
-    val id = o["id"]
+    val method = o.str("method")
+    val rawId = o["id"]
     val params = o.o("params") ?: JsonObject(emptyMap())
-    return if (id != null) FxIncoming.Request(id, method, params) else FxIncoming.Notification(method, params)
+    if (method != null) {
+        return if (rawId != null) FxIncoming.Request(rawId, method, params) else FxIncoming.Notification(method, params)
+    }
+    val id = (rawId as? JsonPrimitive)?.longOrNull ?: return null
+    if (!o.containsKey("result") && !o.containsKey("error")) return null
+    val error = o.o("error")?.let {
+        FxRpcError(it.long("code")?.toInt(), it.str("message") ?: "fx error", it["data"])
+    }
+    return FxIncoming.Response(id, o["result"], error)
 }
 
 internal fun parseFxFrame(text: String): FxIncoming? =
@@ -75,8 +92,14 @@ internal fun parseFxFrame(text: String): FxIncoming? =
  * an agent request with its own id, unchanged.
  */
 class FxAcpClient(private val prefs: FxPreferences) {
+    /** What a connection dials: the exact URL (machine and provider) and the auth it was opened with. */
+    private data class Target(val url: String, val token: String, val remote: Boolean) {
+        // the token is a credential: it never goes into a log line
+        override fun toString(): String = if (remote) "remote($url)" else "phone($url)"
+    }
+
     /** One WebSocket and its own event channel: a late callback of an old socket never touches the new one. */
-    private class Conn {
+    private class Conn(val id: Long, val target: Target) {
         val events = Channel<FxIncoming>(Channel.UNLIMITED)
         val opened = CompletableDeferred<Unit>()
         @Volatile var socket: WebSocket? = null
@@ -90,6 +113,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
         .build()
 
     private val nextId = AtomicLong(1)
+    private val nextConnId = AtomicLong(1)
     private val pending = ConcurrentHashMap<Long, Pending>()
     private val connectLock = Mutex()
 
@@ -100,6 +124,9 @@ class FxAcpClient(private val prefs: FxPreferences) {
     /** Whether a socket is open right now. */
     val isOpen: Boolean get() = conn?.open == true
 
+    /** Identifies the current connection: it changes on every reconnect (machine, provider or auth). */
+    val connectionId: Long get() = conn?.id ?: 0L
+
     /** What the current connection sends; empty before [connect] and after [close]. */
     fun events(): Flow<FxIncoming> = conn?.events?.receiveAsFlow() ?: emptyFlow()
 
@@ -108,19 +135,25 @@ class FxAcpClient(private val prefs: FxPreferences) {
      * A URL/token that is not configured fails with [FxUnavailableException] before dialing.
      */
     suspend fun connect(provider: String): Result<Unit> = connectLock.withLock {
-        if (isOpen) return@withLock Result.success(Unit)
-        close()
-        val target = try {
-            val url = prefs.bridgeUrl().toHttpUrlOrNull()
+        val dial = try {
+            // one snapshot: URL and token always belong to the same machine
+            val (bridgeUrl, bridgeToken) = prefs.bridgeTarget()
+            val url = bridgeUrl.toHttpUrlOrNull()
                 ?: throw FxUnavailableException("The fx bridge is not configured: set the server URL and token in Settings.", disabled = true)
-            Triple(url, prefs.bridgeToken(), fxAcpUrl(url, provider).toString().replaceFirst("http", "ws"))
+            val wsUrl = fxAcpUrl(url, provider).toString().replaceFirst("http", "ws")
+            Triple(url, bridgeToken, wsUrl)
         } catch (e: FxUnavailableException) {
             return@withLock Result.failure(e)
         }
-        val base = target.first
-        val token = target.second
-        val wsUrl = target.third
-        val c = Conn()
+        val base = dial.first
+        val token = dial.second
+        val wsUrl = dial.third
+        // one snapshot decides reuse: the same URL (machine and provider) with the same auth only
+        val target = Target(wsUrl, if (prefs.remote) token else "", prefs.remote)
+        val existing = conn
+        if (existing?.open == true && existing.target == target) return@withLock Result.success(Unit)
+        close()
+        val c = Conn(nextConnId.getAndIncrement(), target)
         conn = c
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -253,20 +286,22 @@ class FxAcpClient(private val prefs: FxPreferences) {
 
     private fun handleFrame(c: Conn, text: String) {
         val o = runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull() ?: return
-        val id = (o["id"] as? JsonPrimitive)?.longOrNull
-        if (id != null && (o.containsKey("result") || o.containsKey("error"))) {
-            val waiting = pending.remove(id) ?: return
-            val error = o.o("error")
-            if (error != null) {
-                waiting.deferred.completeExceptionally(
-                    FxRpcException(error.str("message") ?: "fx answered with an error", error.long("code")?.toInt(), error["data"])
-                )
-            } else {
-                waiting.deferred.complete(o["result"] ?: JsonNull)
-            }
-            return
-        }
+        // everything, responses included, goes through the one ordered stream
         fxIncomingOf(o)?.let { c.events.trySend(it) }
+    }
+
+    /**
+     * Completes the request a [FxIncoming.Response] answers. The event collector calls it in order, so every
+     * update fx sent before the response was handled first.
+     */
+    fun settle(response: FxIncoming.Response) {
+        val waiting = pending.remove(response.id) ?: return
+        val error = response.error
+        if (error != null) {
+            waiting.deferred.completeExceptionally(FxRpcException(error.message, error.code, error.data))
+        } else {
+            waiting.deferred.complete(response.result ?: JsonNull)
+        }
     }
 
     /** The socket ended: waiting requests fail, the event flow ends with [closed]. */

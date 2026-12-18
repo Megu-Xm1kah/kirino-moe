@@ -79,6 +79,21 @@ internal fun fxSessionParams(
     if (supportsSystemPrompt && !persona.isNullOrBlank()) put("systemPrompt", fxSystemPrompt(persona))
 }
 
+/** What to do about the permission mode picked in the app before a prompt. */
+internal enum class FxModeAction { NONE, SET, ASSUME_ASK, REFUSE }
+
+/**
+ * Decides the mode switch: it is already there (NONE), it can be set (SET), ask is assumed because the process
+ * was launched with `--ask` and the session's mode is not known yet (ASSUME_ASK), or it cannot be verified or
+ * applied: refuse and abort the prompt rather than run with a wider mode than the user picked (fail closed).
+ */
+internal fun fxModeAction(requested: String, current: String, available: List<String>): FxModeAction = when {
+    requested == current -> FxModeAction.NONE
+    available.isEmpty() -> if (current.isBlank() && requested == FxPreferences.MODE_ASK) FxModeAction.ASSUME_ASK else FxModeAction.REFUSE
+    requested !in available -> FxModeAction.REFUSE
+    else -> FxModeAction.SET
+}
+
 /** How usable the fx bridge is, as the chat and settings show it. */
 enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
 
@@ -220,8 +235,6 @@ class FxChatBackend(
     @Volatile private var started = false
     @Volatile private var initialized = false
     @Volatile private var attachedId: String? = null
-    /** The bridge URL the open connection was dialed with: switching machines reconnects it. */
-    @Volatile private var connectedUrl: String = ""
     private var eventJob: Job? = null
     private var listJob: Job? = null
     private var skillsJob: Job? = null
@@ -315,13 +328,13 @@ class FxChatBackend(
 
     override fun retryConnections() {
         if (!started) return
-        val previousUrl = connectedUrl
+        val previous = client.connectionId
         backendScope.launch {
             try {
                 ensureConnected()
                 refreshSessions()
-                // a machine switch starts over: the open chat belonged to the old host
-                val switched = previousUrl.isNotBlank() && previousUrl != connectedUrl
+                // a machine or provider switch starts over: the open chat belonged to the old process
+                val switched = previous != 0L && previous != client.connectionId
                 val id = attachedId
                 if (!switched && id != null && !isLocalId(id) && synchronized(lock) { id !in running }) openSession(conversationOf(id))
             } catch (e: CancellationException) {
@@ -343,7 +356,6 @@ class FxChatBackend(
         eventJob?.cancel(); eventJob = null
         client.close()
         initialized = false
-        connectedUrl = ""
         agentCapabilities = null
         sessionCapabilities = null
         synchronized(lock) { loadedSessions.clear() }
@@ -352,10 +364,8 @@ class FxChatBackend(
     // ------------------------------------------------------------------ the bridge connection
 
     private suspend fun ensureConnected() {
-        val url = prefs.bridgeUrl()
-        if (client.isOpen && initialized && connectedUrl == url) return
         sessionLock.withLock {
-            if (client.isOpen && initialized && connectedUrl == url) return
+            val before = client.connectionId
             _state.value = FxState.CHECKING
             client.connect(prefs.currentProvider()).onFailure { e ->
                 _state.value = when {
@@ -365,11 +375,21 @@ class FxChatBackend(
                 }
                 throw e
             }
-            connectedUrl = prefs.bridgeUrl()
-            // a new process holds no sessions: they are loaded again when a chat opens
-            synchronized(lock) { loadedSessions.clear() }
-            eventJob?.cancel()
-            eventJob = backendScope.launch { client.events().collect { handleIncoming(it) } }
+            val changed = client.connectionId != before
+            if (changed) {
+                // a new process (machine, provider or auth changed) holds no sessions and no options:
+                // nothing from the old one may answer for it
+                synchronized(lock) { loadedSessions.clear() }
+                _configOptions.value = emptyList()
+                _modes.value = emptyList()
+                _modeId.value = ""
+                _availableModels.value = emptyList()
+                _efforts.value = emptyList()
+                eventJob?.cancel()
+                eventJob = backendScope.launch { client.events().collect { handleIncoming(it) } }
+            }
+            if (initialized && !changed) return
+            initialized = false
             try {
                 val init = client.request("initialize", initializeParams(), 30_000).obj()
                 agentCapabilities = init.o("agentCapabilities")
@@ -404,6 +424,8 @@ class FxChatBackend(
         when (event) {
             is FxIncoming.Opened -> Unit
             is FxIncoming.Closed -> onConnectionClosed(event)
+            // settled here, in stream order, so a reply ends only after its last update
+            is FxIncoming.Response -> client.settle(event)
             is FxIncoming.Notification -> if (event.method == "session/update") handleSessionUpdate(event.params)
             is FxIncoming.Request -> handleAgentRequest(event)
         }
@@ -411,7 +433,6 @@ class FxChatBackend(
 
     private fun onConnectionClosed(closed: FxIncoming.Closed) {
         initialized = false
-        connectedUrl = ""
         synchronized(lock) { loadedSessions.clear() }
         if (started) {
             _state.value = when {
@@ -658,6 +679,30 @@ class FxChatBackend(
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.FX || path.isBlank() || !isLocalId(conv.id)) return
         store.currentConversation.value = conv.copy(workspaceUri = HostFileUri.of(path))
+    }
+
+    /**
+     * Makes this backend's next chat in [folder] with [model], team [persona] and ACP MCP [servers], and returns
+     * its permanent fx session id (the ACP id from session/new). Teams and Jarvis register the chat with that id,
+     * so a later turn or Stop always finds it; nothing is delayed or polled.
+     */
+    suspend fun createChatNow(
+        folder: String? = null,
+        model: String? = null,
+        persona: String = "",
+        servers: JsonArray = JsonArray(emptyList())
+    ): String {
+        started = true
+        val current = store.currentConversation.value
+        if (current?.agent != AgentKind.FX || !isLocalId(current.id)) startNewChat()
+        folder?.takeIf { it.isNotBlank() }?.let { setWorkspaceOfNewChat(it) }
+        model?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
+        val conv = store.currentConversation.value ?: throw FxRpcException("Could not create the fx chat")
+        if (persona.isNotBlank() || servers.isNotEmpty()) setTeamContext(conv.id, persona, servers)
+        ensureConnected()
+        val sessionId = ensureSession(conv)
+        applyChatConfig(sessionId)
+        return sessionId
     }
 
     override fun selectConversation(id: String) {
@@ -918,33 +963,50 @@ class FxChatBackend(
 
     /** Puts the chat on the model / effort / mode picked in the app, before its prompt goes. */
     private suspend fun applyChatConfig(sessionId: String) {
-        // the process holds one provider's key: a loaded chat saved on the other provider follows the selection
+        // provider first: the model list and the process's key belong to it. A chat saved on the other
+        // provider is switched, and a provider this fx does not offer aborts the prompt.
         val providerOption = configOf(sessionId).firstOrNull { it.id == "provider" }
         val wantedProvider = when (prefs.currentProvider()) {
             FxPreferences.PROVIDER_SAIL -> "sail"
             else -> "nanogpt-custom"
         }
-        if (providerOption != null && providerOption.currentValue != wantedProvider &&
-            providerOption.options.any { it.value == wantedProvider }
-        ) {
-            runCatching { applyConfigOption(sessionId, "provider", wantedProvider) }
-                .onFailure { _toasts.tryEmit("Could not switch the fx provider: ${it.message}") }
+        if (providerOption != null && providerOption.currentValue != wantedProvider) {
+            if (providerOption.options.none { it.value == wantedProvider }) {
+                throw FxRpcException(
+                    "This chat runs on ${providerOption.currentValue.ifBlank { "another provider" }}, not on $wantedProvider. " +
+                        "Switch the fx provider in Settings."
+                )
+            }
+            applyConfigOption(sessionId, "provider", wantedProvider)
         }
         val choice = synchronized(lock) { chosenModel.remove(sessionId) }
         val model = choice?.first ?: _selectedModelId.value
-        if (model.isNotBlank() && model != currentConfigValue(sessionId, "model")) {
-            runCatching { applyConfigOption(sessionId, "model", model) }
-                .onFailure { _toasts.tryEmit("Could not switch to model $model: ${it.message}") }
+        val modelOption = configOf(sessionId).firstOrNull { it.id == "model" || it.category == "model" }
+        if (model.isNotBlank() && modelOption != null && model != modelOption.currentValue) {
+            if (modelOption.options.any { it.value == model }) {
+                runCatching { applyConfigOption(sessionId, "model", model) }
+                    .onFailure { _toasts.tryEmit("Could not switch to model $model: ${it.message}") }
+            } else {
+                // a model of another provider is never dispatched here
+                _selectedModelId.value = modelOption.currentValue
+                _toasts.tryEmit("The model $model is not offered here; using ${modelOption.currentValue}.")
+            }
         }
         val effort = choice?.second ?: _effort.value
         val effortId = effortOption(configOf(sessionId))?.id.orEmpty()
-        if (!effort.isNullOrBlank() && effortId.isNotBlank() && effort != currentConfigValue(sessionId, effortId)) {
-            runCatching { applyConfigOption(sessionId, effortId, effort) }
+        effort?.takeIf { it.isNotBlank() }?.let { value ->
+            if (effortId.isNotBlank() && value != currentConfigValue(sessionId, effortId)) {
+                runCatching { applyConfigOption(sessionId, effortId, value) }
+            }
         }
+        // mode last, and fail closed: a switch that did not happen aborts the prompt instead of running wider
         val mode = prefs.currentPermissionMode()
         val currentMode = synchronized(lock) { sessionModeIds[sessionId] }.orEmpty()
-        if (mode.isNotBlank() && mode != currentMode) {
-            runCatching {
+        val available = synchronized(lock) { sessionModes[sessionId] }.orEmpty().map { it.id }
+        when (fxModeAction(mode, currentMode, available)) {
+            FxModeAction.NONE, FxModeAction.ASSUME_ASK -> Unit
+            FxModeAction.REFUSE -> throw FxRpcException("fx cannot switch this chat to the $mode permission mode")
+            FxModeAction.SET -> {
                 client.request("session/set_mode", buildJsonObject {
                     put("sessionId", sessionId)
                     put("modeId", mode)
@@ -1055,15 +1117,17 @@ class FxChatBackend(
             _selectedModelId.value = model
             store.currentConversation.value?.takeIf { it.id == id }?.let { store.currentConversation.value = it.copy(modelId = model) }
         }
-        if (!effort.isNullOrBlank()) {
-            prefs.setEffort(effort)
-            _effort.value = effort
+        effort?.takeIf { it.isNotBlank() }?.let { value ->
+            prefs.setEffort(value)
+            _effort.value = value
         }
         syncEfforts()
         if (attachedId == id && client.isOpen && !isLocalId(id)) {
             if (model.isNotEmpty()) applyConfigOption(id, "model", model)
             val effortId = effortOption(configOf(id))?.id.orEmpty()
-            if (!effort.isNullOrBlank() && effortId.isNotBlank()) applyConfigOption(id, effortId, effort)
+            effort?.takeIf { it.isNotBlank() }?.let { value ->
+                if (effortId.isNotBlank()) applyConfigOption(id, effortId, value)
+            }
         } else {
             synchronized(lock) { chosenModel[id] = model to effort }
         }
@@ -1324,9 +1388,18 @@ class FxChatBackend(
         }
     }
 
-    fun approveTool(toolCall: ToolCall) = answerPermission(toolCall.id) { pending ->
-        pending.options.firstOrNull { it.kind == "allow_once" }?.optionId
-            ?: pending.options.firstOrNull { it.kind.startsWith("allow") }?.optionId
+    /**
+     * Allows the action once. A request that only offers a permanent allow is left waiting (the chat card
+     * lists its options): a generic Allow never grants more than this one action.
+     */
+    fun approveTool(toolCall: ToolCall) {
+        val pending = synchronized(lock) { permissions[toolCall.id] } ?: return
+        val once = approveOptionOf(pending.options)
+        if (once == null) {
+            _toasts.tryEmit("fx offers only a permanent permission here: pick it in the chat card")
+            return
+        }
+        answerPermission(toolCall.id) { once }
     }
 
     fun rejectTool(toolCall: ToolCall, reason: String? = null) {
@@ -1376,6 +1449,7 @@ class FxChatBackend(
                                 }
                             }
                             is FxIncoming.Request -> temp.respondError(event.id, -32601, "Not supported")
+                            is FxIncoming.Response -> temp.settle(event)
                             else -> Unit
                         }
                     }
@@ -1495,5 +1569,9 @@ class FxChatBackend(
         private val EFFORT_IDS = setOf("effort", "reasoning_effort", "reasoning", "thinking", "thought_level")
         /** The app's hidden blocks (no visible label) at the start of a prompt. */
         private val LEADING_HIDDEN = Regex("^(\\s*<antigem-expansion command=\"\">[\\s\\S]*?</antigem-expansion>)+\\s*")
+
+        /** The option a plain Allow may pick: only allow_once (a permanent grant needs the card's explicit choice). */
+        internal fun approveOptionOf(options: List<FxPermissionOption>): String? =
+            options.firstOrNull { it.kind == "allow_once" }?.optionId
     }
 }

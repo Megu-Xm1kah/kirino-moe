@@ -69,9 +69,16 @@ class FxAcpClientTest {
     }
 
     @Test
-    fun responseFrame_isNotAnEvent() {
-        assertNull(parseFxFrame("""{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s1"}}"""))
-        assertNull(parseFxFrame("""{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"no"}}"""))
+    fun responseFrame_isAnOrderedEvent() {
+        // responses travel through the same stream as notifications, so the collector settles them in order
+        val ok = parseFxFrame("""{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s1"}}""") as FxIncoming.Response
+        assertEquals(3L, ok.id)
+        assertNull(ok.error)
+        assertNotNull(ok.result)
+        val failed = parseFxFrame("""{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"no"}}""") as FxIncoming.Response
+        assertEquals(4L, failed.id)
+        assertEquals(-32600, failed.error?.code)
+        assertEquals("no", failed.error?.message)
     }
 
     @Test
@@ -134,5 +141,27 @@ class FxAcpClientTest {
     fun sessionParams_dropTheSystemPromptWhenUnsupportedOrBlank() {
         assertNull(fxSessionParams("/w", JsonArray(emptyList()), "persona", supportsSystemPrompt = false)["systemPrompt"])
         assertNull(fxSessionParams("/w", JsonArray(emptyList()), "   ", supportsSystemPrompt = true)["systemPrompt"])
+    }
+
+    @Test
+    fun modeAction_failsClosed() {
+        assertEquals(FxModeAction.NONE, fxModeAction("ask", "ask", emptyList()))
+        // the process was launched --ask and the session's mode is not known yet
+        assertEquals(FxModeAction.ASSUME_ASK, fxModeAction("ask", "", emptyList()))
+        // a known wider mode can never be left active because the list is missing
+        assertEquals(FxModeAction.REFUSE, fxModeAction("ask", "full-access", emptyList()))
+        assertEquals(FxModeAction.REFUSE, fxModeAction("auto", "", emptyList()))
+        assertEquals(FxModeAction.REFUSE, fxModeAction("full-access", "ask", listOf("ask", "auto")))
+        assertEquals(FxModeAction.SET, fxModeAction("auto", "ask", listOf("ask", "auto", "full-access")))
+    }
+
+    @Test
+    fun approve_neverPicksAPermanentGrant() {
+        val once = FxPermissionOption("o1", "Allow once", "allow_once")
+        val always = FxPermissionOption("o2", "Always allow", "allow_always")
+        assertEquals("o1", FxChatBackend.approveOptionOf(listOf(once, always)))
+        // only a permanent allow: a generic Allow answers nothing (the card asks explicitly)
+        assertNull(FxChatBackend.approveOptionOf(listOf(always)))
+        assertNull(FxChatBackend.approveOptionOf(emptyList()))
     }
 }
