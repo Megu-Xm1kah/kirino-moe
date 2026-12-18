@@ -134,7 +134,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
             )
             val shown = fxFilterModels(models, query)
-            if (shown.isEmpty()) {
+            if (models.isEmpty()) {
                 val savedName = fxComposerModelName(models, saved)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -159,13 +159,20 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                         )
                         if (savedName.isNotBlank()) {
                             Text(
-                                "$savedName · ${providerName(provider)}",
+                                savedName,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                             )
                         }
                     }
                 }
+            } else if (shown.isEmpty()) {
+                Text(
+                    L.opencode.settings.noModelsMatch,
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
+                )
             } else {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                     items(shown, key = { it.id }) { m ->
@@ -226,10 +233,12 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
 fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
     val permissionPref by fx.prefs.permissionMode.collectAsState()
     val acpMode by fx.modeId.collectAsState()
-    // the live ACP mode when it is one of the app's, else the saved choice
-    val permission = acpMode.takeIf { it in FxPreferences.MODES } ?: permissionPref
+    // what the next send will really use: the saved preference, never the restored session's live mode
+    val permission = fxNextPermission(permissionPref, acpMode)
     val efforts by fx.efforts.collectAsState()
     val effort by fx.effort.collectAsState()
+    // a remembered effort the current model does not offer is not shown as if it applied
+    val shownEffort = fxComposerEffort(efforts, effort)
     val busy by fx.isCurrentChatActivelyRunning.collectAsState()
     var permissionSheet by remember { mutableStateOf(false) }
     var effortSheet by remember { mutableStateOf(false) }
@@ -247,7 +256,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
         )
         if (efforts.isNotEmpty()) {
             ControlChip(
-                text = L.fx.composer.effortValue(effort.ifBlank { L.fx.composer.default }),
+                text = L.fx.composer.effortValue(shownEffort.ifBlank { L.fx.composer.default }),
                 icon = Icons.Outlined.Speed,
                 color = FxAccent,
                 onClick = if (busy) null else ({ effortSheet = true })
@@ -284,7 +293,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                 title = L.fx.composer.default,
                 description = L.fx.sheet.effortDefault,
                 color = FxAccent,
-                selected = effort.isBlank(),
+                selected = shownEffort.isBlank(),
                 onClick = {
                     if (!busy) {
                         fx.selectEffort("")
@@ -297,7 +306,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                     title = id,
                     description = "",
                     color = FxAccent,
-                    selected = effort == id,
+                    selected = shownEffort == id,
                     onClick = {
                         if (!busy) {
                             fx.selectEffort(id)
@@ -311,6 +320,15 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
 }
 
 /** The model matching helpers and the send gate shared with the chat screen. */
+
+/**
+ * The permission mode the next send applies: the saved preference, because applyChatConfig reads it.
+ * [liveAcpMode] (the mode a restored session reports) is deliberately ignored: showing it made the pill
+ * say Full access while the next prompt still ran Ask, or the reverse.
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun fxNextPermission(saved: String, liveAcpMode: String?): String =
+    FxPreferences.normalizeMode(saved)
 
 /** Whether an fx send is allowed: only a bridge that says fx is disabled or outdated blocks it. An
  *  offline/error state still lets the user send, which retries the connection and reports the real error. */
@@ -341,10 +359,17 @@ internal fun fxFilterModels(models: List<AiModel>, query: String): List<AiModel>
  * The model name the composer shows: the listed model's own name, else the id's last segment, else blank
  * (the caller then shows the provider default).
  */
-internal fun fxComposerModelName(models: List<AiModel>, selectedId: String): String =
-    models.firstOrNull { it.id == selectedId }?.displayName
-        ?: selectedId.substringAfterLast('/').takeIf { it.isNotBlank() }
-        ?: ""
+internal fun fxComposerModelName(models: List<AiModel>, selectedId: String): String {
+    val id = selectedId.trim()
+    // no catalog yet: the last used model is the useful default
+    if (models.isEmpty()) return id.substringAfterLast('/').takeIf { it.isNotBlank() }.orEmpty()
+    // a catalog that does not offer it (another provider's model) is never shown as this chat's model
+    return models.firstOrNull { it.id == id }?.displayName.orEmpty()
+}
+
+/** The effort to show: the remembered one only while the current model still offers it. */
+internal fun fxComposerEffort(efforts: List<String>, effort: String): String =
+    effort.trim().takeIf { it.isNotEmpty() && it in efforts }.orEmpty()
 
 @Composable
 private fun providerName(provider: String): String =

@@ -1,5 +1,6 @@
 package ai.antigem.ui.fx
 
+import ai.antigem.data.agent.fx.FxPreferences
 import ai.antigem.data.agent.fx.FxState
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ModelFamily
@@ -33,9 +34,25 @@ class FxModelPickerTest {
         assertEquals("V4 Flash", fxComposerModelName(models, "deepseek/v4-flash"))
     }
 
-    @Test fun composerNameFallsBackToTheIdsLastPart() {
-        assertEquals("unlisted", fxComposerModelName(models, "provider/unlisted"))
+    @Test fun composerNameFallsBackToTheIdsLastPartOnlyWithoutACatalog() {
+        // a catalog that does not offer the model (another provider's) is never shown as this chat's model
+        assertEquals("", fxComposerModelName(models, "provider/unlisted"))
+        assertEquals("unlisted", fxComposerModelName(emptyList(), "provider/unlisted"))
         assertEquals("plain", fxComposerModelName(emptyList(), "plain"))
+    }
+
+    @Test fun nextSendUsesTheSavedPermissionNotTheLiveMode() {
+        // the pill and the dialog show what applyChatConfig will use: the saved preference
+        assertEquals(FxPreferences.MODE_ASK, fxNextPermission(FxPreferences.MODE_ASK, FxPreferences.MODE_FULL_ACCESS))
+        assertEquals(FxPreferences.MODE_FULL_ACCESS, fxNextPermission(FxPreferences.MODE_FULL_ACCESS, FxPreferences.MODE_ASK))
+        assertEquals(FxPreferences.MODE_ASK, fxNextPermission("bogus", FxPreferences.MODE_FULL_ACCESS))
+    }
+
+    @Test fun aStaleEffortIsNotShown() {
+        assertEquals("high", fxComposerEffort(listOf("low", "high"), "high"))
+        assertEquals("", fxComposerEffort(listOf("low", "high"), "max"))
+        assertEquals("", fxComposerEffort(emptyList(), "high"))
+        assertEquals("", fxComposerEffort(listOf("high"), " "))
     }
 
     @Test fun composerNameIsBlankWithoutAModel() {
