@@ -6,7 +6,6 @@ import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
-import ai.antigem.data.preferences.AuthPreferences
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -195,9 +194,9 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val base = dial.first
         val token = dial.second
         val wsUrl = dial.third
-        // this phone's bridge authenticates with the framed header (its name encodes the app's token), and
-        // only ever to a loopback host; a Box uses the bridge token. One snapshot decides reuse.
-        val framed = if (prefs.remote || !fxIsPhoneHost(base.host)) "" else AuthPreferences.currentFramedHeader
+        // this phone's bridge authenticates with the framed header of its own token (never a PC
+        // override's), and only ever to a loopback host; a Box uses the bridge token.
+        val framed = if (prefs.remote || !fxIsPhoneHost(base.host)) "" else prefs.phoneFramedHeader()
         val target = Target(wsUrl, if (prefs.remote) token else framed, prefs.remote)
         val existing = conn
         if (existing?.open == true && existing.target == target) return@withLock Result.success(Unit)

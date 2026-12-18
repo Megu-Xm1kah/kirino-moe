@@ -295,10 +295,13 @@ class FxAcpClientTest {
         assertEquals("http://127.0.0.1:4321", fxPhoneBridgeUrl("http://127.0.0.1:4321", false))
         assertEquals("http://localhost:1236", fxPhoneBridgeUrl(" http://localhost:1236 ", false))
         assertEquals("http://[::1]:1236", fxPhoneBridgeUrl("http://[::1]:1236", false))
-        // remote mode (a PC, an SSH tunnel or a server) never gets the phone credential, even on loopback
-        assertEquals("", fxPhoneBridgeUrl("http://127.0.0.1:1236", true))
-        // a remote host is refused
-        assertEquals("", fxPhoneBridgeUrl("http://192.168.1.5:1236", false))
+        // remote mode (a PC, an SSH tunnel or a server): the configured URL is never used, the Go
+        // bridge's loopback default is
+        assertEquals("http://127.0.0.1:1236", fxPhoneBridgeUrl("http://127.0.0.1:9999", true, defaultLocalUrl = "http://127.0.0.1:1236"))
+        // a remote host is refused in favor of the local bridge
+        assertEquals("http://127.0.0.1:1236", fxPhoneBridgeUrl("http://192.168.1.5:1236", false, defaultLocalUrl = "http://127.0.0.1:1236"))
+        assertEquals("http://127.0.0.1:1236", fxPhoneBridgeUrl("https://bridge.example.com", false, defaultLocalUrl = "http://127.0.0.1:1236"))
+        // nothing local: fail closed (never the remote URL)
         assertEquals("", fxPhoneBridgeUrl("https://bridge.example.com", false))
         assertEquals("", fxPhoneBridgeUrl("", false))
         // loopback hosts only

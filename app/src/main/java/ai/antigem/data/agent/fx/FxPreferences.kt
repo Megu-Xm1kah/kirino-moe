@@ -21,16 +21,20 @@ internal fun fxIsPhoneHost(host: String): Boolean {
 }
 
 /**
- * The phone bridge URL fx may dial: the configured one only while it is this phone's own loopback address and
- * remote mode (a PC, an SSH tunnel or a server) is off. Anything else is blank - fail closed, so the phone's
- * credential is never sent to a remote destination and no Box is borrowed. A custom local port is kept.
+ * The phone bridge URL fx may dial. The configured one is used only while it is this phone's loopback
+ * address and remote mode (a PC, an SSH tunnel or a server) is off; otherwise [defaultLocalUrl] (the Go
+ * bridge's own loopback default) is used when it is loopback too. A remote URL is never returned, so the
+ * phone's credential never leaves this phone, and a custom local port is kept when it is the configured one.
  */
-internal fun fxPhoneBridgeUrl(url: String, remoteMode: Boolean): String {
-    if (remoteMode) return ""
-    val candidate = url.trim()
-    if (candidate.isEmpty()) return ""
-    val host = runCatching { java.net.URI(candidate).host }.getOrNull().orEmpty()
-    return if (fxIsPhoneHost(host)) candidate else ""
+internal fun fxPhoneBridgeUrl(url: String, remoteMode: Boolean, defaultLocalUrl: String = ""): String {
+    fun loopbackOf(value: String): String? {
+        val candidate = value.trim()
+        if (candidate.isEmpty()) return null
+        val host = runCatching { java.net.URI(candidate).host }.getOrNull().orEmpty()
+        return candidate.takeIf { fxIsPhoneHost(host) }
+    }
+    if (!remoteMode) loopbackOf(url)?.let { return it }
+    return loopbackOf(defaultLocalUrl) ?: ""
 }
 
 /**
@@ -64,11 +68,30 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     }
 
     /**
-     * This phone's own bridge URL, or blank: a remote-mode URL (PC, SSH tunnel, server) is never dialed with the
-     * phone's credential, even when it looks like loopback.
+     * This phone's own bridge URL: the configured loopback one, else the Go bridge's loopback default. A
+     * remote-mode URL (PC, SSH tunnel, server) is never dialed with the phone's credential.
      */
     private fun phoneBridgeUrl(): String =
-        fxPhoneBridgeUrl(AuthPreferences.currentBridgeHttpUrl, AuthPreferences.currentRemoteMode)
+        fxPhoneBridgeUrl(
+            AuthPreferences.currentBridgeHttpUrl,
+            AuthPreferences.currentRemoteMode,
+            AuthPreferences.DEFAULT_BRIDGE_HTTP_URL
+        )
+
+    private val syncPrefs by lazy {
+        appContext.getSharedPreferences("anti_gem_sync_prefs", Context.MODE_PRIVATE)
+    }
+
+    /**
+     * The framed header of this phone bridge's own token: a PC override's token is never sent to it. The
+     * token is read from the slot AuthPreferences saves, without constructing another AuthPreferences
+     * (whose init would republish global settings). Blank when no phone token is saved.
+     */
+    fun phoneFramedHeader(): String {
+        val token = syncPrefs.getString("security_token", "").orEmpty()
+        if (token.isBlank()) return ""
+        return AuthPreferences.buildFramedHeader(token)
+    }
 
     fun bridgeUrl(): String = bridge().first
 
