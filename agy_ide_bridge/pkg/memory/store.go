@@ -572,7 +572,7 @@ func (m *Manager) indexTextLocked(all []*Memory) string {
 			return a.File < c.File
 		})
 		for _, mem := range ordered {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", mem.File, mem.Mode, cell(mem.Description), day(mem.Updated))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", cell(mem.File), mem.Mode, cell(mem.Description), day(mem.Updated))
 		}
 	}
 

@@ -19,7 +19,7 @@ type ContextRequest struct {
 	Project string `json:"project"` // the chat's project path ("" when it has none)
 	Agent   string `json:"agent"`
 	Message string `json:"message"` // what the user typed: ranks the memories
-	Limit   int    `json:"limit"`   // how many memories to list besides the "always" ones
+	Limit   int    `json:"limit"`   // how many memories to list per section (project and global), besides the "always" ones
 	History bool   `json:"history"` // chat history is on: tell the agent where past chats are
 }
 

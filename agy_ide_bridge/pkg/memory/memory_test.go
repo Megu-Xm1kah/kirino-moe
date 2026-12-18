@@ -35,6 +35,18 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// writeMemory puts a memory file on disk as an agent or the user would, without the app's Save.
+func writeMemory(t *testing.T, m *Manager, id, content string) {
+	t.Helper()
+	path := m.abs(id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const tick = "```"
 
 func memBlock(lines ...string) string {
@@ -259,6 +271,50 @@ func TestIndexTables(t *testing.T) {
 	}
 }
 
+func TestIndexEdgeCases(t *testing.T) {
+	t.Run("empty folder", func(t *testing.T) {
+		m, _ := setup(t)
+		mem, err := m.Save(SaveRequest{File: "temp", Text: "Temporary."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Delete(mem.ID); err != nil {
+			t.Fatal(err)
+		}
+		idx := read(t, filepath.Join(m.root, "INDEX.md"))
+		if !strings.Contains(idx, "No memories saved yet.") || strings.Contains(idx, "## Projects") || strings.Contains(idx, "## Global") {
+			t.Fatalf("an empty folder should not get INDEX tables:\n%s", idx)
+		}
+	})
+	t.Run("filename with a pipe", func(t *testing.T) {
+		m, _ := setup(t)
+		writeMemory(t, m, "global/a|b.md", "---\ndescription: pipe in the name\n---\nText")
+		m.List()
+		idx := read(t, filepath.Join(m.root, "INDEX.md"))
+		if !strings.Contains(idx, `| a\|b.md | passive | pipe in the name |`) {
+			t.Fatalf("a pipe in the file name should be escaped:\n%s", idx)
+		}
+	})
+	t.Run("project path fallback", func(t *testing.T) {
+		m, _ := setup(t)
+		writeMemory(t, m, "projects/solo-abc12345/note.md", "---\ndescription: no project path\n---\nText")
+		m.List()
+		idx := read(t, filepath.Join(m.root, "INDEX.md"))
+		for _, want := range []string{
+			"| solo | solo-abc12345 | 1 | 0 |",
+			"## Project: solo\n",
+			"Folder: projects/solo-abc12345/",
+		} {
+			if !strings.Contains(idx, want) {
+				t.Fatalf("INDEX.md missing %q:\n%s", want, idx)
+			}
+		}
+		if strings.Contains(idx, "## Project: solo (") {
+			t.Fatalf("no path is known, so the heading has no parenthetical:\n%s", idx)
+		}
+	})
+}
+
 func TestContextListsProjectMemoryWithoutKeywordOverlap(t *testing.T) {
 	m, project := setup(t)
 	save := func(scope, proj, file, desc, text string) {
@@ -284,6 +340,39 @@ func TestContextListsProjectMemoryWithoutKeywordOverlap(t *testing.T) {
 	if res.Listed != 2 || res.More != 1 {
 		t.Fatalf("want 2 listed and 1 more, got %d listed and %d more:\n%s", res.Listed, res.More, res.Text)
 	}
+}
+
+func TestContextSectionRanking(t *testing.T) {
+	save := func(t *testing.T, m *Manager, scope, proj, file, desc, text string) {
+		t.Helper()
+		if _, err := m.Save(SaveRequest{File: file, Scope: scope, Project: proj, Description: desc, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("project name boosts global memories", func(t *testing.T) {
+		m, project := setup(t)
+		save(t, m, "global", "", "antigem-notes", "Antigem release notes", "Checklist for the release.")
+		save(t, m, "global", "", "groceries", "Groceries", "Milk and eggs.") // newer, so it wins without the boost
+		res := m.Context(ContextRequest{Project: project, Limit: 1})
+		if !strings.Contains(res.Text, "global/antigem-notes.md") || strings.Contains(res.Text, "global/groceries.md") {
+			t.Fatalf("the project name should boost the matching memory:\n%s", res.Text)
+		}
+		if res.Listed != 1 || res.More != 1 {
+			t.Fatalf("want 1 listed and 1 more, got %d and %d", res.Listed, res.More)
+		}
+	})
+	t.Run("no project", func(t *testing.T) {
+		m, project := setup(t)
+		save(t, m, "project", project, "project-only", "Project only", "Not for a chat without a project.")
+		save(t, m, "global", "", "global-note", "Global note", "For every project.")
+		res := m.Context(ContextRequest{Message: "note"})
+		if strings.Contains(res.Text, "### This project") || strings.Contains(res.Text, "project-only.md") {
+			t.Fatalf("a chat without a project should not list project memories:\n%s", res.Text)
+		}
+		if !strings.Contains(res.Text, "global/global-note.md") {
+			t.Fatalf("global memory missing:\n%s", res.Text)
+		}
+	})
 }
 
 func TestCleanText(t *testing.T) {
