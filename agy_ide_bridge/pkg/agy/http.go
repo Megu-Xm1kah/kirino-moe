@@ -42,7 +42,13 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.Stop()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
 	case path == "/models" && r.Method == http.MethodGet:
-		models, current := m.AvailableModels()
+		ctx, cancel := context.WithTimeout(r.Context(), opTimeout)
+		defer cancel()
+		models, current, err := m.Models(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "models": models, "current": current})
 	case path == "/sessions" && r.Method == http.MethodGet:
 		m.handleList(w, r)

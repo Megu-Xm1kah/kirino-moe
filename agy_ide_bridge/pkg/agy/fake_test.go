@@ -113,6 +113,16 @@ func fakeConfigOptions() []map[string]interface{} {
 	}
 }
 
+// fakeSessionResult is what session/new, resume and load answer: models and
+// config options, or only the config options with AGY_FAKE_NO_MODEL_STATE=1.
+func fakeSessionResult(sid string) map[string]interface{} {
+	res := map[string]interface{}{"sessionId": sid, "configOptions": fakeConfigOptions()}
+	if os.Getenv("AGY_FAKE_NO_MODEL_STATE") != "1" {
+		res["models"] = fakeModels()
+	}
+	return res
+}
+
 func (s *fakeACP) handle(line []byte) {
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
@@ -163,35 +173,45 @@ func (s *fakeACP) handle(line []byte) {
 			},
 		})
 	case "session/new":
+		if os.Getenv("AGY_FAKE_AUTH_ERR") == "1" {
+			s.replyErr(id, -32000, "Authentication required")
+			return
+		}
 		s.mu.Lock()
 		s.seq++
 		sid := fmt.Sprintf("s-%d", s.seq)
 		s.sessions[sid] = true
 		s.mu.Unlock()
-		s.reply(id, map[string]interface{}{
-			"sessionId": sid, "models": fakeModels(), "configOptions": fakeConfigOptions(),
-		})
+		s.reply(id, fakeSessionResult(sid))
 		s.update(sid, map[string]interface{}{"sessionUpdate": "usage_update", "used": 0, "size": 1000})
 	case "session/list":
 		if os.Getenv("AGY_FAKE_SLOW_LIST") == "1" {
 			time.Sleep(500 * time.Millisecond)
+		}
+		if os.Getenv("AGY_FAKE_NO_SESSIONS") == "1" {
+			s.reply(id, map[string]interface{}{"sessions": []map[string]interface{}{}})
+			return
 		}
 		s.reply(id, map[string]interface{}{"sessions": []map[string]interface{}{
 			{"sessionId": "s-older", "cwd": "/w", "title": "older", "updatedAt": "2026-01-01T10:00:00Z"},
 			{"sessionId": "s-newer", "cwd": "/w", "title": "newer", "updatedAt": "2026-01-02T10:00:00Z"},
 		}})
 	case "session/resume":
+		if os.Getenv("AGY_FAKE_AUTH_ERR") == "1" {
+			s.replyErr(id, -32000, "Authentication required")
+			return
+		}
 		var p struct {
 			SessionID string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		s.reply(id, map[string]interface{}{"sessionId": p.SessionID, "models": fakeModels(), "configOptions": fakeConfigOptions()})
+		s.reply(id, fakeSessionResult(p.SessionID))
 	case "session/load":
 		var p struct {
 			SessionID string `json:"sessionId"`
 		}
 		_ = json.Unmarshal(msg.Params, &p)
-		s.reply(id, map[string]interface{}{"sessionId": p.SessionID, "models": fakeModels()})
+		s.reply(id, fakeSessionResult(p.SessionID))
 		go func() {
 			time.Sleep(30 * time.Millisecond)
 			s.update(p.SessionID, map[string]interface{}{"sessionUpdate": "user_message_chunk",
@@ -237,6 +257,10 @@ func (s *fakeACP) handle(line []byte) {
 			}
 		}
 	case "session/set_model":
+		if os.Getenv("AGY_FAKE_NO_SET_MODEL") == "1" {
+			s.replyErr(id, -32601, "method not found: session/set_model")
+			return
+		}
 		var p struct {
 			ModelID string `json:"modelId"`
 		}

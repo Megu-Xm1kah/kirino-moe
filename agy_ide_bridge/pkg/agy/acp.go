@@ -10,12 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"gemini-server/pkg/cloudmcp"
+	"gemini-server/pkg/procgroup"
 )
 
 // agentName is this harness's name in cloudmcp tool arguments.
@@ -119,6 +122,13 @@ func (s *session) processGone(gen int64) {
 		close(s.loadDone)
 		s.loadDone = nil
 	}
+}
+
+// isBusy reports whether the session is running a turn.
+func (s *session) isBusy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy
 }
 
 func (s *session) addPermission(p *Permission) {
@@ -242,6 +252,251 @@ func (m *Manager) AvailableModels() ([]modelInfo, string) {
 	return append([]modelInfo(nil), m.models...), m.currentModel
 }
 
+// modelsFromSessionResult reads a session answer's model catalog: the models
+// field, else the model config option (ACP builds have used both).
+func modelsFromSessionResult(res sessionResult) ([]modelInfo, string) {
+	list := res.Models.AvailableModels
+	current := res.Models.CurrentModelID
+	if len(list) == 0 {
+		for _, o := range res.ConfigOptions {
+			if o.ID != "model" && o.Category != "model" {
+				continue
+			}
+			if current == "" {
+				current = o.CurrentValue
+			}
+			for _, v := range o.Options {
+				list = append(list, modelInfo{ModelID: v.Value, Name: v.Name})
+			}
+			break
+		}
+	}
+	seen := map[string]bool{}
+	out := make([]modelInfo, 0, len(list))
+	for _, md := range list {
+		id := strings.TrimSpace(md.ModelID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		name := strings.TrimSpace(md.Name)
+		if name == "" {
+			name = id
+		}
+		out = append(out, modelInfo{ModelID: id, Name: name})
+	}
+	return out, current
+}
+
+// Models returns agy's model catalog and current model. ACP has no standalone
+// model list: a session answer carries it, so this reuses an idle loaded
+// session, else resumes the newest saved one, else creates one. When no
+// session can be read, the agy CLI's own list is the fallback; when that fails
+// too, the error says why instead of returning an empty list.
+func (m *Manager) Models(ctx context.Context) ([]modelInfo, string, error) {
+	m.modelsMu.Lock()
+	defer m.modelsMu.Unlock()
+
+	models, current, acpErr := m.modelsFromACP(ctx)
+	if len(models) > 0 {
+		m.rememberModels(models, current)
+		return models, current, nil
+	}
+	cliModels, cliErr := m.modelsFromCLI(ctx)
+	if len(cliModels) > 0 {
+		m.rememberModels(cliModels, "")
+		return cliModels, "", nil
+	}
+	// A catalog an earlier session answered is still better than nothing.
+	if cached, cachedCurrent := m.AvailableModels(); len(cached) > 0 {
+		return cached, cachedCurrent, nil
+	}
+	if acpErr == nil {
+		acpErr = errors.New("no session listed any models")
+	}
+	if cliErr != nil {
+		acpErr = fmt.Errorf("%v; %w", acpErr, cliErr)
+	}
+	return nil, "", fmt.Errorf("agy: no models available: %w", acpErr)
+}
+
+// modelsFromACP reads the catalog from a session: one already loaded here,
+// else the newest saved one (resume does not replay history), else a new one.
+func (m *Manager) modelsFromACP(ctx context.Context) ([]modelInfo, string, error) {
+	p, err := m.Ensure(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if cached, current := m.AvailableModels(); len(cached) > 0 && m.anyIdleLoaded(p) {
+		return cached, current, nil
+	}
+	if list, err := m.List(ctx); err == nil {
+		for _, item := range list {
+			if p.isLoaded(item.ID) {
+				continue // loaded with no catalog: resuming it again would not add one
+			}
+			if s := m.session(item.ID); s != nil && s.isBusy() {
+				continue
+			}
+			if models, current, err := m.resumeModels(ctx, p, item.ID); err == nil && len(models) > 0 {
+				return models, current, nil
+			}
+		}
+	}
+	return m.newProbeSession(ctx, p)
+}
+
+// anyIdleLoaded reports whether a session of p is loaded and not running.
+func (m *Manager) anyIdleLoaded(p *process) bool {
+	for _, id := range p.loadedIDs() {
+		if s := m.session(id); s != nil && !s.isBusy() {
+			return true
+		}
+	}
+	return false
+}
+
+// resumeModels attaches to a saved session and reads the catalog it answers.
+func (m *Manager) resumeModels(ctx context.Context, p *process, id string) ([]modelInfo, string, error) {
+	if _, err := m.ensureActive(ctx, p, id); err != nil {
+		return nil, "", err
+	}
+	models, current := m.AvailableModels()
+	return models, current, nil
+}
+
+// newProbeSession creates one session to read the catalog when nothing saved
+// exists; it stays and later calls reuse it.
+func (m *Manager) newProbeSession(ctx context.Context, p *process) ([]modelInfo, string, error) {
+	cwd := m.sessionDir()
+	raw, err := m.call(ctx, p, "session/new", map[string]interface{}{"cwd": cwd, "mcpServers": []interface{}{}})
+	if err != nil {
+		return nil, "", err
+	}
+	var res sessionResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, "", fmt.Errorf("agy: reading session/new: %w", err)
+	}
+	if res.SessionID == "" {
+		return nil, "", errors.New("agy: session/new returned no session id")
+	}
+	p.markLoaded(res.SessionID)
+	s := m.sessionFor(res.SessionID)
+	s.mu.Lock()
+	s.gen = p.gen
+	s.info = cloudmcp.Session{ID: res.SessionID, Agent: agentName, Directory: cwd, UpdatedAt: time.Now().UnixMilli()}
+	s.applyOptionsLocked(res)
+	s.mu.Unlock()
+	models, current := modelsFromSessionResult(res)
+	m.rememberModels(models, current)
+	if len(models) == 0 {
+		return nil, "", errors.New("agy: session/new listed no models")
+	}
+	return models, current, nil
+}
+
+// runAgyModelsCLI runs `agy models`; a variable so tests can fake the CLI.
+var runAgyModelsCLI = func(ctx context.Context, bin string) ([]modelInfo, string, error) {
+	cmd := exec.CommandContext(ctx, bin, "models")
+	procgroup.HideConsole(cmd)
+	cmd.Stdin = nil
+	var out, errOut strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	runErr := cmd.Run()
+	if models := parseModelsCLI(out.String()); len(models) > 0 {
+		return models, "", nil
+	}
+	if line := cliProblemLine(out.String() + "\n" + errOut.String()); line != "" {
+		return nil, "", errors.New(line)
+	}
+	if runErr != nil {
+		return nil, "", fmt.Errorf("agy models: %w", runErr)
+	}
+	return nil, "", errors.New("agy models listed no models")
+}
+
+// modelsFromCLI asks the agy CLI itself when no ACP session could be read.
+func (m *Manager) modelsFromCLI(ctx context.Context) ([]modelInfo, error) {
+	bin, err := m.binary()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	models, _, err := runAgyModelsCLI(ctx, bin)
+	return models, err
+}
+
+// ansiEscape matches terminal color sequences in CLI output.
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+
+// parseModelsCLI reads `agy models` output: one "id<TAB>Display Name" line per
+// model. Unknown lines are skipped, never guessed at.
+func parseModelsCLI(out string) []modelInfo {
+	seen := map[string]bool{}
+	var models []modelInfo
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(ansiEscape.ReplaceAllString(raw, ""))
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		if strings.HasPrefix(low, "fetching ") || strings.HasPrefix(low, "available models") ||
+			strings.HasPrefix(low, "error") || strings.Contains(low, "sign in") || strings.HasPrefix(low, "usage") {
+			continue
+		}
+		line = strings.TrimLeft(line, "-*• ")
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		id := fields[0]
+		if !looksLikeModelID(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		name := strings.TrimSpace(strings.TrimPrefix(line, id))
+		name = strings.TrimSpace(strings.TrimLeft(name, "-\t: "))
+		if name == "" {
+			name = id
+		}
+		models = append(models, modelInfo{ModelID: id, Name: name})
+	}
+	return models
+}
+
+// looksLikeModelID accepts agy's ids (lowercase letters, digits, . _ - @ : / +)
+// and rejects display names, which are capitalized and contain spaces.
+func looksLikeModelID(s string) bool {
+	if s == "" || s != strings.ToLower(s) {
+		return false
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("._-@:/+", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// cliProblemLine is the first line of CLI output that explains why it listed
+// nothing (the sign-in notice, an error), skipping startup noise.
+func cliProblemLine(out string) string {
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(ansiEscape.ReplaceAllString(raw, ""))
+		if line == "" || strings.HasPrefix(line, "Fetching available models") || strings.Contains(line, "logging before google.Init") {
+			continue
+		}
+		low := strings.ToLower(line)
+		if strings.HasPrefix(low, "error") || strings.Contains(low, "sign in") {
+			return line
+		}
+	}
+	return ""
+}
+
 // --- operations ---------------------------------------------------------------------------------
 
 // List returns every agy session on this host, newest first.
@@ -320,7 +575,7 @@ func (m *Manager) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Sessi
 	s.applyOptionsLocked(res)
 	s.mu.Unlock()
 	proc.markLoaded(res.SessionID)
-	m.rememberModels(res.Models.AvailableModels, res.Models.CurrentModelID)
+	m.rememberModels(modelsFromSessionResult(res))
 
 	model, effort := strings.TrimSpace(p.Model), strings.TrimSpace(p.Effort)
 	if model != "" || effort != "" {
@@ -451,7 +706,7 @@ func (m *Manager) ensureActive(ctx context.Context, p *process, id string) (*ses
 		s.info.Directory = dir
 	}
 	s.mu.Unlock()
-	m.rememberModels(res.Models.AvailableModels, res.Models.CurrentModelID)
+	m.rememberModels(modelsFromSessionResult(res))
 	return s, nil
 }
 
@@ -580,7 +835,7 @@ func (m *Manager) loadHistory(ctx context.Context, id string, s *session) error 
 		s.applyOptionsLocked(res)
 	}
 	s.mu.Unlock()
-	m.rememberModels(res.Models.AvailableModels, res.Models.CurrentModelID)
+	m.rememberModels(modelsFromSessionResult(res))
 	// The replay's notifications arrive around the response; usage_update marks the end.
 	timer := time.NewTimer(replayQuiet)
 	defer timer.Stop()
@@ -609,8 +864,13 @@ func (m *Manager) Model(ctx context.Context, id, model, effort string) (cloudmcp
 	}
 	if model != "" {
 		if _, err := m.call(ctx, p, "session/set_model", map[string]string{"sessionId": id, "modelId": model}); err != nil {
-			return cloudmcp.ModelResult{}, err
+			// Some ACP builds offer the model as a config option instead of
+			// session/set_model; both address the same choice.
+			if _, cerr := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "model", "value": model}); cerr != nil {
+				return cloudmcp.ModelResult{}, err
+			}
 		}
+		m.rememberModels(nil, model)
 	}
 	if effort != "" {
 		if _, err := m.call(ctx, p, "session/set_config_option", map[string]string{"sessionId": id, "configId": "thought_level", "value": effort}); err != nil {

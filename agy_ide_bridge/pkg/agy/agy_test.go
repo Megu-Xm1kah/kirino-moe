@@ -231,6 +231,149 @@ func TestModelSwitch(t *testing.T) {
 	}
 }
 
+// readLog is the fake ACP server's request log.
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// logCount counts the requests of one ACP method in the fake's log.
+func logCount(t *testing.T, path, method string) int {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(readLog(t, path), "\n") {
+		if strings.HasPrefix(line, method+" ") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestModelsResumesTheNewestSession(t *testing.T) {
+	m, logPath := newTestManager(t)
+	models, current, err := m.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ModelID != "fake-model" || models[0].Name != "Fake Model" || current != "fake-model" {
+		t.Fatalf("Models() = %+v %q, want the fake catalog", models, current)
+	}
+	// the second call answers from the loaded session
+	if _, _, err := m.Models(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := logCount(t, logPath, "session/resume"); n != 1 {
+		t.Fatalf("resumed %d times, want once:\n%s", n, readLog(t, logPath))
+	}
+	if n := logCount(t, logPath, "session/new"); n != 0 {
+		t.Fatalf("created %d sessions, want none:\n%s", n, readLog(t, logPath))
+	}
+}
+
+func TestModelsCreatesOneProbeSession(t *testing.T) {
+	m, logPath := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SESSIONS", "1")
+	for i := 0; i < 2; i++ {
+		models, current, err := m.Models(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(models) != 1 || models[0].ModelID != "fake-model" || current != "fake-model" {
+			t.Fatalf("Models() = %+v %q", models, current)
+		}
+	}
+	if n := logCount(t, logPath, "session/new"); n != 1 {
+		t.Fatalf("created %d sessions, want one:\n%s", n, readLog(t, logPath))
+	}
+}
+
+func TestModelsReadsTheModelConfigOption(t *testing.T) {
+	m, _ := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SESSIONS", "1")
+	t.Setenv("AGY_FAKE_NO_MODEL_STATE", "1")
+	models, current, err := m.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ModelID != "fake-model" || models[0].Name != "Fake Model" || current != "fake-model" {
+		t.Fatalf("Models() from config options = %+v %q", models, current)
+	}
+}
+
+func TestModelsFallsBackToTheCLI(t *testing.T) {
+	m, _ := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SESSIONS", "1")
+	t.Setenv("AGY_FAKE_AUTH_ERR", "1")
+	old := runAgyModelsCLI
+	runAgyModelsCLI = func(context.Context, string) ([]modelInfo, string, error) {
+		return []modelInfo{{ModelID: "cli-model", Name: "CLI Model"}}, "", nil
+	}
+	t.Cleanup(func() { runAgyModelsCLI = old })
+	models, current, err := m.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ModelID != "cli-model" || current != "" {
+		t.Fatalf("Models() from the CLI = %+v %q", models, current)
+	}
+}
+
+func TestModelsReportsWhyNothingListed(t *testing.T) {
+	m, _ := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SESSIONS", "1")
+	t.Setenv("AGY_FAKE_AUTH_ERR", "1")
+	old := runAgyModelsCLI
+	runAgyModelsCLI = func(context.Context, string) ([]modelInfo, string, error) {
+		return nil, "", errors.New("Please sign in to view available models")
+	}
+	t.Cleanup(func() { runAgyModelsCLI = old })
+	_, _, err := m.Models(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "no models available") || !strings.Contains(err.Error(), "sign in") {
+		t.Fatalf("Models() error = %v, want a clear no-models error", err)
+	}
+}
+
+func TestModelSwitchFallsBackToTheConfigOption(t *testing.T) {
+	m, logPath := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SET_MODEL", "1")
+	sess, err := m.New(context.Background(), cloudmcp.NewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.Model(context.Background(), sess.ID, "fake-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Model != "fake-model" {
+		t.Fatalf("Model() = %+v", res)
+	}
+	log := readLog(t, logPath)
+	for _, want := range []string{"session/set_model", "session/set_config_option", `"configId":"model"`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the ACP log does not contain %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestParseModelsCLI(t *testing.T) {
+	out := "Fetching available models...\n" +
+		"gemini-4-neon-high\tGemini 4 Neon (High)\n" +
+		"claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n" +
+		"Error: Please sign in to view available models.\n"
+	models := parseModelsCLI(out)
+	if len(models) != 2 || models[0].ModelID != "gemini-4-neon-high" || models[0].Name != "Gemini 4 Neon (High)" ||
+		models[1].ModelID != "claude-opus-5-5-low" || models[1].Name != "Claude Opus 5.5 (Low)" {
+		t.Fatalf("parseModelsCLI() = %+v", models)
+	}
+	if got := parseModelsCLI("Fetching available models...\nError: Please sign in\n"); len(got) != 0 {
+		t.Fatalf("parseModelsCLI(error output) = %+v, want none", got)
+	}
+}
+
 func TestContextCancellationKeepsProcess(t *testing.T) {
 	m, _ := newTestManager(t)
 	t.Setenv("AGY_FAKE_SLOW_LIST", "1")
@@ -313,6 +456,9 @@ func TestHTTPRoutes(t *testing.T) {
 	if out := get("/api/agy/sessions"); out["success"] != true {
 		t.Fatalf("GET /api/agy/sessions = %v", out)
 	}
+	if out := get("/api/agy/models"); out["success"] != true || out["current"] != "fake-model" {
+		t.Fatalf("GET /api/agy/models = %v", out)
+	}
 	// a session action on an id agy does not know is a harness error, not a crash
 	if out := get("/api/agy/sessions/s-older"); out["success"] != true {
 		t.Fatalf("GET /api/agy/sessions/s-older = %v", out)
@@ -324,6 +470,34 @@ func TestHTTPRoutes(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /api/agy/nope = %d, want 404", res.StatusCode)
+	}
+}
+
+func TestHTTPModelsReportsAnError(t *testing.T) {
+	m, _ := newTestManager(t)
+	t.Setenv("AGY_FAKE_NO_SESSIONS", "1")
+	t.Setenv("AGY_FAKE_AUTH_ERR", "1")
+	old := runAgyModelsCLI
+	runAgyModelsCLI = func(context.Context, string) ([]modelInfo, string, error) {
+		return nil, "", errors.New("no CLI models")
+	}
+	t.Cleanup(func() { runAgyModelsCLI = old })
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/api/agy/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]interface{}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out["success"] != false {
+		t.Fatalf("GET /api/agy/models = %v, want success false", out)
+	}
+	if msg, _ := out["error"].(string); !strings.Contains(msg, "no models available") {
+		t.Fatalf("error = %q, want the no-models reason", msg)
 	}
 }
 

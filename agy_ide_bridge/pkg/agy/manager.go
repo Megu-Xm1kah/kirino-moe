@@ -122,6 +122,16 @@ func (p *process) markLoaded(id string) {
 	p.mu.Unlock()
 }
 
+func (p *process) loadedIDs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.loaded))
+	for id := range p.loaded {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // Manager owns the agy process, its ACP sessions and the bridge's agy state.
 // It is safe for concurrent use.
 type Manager struct {
@@ -148,6 +158,7 @@ type Manager struct {
 	// the model catalog the last session answer carried (for /api/agy/models)
 	models       []modelInfo
 	currentModel string
+	modelsMu     sync.Mutex // one catalog fetch at a time (it may create a session)
 
 	sessionsMu sync.Mutex
 	sessions   map[string]*session
@@ -200,6 +211,15 @@ func (m *Manager) binary() (string, error) {
 		}
 	}
 	return "", errors.New("agy is not installed: pass --agy-bin, set AGY_BIN, or put agy on PATH")
+}
+
+// sessionDir is where a new ACP session runs: the workspace, else the home.
+func (m *Manager) sessionDir() string {
+	dir := m.WorkspaceDir
+	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
+		dir = m.HomeDir
+	}
+	return dir
 }
 
 // Installed reports whether a runnable agy exists.
