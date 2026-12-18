@@ -351,8 +351,8 @@ func TestContextSectionRanking(t *testing.T) {
 	}
 	t.Run("project name boosts global memories", func(t *testing.T) {
 		m, project := setup(t)
-		save(t, m, "global", "", "antigem-notes", "Antigem release notes", "Checklist for the release.")
-		save(t, m, "global", "", "groceries", "Groceries", "Milk and eggs.") // newer, so it wins without the boost
+		writeMemory(t, m, "global/antigem-notes.md", "---\ndescription: Antigem release notes\nmode: passive\nscope: global\nupdated: 2026-12-01T00:00:00Z\n---\nChecklist for the release.")
+		writeMemory(t, m, "global/groceries.md", "---\ndescription: Groceries\nmode: passive\nscope: global\nupdated: 2026-12-02T00:00:00Z\n---\nMilk and eggs.")
 		res := m.Context(ContextRequest{Project: project, Limit: 1})
 		if !strings.Contains(res.Text, "global/antigem-notes.md") || strings.Contains(res.Text, "global/groceries.md") {
 			t.Fatalf("the project name should boost the matching memory:\n%s", res.Text)
