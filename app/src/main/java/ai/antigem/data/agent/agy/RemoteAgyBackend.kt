@@ -1,0 +1,1023 @@
+package ai.antigem.data.agent.agy
+
+import android.app.Application
+import android.content.Context
+import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.dsh.DshJson
+import ai.antigem.data.agent.dsh.DshPreferences
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
+import ai.antigem.data.agent.dsh.dshRemoteUrl
+import ai.antigem.data.agent.dsh.dshRouteParts
+import ai.antigem.data.agent.opencode.o
+import ai.antigem.data.agent.opencode.obj
+import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.remote.HostFileUri
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.MessageRole
+import ai.antigem.domain.model.ToolCall
+import ai.antigem.domain.model.ToolType
+import ai.antigem.ui.chat.PendingToolApproval
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/** AGY on the Cloud host is turned off there, or the bridge has no AGY support yet. */
+class RemoteAgyUnavailableException(message: String, val disabled: Boolean = false, val outdated: Boolean = false) : Exception(message)
+
+/** `GET /api/agy/status`: the AGY CLI on the Cloud host and its process. */
+@Serializable
+data class AgyRemoteStatus(
+    val success: Boolean = false,
+    val installed: Boolean = false,
+    val running: Boolean = false,
+    /** The user pressed Stop: nothing starts it again until Start. */
+    val stopped: Boolean = false,
+    val version: String = "",
+    val logs: List<String> = emptyList(),
+    val error: String? = null
+)
+
+/** One AGY session on the Cloud host (`GET /api/agy/sessions`, the bridge's cloudmcp.Session). */
+@Serializable
+data class AgyRemoteSession(
+    val id: String = "",
+    val agent: String = "",
+    val title: String = "",
+    val directory: String = "",
+    val model: String = "",
+    val updated_at: Long = 0
+)
+
+/** One session's state (`GET /api/agy/sessions/{id}`): cloudmcp.Status plus its pending permissions. */
+@Serializable
+data class AgyRemoteSessionStatus(
+    val id: String = "",
+    val agent: String = "",
+    val title: String = "",
+    val directory: String = "",
+    val model: String = "",
+    val updated_at: Long = 0,
+    /** "running", "waiting", "idle" or "error". */
+    val state: String = "",
+    val waiting_on: String = "",
+    val options: List<String> = emptyList(),
+    val context_used: Long = 0,
+    val context_limit: Long = 0
+)
+
+@Serializable
+data class AgyRemotePermissionOption(val optionId: String = "", val name: String = "", val kind: String = "")
+
+/** One pending `session/request_permission`, answered by [key]. */
+@Serializable
+data class AgyRemotePermission(
+    val key: String = "",
+    val session_id: String = "",
+    val tool: String = "",
+    val title: String = "",
+    val options: List<AgyRemotePermissionOption> = emptyList()
+) {
+    /** The option to allow the request once (the first allow option otherwise). */
+    fun allowOption(): AgyRemotePermissionOption? =
+        options.firstOrNull { it.kind == "allow_once" }
+            ?: options.firstOrNull { it.kind.startsWith("allow") }
+            ?: options.firstOrNull { it.name.contains("allow", true) || it.name.contains("approve", true) || it.name.equals("yes", true) }
+
+    /** The option to reject the request (the bridge's "cancelled" when it offers none). */
+    fun rejectOption(): AgyRemotePermissionOption? =
+        options.firstOrNull { it.kind == "reject_once" }
+            ?: options.firstOrNull { it.kind.startsWith("reject") }
+            ?: options.firstOrNull { it.name.contains("reject", true) || it.name.contains("deny", true) || it.name.equals("no", true) }
+}
+
+/** One transcript entry (`GET /api/agy/sessions/{id}/messages`): text only. */
+@Serializable
+data class AgyRemoteMessage(val role: String = "", val text: String = "", val time: Long = 0)
+
+@Serializable
+data class AgyRemoteModel(val modelId: String = "", val name: String = "")
+
+@Serializable
+data class AgyRemoteModelResult(val id: String = "", val model: String = "", val effort: String = "")
+
+@Serializable
+private data class StatusAnswer(val success: Boolean = false, val error: String? = null, val status: AgyRemoteSessionStatus? = null, val permissions: List<AgyRemotePermission> = emptyList())
+
+@Serializable
+private data class SessionAnswer(val success: Boolean = false, val error: String? = null, val session: AgyRemoteSession? = null)
+
+@Serializable
+private data class SessionsAnswer(val success: Boolean = false, val error: String? = null, val sessions: List<AgyRemoteSession> = emptyList())
+
+@Serializable
+private data class ModelsAnswer(val success: Boolean = false, val error: String? = null, val models: List<AgyRemoteModel> = emptyList(), val current: String = "")
+
+@Serializable
+private data class MessagesAnswer(val success: Boolean = false, val error: String? = null, val messages: List<AgyRemoteMessage> = emptyList())
+
+@Serializable
+private data class ModelAnswer(val success: Boolean = false, val error: String? = null, val result: AgyRemoteModelResult? = null)
+
+@Serializable
+private data class SimpleAnswer(val success: Boolean = false, val error: String? = null)
+
+/**
+ * Talks to the remote dsh-bridge's `/api/agy/` surface (the AGY manager over ACP): status, start/stop, models,
+ * sessions, prompt, cancel, messages, model, permission and close. The host is the active box's bridge
+ * ([DshPreferences.remoteUrl] / [DshPreferences.remoteToken]), so a box switch moves it like the other remote
+ * harnesses. It never touches the phone hub's login or URL.
+ */
+class RemoteAgyClient(private val prefs: DshPreferences) {
+    private val jsonType = "application/json".toMediaType()
+
+    /** A cold agy start plus one ACP call can take a couple of minutes (the bridge bounds it at 2). */
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
+        ?: throw RemoteAgyUnavailableException("Remote AGY is not configured: set the Cloud host in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun remoteToken(): String = prefs.remoteToken.value.trim().takeIf { it.isNotBlank() }
+        ?: throw RemoteAgyUnavailableException("Remote AGY has no bridge token: set it in Settings → DeepSeek Harness.", disabled = true)
+
+    private fun url(path: String): String {
+        val (routePath, routeQuery) = dshRouteParts(path)
+        return dshRemoteUrl(remoteBase(), "/api/agy$routePath", routeQuery).toString()
+    }
+
+    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+        val authed = dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build()
+        client.newCall(authed).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
+            if (resp.code == 401) {
+                throw RemoteAgyUnavailableException("Remote AGY rejected the bridge token (401). Check it in Settings → DeepSeek Harness.", disabled = true)
+            }
+            if (resp.code == 404 && !isJson) {
+                throw RemoteAgyUnavailableException("This server has no AGY support yet. Update and restart the server.", outdated = true)
+            }
+            if (resp.code == 503) {
+                val msg = runCatching { DshJson.parseToJsonElement(text).obj().str("error") }.getOrNull().orEmpty()
+                if (msg.contains("not available", true) || msg.contains("disabled", true) || msg.contains("turned off", true)) {
+                    throw RemoteAgyUnavailableException("AGY is not available on the server: restart it with AGY turned on.", disabled = true)
+                }
+            }
+            if (!resp.isSuccessful) {
+                val msg = runCatching { DshJson.parseToJsonElement(text).obj() }.getOrNull()
+                    ?.let { it.str("error") ?: it.o("error")?.str("message") ?: it.str("message") }
+                    ?: text.trim().take(200)
+                error(msg.ifBlank { "HTTP ${resp.code}" })
+            }
+            text
+        }
+    }
+
+    private suspend fun answer(request: Request): JsonObject =
+        DshJson.parseToJsonElement(execute(request)).obj() ?: error("bad answer from the server")
+
+    private fun checked(o: JsonObject, what: String): JsonObject {
+        if (o["success"] != null && o.str("success") == "false") error(o.str("error")?.take(400) ?: what)
+        return o
+    }
+
+    private fun get(path: String) = Request.Builder().url(url(path)).get().build()
+
+    private fun post(path: String, body: JsonObject = JsonObject(emptyMap())) =
+        Request.Builder().url(url(path)).post(DshJson.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType)).build()
+
+    suspend fun status(): Result<AgyRemoteStatus> = runCatching {
+        DshJson.decodeFromString<AgyRemoteStatus>(execute(get("/status")))
+    }
+
+    suspend fun start(): Result<Unit> = runCatching {
+        checked(answer(post("/start")), "AGY did not start on the server")
+        Unit
+    }
+
+    suspend fun stop(): Result<Unit> = runCatching {
+        checked(answer(post("/stop")), "AGY did not stop on the server")
+        Unit
+    }
+
+    suspend fun models(): Result<Pair<List<AgyRemoteModel>, String>> = runCatching {
+        val a = DshJson.decodeFromString<ModelsAnswer>(execute(get("/models")))
+        if (!a.success) error(a.error ?: "AGY did not list its models")
+        a.models to a.current
+    }
+
+    suspend fun sessions(): Result<List<AgyRemoteSession>> = runCatching {
+        val a = DshJson.decodeFromString<SessionsAnswer>(execute(get("/sessions")))
+        if (!a.success) error(a.error ?: "AGY did not list its chats")
+        a.sessions
+    }
+
+    suspend fun newSession(workspace: String, title: String, model: String, effort: String = ""): Result<AgyRemoteSession> = runCatching {
+        val body = buildJsonObject {
+            if (workspace.isNotBlank()) put("workspace", workspace)
+            if (title.isNotBlank() && title != "New Chat") put("title", title)
+            if (model.isNotBlank()) put("model", model)
+            if (effort.isNotBlank()) put("effort", effort)
+        }
+        val a = DshJson.decodeFromString<SessionAnswer>(execute(post("/sessions", body)))
+        if (!a.success) error(a.error ?: "AGY did not start a chat")
+        a.session?.takeIf { it.id.isNotBlank() } ?: error("AGY did not return the chat's id")
+    }
+
+    suspend fun session(id: String): Result<Pair<AgyRemoteSessionStatus?, List<AgyRemotePermission>>> = runCatching {
+        val a = DshJson.decodeFromString<StatusAnswer>(execute(get("/sessions/${enc(id)}")))
+        if (!a.success) error(a.error ?: "AGY did not read the chat")
+        a.status to a.permissions
+    }
+
+    suspend fun prompt(id: String, text: String): Result<Unit> = runCatching {
+        checked(answer(post("/sessions/${enc(id)}/prompt", buildJsonObject { put("text", text) })), "AGY did not take the message")
+        Unit
+    }
+
+    suspend fun cancel(id: String): Result<Unit> = runCatching {
+        checked(answer(post("/sessions/${enc(id)}/cancel")), "AGY did not stop")
+        Unit
+    }
+
+    suspend fun messages(id: String, limit: Int = 0, maxChars: Int = 0): Result<List<AgyRemoteMessage>> = runCatching {
+        val a = DshJson.decodeFromString<MessagesAnswer>(
+            execute(get("/sessions/${enc(id)}/messages?limit=$limit&maxChars=$maxChars"))
+        )
+        if (!a.success) error(a.error ?: "AGY did not send the chat's messages")
+        a.messages
+    }
+
+    suspend fun setModel(id: String, model: String, effort: String = ""): Result<AgyRemoteModelResult> = runCatching {
+        val a = DshJson.decodeFromString<ModelAnswer>(execute(post("/sessions/${enc(id)}/model", buildJsonObject {
+            if (model.isNotBlank()) put("model", model)
+            if (effort.isNotBlank()) put("effort", effort)
+        })))
+        if (!a.success) error(a.error ?: "AGY did not switch the model")
+        a.result ?: AgyRemoteModelResult(id = id, model = model, effort = effort)
+    }
+
+    suspend fun permission(id: String, key: String, optionId: String): Result<Unit> = runCatching {
+        checked(answer(post("/sessions/${enc(id)}/permission", buildJsonObject {
+            put("key", key)
+            put("optionId", optionId)
+        })), "AGY did not take the permission answer")
+        Unit
+    }
+
+    suspend fun close(id: String): Result<Unit> = runCatching {
+        checked(answer(post("/sessions/${enc(id)}/close")), "AGY did not close the chat")
+        Unit
+    }
+
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+}
+
+/** Whether AGY on the Cloud host can be used, as the Cloud tab shows it. */
+enum class RemoteAgyState { CHECKING, READY, NOT_INSTALLED, OFFLINE, ERROR }
+
+/**
+ * AGY as a Cloud harness: the same ACP agent as the phone's Antigravity, driven through the active box's
+ * dsh-bridge `/api/agy` instead of the phone hub. It is fully independent of [AgyChatBackend] (no hub URL, no
+ * login, no shared model choice); only the chat-on-screen store is shared, like the remote OpenCode/Codex
+ * backends. Chats it creates are pinned by id (kept in its own prefs), so opening one later routes back here.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RemoteAgyBackend(
+    private val application: Application,
+    private val backendScope: CoroutineScope,
+    private val store: ChatSessionStore,
+    val prefs: DshPreferences
+) : AgentChatBackend {
+
+    override val kind = AgentKind.AGY
+
+    val client = RemoteAgyClient(prefs)
+
+    // ---- its own small store: pinned chat ids, hidden chats, local titles, model
+    private val local = application.applicationContext.getSharedPreferences("remote_agy", Context.MODE_PRIVATE)
+    private val localLock = Any()
+
+    private fun loadIds(key: String): Set<String> =
+        local.getString(key, "").orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+    private fun saveIds(key: String, ids: Set<String>) {
+        local.edit().putString(key, ids.joinToString("\n")).apply()
+    }
+
+    private val _boxChatIds = MutableStateFlow(loadIds(KEY_CHAT_IDS))
+    /** Every AGY chat that lives on the Cloud host (pinned when created or listed). */
+    val boxChatIds: StateFlow<Set<String>> = _boxChatIds.asStateFlow()
+
+    fun isBoxChat(id: String): Boolean = id.isNotBlank() && id in _boxChatIds.value
+
+    private fun pinAll(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        synchronized(localLock) {
+            val current = _boxChatIds.value
+            val next = current + ids.filter { it.isNotBlank() }
+            if (next == current) return
+            saveIds(KEY_CHAT_IDS, next)
+            _boxChatIds.value = next
+        }
+    }
+
+    private fun unpin(id: String) {
+        synchronized(localLock) {
+            val current = _boxChatIds.value
+            if (id !in current) return
+            val next = current - id
+            saveIds(KEY_CHAT_IDS, next)
+            _boxChatIds.value = next
+        }
+    }
+
+    private val _hiddenIds = MutableStateFlow(loadIds(KEY_HIDDEN_IDS))
+
+    private fun hide(id: String) {
+        synchronized(localLock) {
+            val next = _hiddenIds.value + id
+            saveIds(KEY_HIDDEN_IDS, next)
+            _hiddenIds.value = next
+        }
+    }
+
+    // ---- AgentChatBackend state
+    private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+    override val currentConversation: StateFlow<Conversation?> = store.currentConversation.asStateFlow()
+
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    override val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+
+    private val _isStreaming = MutableStateFlow(false)
+    override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
+
+    private val _isLoadingConversation = MutableStateFlow(false)
+    override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
+
+    private val _conversationError = MutableStateFlow<String?>(null)
+    override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
+
+    // ---- the AGY process on the host
+    private val _state = MutableStateFlow(RemoteAgyState.CHECKING)
+    val state: StateFlow<RemoteAgyState> = _state.asStateFlow()
+    private val _status = MutableStateFlow<AgyRemoteStatus?>(null)
+    val status: StateFlow<AgyRemoteStatus?> = _status.asStateFlow()
+
+    // ---- models
+    private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
+    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    private val _selectedModelId = MutableStateFlow(local.getString(KEY_MODEL, "").orEmpty())
+    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    private val _isRefreshingModels = MutableStateFlow(false)
+    val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
+    private val _modelsError = MutableStateFlow<String?>(null)
+    val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
+
+    // ---- approvals (the bridge's pending permissions, shown in the app's approval panel)
+    private val _permissions = MutableStateFlow<List<AgyRemotePermission>>(emptyList())
+    val permissions: StateFlow<List<AgyRemotePermission>> = _permissions.asStateFlow()
+    private val _pendingApprovals = MutableStateFlow<List<PendingToolApproval>>(emptyList())
+    val pendingApprovals: StateFlow<List<PendingToolApproval>> = _pendingApprovals.asStateFlow()
+
+    // ---- worker state
+    private val worker = Dispatchers.Default.limitedParallelism(1)
+    @Volatile private var attachedId: String? = null
+    private var pollJob: Job? = null
+    private var loopJob: Job? = null
+    private val localConversations = LinkedHashMap<String, Conversation>()
+    private var lastServerList: List<Conversation> = emptyList()
+    /** Optimistic messages the bridge's transcript does not have yet. */
+    private val pendingIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    // ------------------------------------------------------------------ lifecycle
+
+    /** AGY is enabled on the Cloud tab: check the host and keep its chat list fresh. */
+    fun start() {
+        if (loopJob?.isActive == true) return
+        loopJob = backendScope.launch {
+            refreshStatus()
+            if (_state.value == RemoteAgyState.READY) {
+                refreshModels()
+                refreshSessions()
+            }
+            while (isActive) {
+                delay(if (_state.value == RemoteAgyState.READY) 60_000L else 15_000L)
+                if (_state.value != RemoteAgyState.READY) refreshStatus() else refreshSessions()
+            }
+        }
+    }
+
+    /** Stops this backend's loops and forgets the listed chats (the pinned ids stay for routing). */
+    fun stop() {
+        loopJob?.cancel(); loopJob = null
+        detach()
+        _conversations.value = emptyList()
+        backendScope.launch(worker) {
+            localConversations.clear()
+            lastServerList = emptyList()
+        }
+    }
+
+    /** Leaves the chat on screen: stops polling it, and cancels a pending permission so no turn waits forever. */
+    fun detach() {
+        pollJob?.cancel(); pollJob = null
+        cancelPendingPermissions()
+        attachedId = null
+        _isStreaming.value = false
+        _isLoadingConversation.value = false
+        _pendingApprovals.value = emptyList()
+        _permissions.value = emptyList()
+        _messages.value = emptyList()
+    }
+
+    override fun retryConnections() {
+        backendScope.launch {
+            refreshStatus(showProgress = true)
+            refreshModels()
+            refreshSessions()
+            attachedId?.takeIf { !isDraft(it) }?.let { refreshSessionNow(it) }
+        }
+    }
+
+    override fun onAppForegrounded() {
+        val id = attachedId ?: return
+        if (isDraft(id)) return
+        backendScope.launch {
+            refreshStatus()
+            refreshSessionNow(id)
+            startPolling(id)
+        }
+    }
+
+    /** `GET /api/agy/status`: does the host have AGY, and is it running? */
+    suspend fun refreshStatus(showProgress: Boolean = false) {
+        if (showProgress && _state.value != RemoteAgyState.READY) _state.value = RemoteAgyState.CHECKING
+        client.status()
+            .onSuccess { st ->
+                _status.value = st
+                _state.value = if (st.installed) RemoteAgyState.READY else RemoteAgyState.NOT_INSTALLED
+            }
+            .onFailure { e ->
+                _state.value = when {
+                    e is RemoteAgyUnavailableException -> if (e.disabled || e.outdated) RemoteAgyState.ERROR else RemoteAgyState.OFFLINE
+                    e is java.io.IOException -> RemoteAgyState.OFFLINE
+                    else -> RemoteAgyState.ERROR
+                }
+                _status.value = AgyRemoteStatus(error = e.message)
+            }
+    }
+
+    /** Starts AGY on the host (the lazy start of a Cloud chat or the Cloud tab's play button). */
+    fun startServer() {
+        _state.value = RemoteAgyState.CHECKING
+        backendScope.launch {
+            client.start()
+                .onFailure { _status.value = AgyRemoteStatus(error = it.message) }
+            refreshStatus()
+        }
+    }
+
+    fun stopServer() {
+        backendScope.launch {
+            client.stop().onFailure { _status.value = AgyRemoteStatus(error = it.message) }
+            refreshStatus()
+        }
+    }
+
+    fun restartServer() {
+        _state.value = RemoteAgyState.CHECKING
+        backendScope.launch {
+            client.stop()
+            client.start().onFailure { _status.value = AgyRemoteStatus(error = it.message) }
+            refreshStatus()
+            refreshSessions()
+        }
+    }
+
+    /** `GET /api/agy/models`: the catalog AGY last answered, with the current model. */
+    suspend fun refreshModels() {
+        if (_isRefreshingModels.value) return
+        _isRefreshingModels.value = true
+        try {
+            client.models()
+                .onSuccess { (models, current) ->
+                    _modelsError.value = null
+                    _availableModels.value = models.map {
+                        AiModel(id = it.modelId, displayName = it.name.ifBlank { it.modelId }, description = "AGY Cloud")
+                    }
+                    if (_selectedModelId.value.isBlank()) {
+                        setModelValue(current.ifBlank { _availableModels.value.firstOrNull()?.id.orEmpty() })
+                    }
+                }
+                .onFailure { _modelsError.value = it.message }
+        } finally {
+            _isRefreshingModels.value = false
+        }
+    }
+
+    private fun setModelValue(id: String) {
+        if (id.isBlank() || id == _selectedModelId.value) return
+        _selectedModelId.value = id
+        local.edit().putString(KEY_MODEL, id).apply()
+    }
+
+    /** The model picker's choice: remembered for new chats and applied to the open chat. */
+    fun selectModel(modelId: String) {
+        setModelValue(modelId)
+        val id = attachedId?.takeIf { !isDraft(it) } ?: return
+        backendScope.launch {
+            client.setModel(id, modelId).onFailure { _conversationError.value = it.message }
+        }
+    }
+
+    /** `GET /api/agy/sessions`: the host's AGY chats as sidebar rows. */
+    suspend fun refreshSessions() {
+        client.sessions()
+            .onSuccess { sessions ->
+                val rows = sessions.filter { it.id !in _hiddenIds.value }.map { conversationOf(it) }
+                backendScope.launch(worker) {
+                    val serverIds = rows.mapTo(HashSet()) { it.id }
+                    localConversations.keys.removeAll(serverIds)
+                    publishConversations(rows)
+                }
+            }
+            .onFailure { e ->
+                if (e is RemoteAgyUnavailableException) _status.value = _status.value?.copy(error = e.message) ?: AgyRemoteStatus(error = e.message)
+            }
+    }
+
+    private fun publishConversations(serverList: List<Conversation>? = null) {
+        if (serverList != null) lastServerList = serverList
+        val merged = (localConversations.values + lastServerList)
+            .filter { it.id !in _hiddenIds.value }
+            .distinctBy { it.id }
+            .sortedByDescending { it.updatedAt }
+        pinAll(merged.map { it.id })
+        _conversations.value = merged
+    }
+
+    private fun conversationOf(s: AgyRemoteSession): Conversation {
+        val savedTitle = local.getString(KEY_TITLE_PREFIX + s.id, null)
+        val title = savedTitle?.takeIf { it.isNotBlank() }
+            ?: s.title.takeIf { it.isNotBlank() }
+                ?.let { ai.antigem.data.remote.PromptExpansion.cleanTitle(it) }?.takeIf { it.isNotBlank() }
+            ?: "New Chat"
+        val updated = s.updated_at.takeIf { it > 0 } ?: System.currentTimeMillis()
+        return Conversation(
+            id = s.id,
+            title = title,
+            modelId = s.model,
+            sessionId = s.id,
+            createdAt = updated,
+            updatedAt = updated,
+            workspaceUri = s.directory.takeIf { it.isNotBlank() }?.let { HostFileUri.of(it) } ?: "",
+            agent = AgentKind.AGY,
+            archived = local.getBoolean(KEY_ARCHIVED_PREFIX + s.id, false)
+        )
+    }
+
+    // ------------------------------------------------------------------ AgentChatBackend
+
+    override fun startNewChat() {
+        pollJob?.cancel(); pollJob = null
+        cancelPendingPermissions()
+        val id = DRAFT_PREFIX + UUID.randomUUID()
+        val conv = Conversation(
+            id = id,
+            title = "New Chat",
+            modelId = _selectedModelId.value,
+            sessionId = id,
+            workspaceUri = store.currentConversation.value?.workspaceUri.orEmpty(),
+            agent = AgentKind.AGY
+        )
+        pinAll(listOf(id))
+        store.currentConversation.value = conv
+        _conversationError.value = null
+        _isLoadingConversation.value = false
+        _isStreaming.value = false
+        _pendingApprovals.value = emptyList()
+        _permissions.value = emptyList()
+        attachedId = id
+        pollJob?.cancel(); pollJob = null
+        backendScope.launch(worker) {
+            pendingIds.clear()
+            _messages.value = emptyList()
+            localConversations[id] = conv
+            publishConversations()
+        }
+    }
+
+    /** The folder of the fresh chat (nothing sent yet): the Box workspace picked in the app. */
+    fun setWorkspaceOfNewChat(uri: String) {
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.AGY || uri.isBlank() || !isDraft(conv.id)) return
+        store.currentConversation.value = conv.copy(workspaceUri = uri)
+    }
+
+    override fun selectConversation(id: String) {
+        if (attachedId != id) {
+            pollJob?.cancel(); pollJob = null
+            // leaving the previous chat: its pending request is safely denied, never left hanging
+            cancelPendingPermissions()
+        }
+        val conv = _conversations.value.find { it.id == id }
+            ?: Conversation(id = id, title = "New Chat", sessionId = id, agent = AgentKind.AGY)
+        pinAll(listOf(id))
+        store.currentConversation.value = conv
+        conv.modelId.takeIf { it.isNotBlank() }?.let { setModelValue(it) }
+        _conversationError.value = null
+        _pendingApprovals.value = emptyList()
+        _permissions.value = emptyList()
+        _messages.value = emptyList()
+        pendingIds.clear()
+        attachedId = id
+        pollJob?.cancel(); pollJob = null
+        if (isDraft(id)) {
+            _isLoadingConversation.value = false
+            return
+        }
+        _isLoadingConversation.value = true
+        backendScope.launch(worker) {
+            if (attachedId != id) return@launch
+            if (_availableModels.value.isEmpty()) refreshModels()
+            client.messages(id)
+                .onSuccess { msgs -> if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = false) }
+                .onFailure { if (attachedId == id) _conversationError.value = it.message }
+            if (attachedId == id) _isLoadingConversation.value = false
+            startPolling(id)
+        }
+    }
+
+    override fun sendMessage(content: String) {
+        val atts = store.attachments.value
+        if (content.isBlank() && atts.isEmpty()) return
+        store.attachments.value = emptyList()
+        sendNow(content, atts)
+    }
+
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        sendNow(content, attachments)
+        return true
+    }
+
+    private fun promptText(content: String, atts: List<ChatAttachment>): String {
+        // Files by path already ride in the message's hidden <attached-files> list (host paths).
+        // AGY over ACP takes text only, so anything else is named, never inlined.
+        val extra = atts.filter { !it.reference }.map { "Attached file (AGY Cloud cannot open it inline): ${it.name}" }
+        return (listOf(content.trim()) + extra).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
+    private fun sendNow(content: String, atts: List<ChatAttachment>) {
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.AGY) return
+        val text = promptText(content, atts)
+        if (text.isBlank()) return
+        if (_isStreaming.value) {
+            _conversationError.value = "AGY is still running this chat's turn."
+            return
+        }
+        _conversationError.value = null
+        _isStreaming.value = true
+        backendScope.launch(worker) {
+            val ready = ensureSession(conv)
+            if (ready == null) {
+                if (attachedId == conv.id) _isStreaming.value = false
+                return@launch
+            }
+            val id = ready.id
+            // the user left this chat while its session was being made: send the prompt on the host,
+            // but never move the chat on screen (or its streaming state) to it
+            if (attachedId != conv.id && attachedId != id) {
+                client.prompt(id, text)
+                _isStreaming.value = false
+                return@launch
+            }
+            attachedId = id
+            val user = ChatMessage(conversationId = id, role = MessageRole.USER, content = text)
+            val assistant = ChatMessage(conversationId = id, role = MessageRole.ASSISTANT, content = "", isStreaming = true)
+            pendingIds.add(user.id)
+            pendingIds.add(assistant.id)
+            _messages.value = _messages.value.filterNot { it.isStreaming } + user + assistant
+            client.prompt(id, text)
+                .onFailure { e ->
+                    _isStreaming.value = false
+                    _conversationError.value = e.message ?: "AGY did not take the message."
+                    pendingIds.remove(assistant.id)
+                    _messages.value = _messages.value.filterNot { it.id == assistant.id }
+                }
+            startPolling(id)
+        }
+    }
+
+    /** The bridge session behind [conv]: a fresh chat is created on the host before its first message. */
+    private suspend fun ensureSession(conv: Conversation): Conversation? {
+        if (!isDraft(conv.id)) return conv
+        val created = client.newSession(
+            workspace = HostFileUri.toPath(conv.workspaceUri).trim(),
+            title = conv.title,
+            model = _selectedModelId.value
+        ).getOrElse { e ->
+            _conversationError.value = e.message ?: "Could not start an AGY Cloud chat."
+            return null
+        }
+        val row = conversationOf(created).let { r ->
+            r.copy(
+                title = conv.title.takeIf { it.isNotBlank() && it != "New Chat" } ?: r.title,
+                workspaceUri = conv.workspaceUri.ifBlank { r.workspaceUri },
+                modelId = _selectedModelId.value.ifBlank { r.modelId }
+            )
+        }
+        pinAll(listOf(row.id))
+        unpin(conv.id)
+        localConversations.remove(conv.id)
+        localConversations[row.id] = row
+        publishConversations()
+        if (store.currentConversation.value?.id == conv.id) store.currentConversation.value = row
+        // the new session's answer carried the model catalog: fill the picker
+        if (_availableModels.value.isEmpty()) refreshModels()
+        return row
+    }
+
+    private fun startPolling(id: String) {
+        if (isDraft(id) || attachedId != id) return
+        pollJob?.cancel()
+        pollJob = backendScope.launch {
+            var permissionSince = 0L
+            var failures = 0
+            while (isActive && attachedId == id) {
+                client.session(id)
+                    .onSuccess { (st, perms) ->
+                        failures = 0
+                        if (attachedId != id) return@onSuccess
+                        applyStatus(id, st, perms)
+                        client.messages(id).onSuccess { msgs ->
+                            if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = _isStreaming.value)
+                        }
+                        if (_permissions.value.isNotEmpty()) {
+                            if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
+                            // never stall silently: after this long the request is safely denied
+                            else if (System.currentTimeMillis() - permissionSince > PERMISSION_WAIT_MS) {
+                                denyAllPermissions("No answer in time; the request was denied.")
+                                permissionSince = 0L
+                            }
+                        } else permissionSince = 0L
+                    }
+                    .onFailure { e ->
+                        failures++
+                        if (failures == 3) _conversationError.value = e.message
+                    }
+                delay(if (_isStreaming.value) 1_000L else 15_000L)
+            }
+        }
+    }
+
+    private fun applyStatus(id: String, st: AgyRemoteSessionStatus?, perms: List<AgyRemotePermission>) {
+        if (st != null) {
+            val running = st.state == "running" || st.state == "waiting"
+            _isStreaming.value = running
+            if (st.state == "error" && _conversationError.value == null) {
+                _conversationError.value = st.waiting_on.takeIf { it.isNotBlank() } ?: "AGY reported an error."
+            }
+            localConversations[id]?.let { row ->
+                localConversations[id] = row.copy(
+                    modelId = st.model.ifBlank { row.modelId },
+                    title = st.title.takeIf { it.isNotBlank() && it != "Conversation" } ?: row.title,
+                    isRunning = running
+                )
+            }
+            lastServerList = lastServerList.map {
+                if (it.id == id) it.copy(
+                    modelId = st.model.ifBlank { it.modelId },
+                    title = st.title.takeIf { t -> t.isNotBlank() && t != "Conversation" } ?: it.title,
+                    isRunning = running
+                ) else it
+            }
+            _conversations.value = _conversations.value.map {
+                if (it.id == id) it.copy(
+                    modelId = st.model.ifBlank { it.modelId },
+                    title = st.title.takeIf { t -> t.isNotBlank() && t != "Conversation" } ?: it.title,
+                    isRunning = running
+                ) else it
+            }
+        }
+        _permissions.value = perms
+        _pendingApprovals.value = approvalsOf(perms)
+    }
+
+    private fun approvalsOf(perms: List<AgyRemotePermission>): List<PendingToolApproval> = perms.mapIndexed { index, p ->
+        val label = p.title.ifBlank { p.tool.ifBlank { "Permission requested" } }
+        PendingToolApproval(
+            toolCall = ToolCall(
+                id = p.key,
+                name = p.tool.ifBlank { "permission" },
+                toolType = toolTypeOf(p),
+                command = label,
+                status = "PENDING_APPROVAL",
+                stepIndex = index,
+                interactionType = "permission"
+            ),
+            messageId = _messages.value.lastOrNull { it.role == MessageRole.ASSISTANT }?.id.orEmpty()
+        )
+    }
+
+    private fun toolTypeOf(p: AgyRemotePermission): ToolType {
+        val s = (p.tool + " " + p.title).lowercase()
+        return when {
+            s.contains("command") || s.contains("shell") || s.contains("terminal") || s.contains("bash") -> ToolType.BASH
+            s.contains("edit") || s.contains("write") || s.contains("replace") -> ToolType.EDIT_FILE
+            s.contains("read") || s.contains("view") || s.contains("list") || s.contains("grep") || s.contains("find") -> ToolType.VIEW_FILE
+            s.contains("web") || s.contains("fetch") || s.contains("url") -> ToolType.READ_URL
+            s.contains("mcp") -> ToolType.MCP
+            else -> ToolType.UNKNOWN
+        }
+    }
+
+    /**
+     * The bridge's messages folded into the app's: the same index keeps its message id (so a growing
+     * assistant chunk updates one bubble), and optimistic messages the bridge does not have yet stay.
+     */
+    private fun incomingMessages(id: String, incoming: List<AgyRemoteMessage>, streaming: Boolean): List<ChatMessage> {
+        val localList = _messages.value
+        val out = ArrayList<ChatMessage>(maxOf(localList.size, incoming.size))
+        for ((index, m) in incoming.withIndex()) {
+            val role = if (m.role == "user") MessageRole.USER else MessageRole.ASSISTANT
+            val prev = localList.getOrNull(index)
+            val messageId = if (prev != null && prev.role == role) prev.id else "agy-$id-$index-${m.time}"
+            out.add(
+                ChatMessage(
+                    id = messageId,
+                    conversationId = id,
+                    role = role,
+                    content = m.text,
+                    createdAt = m.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+                )
+            )
+        }
+        // keep the tail the bridge has not caught up with: its older messages (a restarted process
+        // reloads them) and the optimistic messages just sent
+        if (incoming.size < localList.size) {
+            for (i in incoming.size until localList.size) out.add(localList[i])
+        }
+        val tailIds = localList.drop(incoming.size).mapTo(HashSet()) { it.id }
+        pendingIds.retainAll(tailIds)
+        if (streaming) {
+            val last = out.indexOfLast { it.role == MessageRole.ASSISTANT }
+            if (last >= 0) out[last] = out[last].copy(isStreaming = true)
+        }
+        return out
+    }
+
+    override fun stopStreaming() {
+        val id = attachedId?.takeIf { !isDraft(it) } ?: return
+        backendScope.launch {
+            client.cancel(id).onFailure { _conversationError.value = it.message }
+        }
+    }
+
+    override fun deleteConversation(id: String) {
+        // the /api/agy surface has no delete: close ends the session on the host, and the id is hidden here
+        if (store.currentConversation.value?.id == id) startNewChat()
+        if (!isDraft(id)) backendScope.launch { client.close(id) }
+        hide(id)
+        unpin(id)
+        backendScope.launch(worker) {
+            localConversations.remove(id)
+            lastServerList = lastServerList.filterNot { it.id == id }
+            publishConversations()
+        }
+    }
+
+    override fun forkConversation(id: String) {
+        _conversationError.value = "AGY Cloud chats cannot be copied."
+    }
+
+    /** AGY on the host has no rename endpoint: the title is kept here and shown over the bridge's. */
+    fun renameConversation(id: String, title: String) {
+        val t = title.trim()
+        local.edit().putString(KEY_TITLE_PREFIX + id, t).apply()
+        fun apply(c: Conversation): Conversation = if (c.id == id) c.copy(title = t.takeIf { it.isNotBlank() } ?: c.title) else c
+        _conversations.value = _conversations.value.map(::apply)
+        store.currentConversation.value?.let { if (it.id == id) store.currentConversation.value = apply(it) }
+    }
+
+    fun setArchived(id: String, archived: Boolean) {
+        local.edit().putBoolean(KEY_ARCHIVED_PREFIX + id, archived).apply()
+        fun apply(c: Conversation): Conversation = if (c.id == id) c.copy(archived = archived) else c
+        _conversations.value = _conversations.value.map(::apply)
+        store.currentConversation.value?.let { if (it.id == id) store.currentConversation.value = apply(it) }
+    }
+
+    /** Re-sends the prompt of [messageId] (or of the user message before it). */
+    fun retryMessage(messageId: String) {
+        val msgs = _messages.value
+        val target = msgs.firstOrNull { it.id == messageId }
+        val prompt = when {
+            target?.role == MessageRole.USER -> target.content
+            else -> msgs.takeWhile { it.id != messageId }.lastOrNull { it.role == MessageRole.USER }?.content
+        } ?: return
+        sendNow(prompt, emptyList())
+    }
+
+    fun editNotSupported() {
+        _conversationError.value = "Editing a sent message is not supported in an AGY Cloud chat."
+    }
+
+    // ------------------------------------------------------------------ permissions
+
+    /** Answers the permission with an allow option ([scope] only picks allow-once vs allow-always). */
+    fun approve(toolCall: ToolCall, scope: String? = null) {
+        val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
+        val always = scope != null && scope != "PERMISSION_SCOPE_ONCE"
+        val option = (if (always) perm.options.firstOrNull { it.kind == "allow_always" } else null)
+            ?: perm.allowOption()
+        answerPermission(perm, option?.optionId ?: "cancelled")
+    }
+
+    fun reject(toolCall: ToolCall, reason: String? = null) {
+        val perm = _permissions.value.firstOrNull { it.key == toolCall.id } ?: return
+        answerPermission(perm, perm.rejectOption()?.optionId ?: "cancelled")
+    }
+
+    private fun answerPermission(perm: AgyRemotePermission, optionId: String) {
+        val id = attachedId ?: return
+        _permissions.value = _permissions.value.filterNot { it.key == perm.key }
+        _pendingApprovals.value = _pendingApprovals.value.filterNot { it.toolCall.id == perm.key }
+        backendScope.launch {
+            client.permission(id, perm.key, optionId).onFailure { _conversationError.value = it.message }
+        }
+    }
+
+    /** Denies every pending request (leaving the chat, or no answer in time). */
+    private fun denyAllPermissions(note: String? = null) {
+        val id = attachedId ?: return
+        val pending = _permissions.value
+        if (pending.isEmpty()) return
+        _permissions.value = emptyList()
+        _pendingApprovals.value = emptyList()
+        backendScope.launch {
+            for (p in pending) client.permission(id, p.key, p.rejectOption()?.optionId ?: "cancelled")
+        }
+        if (note != null) _conversationError.value = note
+    }
+
+    private fun cancelPendingPermissions() = denyAllPermissions()
+
+    /** One read of a session's state and transcript (Refresh / re-open). */
+    private suspend fun refreshSessionNow(id: String) {
+        client.session(id).onSuccess { (st, perms) ->
+            if (attachedId != id) return@onSuccess
+            applyStatus(id, st, perms)
+        }
+        client.messages(id).onSuccess { msgs ->
+            if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = _isStreaming.value)
+        }
+    }
+
+    fun dispose() {
+        stop()
+    }
+
+    private fun isDraft(id: String): Boolean = id.startsWith(DRAFT_PREFIX)
+
+    private companion object {
+        const val DRAFT_PREFIX = "agy-cloud-"
+        const val KEY_CHAT_IDS = "chat_ids"
+        const val KEY_HIDDEN_IDS = "hidden_ids"
+        const val KEY_MODEL = "model"
+        const val KEY_TITLE_PREFIX = "title_"
+        const val KEY_ARCHIVED_PREFIX = "archived_"
+        /** How long a pending permission is shown before it is safely denied (the turn never hangs forever). */
+        const val PERMISSION_WAIT_MS = 10 * 60_000L
+    }
+}

@@ -239,6 +239,66 @@ fun agyNotInstalled(state: SystemConnectionState, cli: ai.antigem.data.remote.Br
     state.status == SystemStatus.ERROR &&
         ((state as? SystemConnectionState.Connected)?.error?.startsWith("agy is not installed") == true || cli?.installed == false)
 
+/** AGY on the Cloud host (the bridge's `/api/agy`): its own process there, never the phone hub. */
+fun remoteAgyStatusEntry(
+    state: ai.antigem.data.agent.agy.RemoteAgyState,
+    status: ai.antigem.data.agent.agy.AgyRemoteStatus?,
+    model: String,
+    serverRestarting: Boolean,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit,
+    onStart: () -> Unit = onRestartServer,
+    onRestart: () -> Unit = onRestartServer,
+    onStop: (() -> Unit)? = null
+): AgentStatusEntry {
+    val color = when (state) {
+        ai.antigem.data.agent.agy.RemoteAgyState.READY -> SystemStatus.READY.dotColor
+        ai.antigem.data.agent.agy.RemoteAgyState.CHECKING -> SystemStatus.STARTING.dotColor
+        ai.antigem.data.agent.agy.RemoteAgyState.NOT_INSTALLED,
+        ai.antigem.data.agent.agy.RemoteAgyState.OFFLINE -> SystemStatus.OFFLINE.dotColor
+        ai.antigem.data.agent.agy.RemoteAgyState.ERROR -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(AgentKind.AGY, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
+    }
+    fun entry(
+        label: String,
+        detail: String? = null,
+        action: AgentStatusAction? = null,
+        pending: Boolean = false,
+        ready: Boolean = false,
+        running: Boolean = false
+    ) = AgentStatusEntry(
+        AgentKind.AGY, label, color, detail, action, pending,
+        isReady = ready,
+        running = running,
+        onStart = onStart,
+        onRestart = onRestart,
+        onStop = onStop
+    )
+    return when (state) {
+        ai.antigem.data.agent.agy.RemoteAgyState.CHECKING ->
+            entry(L.common.starting, L.agents.agentStatusUi.startingWaitingForTheServer, pending = true)
+        ai.antigem.data.agent.agy.RemoteAgyState.READY -> entry(
+            L.common.ready,
+            listOfNotNull(
+                status?.version?.takeIf { it.isNotBlank() }?.let { "agy $it" },
+                model.takeIf { it.isNotBlank() },
+                if (status?.running == true) "running" else null
+            ).joinToString(" · ").ifBlank { null },
+            ready = true,
+            running = status?.running == true
+        )
+        ai.antigem.data.agent.agy.RemoteAgyState.NOT_INSTALLED ->
+            entry(L.common.notInstalled, "AGY is not installed on the Cloud host.", AgentStatusAction(L.common.retry, onRetry))
+        ai.antigem.data.agent.agy.RemoteAgyState.OFFLINE ->
+            entry(L.agents.agentStatusUi.offline, status?.error ?: L.agents.agentStatusUi.theServerIsNotRunning, AgentStatusAction(L.common.retry, onRetry))
+        ai.antigem.data.agent.agy.RemoteAgyState.ERROR ->
+            entry(L.agents.agentStatusUi.error, status?.error, AgentStatusAction(L.common.setUp, onSetup))
+    }
+}
+
 fun claudeStatusEntry(
     state: ClaudeStatus,
     status: ClaudeCliStatus?,
@@ -867,6 +927,7 @@ fun AgentStatusMenu(
     LaunchedEffect(expanded, onCloudTab) {
         // live Cloud statuses need the remote backends running: start them on demand (idempotent)
         if (expanded && onCloudTab && vm != null) {
+            if (AgentKind.AGY in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.AGY)
             if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
             if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
         }
@@ -883,6 +944,9 @@ fun AgentStatusMenu(
     val remoteCxState = vm?.let { it.remoteCodexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
     val remoteCxStatus = vm?.let { it.remoteCodexBackend.status.collectAsState().value }
     val remoteCxAccount = vm?.let { it.remoteCodexBackend.account.collectAsState().value }
+    val remoteAgyState = vm?.let { it.remoteAgyBackend.state.collectAsState().value } ?: ai.antigem.data.agent.agy.RemoteAgyState.CHECKING
+    val remoteAgyStatus = vm?.let { it.remoteAgyBackend.status.collectAsState().value }
+    val remoteAgyModel = vm?.let { it.remoteAgyBackend.selectedModelId.collectAsState().value }.orEmpty()
     val dshState = vm?.let { it.dshBackend.state.collectAsState().value } ?: ai.antigem.data.agent.dsh.DshState.CHECKING
     val dshStatus = vm?.let { it.dshBackend.status.collectAsState().value }
     val serverRestarting = serverStatus is LocalServerStatus.Starting
@@ -951,6 +1015,15 @@ fun AgentStatusMenu(
         emptyList()
     } else {
         listOfNotNull(
+            if (AgentKind.AGY in enabledAgents) remoteAgyStatusEntry(
+                state = remoteAgyState, status = remoteAgyStatus, model = remoteAgyModel, serverRestarting = false,
+                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onRestartServer = { vm.remoteAgyBackend.restartServer() },
+                onRetry = { vm.remoteAgyBackend.retryConnections() },
+                onStart = { vm.remoteAgyBackend.startServer() },
+                onRestart = { vm.remoteAgyBackend.restartServer() },
+                onStop = { vm.remoteAgyBackend.stopServer() }
+            ) else null,
             if (AgentKind.OPENCODE in enabledAgents) openCodeStatusEntry(
                 state = remoteOcState, status = remoteOcStatus, serverRestarting = false,
                 onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
@@ -998,7 +1071,7 @@ fun AgentStatusMenu(
     }
     val activeCloudEntries = if (cloudPausedDetail != null) {
         cloudEntries.map { e ->
-            if (e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH) {
+            if (e.agent == AgentKind.AGY || e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH) {
                 e.copy(detail = cloudPausedDetail)
             } else e
         }
@@ -1057,6 +1130,7 @@ fun AgentStatusMenu(
                 }
                 val refreshCloudAgents: () -> Unit = {
                     vm.viewModelScope.launch {
+                        if (AgentKind.AGY in enabledAgents) runCatching { vm.remoteAgyBackend.refreshStatus() }
                         if (AgentKind.OPENCODE in enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
                         if (AgentKind.CODEX in enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
                         if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
@@ -1166,6 +1240,7 @@ fun AgentStatusMenu(
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
                             vm?.let { v ->
+                                if (AgentKind.AGY in enabledAgents) v.remoteAgyBackend.startServer()
                                 if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.restartServer()
                                 if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.restartServer()
                                 if (AgentKind.DSH in enabledAgents) v.dshBackend.restartServer()
@@ -1295,6 +1370,10 @@ fun AgentStatusMenu(
                         .clickable(role = Role.Button) {
                             vm?.let { v ->
                                 v.viewModelScope.launch {
+                                    if (AgentKind.AGY in enabledAgents) {
+                                        runCatching { v.remoteAgyBackend.refreshStatus() }
+                                        runCatching { v.remoteAgyBackend.refreshModels() }
+                                    }
                                     if (AgentKind.OPENCODE in enabledAgents) {
                                         runCatching { v.remoteOpenCodeBackend.refreshStatus() }
                                     }
@@ -1386,6 +1465,7 @@ fun AgentStatusMenu(
                     showStopAllCloudConfirm = false
                     // Cloud harnesses only, on the remote host: never the local server.
                     vm?.let { v ->
+                        if (AgentKind.AGY in enabledAgents) v.remoteAgyBackend.stopServer()
                         if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.stopServer()
                         if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.stopServer()
                         if (AgentKind.DSH in enabledAgents) v.dshBackend.stopServer()

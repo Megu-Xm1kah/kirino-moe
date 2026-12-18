@@ -783,6 +783,7 @@ class MainActivity : ComponentActivity() {
                                                 // both fall back to the first enabled harness of that mode
                                                 val enabled = chatViewModel.enabledAgents.value
                                                 val cloudCapable = listOf(
+                                                    ai.antigem.domain.model.AgentKind.AGY,
                                                     ai.antigem.domain.model.AgentKind.OPENCODE,
                                                     ai.antigem.domain.model.AgentKind.CODEX,
                                                     ai.antigem.domain.model.AgentKind.DSH

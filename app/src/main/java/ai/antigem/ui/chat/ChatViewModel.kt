@@ -135,7 +135,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _selectedCloudWorkspace.value = v
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.DSH && !activeRemoteTarget.value) return
-        applySelectedCloudWorkspace(conv.agent, useRemoteBackend = false, uri = v?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty())
+        applySelectedCloudWorkspace(
+            conv.agent,
+            useRemoteBackend = conv.agent == AgentKind.AGY && activeRemoteTarget.value,
+            uri = v?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty()
+        )
         // an already-created cloud chat keeps its server-side folder (the backends only take a fresh
         // chat's), so mirror the pick onto its conversation row itself as well
         val uri = v?.let { ai.antigem.data.remote.HostFileUri.of(it) }.orEmpty()
@@ -150,6 +154,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.OPENCODE -> (if (useRemoteBackend) remoteOpenCodeBackend else routedOpenCodeBackend).setWorkspaceOfNewChat(target)
             AgentKind.CODEX -> (if (useRemoteBackend) remoteCodexBackend else routedCodexBackend).setWorkspaceOfNewChat(target)
             AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(target)
+            AgentKind.AGY -> if (useRemoteBackend) remoteAgyBackend.setWorkspaceOfNewChat(target)
             else -> Unit
         }
     }
@@ -179,9 +184,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         onRemoteChatDeleted = { id -> dshPrefs.removeBoxCodexId(id) }
     )
 
+    /**
+     * AGY on the Box host (the bridge's `/api/agy`): independent of [agyBackend]'s phone hub, sharing only the
+     * chat-on-screen store. Its pinned chat ids live in its own prefs, so the phone hub is never disturbed.
+     */
+    val remoteAgyBackend = ai.antigem.data.agent.agy.RemoteAgyBackend(application, viewModelScope, store, dshPrefs)
+
     fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
         AgentKind.OPENCODE -> id in dshPrefs.boxOpenCodeIds.value
         AgentKind.CODEX -> id in dshPrefs.boxCodexIds.value
+        AgentKind.AGY -> remoteAgyBackend.isBoxChat(id)
         else -> false
     }
 
@@ -213,16 +225,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     val activeRemoteTarget: StateFlow<Boolean> = combine(
         store.currentConversation,
-        combine(dshPrefs.boxOpenCodeIds, dshPrefs.boxCodexIds, dshPrefs.newChatBoxTarget) { oc, cx, newBox -> Triple(oc, cx, newBox) },
+        combine(dshPrefs.boxOpenCodeIds, dshPrefs.boxCodexIds, remoteAgyBackend.boxChatIds, dshPrefs.newChatBoxTarget) { oc, cx, ag, newBox ->
+            RemoteChatIds(oc, cx, ag, newBox)
+        },
         remoteBoxConfigured
     ) { conv, boxIds, remoteConfigured ->
-        val (openCodeIds, codexIds, newBox) = boxIds
+        val (openCodeIds, codexIds, agyIds, newBox) = boxIds
         when (conv?.agent) {
             // a pinned Box chat stays routed to the Box even while no remote host is configured (the remote
             // backend then surfaces its configure-the-host error); a fresh chat only follows the toggle
             // while a remote host is configured, so new chats default to Phone otherwise
             AgentKind.OPENCODE -> conv != null && (conv.id in openCodeIds || (remoteConfigured && isFreshChat(conv) && newBox))
             AgentKind.CODEX -> conv != null && (conv.id in codexIds || (remoteConfigured && isFreshChat(conv) && newBox))
+            AgentKind.AGY -> conv != null && conv.id in agyIds
             else -> false
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -246,6 +261,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         when (agent) {
             AgentKind.OPENCODE -> if (AgentKind.OPENCODE in enabledAgents.value) remoteOpenCodeBackend.start()
             AgentKind.CODEX -> if (AgentKind.CODEX in enabledAgents.value) remoteCodexBackend.start()
+            AgentKind.AGY -> if (AgentKind.AGY in enabledAgents.value) remoteAgyBackend.start()
             else -> Unit
         }
     }
@@ -257,6 +273,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** The backend of the chat on screen for Codex actions/reads (Box for a Box Codex chat). */
     private val routedCodexBackend: ai.antigem.data.agent.codex.CodexChatBackend
         get() = if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.CODEX) remoteCodexBackend else codexBackend
+
+    private val isAgyActive get() = store.currentConversation.value?.agent == AgentKind.AGY
+
+    /** The AGY chat on screen runs on the Box: its AGY-specific actions go to [remoteAgyBackend], not the hub. */
+    private val agyRemoteOnScreen get() = activeRemoteTarget.value && isAgyActive
+
+    /** The AGY backend of the chat on screen (Box for a Cloud AGY chat, the phone hub otherwise). */
+    private val routedAgyBackend: ai.antigem.data.agent.AgentChatBackend
+        get() = if (agyRemoteOnScreen) remoteAgyBackend else agyBackend
 
     fun openCodeBackendFor(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend =
         if (id in dshPrefs.boxOpenCodeIds.value) remoteOpenCodeBackend else openCodeBackend
@@ -277,6 +302,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) { phone, box ->
         if (box.isEmpty()) phone else (phone + box).distinctBy { it.id }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, codexBackend.conversations.value)
+
+    /** AGY chats of both hosts (the Box list is empty while its backend never started). */
+    private val allAgyConversations: StateFlow<List<Conversation>> = combine(
+        agyBackend.conversations, remoteAgyBackend.conversations
+    ) { phone, box ->
+        if (box.isEmpty()) phone else (phone + box).distinctBy { it.id }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, agyBackend.conversations.value)
 
     /** [local] on this phone, [box] on the remote host: the flow of the chat on screen's target. */
     private fun <T> routedFlow(local: StateFlow<T>, box: StateFlow<T>): StateFlow<T> =
@@ -300,6 +332,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val routedOpenCodeRunning = routedFlow(openCodeBackend.isCurrentChatActivelyRunning, remoteOpenCodeBackend.isCurrentChatActivelyRunning)
     private val routedCodexRunning = routedFlow(codexBackend.isCurrentChatActivelyRunning, remoteCodexBackend.isCurrentChatActivelyRunning)
     private val routedCodexQueued = routedFlow(codexBackend.queuedMessages, remoteCodexBackend.queuedMessages)
+
+    // AGY's shared-interface state: the Box backend for a Cloud AGY chat, the phone hub otherwise
+    private val routedAgyStreaming = routedFlow(agyBackend.isStreaming, remoteAgyBackend.isStreaming)
+    private val routedAgyAvailableModels = routedFlow(agyBackend.availableModels, remoteAgyBackend.availableModels)
+    private val routedAgyRefreshingModels = routedFlow(agyBackend.isRefreshingModels, remoteAgyBackend.isRefreshingModels)
+    private val routedAgySelectedModelId = routedFlow(agyBackend.selectedModelId, remoteAgyBackend.selectedModelId)
+    private val routedAgyLoading = routedFlow(agyBackend.isLoadingConversation, remoteAgyBackend.isLoadingConversation)
+    private val routedAgyMessages = routedFlow(agyBackend.messages, remoteAgyBackend.messages)
+    private val routedAgyError = routedFlow(agyBackend.conversationError, remoteAgyBackend.conversationError)
+    private val routedAgyRunning = routedFlow(agyBackend.isCurrentChatActivelyRunning, remoteAgyBackend.isStreaming)
+    private val routedAgyPendingApprovals = routedFlow(agyBackend.pendingApprovals, remoteAgyBackend.pendingApprovals)
 
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
     val activeAgent: StateFlow<AgentKind> = store.currentConversation
@@ -371,6 +414,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (AgentKind.OPENCODE in agents) openCodeBackend.start() else { openCodeBackend.stop(); remoteOpenCodeBackend.stop() }
         if (AgentKind.CODEX in agents) codexBackend.start() else { codexBackend.stop(); remoteCodexBackend.stop() }
+        if (AgentKind.AGY !in agents) remoteAgyBackend.stop()
         if (AgentKind.LOCAL in agents) localBackend.start() else localBackend.stop()
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         val cur = store.currentConversation.value
@@ -419,6 +463,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, agy.value)
 
     private val noQueued = MutableStateFlow<List<ai.antigem.domain.model.QueuedMessage>>(emptyList())
+    /** The AGY backend's queue: the Box backend has none (a prompt while it runs is refused). */
+    private val routedAgyQueued = routedFlow(agyBackend.queuedMessages, noQueued)
 
     private fun agentOf(conversationId: String): AgentKind =
         allConversations.value.find { it.id == conversationId }?.agent
@@ -440,9 +486,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val mode = draft.mode.takeIf { it.isNotBlank() }
         when (agent) {
             AgentKind.AGY -> {
-                val base = model.ifBlank { agyBackend.selectedModelId.value }
-                val chosen = effort?.let { agyBackend.modelAtLevel(base, it).getOrNull() } ?: model
-                if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
+                if (remoteAgyBackend.isBoxChat(id)) {
+                    val base = model.ifBlank { remoteAgyBackend.selectedModelId.value }
+                    val chosen = effort?.let { agyBackend.modelAtLevel(base, it).getOrNull() } ?: model
+                    if (chosen.isNotBlank()) remoteAgyBackend.selectModel(chosen)
+                } else {
+                    val base = model.ifBlank { agyBackend.selectedModelId.value }
+                    val chosen = effort?.let { agyBackend.modelAtLevel(base, it).getOrNull() } ?: model
+                    if (chosen.isNotBlank()) agyBackend.rememberChatModel(id, chosen)
+                }
             }
             AgentKind.CLAUDE -> {
                 // Claude's setters act on one backend's chat: the on-screen one, or the background one sending
@@ -525,13 +577,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val speechManager = agyBackend.speechManager
     val hasReceivedInitialSync = agyBackend.hasReceivedInitialSync
     val isConversationsLoading = agyBackend.isConversationsLoading
-    val pendingApprovals = agyBackend.pendingApprovals
-    val isStreaming = byAgent(agyBackend.isStreaming, claudeBackend.isStreaming, routedOpenCodeStreaming, routedCodexStreaming, localBackend.isStreaming, dshBackend.isStreaming)
-    val availableModels = byAgent(agyBackend.availableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
+    val pendingApprovals = routedAgyPendingApprovals
+    val isStreaming = byAgent(routedAgyStreaming, claudeBackend.isStreaming, routedOpenCodeStreaming, routedCodexStreaming, localBackend.isStreaming, dshBackend.isStreaming)
+    val availableModels = byAgent(routedAgyAvailableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
     val enabledModelIds = agyBackend.enabledModelIds
-    val enabledModels = byAgent(agyBackend.enabledModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
-    val isRefreshingModels = byAgent(agyBackend.isRefreshingModels, claudeBackend.isRefreshingModels, routedOpenCodeRefreshingModels, routedCodexRefreshingModels, localBackend.isRefreshingModels, dshBackend.isRefreshingModels)
-    private val agentModelId = byAgent(agyBackend.selectedModelId, claudeBackend.selectedModelId, routedOpenCodeSelectedModelId, routedCodexSelectedModelId, localBackend.selectedModelId, dshBackend.selectedModelId)
+    val enabledModels = byAgent(routedAgyAvailableModels, claudeBackend.availableModels, routedOpenCodeAvailableModels, routedCodexAvailableModels, localBackend.availableModels, dshBackend.availableModels)
+    val isRefreshingModels = byAgent(routedAgyRefreshingModels, claudeBackend.isRefreshingModels, routedOpenCodeRefreshingModels, routedCodexRefreshingModels, localBackend.isRefreshingModels, dshBackend.isRefreshingModels)
+    private val agentModelId = byAgent(routedAgySelectedModelId, claudeBackend.selectedModelId, routedOpenCodeSelectedModelId, routedCodexSelectedModelId, localBackend.selectedModelId, dshBackend.selectedModelId)
     /** The active agent's chosen model; the open chat's own model when its backend lost the choice (after a restore). */
     val selectedModelId: StateFlow<String> = combine(agentModelId, store.currentConversation) { id, conv ->
         id.ifBlank { conv?.modelId.orEmpty() }
@@ -588,7 +640,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, routedCodexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
-    private val agentLoading = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
+    private val agentLoading = byAgent(routedAgyLoading, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
     fun setModelEnabled(modelId: String, isEnabled: Boolean) = agyBackend.setModelEnabled(modelId, isEnabled)
     fun enableAllModels() = agyBackend.enableAllModels()
     val bridgeStatusMessage = agyBackend.bridgeStatusMessage
@@ -679,14 +731,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.combine(voiceCallActive) { reasons, call -> if (call) listOf(L.chat.viewModel.aVoiceCallWithAntigravityIs) + reasons else reasons }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val isCurrentChatActivelyRunning = byAgent(agyBackend.isCurrentChatActivelyRunning, claudeBackend.isCurrentChatActivelyRunning, routedOpenCodeRunning, routedCodexRunning, localBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning)
+    val isCurrentChatActivelyRunning = byAgent(routedAgyRunning, claudeBackend.isCurrentChatActivelyRunning, routedOpenCodeRunning, routedCodexRunning, localBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning)
     val isCurrentChatBackgroundActive = byAgent(agyBackend.isCurrentChatBackgroundActive, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse)
     val connectionState = agyBackend.connectionState
     fun refreshActiveInstances() = agyBackend.refreshActiveInstances()
     fun terminateInstance(conversationId: String) = agyBackend.terminateInstance(conversationId)
     fun syncAgyConversations(force: Boolean = false) = agyBackend.syncAgyConversations(force)
     fun retryConnections() {
-        agyBackend.retryConnections()
+        if (agyRemoteOnScreen) remoteAgyBackend.retryConnections() else agyBackend.retryConnections()
         if (isClaudeActive) claudeBackend.retryConnections()
         if (isOpenCodeEnabled) routedOpenCodeBackend.retryConnections()
         if (isCodexEnabled) routedCodexBackend.retryConnections()
@@ -694,7 +746,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDshEnabled) dshBackend.retryConnections()
     }
     fun onAppForegrounded() {
-        agyBackend.onAppForegrounded()
+        if (agyRemoteOnScreen) remoteAgyBackend.onAppForegrounded() else agyBackend.onAppForegrounded()
         if (isClaudeEnabled) {
             claudeBackend.onAppForegrounded()
             // the CLI may have been installed or signed in from a terminal meanwhile
@@ -789,7 +841,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 localBackend.detach()
                 dshBackend.detach()
-                agyBackend.startNewChat()
+                if (dshPrefs.newChatBoxTarget.value && dshPrefs.isRemoteConfigured()) {
+                    ensureRemoteBackendStarted(AgentKind.AGY)
+                    agyBackend.detach()
+                    remoteAgyBackend.startNewChat()
+                    applySelectedCloudWorkspace(AgentKind.AGY, useRemoteBackend = true)
+                } else {
+                    remoteAgyBackend.detach()
+                    agyBackend.startNewChat()
+                }
             }
         }
     }
@@ -860,7 +920,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 localBackend.detach()
                 dshBackend.detach()
-                agyBackend.selectConversation(id)
+                if (remoteAgyBackend.isBoxChat(id)) {
+                    ensureRemoteBackendStarted(AgentKind.AGY)
+                    agyBackend.detach()
+                    remoteAgyBackend.selectConversation(id)
+                } else {
+                    remoteAgyBackend.detach()
+                    agyBackend.selectConversation(id)
+                }
             }
         }
         // an empty chat chat_new started: its saved model/effort/mode/workspace is re-applied once it is selected
@@ -890,8 +957,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         outsideOpenJob?.cancel()
         outsideOpenJob = viewModelScope.launch {
             if (currentConversation.value?.id == id) return@launch
+            // a pinned AGY chat on the Box: start its backend so its row (and transcript) can load
+            if (agent == AgentKind.AGY && remoteAgyBackend.isBoxChat(id)) ensureRemoteBackendStarted(AgentKind.AGY)
             val list = when (agent) {
-                AgentKind.AGY -> _conversations
+                AgentKind.AGY -> allAgyConversations
                 AgentKind.CLAUDE -> claudeBackend.conversations
                 AgentKind.OPENCODE -> allOpenCodeConversations
                 AgentKind.CODEX -> allCodexConversations
@@ -970,7 +1039,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return found
     }
 
-    fun startPersistentStream(conversationId: String) = agyBackend.startPersistentStream(conversationId)
+    fun startPersistentStream(conversationId: String) {
+        if (remoteAgyBackend.isBoxChat(conversationId)) remoteAgyBackend.selectConversation(conversationId)
+        else agyBackend.startPersistentStream(conversationId)
+    }
     fun deleteConversation(id: String) {
         when (agentOf(id)) {
             AgentKind.CLAUDE -> claudeBackend.deleteConversation(id)
@@ -979,7 +1051,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.CODEX -> codexBackendFor(id).deleteConversation(id)
             AgentKind.LOCAL -> localBackend.deleteConversation(id)
             AgentKind.DSH -> dshBackend.deleteConversation(id)
-            AgentKind.AGY -> agyBackend.deleteConversation(id)
+            AgentKind.AGY -> if (remoteAgyBackend.isBoxChat(id)) remoteAgyBackend.deleteConversation(id) else agyBackend.deleteConversation(id)
         }
         // files the app copied for this chat go with it (never the user's own files picked in Files)
         val copies = ai.antigem.data.files.AttachedFiles.takeCopiesOf(getApplication(), id)
@@ -1028,6 +1100,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             agyBackend.detach()
             dshBackend.detach()
             claudeBackend.forkConversation(id)
+        } else if (agentOf(id) == AgentKind.AGY && remoteAgyBackend.isBoxChat(id)) {
+            agyBackend.detach()
+            dshBackend.detach()
+            remoteAgyBackend.forkConversation(id)
         } else {
             dshBackend.detach()
             agyBackend.forkConversation(id)
@@ -1039,6 +1115,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isCodexActive -> routedCodexBackend.selectModel(modelId)
         isLocalActive -> localBackend.selectModel(modelId)
         isDshActive -> dshBackend.selectModel(modelId)
+        agyRemoteOnScreen -> remoteAgyBackend.selectModel(modelId)
         else -> agyBackend.selectModel(modelId)
     }
     /**
@@ -1133,6 +1210,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isCodexActive -> routedCodexBackend.sendMessage(prompt)
         isLocalActive -> localBackend.sendMessage(prompt)
         isDshActive -> dshBackend.sendMessage(prompt)
+        agyRemoteOnScreen -> remoteAgyBackend.sendMessage(prompt)
         else -> agyBackend.sendMessage(prompt)
     }
 
@@ -1285,6 +1363,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             isCodexActive -> routedCodexBackend.regenerate(messageId)
             isLocalActive -> localBackend.regenerate(messageId)
             isDshActive -> dshBackend.regenerate(messageId)
+            agyRemoteOnScreen -> remoteAgyBackend.retryMessage(messageId)
             else -> agyBackend.retryMessage(messageId)
         }
     }
@@ -1310,6 +1389,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (isClaudeActive) {
             claudeNotSupported(L.chat.viewModel.editingASentMessage)
+            return null
+        }
+        if (agyRemoteOnScreen) {
+            remoteAgyBackend.editNotSupported()
             return null
         }
         restoreAttachmentsForEdit(messages.value.firstOrNull { it.id == messageId })
@@ -1339,6 +1422,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         else if (isCodexActive) routedCodexBackend.editMessage(targetMsg.id, restored)
         else if (isOpenCodeActive) routedOpenCodeBackend.editMessage(targetMsg.id, restoreFiles = false, restored)
         else if (isClaudeActive) claudeBackend.editMessage(targetMsg.id, restoreCode = false, restored)
+        else if (agyRemoteOnScreen) remoteAgyBackend.editNotSupported()
         else {
             val before = currentConversation.value?.id
             agyBackend.revertAndEditLastUserMessage(targetMsg, restored)
@@ -1401,7 +1485,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.CODEX -> codexBackendFor(id).renameConversation(id, title)
             AgentKind.LOCAL -> localBackend.renameConversation(id, title)
             AgentKind.DSH -> dshBackend.renameConversation(id, title)
-            AgentKind.AGY -> agyBackend.renameConversation(id, title)
+            AgentKind.AGY -> if (remoteAgyBackend.isBoxChat(id)) remoteAgyBackend.renameConversation(id, title) else agyBackend.renameConversation(id, title)
         }
     }
 
@@ -1413,7 +1497,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.CODEX -> codexBackendFor(id).setArchived(id, archived)
             AgentKind.LOCAL -> localBackend.setArchived(id, archived)
             AgentKind.DSH -> dshBackend.setArchived(id, archived)
-            AgentKind.AGY -> agyBackend.setArchived(id, archived)
+            AgentKind.AGY -> if (remoteAgyBackend.isBoxChat(id)) remoteAgyBackend.setArchived(id, archived) else agyBackend.setArchived(id, archived)
         }
     }
 
@@ -1427,11 +1511,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isCodexActive -> routedCodexBackend.stopStreaming()
         isLocalActive -> localBackend.stopStreaming()
         isDshActive -> dshBackend.stopStreaming()
+        agyRemoteOnScreen -> remoteAgyBackend.stopStreaming()
         else -> agyBackend.stopStreaming()
     }
 
     /** Messages sent while the agent was working, waiting to be delivered (queued-messages card). */
-    val queuedMessages = byAgent(agyBackend.queuedMessages, claudeBackend.queuedMessages, noQueued, routedCodexQueued, noQueued, dshBackend.queuedMessages)
+    val queuedMessages = byAgent(routedAgyQueued, claudeBackend.queuedMessages, noQueued, routedCodexQueued, noQueued, dshBackend.queuedMessages)
     fun sendQueuedNow(id: String) { if (isDshActive) dshBackend.sendQueuedNow(id) else if (isCodexActive) routedCodexBackend.sendQueuedNow(id) else if (isClaudeActive) claudeBackend.sendQueuedNow(id) else if (!isOpenCodeActive && !isLocalActive) agyBackend.sendQueuedNow(id) }
     fun deleteQueued(id: String) { if (isDshActive) dshBackend.deleteQueued(id) else if (isCodexActive) routedCodexBackend.deleteQueued(id) else if (!isClaudeActive && !isOpenCodeActive && !isLocalActive) agyBackend.deleteQueued(id) }
     fun applyQuotaSummary(summary: ai.antigem.domain.model.QuotaSummaryResponse) = agyBackend.applyQuotaSummary(summary)
@@ -1448,25 +1533,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         } else if (isClaudeActive) {
             claudeBackend.refreshInfo(force)
             agyBackend.refreshQuotas(force, showToastFeedback = false)
+        } else if (agyRemoteOnScreen) {
+            // the Box AGY has its own model catalog, never the phone hub's quotas
+            viewModelScope.launch { remoteAgyBackend.refreshModels() }
         } else {
             agyBackend.refreshQuotas(force, showToastFeedback)
         }
     }
-    fun approveAndExecuteTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, scope: String? = null) = if (isDshActive) dshBackend.approveTool(toolCall) else if (isCodexActive) routedCodexBackend.approveTool(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.approveTool(toolCall) else if (isClaudeActive) claudeBackend.approveTool(toolCall) else agyBackend.approveAndExecuteTerminalTool(toolCall, messageId, scope)
-    fun rejectTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, reason: String? = null) = if (isDshActive) dshBackend.rejectTool(toolCall, reason) else if (isCodexActive) routedCodexBackend.rejectTool(toolCall, reason) else if (isOpenCodeActive) routedOpenCodeBackend.rejectTool(toolCall, reason) else if (isClaudeActive) claudeBackend.rejectTool(toolCall, reason) else agyBackend.rejectTerminalTool(toolCall, messageId, reason)
-    fun approveAllPendingTools(list: List<PendingToolApproval>) = if (isDshActive) list.forEach { dshBackend.approveTool(it.toolCall) } else if (isCodexActive) list.forEach { routedCodexBackend.approveTool(it.toolCall) } else if (isOpenCodeActive) list.forEach { routedOpenCodeBackend.approveTool(it.toolCall) } else if (isClaudeActive) list.forEach { claudeBackend.approveTool(it.toolCall) } else agyBackend.approveAllPendingTools(list)
-    fun rejectAllPendingTools(list: List<PendingToolApproval>, reason: String? = null) = if (isDshActive) list.forEach { dshBackend.rejectTool(it.toolCall, reason) } else if (isCodexActive) list.forEach { routedCodexBackend.rejectTool(it.toolCall, reason) } else if (isOpenCodeActive) list.forEach { routedOpenCodeBackend.rejectTool(it.toolCall, reason) } else if (isClaudeActive) list.forEach { claudeBackend.rejectTool(it.toolCall, reason) } else agyBackend.rejectAllPendingTools(list, reason)
-    fun terminateRunningTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.stopStreaming() else if (isCodexActive) routedCodexBackend.stopStreaming() else if (isOpenCodeActive) routedOpenCodeBackend.stopStreaming() else if (isClaudeActive) claudeBackend.stopStreaming() else agyBackend.terminateRunningTerminalTool(toolCall, messageId)
+    fun approveAndExecuteTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, scope: String? = null) = if (isDshActive) dshBackend.approveTool(toolCall) else if (isCodexActive) routedCodexBackend.approveTool(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.approveTool(toolCall) else if (isClaudeActive) claudeBackend.approveTool(toolCall) else if (agyRemoteOnScreen) remoteAgyBackend.approve(toolCall, scope) else agyBackend.approveAndExecuteTerminalTool(toolCall, messageId, scope)
+    fun rejectTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, reason: String? = null) = if (isDshActive) dshBackend.rejectTool(toolCall, reason) else if (isCodexActive) routedCodexBackend.rejectTool(toolCall, reason) else if (isOpenCodeActive) routedOpenCodeBackend.rejectTool(toolCall, reason) else if (isClaudeActive) claudeBackend.rejectTool(toolCall, reason) else if (agyRemoteOnScreen) remoteAgyBackend.reject(toolCall, reason) else agyBackend.rejectTerminalTool(toolCall, messageId, reason)
+    fun approveAllPendingTools(list: List<PendingToolApproval>) = if (isDshActive) list.forEach { dshBackend.approveTool(it.toolCall) } else if (isCodexActive) list.forEach { routedCodexBackend.approveTool(it.toolCall) } else if (isOpenCodeActive) list.forEach { routedOpenCodeBackend.approveTool(it.toolCall) } else if (isClaudeActive) list.forEach { claudeBackend.approveTool(it.toolCall) } else if (agyRemoteOnScreen) list.forEach { remoteAgyBackend.approve(it.toolCall) } else agyBackend.approveAllPendingTools(list)
+    fun rejectAllPendingTools(list: List<PendingToolApproval>, reason: String? = null) = if (isDshActive) list.forEach { dshBackend.rejectTool(it.toolCall, reason) } else if (isCodexActive) list.forEach { routedCodexBackend.rejectTool(it.toolCall, reason) } else if (isOpenCodeActive) list.forEach { routedOpenCodeBackend.rejectTool(it.toolCall, reason) } else if (isClaudeActive) list.forEach { claudeBackend.rejectTool(it.toolCall, reason) } else if (agyRemoteOnScreen) list.forEach { remoteAgyBackend.reject(it.toolCall, reason) } else agyBackend.rejectAllPendingTools(list, reason)
+    fun terminateRunningTerminalTool(toolCall: ai.antigem.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.stopStreaming() else if (isCodexActive) routedCodexBackend.stopStreaming() else if (isOpenCodeActive) routedOpenCodeBackend.stopStreaming() else if (isClaudeActive) claudeBackend.stopStreaming() else if (agyRemoteOnScreen) remoteAgyBackend.stopStreaming() else agyBackend.terminateRunningTerminalTool(toolCall, messageId)
     fun proceedAfterTermination(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, userInstructions: String?) {
-        if (isClaudeActive || isOpenCodeActive || isCodexActive || isLocalActive || isDshActive) {
+        if (isClaudeActive || isOpenCodeActive || isCodexActive || isLocalActive || isDshActive || agyRemoteOnScreen) {
             store.terminatedToolDialog.value = null
             return
         }
         agyBackend.proceedAfterTermination(toolCall, messageId, userInstructions)
     }
-    fun submitUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>, summaryDisplay: String) = if (isDshActive) dshBackend.submitChoices(toolCall, responses) else if (isCodexActive) routedCodexBackend.submitChoices(toolCall, responses) else if (isOpenCodeActive) routedOpenCodeBackend.submitChoices(toolCall, responses) else if (isClaudeActive) claudeBackend.submitChoices(toolCall, responses, summaryDisplay) else agyBackend.submitUserChoices(toolCall, messageId, responses, summaryDisplay)
-    fun skipUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto> = emptyList()) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.skipChoices(toolCall) else agyBackend.skipUserChoices(toolCall, messageId, responses)
-    fun cancelUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.cancelChoices(toolCall) else agyBackend.cancelUserChoices(toolCall, messageId)
+    fun submitUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>, summaryDisplay: String) = if (isDshActive) dshBackend.submitChoices(toolCall, responses) else if (isCodexActive) routedCodexBackend.submitChoices(toolCall, responses) else if (isOpenCodeActive) routedOpenCodeBackend.submitChoices(toolCall, responses) else if (isClaudeActive) claudeBackend.submitChoices(toolCall, responses, summaryDisplay) else if (agyRemoteOnScreen) Unit else agyBackend.submitUserChoices(toolCall, messageId, responses, summaryDisplay)
+    fun skipUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto> = emptyList()) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.skipChoices(toolCall) else if (agyRemoteOnScreen) Unit else agyBackend.skipUserChoices(toolCall, messageId, responses)
+    fun cancelUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.cancelChoices(toolCall) else if (agyRemoteOnScreen) Unit else agyBackend.cancelUserChoices(toolCall, messageId)
 
     val mcpServers = mcpManager.mcpServers
     val isMcpLoading = mcpManager.isMcpLoading
@@ -1528,7 +1616,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _conversations = store.conversations
     /** Every conversation the agents themselves list for the enabled agents; no unstarted drafts. */
-    val listedConversations: StateFlow<List<Conversation>> = combine(_conversations, claudeBackend.conversations, allOpenCodeConversations, combine(allCodexConversations, localBackend.conversations, dshBackend.conversations) { x, l, d -> Triple(x, l, d) }, enabledAgents) { agy, claude, openCode, codexLocalDsh, enabled ->
+    val listedConversations: StateFlow<List<Conversation>> = combine(allAgyConversations, claudeBackend.conversations, allOpenCodeConversations, combine(allCodexConversations, localBackend.conversations, dshBackend.conversations) { x, l, d -> Triple(x, l, d) }, enabledAgents) { agy, claude, openCode, codexLocalDsh, enabled ->
         val (codex, local, dsh) = codexLocalDsh
         // a disabled agent's chats stay on disk but are not listed
         ((if (AgentKind.AGY in enabled) agy else emptyList()) + (if (AgentKind.CLAUDE in enabled) claude else emptyList()) +
@@ -1649,7 +1737,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */
     private val _messages = store.messages
-    private val agentMessages = byAgent(_messages, claudeBackend.messages, routedOpenCodeMessages, routedCodexMessages, localBackend.messages, dshBackend.messages)
+    private val agentMessages = byAgent(routedAgyMessages, claudeBackend.messages, routedOpenCodeMessages, routedCodexMessages, localBackend.messages, dshBackend.messages)
     /**
      * Messages of the chat on screen, from the agent that owns it; while the agent loads a chat opened before, its kept
      * newest part (see [ChatTails]).
@@ -1852,7 +1940,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         AgentKind.CODEX -> if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.CODEX) remoteCodexBackend else codexBackend
         AgentKind.DSH -> dshBackend
         AgentKind.LOCAL -> localBackend
-        else -> agyBackend
+        else -> routedAgyBackend
     }
 
     /** Project checkpoints of the open chat's messages, by message id (empty while checkpoints are off). */
@@ -2660,7 +2748,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val _conversationError = store.conversationError
-    val conversationError: StateFlow<String?> = byAgent(_conversationError, claudeBackend.conversationError, routedOpenCodeError, routedCodexError, localBackend.conversationError, dshBackend.conversationError)
+    val conversationError: StateFlow<String?> = byAgent(routedAgyError, claudeBackend.conversationError, routedOpenCodeError, routedCodexError, localBackend.conversationError, dshBackend.conversationError)
 
 
     private val _conversationDrafts = mutableMapOf<String, androidx.compose.ui.text.input.TextFieldValue>()
@@ -2710,6 +2798,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 dshBackend.retryConnections()
                 remoteOpenCodeBackend.retryConnections()
                 remoteCodexBackend.retryConnections()
+                remoteAgyBackend.retryConnections()
             }
         }
 
@@ -2762,6 +2851,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (isCodexEnabled && online && wasOnline == false) codexBackend.retryConnections()
                 if (isOpenCodeActive && activeRemoteTarget.value && online && wasOnline == false) remoteOpenCodeBackend.retryConnections()
                 if (isCodexActive && activeRemoteTarget.value && online && wasOnline == false) remoteCodexBackend.retryConnections()
+                if (isAgyActive && activeRemoteTarget.value && online && wasOnline == false) remoteAgyBackend.retryConnections()
                 if (isLocalEnabled && online && wasOnline == false) localBackend.retryConnections()
                 // DSH lives on the remote Cloud host: a network blip must not auto-ping it while
                 // Auto-connect Cloud is off (an explicit user Retry/Refresh stays ungated)
@@ -3091,6 +3181,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             cm?.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {}
         agyBackend.dispose()
+        remoteAgyBackend.dispose()
     }
 
     private companion object {
@@ -3104,4 +3195,12 @@ private data class ExecutedToolResult(
     val exitCode: Int,
     val durationMs: Long,
     val status: String
+)
+
+/** The pinned chat ids of each harness on the Box host, plus the fresh-chat Phone/Cloud toggle. */
+private data class RemoteChatIds(
+    val openCode: Set<String>,
+    val codex: Set<String>,
+    val agy: Set<String>,
+    val newChatBox: Boolean
 )
