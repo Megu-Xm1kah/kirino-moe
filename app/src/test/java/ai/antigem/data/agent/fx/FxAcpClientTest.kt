@@ -263,7 +263,10 @@ class FxAcpClientTest {
     @Test
     fun noEffortOptionIsInvented() {
         // fx 0.0.20 advertises provider, model and mode only
-        assertNull(fxEffortOption(listOf(FxConfigOption(id = "provider", category = "model_config"), FxConfigOption(id = "model", category = "model"))))
+        assertNull(fxEffortOption(listOf(
+            FxConfigOption(id = "provider", name = "Provider", category = "model_config"),
+            FxConfigOption(id = "model", name = "Model", category = "model")
+        )))
         val withEffort = listOf(FxConfigOption(id = "thinking", name = "Thinking", category = "thought_level",
             currentValue = "low", options = listOf(FxConfigChoice("low", "Low"))))
         assertEquals("thinking", fxEffortOption(withEffort)?.id)
@@ -271,7 +274,7 @@ class FxAcpClientTest {
 
     @Test
     fun modes_comeFromTheModeOptionWhenTheModesObjectIsMissing() {
-        val options = listOf(FxConfigOption(id = "mode", category = "mode", currentValue = "ask",
+        val options = listOf(FxConfigOption(id = "mode", name = "Mode", category = "mode", currentValue = "ask",
             options = listOf(FxConfigChoice("ask", "Ask"), FxConfigChoice("full-access", "Full access"))))
         assertEquals(listOf("ask", "full-access"), modesFromOptions(options).map { it.id })
         assertTrue(modesFromOptions(emptyList()).isEmpty())
