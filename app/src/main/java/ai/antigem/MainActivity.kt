@@ -786,13 +786,15 @@ class MainActivity : ComponentActivity() {
                                                     ai.antigem.domain.model.AgentKind.AGY,
                                                     ai.antigem.domain.model.AgentKind.OPENCODE,
                                                     ai.antigem.domain.model.AgentKind.CODEX,
-                                                    ai.antigem.domain.model.AgentKind.DSH
+                                                    ai.antigem.domain.model.AgentKind.DSH,
+                                                    ai.antigem.domain.model.AgentKind.FX
                                                 )
                                                 val phoneCapable = listOf(
                                                     ai.antigem.domain.model.AgentKind.AGY,
                                                     ai.antigem.domain.model.AgentKind.CLAUDE,
                                                     ai.antigem.domain.model.AgentKind.OPENCODE,
-                                                    ai.antigem.domain.model.AgentKind.CODEX
+                                                    ai.antigem.domain.model.AgentKind.CODEX,
+                                                    ai.antigem.domain.model.AgentKind.FX
                                                 )
                                                 val preferred = chatViewModel.newChatAgent.value
                                                 val agent = if (cloud) {

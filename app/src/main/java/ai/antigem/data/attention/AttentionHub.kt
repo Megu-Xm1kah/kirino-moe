@@ -138,6 +138,7 @@ object AttentionHub {
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
         "dsh" -> AgentKind.DSH
+        "fx" -> AgentKind.FX
         else -> null
     }
 
@@ -146,6 +147,7 @@ object AttentionHub {
         AgentKind.OPENCODE -> "opencode"
         AgentKind.CODEX -> "codex"
         AgentKind.DSH -> "dsh"
+        AgentKind.FX -> "fx"
         else -> ""
     }
 
@@ -251,7 +253,7 @@ object AttentionHub {
      */
     fun canAnswerOutside(c: ChatState, item: Item): Boolean = when (item.kind) {
         APPROVAL -> true
-        QUESTION -> (c.agent == AgentKind.CLAUDE || c.agent == AgentKind.DSH) && item.options.isNotEmpty()
+        QUESTION -> (c.agent == AgentKind.CLAUDE || c.agent == AgentKind.DSH || c.agent == AgentKind.FX) && item.options.isNotEmpty()
         PLAN -> c.agent == AgentKind.DSH
         else -> false
     }

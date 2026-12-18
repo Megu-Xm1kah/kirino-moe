@@ -107,6 +107,16 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
             s.effort.takeIf { it.isNotBlank() }?.let { b.selectEffort(it) }
             DshSession(b, id)
         }
+        AgentKind.FX -> {
+            syncGlobalTools(AgentKind.FX, install = allowGlobal)
+            val b = newFx()
+            b.startNewChat()
+            delay(150)
+            val id = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the fx chat") }
+            s.folder?.let { b.setWorkspaceOfNewChat(it) }
+            s.model.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+            FxSession(b, id)
+        }
         AgentKind.AGY -> {
             syncGlobalTools(AgentKind.AGY, install = allowGlobal)
             val id = java.util.UUID.randomUUID().toString()
@@ -126,12 +136,13 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.CODEX -> newCodex().also { it.teamSetup = codexSetup(s); it.selectConversation(nativeId) }.let { CodexSession(it, nativeId) }
         AgentKind.OPENCODE -> newOpenCode().also { it.teamAgent = openCodeAgentId(s.sessionId); it.selectConversation(nativeId) }.let { OpenCodeSession(it, nativeId) }
         AgentKind.DSH -> newDsh().also { it.selectConversation(nativeId) }.let { DshSession(it, nativeId) }
+        AgentKind.FX -> newFx().also { it.selectConversation(nativeId) }.let { FxSession(it, nativeId) }
         AgentKind.AGY -> AgySession(vm, hub, nativeId, AgyHubClient.resolveModelEnum(s.model.ifBlank { vm.agyBackend.selectedModelId.value }))
         AgentKind.LOCAL -> error("On-device chats can't be team members")
     }
 
     /** Agents that only get the persona as a hidden block in the message (no system prompt of their own). */
-    fun personaInMessage(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.DSH
+    fun personaInMessage(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.DSH || agent == AgentKind.FX
 
     /** Agents whose `team_mcp` is one shared entry: calls carry `me`. */
     fun sharedTools(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.DSH
@@ -150,6 +161,10 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
 
     private fun newDsh() = DshChatBackend(app, scope, ChatSessionStore(), vm.dshPrefs, DshBridgeClient(vm.dshPrefs),
         rememberChoices = false, skipQuestions = true).also { it.start() }
+
+    private fun newFx() = ai.antigem.data.agent.fx.FxChatBackend(
+        app, scope, ChatSessionStore(), ai.antigem.data.agent.fx.FxPreferences(app)
+    ).also { it.start() }
 
     private fun headersJson() = JsonObject(deviceHeaders.mapValues { JsonPrimitive(it.value) })
 

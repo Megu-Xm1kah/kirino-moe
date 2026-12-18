@@ -27,6 +27,7 @@ object JarvisDriver {
     private val openCode = ConcurrentHashMap<String, OpenCodeChatBackend>()
     private val codex = ConcurrentHashMap<String, ai.antigem.data.agent.codex.CodexChatBackend>()
     private val dsh = ConcurrentHashMap<String, ai.antigem.data.agent.dsh.DshChatBackend>()
+    private val fx = ConcurrentHashMap<String, ai.antigem.data.agent.fx.FxChatBackend>()
     private val hub by lazy { AgyHubClient() }
     private val vm get() = JarvisController.vm
 
@@ -35,6 +36,7 @@ object JarvisDriver {
         openCode.containsKey(id) -> AgentKind.OPENCODE
         codex.containsKey(id) -> AgentKind.CODEX
         dsh.containsKey(id) -> AgentKind.DSH
+        fx.containsKey(id) -> AgentKind.FX
         claude.containsKey(id) -> AgentKind.CLAUDE
         else -> JarvisController.agentOfChat(id)
     }
@@ -47,6 +49,8 @@ object JarvisDriver {
         val agent = agentOf(id)
         if (onScreen(id) && vm.currentConversation.value?.agent == agent && vm.isCurrentChatActivelyRunning.value) return true
         return when (agent) {
+            AgentKind.FX -> (if (onScreen(id)) vm.fxBackend.isCurrentChatActivelyRunning.value else fx[id]?.isCurrentChatActivelyRunning?.value == true) ||
+                vm.fxBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.LOCAL -> vm.localBackend.isStreaming.value && onScreen(id)
             AgentKind.DSH -> dsh[id]?.isCurrentChatActivelyRunning?.value == true ||
                 vm.dshBackend.conversations.value.any { it.id == id && it.isRunning }
@@ -67,6 +71,7 @@ object JarvisDriver {
     fun ensure(id: String) {
         if (!JarvisController.isAttached || onScreen(id)) return
         when (agentOf(id)) {
+            AgentKind.FX -> fx.getOrPut(id) { newFx().also { it.selectConversation(id) } }
             AgentKind.LOCAL -> Unit
             AgentKind.DSH -> dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
             AgentKind.CLAUDE -> claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
@@ -87,6 +92,8 @@ object JarvisDriver {
 
     /** The chat's own DeepSeek Harness backend. */
     fun dshOf(id: String): ai.antigem.data.agent.dsh.DshChatBackend? = dsh[id]
+
+    fun fxOf(id: String): ai.antigem.data.agent.fx.FxChatBackend? = fx[id]
 
     /** Every live background OpenCode backend this driver keeps (chat_new/driver chats), by chat id. */
     fun allOpenCodeBackends(): Map<String, OpenCodeChatBackend> = openCode.toMap()
@@ -135,6 +142,11 @@ object JarvisDriver {
     private fun newDsh() = ai.antigem.data.agent.dsh.DshChatBackend(
         JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.dshPrefs,
         ai.antigem.data.agent.dsh.DshBridgeClient(vm.dshPrefs), rememberChoices = false
+    )
+
+    private fun newFx() = ai.antigem.data.agent.fx.FxChatBackend(
+        JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(),
+        ai.antigem.data.agent.fx.FxPreferences(JarvisController.app)
     ).also { it.start() }
 
     /** The prompt carries the chat's own id, hidden, so it can name itself as a parent in chat_new. */
@@ -172,6 +184,16 @@ object JarvisDriver {
             } else b.sendMessage(prompt)
         }
         when (agent) {
+            AgentKind.FX -> if (screenFree) {
+                beforeSend?.invoke(vm.fxBackend)
+                deliver(vm.fxBackend)
+            } else {
+                val fresh = !fx.containsKey(id)
+                val b = fx.getOrPut(id) { newFx().also { it.selectConversation(id) } }
+                if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                beforeSend?.invoke(b)
+                deliver(b)
+            }
             AgentKind.LOCAL -> if (screenFree) {
                 beforeSend?.invoke(vm.localBackend)
                 deliver(vm.localBackend)
@@ -240,6 +262,21 @@ object JarvisDriver {
         validateSetup(agent, model, level, chatMode, remote)?.let { throw IllegalArgumentException(it) }
         val id = when (agent) {
             AgentKind.LOCAL -> error("The on-device chat only runs while it is on screen.")
+            AgentKind.FX -> {
+                if (chatMode != null) error("fx has no chat mode in Kirino.")
+                val b = newFx()
+                b.startNewChat()
+                delay(150)
+                val chatId = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                project?.takeIf { it.isNotBlank() }?.let { b.setWorkspaceOfNewChat(it) }
+                model?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                withBackend({ b.stop() }) {
+                    name?.let { b.renameConversation(chatId, it) }
+                    if (!prompt.isNullOrBlank()) b.sendMessage(identified(chatId, prompt))
+                }
+                fx[chatId] = b
+                chatId
+            }
             AgentKind.AGY -> {
                 if (chatMode != null) error("Antigravity has no chat mode in Kirino.")
                 val chatId = java.util.UUID.randomUUID().toString()
@@ -426,6 +463,7 @@ object JarvisDriver {
                         return "No effort \"$level\" for this DeepSeek Harness model. It supports: ${levels.joinToString()}."
                     }
                 }
+                AgentKind.FX -> Unit
                 AgentKind.LOCAL -> Unit
             }
         }
@@ -439,7 +477,7 @@ object JarvisDriver {
                     if (ai.antigem.data.agent.ChatModes.resolve(agent, mode) == null) {
                         return "No ${agent.name.lowercase()} mode \"$mode\". Modes: ${ai.antigem.data.agent.ChatModes.optionsFor(agent).joinToString { it.id }}."
                     }
-                AgentKind.AGY, AgentKind.DSH, AgentKind.LOCAL -> return "mode is not supported for ${agent.name.lowercase()} chats."
+                AgentKind.AGY, AgentKind.DSH, AgentKind.FX, AgentKind.LOCAL -> return "mode is not supported for ${agent.name.lowercase()} chats."
             }
         }
         return null
@@ -448,6 +486,7 @@ object JarvisDriver {
     /** Stops the chat's current turn. */
     suspend fun stop(id: String) {
         when (agentOf(id)) {
+            AgentKind.FX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.FX) vm.fxBackend.stopStreaming() else fx[id]?.stopStreaming()
             AgentKind.LOCAL -> if (onScreen(id)) vm.localBackend.stopStreaming()
             AgentKind.DSH -> (dsh[id] ?: vm.dshBackend).interrupt(id)
             AgentKind.CLAUDE -> {
@@ -467,6 +506,7 @@ object JarvisDriver {
 
     /** The chat's messages as they are live (Claude, OpenCode); null when only the server has them (Antigravity). */
     fun liveMessages(id: String): List<ChatMessage>? = when (agentOf(id)) {
+        AgentKind.FX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.FX) vm.fxBackend.messages.value else fx[id]?.messages?.value
         AgentKind.LOCAL -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.LOCAL) vm.localBackend.messages.value else null
         AgentKind.DSH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend.messages.value else dsh[id]?.messages?.value
         AgentKind.CLAUDE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CLAUDE) vm.claudeBackend.messages.value else claude[id]?.messages?.value

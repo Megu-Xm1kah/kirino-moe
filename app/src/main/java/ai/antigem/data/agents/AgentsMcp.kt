@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
  */
 object AgentsMcp {
 
-    const val INSTRUCTIONS = "Works with the Kirino app's agent harnesses (agy, claude, opencode, codex, dsh) and their " +
+    const val INSTRUCTIONS = "Works with the Kirino app's agent harnesses (agy, claude, opencode, codex, dsh, fx) and their " +
         "models: who is signed in and healthy (agent_list), what plan limits are left (model_quota), a chat's or " +
         "harness's reasoning effort and Claude's thinking switch (model_reasoning), and every approval waiting across " +
         "harnesses (agent_approvals). model_reasoning changes a chat by id, or the chat on screen; with agent only it " +
@@ -40,7 +40,7 @@ object AgentsMcp {
         "chat_reject. The models of each harness are chat_models, and a chat's model is chat_model (both in chat_mcp). " +
         "The app must be running on this phone."
 
-    private val HARNESSES = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH)
+    private val HARNESSES = listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.FX)
 
     private fun prop(type: String, description: String) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -58,22 +58,22 @@ object AgentsMcp {
 
     fun tools(): JSONArray = ai.antigem.data.remote.KirinoMcpAccess.annotate(JSONArray().apply {
         put(tool("agent_list",
-            "Who is signed in on each harness (agy, claude, opencode, codex, dsh), whether it is healthy, how many " +
+            "Who is signed in on each harness (agy, claude, opencode, codex, dsh, fx), whether it is healthy, how many " +
                 "of its chats run now, and the app's workspaces (name, path, active, and the project value " +
                 "chat_new takes). Reads the app's own state; it changes nothing.",
             emptyList(),
-            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh")))
+            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh, fx")))
         put(tool("model_quota",
             "Remaining plan quota per harness and account, where Kirino already tracks it: Antigravity's quota " +
                 "groups, Claude's 5h/7d limits, Codex's rate limits. A harness with no tracking says so; nothing is fetched.",
             emptyList(),
-            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh")))
+            "agent" to prop("string", "Only this harness: agy, claude, opencode, codex, dsh, fx")))
         put(tool("model_reasoning",
             "Read or change the reasoning effort (and Claude's thinking switch) of one chat or harness. With no id, " +
                 "the chat on screen; with agent only, that harness's levels and default. effort=\"default\" clears it.",
             emptyList(),
             "id" to prop("string", "Chat id (default: the chat on screen)"),
-            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh) when no chat is named"),
+            "agent" to prop("string", "Harness to read (agy, claude, opencode, codex, dsh, fx) when no chat is named"),
             "effort" to prop("string", "New level (e.g. low, medium, high, xhigh, max); \"default\" clears it"),
             "thinking" to prop("boolean", "Claude Code only: turn extended thinking on or off")))
         put(tool("agent_approvals",
@@ -194,6 +194,10 @@ object AgentsMcp {
                     put("has_key", status.has_key)
                 }
             }
+            AgentKind.FX -> {
+                // no status page yet: the provider is the one setting the app knows directly
+                put("provider", vm.fxBackend.provider.value)
+            }
             AgentKind.LOCAL -> Unit
         }
     }
@@ -248,7 +252,7 @@ object AgentsMcp {
                 limits?.secondary?.let { put("secondary", codexWindow(it)) }
                 if (limits == null) put("note", "No rate limits read yet: Codex has to be signed in.")
             }
-            AgentKind.OPENCODE, AgentKind.DSH -> {
+            AgentKind.OPENCODE, AgentKind.DSH, AgentKind.FX -> {
                 put("tracked", false)
                 put("note", "Kirino does not track this harness's usage.")
             }
@@ -288,7 +292,7 @@ object AgentsMcp {
         val rawAgent = args.optString("agent").trim().lowercase()
         val wanted: AgentKind? = if (rawAgent.isBlank()) null else agentOf(rawAgent)
         if (rawAgent.isNotBlank() && wanted == null) {
-            return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh.")
+            return error("Unknown harness \"$rawAgent\". Harnesses: agy, claude, opencode, codex, dsh, fx.")
         }
         val effortGiven = args.has("effort") || args.has("level")
         val effortRaw = (if (args.has("effort")) args.optString("effort") else args.optString("level")).trim().lowercase()
@@ -541,7 +545,7 @@ object AgentsMcp {
         val raw = args.optString("agent").trim().lowercase()
         if (raw.isBlank()) return Result.success(null)
         val kind = agentOf(raw)
-            ?: return Result.failure(IllegalArgumentException("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh."))
+            ?: return Result.failure(IllegalArgumentException("Unknown harness \"$raw\". Harnesses: agy, claude, opencode, codex, dsh, fx."))
         return Result.success(kind)
     }
 
@@ -561,6 +565,7 @@ object AgentsMcp {
         AgentKind.OPENCODE -> vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> vm.codexBackend.selectedModelId.value
         AgentKind.DSH -> vm.dshBackend.selectedModelId.value
+        AgentKind.FX -> vm.fxBackend.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
 

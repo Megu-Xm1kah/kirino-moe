@@ -43,6 +43,7 @@ object MemberHealth {
             AgentKind.OPENCODE -> vm.openCodeBackend.state.value.let { if (it.isBlocking) return Status(false, "OpenCode: ${it.label}", fixOf(it.label)) }
             AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "DeepSeek Harness: ${it.label}", fixOf(it.label)) }
             AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Antigravity is not reachable", Fix.OPEN_TROUBLESHOOT)
+            AgentKind.FX -> {}
             AgentKind.LOCAL -> {}
         }
         val choice = if (work) m.workChoice else m.talk
@@ -65,6 +66,7 @@ object MemberHealth {
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
+        AgentKind.FX -> vm.fxBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
         AgentKind.LOCAL -> emptyList()
     }
@@ -75,7 +77,7 @@ object MemberHealth {
         val models = modelsOf(vm, agent)
         if (models.isNotEmpty() && (wanted.isBlank() || models.any { it.id == wanted })) return false
         if (refreshing(vm, agent)) return true
-        val canRefresh = agent == AgentKind.OPENCODE || agent == AgentKind.CODEX || agent == AgentKind.DSH
+        val canRefresh = agent == AgentKind.OPENCODE || agent == AgentKind.CODEX || agent == AgentKind.DSH || agent == AgentKind.FX
         if (!canRefresh) return false
         // one refresh per agent and model a minute: a health check runs on every recomposition
         val key = "$agent:$wanted"
@@ -87,6 +89,7 @@ object MemberHealth {
             AgentKind.OPENCODE -> vm.openCodeBackend.refreshModels()
             AgentKind.CODEX -> vm.codexBackend.refreshModels()
             AgentKind.DSH -> vm.dshBackend.refreshModels()
+            AgentKind.FX -> vm.fxBackend.refreshModels()
             else -> {}
         }
         return true
@@ -98,6 +101,7 @@ object MemberHealth {
         AgentKind.OPENCODE -> vm.openCodeBackend.isRefreshingModels.value
         AgentKind.CODEX -> vm.codexBackend.isRefreshingModels.value
         AgentKind.DSH -> vm.dshBackend.isRefreshingModels.value
+        AgentKind.FX -> vm.fxBackend.isRefreshingModels.value
         AgentKind.AGY -> vm.agyBackend.isRefreshingModels.value
         AgentKind.LOCAL -> false
     }
@@ -138,6 +142,7 @@ object MemberHealth {
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.AGY -> "Antigravity"
         AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.FX -> "fx"
         AgentKind.LOCAL -> "On-device"
     }
 

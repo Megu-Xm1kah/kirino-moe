@@ -446,6 +446,8 @@ object JarvisController {
             jarvisCodex.isCurrentChatActivelyRunning.value
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
             jarvisDsh.isCurrentChatActivelyRunning.value
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.FX.name) {
+            vm.fxBackend.isCurrentChatActivelyRunning.value
         } else {
             System.currentTimeMillis() < agyBusyUntil ||
                 vm.agyBackend.conversations.value.any { it.id == id && it.isRunning }
@@ -484,6 +486,7 @@ object JarvisController {
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
             AgentKind.DSH.name -> jarvisDsh.messages.value
+            AgentKind.FX.name -> vm.fxBackend.messages.value
             else -> return null
         }
         val call = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }
@@ -526,6 +529,8 @@ object JarvisController {
             jarvisCodex.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
             jarvisDsh.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.FX.name) {
+            vm.fxBackend.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else {
             runCatching { readChat(id).lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content }.getOrNull()
         }
@@ -579,6 +584,7 @@ object JarvisController {
         AgentKind.CODEX -> "Codex"
         AgentKind.LOCAL -> "On-device"
         AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.FX -> "fx"
         null -> L.jarvis.controller.theAgent
     }
 
@@ -1357,6 +1363,7 @@ object JarvisController {
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
             AgentKind.DSH.name -> jarvisDsh.messages.value
+            AgentKind.FX.name -> vm.fxBackend.messages.value
             else -> runCatching { readChat(id) }.getOrNull() ?: return null
         }
         return msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.toolCalls?.lastOrNull { it.status == "RUNNING" }
@@ -1541,6 +1548,7 @@ object JarvisController {
                 AgentKind.CODEX -> sendCodex(prompt)
                 AgentKind.DSH -> sendDsh(prompt)
                 // (not offered as Jarvis' agent)
+                AgentKind.FX -> error("fx is not available as Jarvis' agent yet.")
                 AgentKind.LOCAL -> sendAgy(prompt)
             }
         } catch (e: Exception) {
@@ -1746,6 +1754,7 @@ object JarvisController {
             AgentKind.OPENCODE -> JarvisDriver.openCodeOf(id)?.selectedModelId?.value
             AgentKind.CODEX -> JarvisDriver.codexOf(id)?.selectedModelId?.value
             AgentKind.DSH -> JarvisDriver.dshOf(id)?.selectedModelId?.value
+            AgentKind.FX -> JarvisDriver.fxOf(id)?.selectedModelId?.value
             else -> null
         }.orEmpty()
         return Conversation(id = id, title = "", sessionId = id, agent = agent, modelId = model)
@@ -1794,6 +1803,7 @@ object JarvisController {
             else Result.success(levels)
         }
         AgentKind.LOCAL -> Result.failure(IllegalArgumentException("On-device chats have no effort setting."))
+        AgentKind.FX -> Result.failure(IllegalArgumentException("fx chats have no effort setting yet."))
         AgentKind.DSH -> {
             val b = vm.dshBackend
             val levels = b.effortsOf(modelId ?: b.selectedModelId.value)
@@ -1882,7 +1892,7 @@ object JarvisController {
                         .exceptionOrNull()?.let { return "Could not set the effort: ${it.message ?: it.javaClass.simpleName}" }
                 }
             }
-            AgentKind.AGY, AgentKind.LOCAL -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
+            AgentKind.AGY, AgentKind.FX, AgentKind.LOCAL -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
         }
         return null
     }
@@ -1932,6 +1942,11 @@ object JarvisController {
                 JarvisTasks.dshBackendOf(id) != null -> JarvisTasks.dshBackendOf(id)!!.selectModel(modelId)
                 else -> vm.dshBackend.switchModelOf(id, modelId).getOrThrow()
             }
+            AgentKind.FX -> when {
+                vm.currentConversation.value?.id == id -> vm.fxBackend.selectModel(modelId)
+                JarvisDriver.fxOf(id) != null -> JarvisDriver.fxOf(id)!!.selectModel(modelId)
+                else -> Unit
+            }
         }
     }
 
@@ -1955,6 +1970,7 @@ object JarvisController {
             AgentKind.CODEX -> vm.codexBackendFor(id).interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.LOCAL -> { if (vm.currentConversation.value?.id == id) vm.localBackend.stopStreaming(); "Stopped." }
             AgentKind.DSH -> vm.dshBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            AgentKind.FX -> { if (vm.currentConversation.value?.id == id) vm.fxBackend.stopStreaming() else JarvisDriver.fxOf(id)?.stopStreaming(); "Stopped." }
         }
     }
 
@@ -1974,6 +1990,7 @@ object JarvisController {
                 AgentKind.CODEX -> vm.codexBackendFor(id).loadMessages(id)
                 AgentKind.LOCAL -> vm.localBackend.loadMessages(id)
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
+                AgentKind.FX -> vm.fxBackend.loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
                     val engine = ai.antigem.domain.chat.TrajectoryEngine()
@@ -1993,7 +2010,7 @@ object JarvisController {
         }.getOrDefault(emptyList())
         knownAgentOf(id)?.let { return load(it) }
         // in no list yet (just created, list not refreshed): try every agent instead of guessing one
-        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
+        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.FX, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
         return emptyList()
     }
 
@@ -2311,6 +2328,19 @@ object JarvisController {
             )
         }
 
+    private fun fxPerms(b: ai.antigem.data.agent.fx.FxChatBackend, source: String, chatId: String = b.currentConversation.value?.id.orEmpty()): List<Perm> =
+        b.pendingPermissions.value.map { p ->
+            // the transcript's card id is what the backend answers the permission by
+            val call = ToolCall(id = p.cardId, name = p.toolName.ifBlank { "fx" }, command = p.title)
+            Perm(
+                key = "fx:${p.sessionId}:${p.cardId}", source = source, chatId = chatId,
+                tool = p.toolName.ifBlank { "fx" },
+                summary = p.title.take(140), risk = Risk.NORMAL,
+                approve = { b.approveTool(call) },
+                reject = { why -> b.rejectTool(call, why) }
+            )
+        }
+
     private fun claudePerms(b: ClaudeChatBackend, source: String, chatId: String = b.currentConversation.value?.id.orEmpty()): List<Perm> =
         b.pendingPermissions.value.map { p ->
             val cmd = jstr(p.input, "command")
@@ -2395,6 +2425,7 @@ object JarvisController {
             JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name && jarvisId.isNotBlank() -> add(codexPerms(jarvisCodex, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name && jarvisId.isNotBlank() -> add(dshPerms(jarvisDsh, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name || jarvisId.isBlank() -> add(claudePerms(jarvisClaude, "jarvis"))
+            JarvisPreferences.currentChatAgent.value == AgentKind.FX.name -> add(fxPerms(vm.fxBackend, "jarvis", jarvisId))
             else -> add(agyOffscreenPerms(jarvisId, "jarvis"))
         }
         add(claudePerms(opsClaude, "ops"))
@@ -2406,6 +2437,7 @@ object JarvisController {
             JarvisDriver.openCodeOf(id)?.let { add(openCodePerms(it, "manager")) }
             JarvisDriver.codexOf(id)?.let { add(codexPerms(it, "manager")) }
             JarvisDriver.dshOf(id)?.let { add(dshPerms(it, "manager")) }
+            JarvisDriver.fxOf(id)?.let { add(fxPerms(it, "manager")) }
             if (JarvisDriver.agentOf(id) == AgentKind.AGY) add(agyOffscreenPerms(id, "manager"))
         }
         // every other background chat this driver keeps a backend on (ordinary chat_new chats, cloud ones
@@ -2426,6 +2458,7 @@ object JarvisController {
             AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackendFor(onScreen?.id.orEmpty()), "screen")
             AgentKind.CODEX -> codexPerms(vm.codexBackendFor(onScreen?.id.orEmpty()), "screen")
             AgentKind.DSH -> dshPerms(vm.dshBackend, "screen")
+            AgentKind.FX -> fxPerms(vm.fxBackend, "screen")
             else -> agyPerms()
         }
         // the chat on screen counts as a task's (or a Jarvis text chat's) when it is one

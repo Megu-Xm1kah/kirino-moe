@@ -282,7 +282,7 @@ object HarnessUpdateManager {
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.CODEX -> vm.codexBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
         AgentKind.DSH -> vm.dshBackend.status.value?.takeIf { it.installed }?.version?.takeIf { it.isNotBlank() }
-        AgentKind.LOCAL -> null
+        AgentKind.FX, AgentKind.LOCAL -> null
     }
 
     /** True / false when known, null when the harness's status could not be read. */
@@ -292,7 +292,7 @@ object HarnessUpdateManager {
         AgentKind.OPENCODE -> vm.openCodeBackend.status.value?.installed
         AgentKind.CODEX -> vm.codexBackend.status.value?.installed
         AgentKind.DSH -> vm.dshBackend.status.value?.installed
-        AgentKind.LOCAL -> null
+        AgentKind.FX, AgentKind.LOCAL -> null
     }
 
     /** The newest version from the same source each harness's own installer asks; null when there is none to read. */
@@ -308,7 +308,7 @@ object HarnessUpdateManager {
             ?.takeIf { it.isNotBlank() }
         // the bridge pins the dsh version it supports, and its status carries that pin.
         AgentKind.DSH -> vm.dshBackend.status.value?.pinned_version?.takeIf { it.isNotBlank() }
-        AgentKind.LOCAL -> null
+        AgentKind.FX, AgentKind.LOCAL -> null
     }
 
     private fun getText(url: String): String? = http.newCall(
@@ -336,7 +336,7 @@ object HarnessUpdateManager {
         AgentKind.OPENCODE -> vm.openCodeBackend.cliJob.value?.running == true
         AgentKind.CODEX -> vm.codexBackend.cliJob.value?.running == true
         AgentKind.DSH -> vm.dshBackend.cliJob.value?.running == true
-        AgentKind.LOCAL -> false
+        AgentKind.FX, AgentKind.LOCAL -> false
     }
 
     private suspend fun runUpdate(context: Context, vm: ChatViewModel, kind: AgentKind) {
@@ -456,7 +456,7 @@ object HarnessUpdateManager {
                 vm.dshBackend.refreshCliJob()
                 withTimeoutOrNull(3_000) { while (jobRunning(kind, vm)) delay(150) }
             }
-            AgentKind.LOCAL -> Unit
+            AgentKind.FX, AgentKind.LOCAL -> Unit
         }
     }
 
@@ -470,7 +470,7 @@ object HarnessUpdateManager {
             onFinished(false)
             null
         }
-        AgentKind.LOCAL -> {
+        AgentKind.FX, AgentKind.LOCAL -> {
             onFinished(false)
             null
         }
@@ -491,7 +491,7 @@ object HarnessUpdateManager {
             AgentKind.OPENCODE -> runCatching { vm.openCodeBackend.refreshStatus() }
             AgentKind.CODEX -> runCatching { vm.codexBackend.refreshStatus() }
             AgentKind.DSH -> runCatching { vm.dshBackend.refreshStatus() }
-            AgentKind.LOCAL -> Unit
+            AgentKind.FX, AgentKind.LOCAL -> Unit
         }
     }
 

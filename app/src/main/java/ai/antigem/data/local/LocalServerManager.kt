@@ -414,7 +414,7 @@ object LocalServerManager {
         // (DSH is remote and never counts here; manual Start is unaffected)
         val autoSet = ai.antigem.data.agent.AgentPreferences.autoStartHarnessesSync(context)
             .intersect(ai.antigem.data.agent.AgentPreferences.enabledSync(context).filter { it != ai.antigem.domain.model.AgentKind.DSH }.toSet())
-        if (autoSet.isEmpty()) {
+        if (autoSet.isEmpty() && ai.antigem.domain.model.AgentKind.FX !in ai.antigem.data.agent.AgentPreferences.enabledSync(context)) {
             Log.d(TAG, "[ServerManager] No local harness selected for auto-start, skipping autoStartOnAppLaunch")
             return
         }
