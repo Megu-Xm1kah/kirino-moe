@@ -109,6 +109,16 @@ internal fun fxEffortOption(options: List<FxConfigOption>): FxConfigOption? =
     options.firstOrNull { it.category == "thought_level" || it.id in FX_EFFORT_IDS }
 
 /**
+ * The model fx-ds runs when nothing was picked yet: the verified default of the pinned launcher config
+ * (`~/.fx/settings.json` models). Only fills the picker before the first session - it is never sent as a
+ * session choice unless the user keeps it.
+ */
+internal fun fxPinnedDefaultModel(provider: String): String = when (FxPreferences.normalizeProvider(provider)) {
+    FxPreferences.PROVIDER_SAIL -> "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    else -> "deepseek/deepseek-v4.1-flash-1214:thinking"
+}
+
+/**
  * The cached options as the picker shows them before a session: the app's saved model (only when this
  * provider lists it), effort and permission mode become their option values; everything else is kept.
  */
@@ -441,6 +451,7 @@ class FxChatBackend(
                     e is FxUnavailableException && e.outdated -> FxState.OUTDATED
                     else -> FxState.OFFLINE
                 }
+                _conversationError.value = e.message ?: "Could not reach the fx bridge"
                 throw e
             }
             val changed = client.connectionId != before
@@ -522,8 +533,12 @@ class FxChatBackend(
                 closed.outdated -> FxState.OUTDATED
                 else -> FxState.OFFLINE
             }
+            _conversationError.value = closed.error?.takeIf { it.isNotBlank() } ?: when {
+                closed.disabled -> "fx is turned off on this bridge."
+                closed.outdated -> "The bridge needs an update for fx."
+                else -> "fx closed the connection. Tap Start to reconnect."
+            }
         }
-        closed.error?.takeIf { it.isNotBlank() }?.let { _conversationError.value = it }
         val wasRunning = synchronized(lock) { running.toList() }
         wasRunning.forEach { transcriptOf(it).finishTurn() }
         synchronized(lock) { running.clear() }
@@ -764,7 +779,9 @@ class FxChatBackend(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.value = FxState.OFFLINE
+                // a list that failed on a live connection is not "offline": say what failed
+                if (client.isOpen) _conversationError.value = e.message ?: "fx could not list its chats"
+                else _state.value = FxState.OFFLINE
             }
         }
     }
@@ -1082,10 +1099,10 @@ class FxChatBackend(
             _modes.value = FxPreferences.MODES.map { FxMode(it, it) }
             _modeId.value = prefs.currentPermissionMode()
             val savedModel = prefs.currentModel()
-            _availableModels.value = savedModel.takeIf { it.isNotBlank() }
-                ?.let { listOf(AiModel(id = it, displayName = it, family = ModelFamily.OTHER, key = it)) }
-                .orEmpty()
-            savedModel.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
+            // a real model, never a placeholder: the pinned launcher default when nothing was picked
+            val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider()) }
+            _availableModels.value = listOf(AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model))
+            _selectedModelId.value = model
             _efforts.value = emptyList()
             return
         }

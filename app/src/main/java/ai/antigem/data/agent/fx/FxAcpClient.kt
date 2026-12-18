@@ -6,6 +6,7 @@ import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.preferences.AuthPreferences
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -191,8 +192,10 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val base = dial.first
         val token = dial.second
         val wsUrl = dial.third
-        // one snapshot decides reuse: the same URL (machine and provider) with the same auth only
-        val target = Target(wsUrl, if (prefs.remote) token else "", prefs.remote)
+        // this phone's bridge authenticates with the framed header (its name encodes the app's token);
+        // a Box uses the bridge token. One snapshot decides reuse: same URL and same auth only.
+        val framed = if (prefs.remote) "" else AuthPreferences.currentFramedHeader
+        val target = Target(wsUrl, if (prefs.remote) token else framed, prefs.remote)
         val existing = conn
         if (existing?.open == true && existing.target == target) return@withLock Result.success(Unit)
         close()
@@ -231,8 +234,10 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val request = if (prefs.remote) {
             dshApplyAuth(Request.Builder().url(wsUrl), base, token)
         } else {
-            // this phone's own bridge: loopback routes need no token
-            Request.Builder().url(wsUrl)
+            // this phone's own bridge: the framed header (a non-empty value) is its credential
+            Request.Builder().url(wsUrl).apply {
+                if (framed.isNotBlank()) header(framed, "true")
+            }
         }
         c.socket = wsClient.newWebSocket(request.build(), listener)
         return@withLock try {

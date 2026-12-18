@@ -43,7 +43,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     fun bridgeUrl(): String = bridge().first
 
-    /** The bridge token: the Box's for a remote instance, blank on this phone (its loopback routes need none). */
+    /** The bearer token for a Box bridge; blank on this phone, whose bridge takes the app's framed token header. */
     fun bridgeToken(): String = bridge().second
 
     /** Both together, read as one snapshot (a machine switch between two reads never mixes hosts). */
@@ -157,8 +157,9 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
         /**
          * The bridge URL and token for one instance: a remote one takes only the Box's, a phone one only this
-         * phone's (and no token: its loopback routes need none). A missing Box is never replaced by the phone,
-         * and an empty or whitespace Box address yields no bridge at all (both parts blank, never a bare token).
+         * phone's URL (no bearer token: its bridge takes the app's framed header). A missing Box is never
+         * replaced by the phone, and an empty or whitespace Box address yields no bridge at all (both parts
+         * blank, never a bare token).
          */
         fun bridgeFor(remote: Boolean, boxUrl: String, boxToken: String, phoneUrl: String): Pair<String, String> {
             if (!remote) return phoneUrl.trim() to ""

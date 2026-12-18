@@ -281,6 +281,14 @@ class FxAcpClientTest {
     }
 
     @Test
+    fun pinnedDefaultModelFollowsTheProvider() {
+        assertEquals("deepseek/deepseek-v4.1-flash-1214:thinking", fxPinnedDefaultModel("nano"))
+        assertEquals("deepseek-ai/DeepSeek-V4.1-Flash-1214", fxPinnedDefaultModel("sail"))
+        // an unknown provider falls back to nano's real model, never a placeholder
+        assertEquals("deepseek/deepseek-v4.1-flash-1214:thinking", fxPinnedDefaultModel("other"))
+    }
+
+    @Test
     fun configOptions_roundTripForThePickerCache() {
         val options = listOf(FxConfigOption(id = "model", name = "Model", category = "model", currentValue = "m1",
             options = listOf(FxConfigChoice("m1", "M1", "one"))))
