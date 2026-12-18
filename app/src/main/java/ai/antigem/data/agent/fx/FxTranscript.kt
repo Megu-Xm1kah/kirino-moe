@@ -27,7 +27,7 @@ import kotlinx.serialization.json.JsonObject
  * Not thread safe: the backend touches one transcript from its event handler only.
  */
 class FxTranscript(var conversationId: String = "") {
-    private class Entry(val id: String, val role: MessageRole, val at: Long) {
+    private class Entry(val id: String, val role: MessageRole, val at: Long, val local: Boolean = false) {
         val text = StringBuilder()
         val thought = StringBuilder()
         val tools = LinkedHashMap<String, ToolCall>()
@@ -55,7 +55,7 @@ class FxTranscript(var conversationId: String = "") {
 
     /** The prompt the app sent: ACP does not echo it live, so it is added here (history replay brings its own). */
     fun onLocalUser(text: String, attachments: List<ChatAttachment>) {
-        val entry = Entry("fxu_" + UUID.randomUUID(), MessageRole.USER, System.currentTimeMillis())
+        val entry = Entry("fxu_" + UUID.randomUUID(), MessageRole.USER, System.currentTimeMillis(), local = true)
         entry.text.append(text)
         entry.attachments.addAll(attachments)
         entry.streaming = false
@@ -179,7 +179,7 @@ class FxTranscript(var conversationId: String = "") {
     /** An error the chat shows as the assistant's message (connection, prompt refused, process gone). */
     fun addError(title: String, detail: String) {
         entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.streaming = false
-        val entry = Entry("fxe_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis())
+        val entry = Entry("fxe_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis(), local = true)
         entry.text.append(title)
         if (detail.isNotBlank()) {
             if (entry.text.isNotEmpty()) entry.text.append("\n\n")
@@ -197,10 +197,39 @@ class FxTranscript(var conversationId: String = "") {
         entries.addAll(newest)
     }
 
-    /** The user message the reply [assistantMessageId] answered (regenerate). */
-    fun userMessageBefore(assistantMessageId: String): ChatMessage? {
-        val index = entries.indexOfFirst { it.id == assistantMessageId }
+    /**
+     * The local-only messages at the end (an attempted prompt that never reached fx, its error), removed from
+     * here: a history replay would not have them, so the backend puts them back after it.
+     */
+    fun takeLocalTail(): List<ChatMessage> {
+        val taken = ArrayList<ChatMessage>()
+        while (entries.isNotEmpty() && entries.last().local) {
+            taken.add(0, toMessage(entries.removeAt(entries.lastIndex)))
+        }
+        return taken
+    }
+
+    /** Puts back what [takeLocalTail] took, after a replayed history. */
+    fun restoreLocalTail(messages: List<ChatMessage>) {
+        for (message in messages) {
+            val entry = Entry(message.id, message.role, message.createdAt, local = true).also { entries.add(it) }
+            entry.text.append(message.content)
+            message.thoughtText?.let { entry.thought.append(it) }
+            for (call in message.toolCalls) entry.tools[call.id] = call
+            entry.attachments.addAll(message.attachments)
+            entry.streaming = false
+        }
+    }
+
+    /**
+     * The prompt a retry of [messageId] sends: the message itself when it is a user message, else the user
+     * message the reply answered. Null when it is unknown.
+     */
+    fun retryPromptOf(messageId: String): ChatMessage? {
+        val index = entries.indexOfFirst { it.id == messageId }
         if (index < 0) return null
+        val target = entries[index]
+        if (target.role == MessageRole.USER) return toMessage(target)
         return entries.subList(0, index).lastOrNull { it.role == MessageRole.USER }?.let { toMessage(it) }
     }
 

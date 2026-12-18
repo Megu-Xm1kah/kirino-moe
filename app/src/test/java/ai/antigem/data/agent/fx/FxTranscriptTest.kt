@@ -1,11 +1,11 @@
 package ai.antigem.data.agent.fx
 
+import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.MessageRole
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -136,7 +136,7 @@ class FxTranscriptTest {
     }
 
     @Test
-    fun userMessageBefore_findsThePromptOfAReply() {
+    fun retryPromptOf_findsTheRightPrompt() {
         val t = FxTranscript("s1")
         t.onUserChunk("u1", text("text", "first"))
         t.onAgentChunk(text("text", "one"))
@@ -144,11 +144,59 @@ class FxTranscriptTest {
         t.onUserChunk("u2", text("text", "second"))
         t.onAgentChunk(text("text", "two"))
 
+        // retrying the reply sends the prompt it answered
         val reply = t.toChatMessages().last()
-        val prompt = t.userMessageBefore(reply.id)
-        assertNotNull(prompt)
-        assertEquals("second", prompt?.content)
-        assertNull(t.userMessageBefore("missing"))
+        assertEquals("second", t.retryPromptOf(reply.id)?.content)
+        // retrying the prompt itself sends that prompt, not the previous one
+        assertEquals("second", t.retryPromptOf("u2")?.content)
+        assertNull(t.retryPromptOf("missing"))
+    }
+
+    @Test
+    fun retryAfterAFailedSetupSendsTheAttemptedPrompt() {
+        val t = FxTranscript("s1")
+        t.onUserChunk("u1", text("text", "first"))
+        t.onAgentChunk(text("text", "old answer"))
+        t.finishTurn()
+        // the send failed before reaching fx: the attempt is kept and the error follows
+        t.onLocalUser("attempted", emptyList())
+        t.addError("fx did not answer", "bridge offline")
+        val errorId = t.toChatMessages().last().id
+        assertEquals("attempted", t.retryPromptOf(errorId)?.content)
+    }
+
+    @Test
+    fun aLocalTailSurvivesAReplay() {
+        val t = FxTranscript("s1")
+        t.onUserChunk("u1", text("text", "old"))
+        t.onAgentChunk(text("text", "old answer"))
+        t.finishTurn()
+        t.onLocalUser("unsent prompt", listOf(ChatAttachment(name = "a.txt", path = "/a.txt")))
+        t.addError("fx did not answer", "offline")
+
+        val tail = t.takeLocalTail()
+        assertEquals(2, tail.size)
+        // the replay rebuilds the history without them
+        t.reset("s1")
+        t.onUserChunk("u1", text("text", "old"))
+        t.onAgentChunk(text("text", "old answer"))
+        t.finishTurn()
+        t.restoreLocalTail(tail)
+
+        val messages = t.toChatMessages()
+        assertEquals(4, messages.size)
+        assertEquals("unsent prompt", messages[2].content)
+        assertEquals("a.txt", messages[2].attachments.single().name)
+        assertEquals("offline", messages[3].content.substringAfter("\n\n"))
+    }
+
+    @Test
+    fun takeLocalTailStopsAtAgentContent() {
+        val t = FxTranscript("s1")
+        t.onLocalUser("q", emptyList())
+        t.onAgentChunk(text("text", "a"))
+        t.finishTurn()
+        assertTrue(t.takeLocalTail().isEmpty())
     }
 
     @Test

@@ -894,22 +894,29 @@ class FxChatBackend(
             publishConfig(id)
             return@withLock id
         }
-        transcriptOf(id).reset(id)
+        val transcript = transcriptOf(id)
+        // an attempted prompt that never reached fx survives the replay below
+        val localTail = transcript.takeLocalTail()
+        transcript.reset(id)
         val params = sessionParams(id, cwdOf(conv), withSessionId = true)
         val canLoad = (agentCapabilities?.get("loadSession") as? JsonPrimitive)?.booleanOrNull == true
         val canResume = sessionCapabilities?.containsKey("resume") == true
-        val result = when {
-            canLoad -> client.request("session/load", params, 120_000)
-            canResume -> client.request("session/resume", params, 60_000)
-            else -> throw FxRpcException("This fx version cannot reopen chats")
+        try {
+            val result = when {
+                canLoad -> client.request("session/load", params, 120_000)
+                canResume -> client.request("session/resume", params, 60_000)
+                else -> throw FxRpcException("This fx version cannot reopen chats")
+            }
+            // the replay is complete: its last reply is not still streaming
+            transcript.finishTurn()
+            applySessionConfig(id, result)
+            synchronized(lock) { loadedSessions.add(id) }
+            applyRememberedChoice(id)
+            return@withLock id
+        } finally {
+            transcript.restoreLocalTail(localTail)
+            publishMessages(id)
         }
-        // the replay is complete: its last reply is not still streaming
-        transcriptOf(id).finishTurn()
-        applySessionConfig(id, result)
-        synchronized(lock) { loadedSessions.add(id) }
-        applyRememberedChoice(id)
-        publishMessages(id)
-        id
     }
 
     /** A prompt's session: the open one loaded in this connection, a fresh one created (and adopted) first. */
@@ -979,7 +986,7 @@ class FxChatBackend(
                         loadedSessions.remove(key)
                         personaSent.remove(key)
                     }
-                    transcriptOf(key).reset(key)
+                    // openSession below replays the history and keeps any local-only tail itself
                 }
                 loaded
             }
@@ -1393,9 +1400,11 @@ class FxChatBackend(
     }
 
     /** Sends one prompt and folds its streamed updates in (on [backendScope]). */
-    private suspend fun send(conv: Conversation, text: String, attachments: List<ChatAttachment>) {
+    private suspend fun send(conv: Conversation, text: String, attachments: List<ChatAttachment>, echoPrompt: Boolean = true) {
         var sessionId = conv.id
         var drain = false
+        // a retry's prompt is already in the chat: it is not added twice
+        var promptShown = !echoPrompt
         try {
             ensureConnected()
             // the session is made or its history replayed first, so the prompt below is never wiped by it
@@ -1407,7 +1416,10 @@ class FxChatBackend(
             synchronized(lock) { running.add(sessionId) }
             applyChatConfig(sessionId)
             val transcript = transcriptOf(sessionId)
-            transcript.onLocalUser(text, attachments)
+            if (echoPrompt) {
+                transcript.onLocalUser(text, attachments)
+                promptShown = true
+            }
             publishRunning()
             publishMessages(sessionId)
             val blocks = promptBlocks(text, attachments, takePersonaForPrompt(sessionId))
@@ -1423,7 +1435,10 @@ class FxChatBackend(
             transcriptOf(sessionId).finishTurn()
             throw e
         } catch (e: Exception) {
-            transcriptOf(sessionId).addError("fx did not answer", e.message ?: "Unknown error")
+            val transcript = transcriptOf(sessionId)
+            // the attempt is never lost: its prompt and attachments stay visible and retryable
+            if (!promptShown) transcript.onLocalUser(text, attachments)
+            transcript.addError("fx did not answer", e.message ?: "Unknown error")
         } finally {
             synchronized(lock) { running.remove(sessionId) }
             cancelPermissions(sessionId)
@@ -1599,9 +1614,10 @@ class FxChatBackend(
                 return@launch
             }
             val sessionId = attachedId ?: return@launch
-            val user = synchronized(lock) { transcripts[sessionId]?.userMessageBefore(assistantMessageId) } ?: return@launch
-            val conv = store.currentConversation.value ?: return@launch
-            send(conv, user.content, user.attachments)
+            val user = synchronized(lock) { transcripts[sessionId]?.retryPromptOf(assistantMessageId) } ?: return@launch
+            val conv = store.currentConversation.value?.takeIf { it.id == sessionId } ?: return@launch
+            // the prompt is already in the chat: retry exactly it, never a second copy
+            send(conv, user.content, user.attachments, echoPrompt = false)
         }
     }
 
