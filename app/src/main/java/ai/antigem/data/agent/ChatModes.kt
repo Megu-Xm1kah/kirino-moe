@@ -25,7 +25,8 @@ object ChatModes {
         AgentKind.CODEX -> CODEX
         AgentKind.CLAUDE -> CLAUDE
         AgentKind.DSH -> DSH
-        AgentKind.AGY, AgentKind.LOCAL -> emptyList()
+        // (fx's ACP session options come from the backend itself, not from this static list)
+        AgentKind.AGY, AgentKind.FX, AgentKind.LOCAL -> emptyList()
     }
 
     /**

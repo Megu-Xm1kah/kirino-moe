@@ -502,6 +502,40 @@ fun dshStatusEntry(
     }
 }
 
+/** fx's status: its ACP bridge state, with the provider the next process runs. */
+fun fxStatusEntry(
+    state: ai.antigem.data.agent.fx.FxState,
+    provider: String,
+    onStart: () -> Unit,
+    onStop: () -> Unit
+): AgentStatusEntry {
+    val color = when (state) {
+        ai.antigem.data.agent.fx.FxState.READY -> SystemStatus.READY.dotColor
+        ai.antigem.data.agent.fx.FxState.CHECKING -> SystemStatus.STARTING.dotColor
+        ai.antigem.data.agent.fx.FxState.ERROR -> ClaudeStatus.ERROR.dotColor
+        else -> SystemStatus.OFFLINE.dotColor
+    }
+    val label = when (state) {
+        ai.antigem.data.agent.fx.FxState.READY -> L.common.ready
+        ai.antigem.data.agent.fx.FxState.CHECKING -> L.common.starting
+        ai.antigem.data.agent.fx.FxState.ERROR -> L.common.retry
+        else -> L.common.stopped
+    }
+    val action = when (state) {
+        ai.antigem.data.agent.fx.FxState.OFFLINE, ai.antigem.data.agent.fx.FxState.DISABLED,
+        ai.antigem.data.agent.fx.FxState.OUTDATED -> AgentStatusAction(L.common.start, onStart)
+        ai.antigem.data.agent.fx.FxState.ERROR -> AgentStatusAction(L.common.retry, onStart)
+        else -> null
+    }
+    return AgentStatusEntry(
+        AgentKind.FX, label, color, "Provider: $provider", action,
+        pending = state == ai.antigem.data.agent.fx.FxState.CHECKING,
+        isReady = state == ai.antigem.data.agent.fx.FxState.READY,
+        running = state == ai.antigem.data.agent.fx.FxState.READY,
+        onStart = onStart, onRestart = onStart, onStop = onStop
+    )
+}
+
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> L.agents.agentStatusUi.pro
     "max" -> L.agents.agentStatusUi.max
@@ -674,6 +708,25 @@ private fun AgentGlyph(agent: AgentKind, accent: Color, glyphSize: Dp) {
                     )
                 }
                 drawCircle(accent, radius = 0.085f * u, center = Offset(cx, cy))
+            }
+            // fx: a lowercase f and x monogram.
+            AgentKind.FX -> {
+                drawLine(
+                    accent, Offset(x(-0.26f), y(-0.34f)), Offset(x(-0.26f), y(0.34f)),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
+                drawLine(
+                    accent, Offset(x(-0.40f), y(-0.10f)), Offset(x(-0.12f), y(-0.10f)),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
+                drawLine(
+                    accent, Offset(x(0.06f), y(-0.10f)), Offset(x(0.36f), y(0.30f)),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
+                drawLine(
+                    accent, Offset(x(0.36f), y(-0.10f)), Offset(x(0.06f), y(0.30f)),
+                    strokeWidth = sw, cap = StrokeCap.Round
+                )
             }
             // On-device: a smartphone outline with speaker slit and home dot.
             AgentKind.LOCAL -> {
@@ -2194,6 +2247,7 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
         AgentKind.OPENCODE -> viewModel.openCodeBackend.restartServer()
         AgentKind.CODEX -> viewModel.codexBackend.restartServer()
         AgentKind.DSH -> viewModel.dshBackend.restartServer()
+        AgentKind.FX -> viewModel.fxBackend.start()
         AgentKind.LOCAL -> Unit
     }
 }
@@ -2223,7 +2277,7 @@ private suspend fun unlatchLocalHarness(viewModel: ChatViewModel, agent: AgentKi
         AgentKind.CODEX -> if ((freshCodexStoppedByUser(viewModel) ?: viewModel.codexBackend.status.value?.stopped_by_user) == true) {
             viewModel.codexBackend.restartServer()
         }
-        AgentKind.DSH, AgentKind.LOCAL -> Unit
+        AgentKind.DSH, AgentKind.FX, AgentKind.LOCAL -> Unit
     }
 }
 

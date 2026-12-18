@@ -256,6 +256,7 @@ internal fun ChatSettingsSurface(
                 codex = vm.codexBackend,
                 initialCodexPage = settingsPages.codex,
                 dsh = vm.dshBackend,
+                fx = vm.fxBackend,
                 initialDshPage = ai.antigem.ui.dsh.DshScreen.settingsPage,
                 initialSection = initialSection,
                 enabledAgents = enabledAgents,
