@@ -126,6 +126,21 @@ data class AgyRemoteModel(val modelId: String = "", val name: String = "")
 @Serializable
 data class AgyRemoteModelResult(val id: String = "", val model: String = "", val effort: String = "")
 
+/** One limit of a usage group (`fiveHour` or `weekly`) from `GET /api/agy/usage`. */
+@Serializable
+data class AgyRemoteUsageWindow(val remainingPercent: Double? = null, val resetsAt: String? = null)
+
+/** One quota group from `GET /api/agy/usage` ("Gemini Models": its 5h and weekly limits). */
+@Serializable
+data class AgyRemoteUsageGroup(
+    val title: String = "",
+    val fiveHour: AgyRemoteUsageWindow? = null,
+    val weekly: AgyRemoteUsageWindow? = null
+)
+
+/** `GET /api/agy/usage`: the account signed in on the Cloud host and its quota groups. */
+data class AgyRemoteUsage(val account: String = "", val groups: List<AgyRemoteUsageGroup> = emptyList())
+
 @Serializable
 private data class StatusAnswer(val success: Boolean = false, val error: String? = null, val status: AgyRemoteSessionStatus? = null, val permissions: List<AgyRemotePermission> = emptyList())
 
@@ -143,6 +158,14 @@ private data class MessagesAnswer(val success: Boolean = false, val error: Strin
 
 @Serializable
 private data class ModelAnswer(val success: Boolean = false, val error: String? = null, val result: AgyRemoteModelResult? = null)
+
+@Serializable
+private data class UsageAnswer(
+    val success: Boolean? = null,
+    val error: String? = null,
+    val account: String = "",
+    val groups: List<AgyRemoteUsageGroup>? = null
+)
 
 @Serializable
 private data class SimpleAnswer(val success: Boolean = false, val error: String? = null)
@@ -233,6 +256,13 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         // the bridge may answer just {current, models}: only an explicit failure (or an error without success) fails
         if (a.success == false || (a.success == null && a.error != null)) error(a.error ?: "AGY did not list its models")
         a.models to a.current
+    }
+
+    /** `GET /api/agy/usage`: the account signed in on the host and its quota groups. */
+    suspend fun usage(): Result<AgyRemoteUsage> = runCatching {
+        val a = DshJson.decodeFromString<UsageAnswer>(execute(get("/usage")))
+        if (a.success == false || (a.success == null && a.error != null)) error(a.error ?: "AGY did not report its usage")
+        AgyRemoteUsage(account = a.account, groups = a.groups.orEmpty())
     }
 
     suspend fun sessions(): Result<List<AgyRemoteSession>> = runCatching {
@@ -407,6 +437,18 @@ class RemoteAgyBackend(
     /** `/api/agy/models` answered at least once: an empty list is then "no models", not "still loading". */
     val modelsLoaded: StateFlow<Boolean> = _modelsLoaded.asStateFlow()
 
+    // ---- usage (the account signed in on the host and its quota groups, from /api/agy/usage)
+    private val _usage = MutableStateFlow<AgyRemoteUsage?>(null)
+    val usage: StateFlow<AgyRemoteUsage?> = _usage.asStateFlow()
+    private val _usageLoaded = MutableStateFlow(false)
+    /** `/api/agy/usage` answered at least once: empty groups are then "no usage", not "still loading". */
+    val usageLoaded: StateFlow<Boolean> = _usageLoaded.asStateFlow()
+    private val _usageError = MutableStateFlow<String?>(null)
+    val usageError: StateFlow<String?> = _usageError.asStateFlow()
+    private val _isRefreshingUsage = MutableStateFlow(false)
+    val isRefreshingUsage: StateFlow<Boolean> = _isRefreshingUsage.asStateFlow()
+    @Volatile private var usageFetchedAtMs = 0L
+
     // ---- approvals (the bridge's pending permissions, shown in the app's approval panel)
     private val _permissions = MutableStateFlow<List<AgyRemotePermission>>(emptyList())
     val permissions: StateFlow<List<AgyRemotePermission>> = _permissions.asStateFlow()
@@ -468,6 +510,7 @@ class RemoteAgyBackend(
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshModels()
+            refreshUsage(force = true)
             refreshSessions()
             attachedId?.takeIf { !isDraft(it) }?.let { refreshSessionNow(it) }
         }
@@ -538,9 +581,20 @@ class RemoteAgyBackend(
                     _modelsLoaded.value = true
                     _availableModels.value = models.mapNotNull {
                         val id = it.modelId.trim()
-                        if (id.isEmpty()) null
-                        else AiModel(id = id, displayName = it.name.ifBlank { id }, description = "AGY Cloud")
-                    }
+                        if (id.isEmpty()) return@mapNotNull null
+                        val effort = effortVariantOf(id)
+                        AiModel(
+                            id = id,
+                            displayName = it.name.ifBlank { id },
+                            description = "AGY Cloud",
+                            key = id,
+                            baseName = effort?.family ?: it.name.ifBlank { id },
+                            tier = effort?.label,
+                            groupKey = effort?.family.orEmpty(),
+                            levelKey = effort?.level.orEmpty(),
+                            supportsThinking = effort != null
+                        )
+                    }.distinctBy { it.id }
                     if (_selectedModelId.value.isBlank()) {
                         setModelValue(current.ifBlank { _availableModels.value.firstOrNull()?.id.orEmpty() })
                     }
@@ -549,6 +603,46 @@ class RemoteAgyBackend(
         } finally {
             _isRefreshingModels.value = false
         }
+    }
+
+    /** `GET /api/agy/usage`: the host's signed-in account and quota groups (cached briefly unless [force]). */
+    suspend fun refreshUsage(force: Boolean = false) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && _usageLoaded.value && now - usageFetchedAtMs < USAGE_TTL_MS) return
+        if (!_isRefreshingUsage.compareAndSet(false, true)) return
+        _usageError.value = null
+        try {
+            client.usage()
+                .onSuccess {
+                    _usage.value = it
+                    _usageLoaded.value = true
+                    usageFetchedAtMs = android.os.SystemClock.elapsedRealtime()
+                }
+                .onFailure { _usageError.value = it.message ?: "Could not read the usage from the Cloud host." }
+        } finally {
+            _isRefreshingUsage.value = false
+        }
+    }
+
+    /** A model id's thinking-level variant ("gemini-4-neon-high"): its family, level and shown label. */
+    private data class EffortVariant(val family: String, val level: String, val label: String)
+
+    private fun effortVariantOf(id: String): EffortVariant? {
+        // longest / most specific first, so "xhigh" is never read as "high"
+        val suffixes = listOf(
+            "xhigh" to "Extra High",
+            "minimal" to "Minimal",
+            "medium" to "Medium",
+            "high" to "High",
+            "low" to "Low",
+            "max" to "Max",
+            "med" to "Medium"
+        )
+        val lower = id.lowercase()
+        val hit = suffixes.firstOrNull { (suffix, _) -> lower.endsWith("-$suffix") } ?: return null
+        val family = id.dropLast(hit.first.length + 1)
+        if (family.isBlank()) return null
+        return EffortVariant(family = family, level = hit.first, label = hit.second)
     }
 
     private fun setModelValue(id: String) {
@@ -1026,6 +1120,8 @@ class RemoteAgyBackend(
         const val KEY_MODEL = "model"
         const val KEY_TITLE_PREFIX = "title_"
         const val KEY_ARCHIVED_PREFIX = "archived_"
+        /** How long a usage answer is reused before the sheet asks the bridge again. */
+        const val USAGE_TTL_MS = 30_000L
         /** How long a pending permission is shown before it is safely denied (the turn never hangs forever). */
         const val PERMISSION_WAIT_MS = 10 * 60_000L
     }

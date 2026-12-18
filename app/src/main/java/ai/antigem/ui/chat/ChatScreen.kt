@@ -1214,12 +1214,20 @@ fun ChatScreen(
     val remoteAgyModelsLoaded by viewModel.remoteAgyBackend.modelsLoaded.collectAsState()
     val remoteAgyModelsError by viewModel.remoteAgyBackend.modelsError.collectAsState()
     val remoteAgyModelsRefreshing by viewModel.remoteAgyBackend.isRefreshingModels.collectAsState()
+    val remoteAgyUsage by viewModel.remoteAgyBackend.usage.collectAsState()
+    val remoteAgyUsageLoaded by viewModel.remoteAgyBackend.usageLoaded.collectAsState()
+    val remoteAgyUsageError by viewModel.remoteAgyBackend.usageError.collectAsState()
+    val remoteAgyUsageRefreshing by viewModel.remoteAgyBackend.isRefreshingUsage.collectAsState()
     // A Cloud AGY chat's picker and chip read the Box backend; the phone hub's catalog stays for Phone AGY.
     val agyModelId = if (agyOnBox) remoteAgyModel else selectedModelId
     val agyModelChoices = if (agyOnBox) remoteAgyModels else enabledModels
-    // the Box bridge is asked when the sheet opens before its catalog ever loaded (never the hub)
-    LaunchedEffect(showModelSelector, agyOnBox, remoteAgyModelsLoaded) {
-        if (showModelSelector && agyOnBox && !remoteAgyModelsLoaded) viewModel.remoteAgyBackend.refreshModels()
+    // the Box catalog feeds the model sheet and the Thinking pill: load it once when a Cloud AGY chat is on screen
+    LaunchedEffect(agyOnBox, remoteAgyModelsLoaded) {
+        if (agyOnBox && !remoteAgyModelsLoaded) viewModel.remoteAgyBackend.refreshModels()
+    }
+    // the sheet also asks for the host's account and quota (kept briefly, so reopening it is cheap)
+    LaunchedEffect(showModelSelector, agyOnBox) {
+        if (showModelSelector && agyOnBox) viewModel.remoteAgyBackend.refreshUsage()
     }
     val remoteAgyEntry = if (cloudAgyOn) {
         ai.antigem.ui.agents.remoteAgyStatusEntry(
@@ -4518,7 +4526,17 @@ fun ChatScreen(
             loading = remoteAgyModelsRefreshing || (!remoteAgyModelsLoaded && remoteAgyModelsError == null),
             loaded = remoteAgyModelsLoaded,
             error = remoteAgyModelsError,
-            onRefresh = { scope.launch { viewModel.remoteAgyBackend.refreshModels() } },
+            usage = remoteAgyUsage,
+            usageLoading = remoteAgyUsageRefreshing,
+            usageLoaded = remoteAgyUsageLoaded,
+            usageError = remoteAgyUsageError,
+            onRefresh = {
+                scope.launch {
+                    viewModel.remoteAgyBackend.refreshModels()
+                    viewModel.remoteAgyBackend.refreshUsage(force = true)
+                }
+            },
+            onRefreshUsage = { scope.launch { viewModel.remoteAgyBackend.refreshUsage(force = true) } },
             onSelectModel = { modelId ->
                 viewModel.remoteAgyBackend.selectModel(modelId)
                 showModelSelector = false
@@ -5583,7 +5601,12 @@ private fun AgyCloudModelSheet(
     loading: Boolean,
     loaded: Boolean,
     error: String?,
+    usage: ai.antigem.data.agent.agy.AgyRemoteUsage?,
+    usageLoading: Boolean,
+    usageLoaded: Boolean,
+    usageError: String?,
     onRefresh: () -> Unit,
+    onRefreshUsage: () -> Unit,
     onSelectModel: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -5618,11 +5641,30 @@ private fun AgyCloudModelSheet(
                     refreshing = loading,
                     onRefresh = onRefresh
                 )
-                if (models.isNotEmpty()) {
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    item(key = "usage") {
+                        AgyCloudUsageSection(
+                            usage = usage,
+                            loading = usageLoading,
+                            loaded = usageLoaded,
+                            error = usageError,
+                            onRefresh = onRefreshUsage
+                        )
+                    }
+                    if (models.isNotEmpty()) {
+                        item(key = "models_title") {
+                            Text(
+                                L.common.models,
+                                modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
                         if (error != null) {
                             item(key = "models_error") {
-                                AgyCloudModelsNote(error, isError = true, onRetry = onRefresh)
+                                AgyCloudSheetNote(error, isError = true, onRetry = onRefresh)
                             }
                         }
                         items(models, key = { it.id }) { model ->
@@ -5632,13 +5674,15 @@ private fun AgyCloudModelSheet(
                                 onSelect = { onSelectModel(model.id) }
                             )
                         }
-                    }
-                } else {
-                    Spacer(Modifier.height(14.dp))
-                    when {
-                        error != null -> AgyCloudModelsNote(error, isError = true, onRetry = onRefresh)
-                        loading || !loaded -> AgyCloudModelsNote(L.chat.screen.loadingModels, showSpinner = true)
-                        else -> AgyCloudModelsNote(L.models.modelSelectorBottom.noModelsLoaded2, onRetry = onRefresh)
+                    } else {
+                        item(key = "models_state") {
+                            Spacer(Modifier.height(14.dp))
+                            when {
+                                error != null -> AgyCloudSheetNote(error, isError = true, onRetry = onRefresh)
+                                loading || !loaded -> AgyCloudSheetNote(L.chat.screen.loadingModels, showSpinner = true)
+                                else -> AgyCloudSheetNote(L.models.modelSelectorBottom.noModelsLoaded2, onRetry = onRefresh)
+                            }
+                        }
                     }
                 }
             }
@@ -5647,7 +5691,115 @@ private fun AgyCloudModelSheet(
 }
 
 @Composable
-private fun AgyCloudModelsNote(
+private fun AgyCloudUsageSection(
+    usage: ai.antigem.data.agent.agy.AgyRemoteUsage?,
+    loading: Boolean,
+    loaded: Boolean,
+    error: String?,
+    onRefresh: () -> Unit
+) {
+    val accent = ai.antigem.ui.components.AgyAccent
+    val muted = MaterialTheme.colorScheme.onSurface
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    L.common.account.uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = muted.copy(alpha = 0.6f)
+                )
+                Text(
+                    usage?.account?.takeIf { it.isNotBlank() } ?: when {
+                        loading -> L.common.loading
+                        error != null -> L.common.failed
+                        !loaded -> L.common.loading
+                        !usage?.groups.isNullOrEmpty() -> L.common.signedIn
+                        else -> L.common.needsSignIn
+                    },
+                    fontSize = 12.5.sp,
+                    color = if (usage?.account.isNullOrBlank() && error == null && !loading) muted.copy(alpha = 0.55f) else muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(34.dp)
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = L.common.refresh, tint = accent, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        val groups = usage?.groups.orEmpty()
+        if (groups.isNotEmpty()) {
+            groups.forEach { AgyCloudQuotaGroup(it) }
+            if (error != null) {
+                Spacer(Modifier.height(8.dp))
+                AgyCloudSheetNote(error, isError = true, onRetry = onRefresh)
+            }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            when {
+                error != null -> AgyCloudSheetNote(error, isError = true, onRetry = onRefresh)
+                loading || !loaded -> AgyCloudSheetNote(L.common.loading, showSpinner = true)
+                else -> AgyCloudSheetNote(
+                    if (usage?.account.isNullOrBlank()) L.common.needsSignIn else "No usage reported",
+                    onRetry = onRefresh
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AgyCloudQuotaGroup(group: ai.antigem.data.agent.agy.AgyRemoteUsageGroup) {
+    val windows = listOfNotNull(
+        group.fiveHour?.toQuotaWindow("5h"),
+        group.weekly?.toQuotaWindow("7d")
+    )
+    if (windows.isEmpty()) return
+    val accent = ai.antigem.ui.components.AgyAccent
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                group.title.ifBlank { L.common.models }.uppercase(),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            windows.forEach { ai.antigem.ui.models.QuotaMeter(it) }
+        }
+    }
+}
+
+private fun ai.antigem.data.agent.agy.AgyRemoteUsageWindow.toQuotaWindow(label: String): ai.antigem.domain.model.QuotaWindowUi? {
+    val pct = remainingPercent ?: return null
+    return ai.antigem.domain.model.QuotaWindowUi(
+        label = label,
+        remaining = (pct / 100.0).toFloat().coerceIn(0f, 1f),
+        resetIso = resetsAt?.takeIf { it.isNotBlank() }
+    )
+}
+
+@Composable
+private fun AgyCloudSheetNote(
     text: String,
     isError: Boolean = false,
     showSpinner: Boolean = false,
