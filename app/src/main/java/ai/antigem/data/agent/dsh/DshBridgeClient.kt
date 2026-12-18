@@ -165,18 +165,49 @@ object CloudCooldownTracker {
 
     /**
      * Milliseconds left in the cooldown (0 when none), clearing the stored deadline once it has passed.
+     * While several boxes share a host, a deadline left on the bare host key applies to all of them: the
+     * remaining time is the later of the box's own key and the bare host key.
      */
     @Synchronized
     fun remainingMs(hostKey: String? = null): Long {
         val key = hostKey ?: _scopeKey.value
-        val until = deadlines[key] ?: return 0L
-        val left = until - System.currentTimeMillis()
-        if (left <= 0L) {
-            deadlines.remove(key)
+        val until = effectiveUntilMs(key)
+        if (until == null) {
             if (key == _scopeKey.value) _cooldownUntilMs.value = null
             return 0L
         }
-        return left
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
+    /**
+     * The deadline that applies to [key]: its own, or the later bare-host one while several boxes share
+     * that host. An expired deadline is dropped here, so an ambiguous one goes once it has passed.
+     */
+    @Synchronized
+    private fun effectiveUntilMs(key: String): Long? {
+        val now = System.currentTimeMillis()
+        var until = deadlines[key]
+        if (until != null && until <= now) {
+            deadlines.remove(key)
+            until = null
+        }
+        val host = bareHostOf(key)
+        if (host != null && machinesByHost[host].orEmpty().size > 1) {
+            val shared = deadlines[host]
+            if (shared != null && shared <= now) {
+                deadlines.remove(host)
+            } else if (shared != null && (until == null || shared > until)) {
+                until = shared
+            }
+        }
+        return until
+    }
+
+    /** The bare host part of a canonical box key ("machine@host"), or null when [key] has no machine. */
+    private fun bareHostOf(key: String): String? {
+        val at = key.lastIndexOf('@')
+        if (at <= 0 || at == key.lastIndex) return null
+        return key.substring(at + 1)
     }
 
     /**
@@ -198,9 +229,9 @@ object CloudCooldownTracker {
         }
     }
 
-    /** The cooldown's end as device-local "HH:mm" when one is active, else null. */
+    /** The cooldown's end as device-local "HH:mm" when one is active (shared-host fallback included), else null. */
     fun formattedUntilLocal(): String? {
-        val until = _cooldownUntilMs.value?.takeIf { it > System.currentTimeMillis() } ?: return null
+        val until = effectiveUntilMs(_scopeKey.value)?.takeIf { it > System.currentTimeMillis() } ?: return null
         return LOCAL_TIME.format(Instant.ofEpochMilli(until).atZone(ZoneId.systemDefault()))
     }
 
