@@ -404,6 +404,7 @@ fun CoreSidebar(
                                 )
 
                                 CoreTab.RUN -> RunTab(
+                                    scope = scope,
                                     modifier = Modifier.fillMaxSize(),
                                     onOpenLogs = { onClose(); onOpenLogs() },
                                     onEditScript = { path -> onClose(); onEditScript(path) }
