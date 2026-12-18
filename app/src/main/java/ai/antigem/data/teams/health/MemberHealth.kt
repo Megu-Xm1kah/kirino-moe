@@ -66,7 +66,7 @@ object MemberHealth {
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
-        AgentKind.FX -> vm.fxBackend.availableModels.value
+        AgentKind.FX -> vm.fxBackendForScreen.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
         AgentKind.LOCAL -> emptyList()
     }
@@ -89,7 +89,7 @@ object MemberHealth {
             AgentKind.OPENCODE -> vm.openCodeBackend.refreshModels()
             AgentKind.CODEX -> vm.codexBackend.refreshModels()
             AgentKind.DSH -> vm.dshBackend.refreshModels()
-            AgentKind.FX -> vm.fxBackend.refreshModels()
+            AgentKind.FX -> vm.fxBackendForScreen.refreshModels()
             else -> {}
         }
         return true
@@ -101,7 +101,7 @@ object MemberHealth {
         AgentKind.OPENCODE -> vm.openCodeBackend.isRefreshingModels.value
         AgentKind.CODEX -> vm.codexBackend.isRefreshingModels.value
         AgentKind.DSH -> vm.dshBackend.isRefreshingModels.value
-        AgentKind.FX -> vm.fxBackend.isRefreshingModels.value
+        AgentKind.FX -> vm.fxBackendForScreen.isRefreshingModels.value
         AgentKind.AGY -> vm.agyBackend.isRefreshingModels.value
         AgentKind.LOCAL -> false
     }

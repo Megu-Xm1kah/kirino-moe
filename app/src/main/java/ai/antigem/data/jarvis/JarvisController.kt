@@ -447,7 +447,7 @@ object JarvisController {
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
             jarvisDsh.isCurrentChatActivelyRunning.value
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.FX.name) {
-            vm.fxBackend.isCurrentChatActivelyRunning.value
+            vm.fxBackendForScreen.isCurrentChatActivelyRunning.value
         } else {
             System.currentTimeMillis() < agyBusyUntil ||
                 vm.agyBackend.conversations.value.any { it.id == id && it.isRunning }
@@ -486,7 +486,7 @@ object JarvisController {
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
             AgentKind.DSH.name -> jarvisDsh.messages.value
-            AgentKind.FX.name -> vm.fxBackend.messages.value
+            AgentKind.FX.name -> vm.fxBackendForScreen.messages.value
             else -> return null
         }
         val call = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }
@@ -530,7 +530,7 @@ object JarvisController {
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
             jarvisDsh.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.FX.name) {
-            vm.fxBackend.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+            vm.fxBackendForScreen.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else {
             runCatching { readChat(id).lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content }.getOrNull()
         }
@@ -1363,7 +1363,7 @@ object JarvisController {
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
             AgentKind.DSH.name -> jarvisDsh.messages.value
-            AgentKind.FX.name -> vm.fxBackend.messages.value
+            AgentKind.FX.name -> vm.fxBackendForScreen.messages.value
             else -> runCatching { readChat(id) }.getOrNull() ?: return null
         }
         return msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.toolCalls?.lastOrNull { it.status == "RUNNING" }
@@ -1754,7 +1754,7 @@ object JarvisController {
             AgentKind.OPENCODE -> JarvisDriver.openCodeOf(id)?.selectedModelId?.value
             AgentKind.CODEX -> JarvisDriver.codexOf(id)?.selectedModelId?.value
             AgentKind.DSH -> JarvisDriver.dshOf(id)?.selectedModelId?.value
-            AgentKind.FX -> JarvisDriver.fxOf(id)?.selectedModelId?.value
+            AgentKind.FX -> JarvisDriver.fxOf(id)?.selectedModelId?.value ?: vm.fxBackendFor(id).selectedModelId.value
             else -> null
         }.orEmpty()
         return Conversation(id = id, title = "", sessionId = id, agent = agent, modelId = model)
@@ -1943,9 +1943,9 @@ object JarvisController {
                 else -> vm.dshBackend.switchModelOf(id, modelId).getOrThrow()
             }
             AgentKind.FX -> when {
-                vm.currentConversation.value?.id == id -> vm.fxBackend.selectModel(modelId)
+                vm.currentConversation.value?.id == id -> vm.fxBackendForScreen.selectModel(modelId)
                 JarvisDriver.fxOf(id) != null -> JarvisDriver.fxOf(id)!!.selectModel(modelId)
-                else -> Unit
+                else -> vm.fxBackendFor(id).selectModel(modelId)
             }
         }
     }
@@ -1970,7 +1970,7 @@ object JarvisController {
             AgentKind.CODEX -> vm.codexBackendFor(id).interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.LOCAL -> { if (vm.currentConversation.value?.id == id) vm.localBackend.stopStreaming(); "Stopped." }
             AgentKind.DSH -> vm.dshBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
-            AgentKind.FX -> { if (vm.currentConversation.value?.id == id) vm.fxBackend.stopStreaming() else JarvisDriver.fxOf(id)?.stopStreaming(); "Stopped." }
+            AgentKind.FX -> { (if (vm.currentConversation.value?.id == id) vm.fxBackendForScreen else JarvisDriver.fxOf(id) ?: vm.fxBackendFor(id)).interrupt(id); "Stopped." }
         }
     }
 
@@ -1990,7 +1990,7 @@ object JarvisController {
                 AgentKind.CODEX -> vm.codexBackendFor(id).loadMessages(id)
                 AgentKind.LOCAL -> vm.localBackend.loadMessages(id)
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
-                AgentKind.FX -> vm.fxBackend.loadMessages(id)
+                AgentKind.FX -> vm.fxBackendFor(id).loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
                     val engine = ai.antigem.domain.chat.TrajectoryEngine()
@@ -2418,6 +2418,7 @@ object JarvisController {
         JarvisTasks.openCodeTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(openCodePerms(b, "task")) }
         JarvisTasks.codexTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(codexPerms(b, "task")) }
         JarvisTasks.dshTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(dshPerms(b, "task")) }
+        JarvisTasks.fxTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(fxPerms(b, "task")) }
         JarvisTasks.activeTasks().filter { it.agent == AgentKind.AGY && vm.currentConversation.value?.id != it.id }.forEach { add(agyOffscreenPerms(it.id, "task")) }
         val jarvisId = JarvisPreferences.currentChatId.value
         when {
@@ -2425,7 +2426,7 @@ object JarvisController {
             JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name && jarvisId.isNotBlank() -> add(codexPerms(jarvisCodex, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name && jarvisId.isNotBlank() -> add(dshPerms(jarvisDsh, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name || jarvisId.isBlank() -> add(claudePerms(jarvisClaude, "jarvis"))
-            JarvisPreferences.currentChatAgent.value == AgentKind.FX.name -> add(fxPerms(vm.fxBackend, "jarvis", jarvisId))
+            JarvisPreferences.currentChatAgent.value == AgentKind.FX.name -> add(fxPerms(vm.fxBackendForScreen, "jarvis", jarvisId))
             else -> add(agyOffscreenPerms(jarvisId, "jarvis"))
         }
         add(claudePerms(opsClaude, "ops"))
@@ -2458,7 +2459,7 @@ object JarvisController {
             AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackendFor(onScreen?.id.orEmpty()), "screen")
             AgentKind.CODEX -> codexPerms(vm.codexBackendFor(onScreen?.id.orEmpty()), "screen")
             AgentKind.DSH -> dshPerms(vm.dshBackend, "screen")
-            AgentKind.FX -> fxPerms(vm.fxBackend, "screen")
+            AgentKind.FX -> fxPerms(vm.fxBackendForScreen, "screen")
             else -> agyPerms()
         }
         // the chat on screen counts as a task's (or a Jarvis text chat's) when it is one

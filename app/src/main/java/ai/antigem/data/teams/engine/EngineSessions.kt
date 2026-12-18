@@ -118,12 +118,18 @@ class FxSession(val b: ai.antigem.data.agent.fx.FxChatBackend, id: String) : Eng
     override fun snapshot(): Snapshot {
         val msgs = b.messages.value
         val running = b.isStreaming.value
-        return Snapshot(running, false, b.conversationError.value ?: errorCard(msgs, running), sigOf(msgs), msgs.size)
+        val approvals = b.pendingPermissions.value
+        return Snapshot(running, approvals.isNotEmpty(), b.conversationError.value ?: errorCard(msgs, running), sigOf(msgs), msgs.size)
     }
     override suspend fun messages(): List<ChatMessage> = b.messages.value
     override suspend fun send(text: String) = b.sendMessage(text)
-    override suspend fun stop() = b.stopStreaming()
+    override suspend fun stop() = b.interrupt(nativeId)
     override fun release() = b.stop()
+    override fun approveTeamTools(): Boolean {
+        val mine = b.pendingPermissions.value.filter { isTeamTool(it.toolName) }
+        mine.forEach { b.approveTool(ai.antigem.domain.model.ToolCall(id = it.cardId, name = it.toolName, command = it.title)) }
+        return mine.isNotEmpty()
+    }
 }
 
 /** Antigravity: chats live in the hub; the app's AGY backend lists them, the hub holds their steps. */

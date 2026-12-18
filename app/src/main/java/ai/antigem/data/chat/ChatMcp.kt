@@ -651,7 +651,7 @@ object ChatMcp {
                 vm.selectModel(model)
                 null
             } else {
-                vm.fxBackend.switchModelOf(conv.id, model)
+                vm.fxBackendFor(conv.id).switchModelOf(conv.id, model)
             }
             else -> return error(
                 "chat_model switches opencode, codex, dsh and fx chats. A ${conv.agent.name.lowercase()} chat changes its " +
@@ -708,7 +708,7 @@ object ChatMcp {
                     val selected = selectedModelOf(vm, kind, cloud)
                     put(JSONObject().apply {
                         put("agent", kind.name.lowercase())
-                        put("target", if (kind == AgentKind.DSH || (kind == AgentKind.FX && vm.isRemoteBoxConfigured()) || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
+                        put("target", if (kind == AgentKind.DSH || (kind == AgentKind.FX && vm.activeRemoteTarget.value) || (cloud && kind in setOf(AgentKind.OPENCODE, AgentKind.CODEX))) "cloud" else "phone")
                         put("enabled", kind in vm.enabledAgents.value)
                         if (selected.isNotBlank()) put("selected", selected)
                         put("count", all.size)
@@ -752,7 +752,7 @@ object ChatMcp {
             vm.remoteCodexBackend.availableModels.value
         } else vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
-        AgentKind.FX -> vm.fxBackend.availableModels.value
+        AgentKind.FX -> vm.fxBackendForScreen.availableModels.value
         AgentKind.LOCAL -> vm.localBackend.availableModels.value
     }
 
@@ -762,7 +762,7 @@ object ChatMcp {
         AgentKind.OPENCODE -> if (cloud) vm.remoteOpenCodeBackend.selectedModelId.value else vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> if (cloud) vm.remoteCodexBackend.selectedModelId.value else vm.codexBackend.selectedModelId.value
         AgentKind.DSH -> vm.dshBackend.selectedModelId.value
-        AgentKind.FX -> vm.fxBackend.selectedModelId.value
+        AgentKind.FX -> vm.fxBackendForScreen.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
 
@@ -1298,7 +1298,7 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
-            conv.agent == AgentKind.FX -> (if (vm.currentConversation.value?.id == conv.id) vm.fxBackend else JarvisDriver.fxOf(conv.id))?.submitChoices(pending.toolCall, responses)
+            conv.agent == AgentKind.FX -> (if (vm.currentConversation.value?.id == conv.id) vm.fxBackendForScreen else JarvisDriver.fxOf(conv.id) ?: vm.fxBackendFor(conv.id))?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
@@ -1458,7 +1458,7 @@ object ChatMcp {
                 return error("The active box changed while the Cloud box was waking. Retry the chat on the box that is active now.")
             }
         }
-        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX)) vm.ensureRemoteHarnessStarted(agent)
+        if (remote && agent in setOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) vm.ensureRemoteHarnessStarted(agent)
         // spawn caps: a chat tree stays shallow and small, so an agent cannot fork chats without end.
         // The place is reserved before the chat starts, so two calls at once cannot both pass the count.
         val (reservedRoot, refusal) = reserveSpawn(vm, parentId)
@@ -1483,6 +1483,7 @@ object ChatMcp {
             }.getOrElse { return error("Could not start the chat: ${it.message ?: it.javaClass.simpleName}") }
             if (remote && agent == AgentKind.OPENCODE) vm.dshPrefs.addBoxOpenCodeId(chatId)
             if (remote && agent == AgentKind.CODEX) vm.dshPrefs.addBoxCodexId(chatId)
+            if (remote && agent == AgentKind.FX) vm.dshPrefs.addBoxFxId(chatId)
             // a chat started in viewer mode: its id may be temporary (Codex remaps it), and the mark moves with it
             if (args.has("read_only")) {
                 ChatReadOnly.init(vm.getApplication())
@@ -2324,7 +2325,7 @@ object ChatMcp {
         put("id", c.id)
         put("title", c.title)
         put("agent", c.agent.name.lowercase())
-        put("target", if (c.agent == AgentKind.DSH || vm.isBoxChatId(c.id, c.agent) || (c.agent == AgentKind.FX && vm.isRemoteBoxConfigured())) "cloud" else "phone")
+        put("target", if (c.agent == AgentKind.DSH || vm.isBoxChatId(c.id, c.agent)) "cloud" else "phone")
         put("running", c.isRunning)
         if (c.workspaceUri.isNotBlank()) {
             val workspace = workspacePath(c.workspaceUri)

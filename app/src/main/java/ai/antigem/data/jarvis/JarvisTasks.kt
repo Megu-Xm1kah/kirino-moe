@@ -154,6 +154,9 @@ object JarvisTasks {
     fun dshTaskBackends(): List<Pair<Task, ai.antigem.data.agent.dsh.DshChatBackend>> =
         _tasks.value.filter { it.agent == AgentKind.DSH }.mapNotNull { t -> dshBackends[t.id]?.let { t to it } }
 
+    fun fxTaskBackends(): List<Pair<Task, ai.antigem.data.agent.fx.FxChatBackend>> =
+        _tasks.value.filter { it.agent == AgentKind.FX }.mapNotNull { t -> fxBackends[t.id]?.let { t to it } }
+
     fun dshBackendOf(id: String): ai.antigem.data.agent.dsh.DshChatBackend? = dshBackends[id]
 
     // ------------------------------------------------------------------ starting and steering
@@ -197,10 +200,11 @@ object JarvisTasks {
         val id = when (agent) {
             AgentKind.LOCAL -> error("Jarvis can't run tasks in the on-device chat.")
             AgentKind.FX -> {
-                val b = newFxBackend()
+                val b = newFxBackend(remote)
                 b.startNewChat()
                 delay(150)
                 val id = b.currentConversation.value?.id ?: run { b.stop(); error("Could not create the chat") }
+                if (remote) vm.dshPrefs.addBoxFxId(id)
                 projectPath?.let { b.setWorkspaceOfNewChat(it) }
                 modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
                 b.sendMessage(prompt)
@@ -356,7 +360,7 @@ object JarvisTasks {
             AgentKind.LOCAL -> return "Jarvis can't run tasks in the on-device chat."
             AgentKind.FX -> {
                 if (vm.currentConversation.value?.id == t.id) {
-                    vm.fxBackend.sendMessage(outgoing)
+                    vm.fxBackendForScreen.sendMessage(outgoing)
                 } else {
                     val b = ensureFxBackend(t.id)
                     if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
@@ -416,7 +420,7 @@ object JarvisTasks {
         val t = find(id) ?: return "No task with that id."
         when (t.agent) {
             AgentKind.LOCAL -> {}
-            AgentKind.FX -> (fxBackends[t.id] ?: vm.fxBackend).stopStreaming()
+            AgentKind.FX -> (fxBackends[t.id] ?: vm.fxBackendFor(t.id)).interrupt(t.id)
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.CLAUDE -> {
                 if (vm.currentConversation.value?.id == t.id) vm.claudeBackend.stopStreaming()
@@ -557,14 +561,14 @@ object JarvisTasks {
         newDshBackend().also { it.selectConversation(id) }
     }
 
-    /** A backend for one fx task chat, on the selected machine's bridge. */
-    private fun newFxBackend() = ai.antigem.data.agent.fx.FxChatBackend(
-        app, scope, ChatSessionStore(), ai.antigem.data.agent.fx.FxPreferences(app)
+    /** A backend for one fx task chat, on the machine that chat lives on. */
+    private fun newFxBackend(remote: Boolean = false) = ai.antigem.data.agent.fx.FxChatBackend(
+        app, scope, ChatSessionStore(), ai.antigem.data.agent.fx.FxPreferences(app, remote = remote)
     ).also { it.start() }
 
     private fun ensureFxBackend(id: String): ai.antigem.data.agent.fx.FxChatBackend = fxBackends.getOrPut(id) {
         attachedAt[id] = System.currentTimeMillis()
-        newFxBackend().also { it.selectConversation(id) }
+        newFxBackend(vm.isBoxChatId(id, AgentKind.FX)).also { it.selectConversation(id) }
     }
 
     private fun ensureBackend(id: String): ClaudeChatBackend = claudeBackends.getOrPut(id) {
@@ -591,8 +595,8 @@ object JarvisTasks {
     private fun isRunningNow(t: Task): Boolean = when (t.agent) {
         AgentKind.LOCAL -> false
         AgentKind.FX -> fxBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
-            (vm.currentConversation.value?.id == t.id && vm.fxBackend.isCurrentChatActivelyRunning.value) ||
-            vm.fxBackend.conversations.value.any { it.id == t.id && it.isRunning }
+            (vm.currentConversation.value?.id == t.id && vm.fxBackendForScreen.isCurrentChatActivelyRunning.value) ||
+            vm.fxBackendFor(t.id).conversations.value.any { it.id == t.id && it.isRunning }
         AgentKind.DSH -> dshBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.dshBackend.isCurrentChatActivelyRunning.value) ||
             vm.dshBackend.conversations.value.any { it.id == t.id && it.isRunning }
@@ -641,8 +645,7 @@ object JarvisTasks {
             AgentKind.FX -> {
                 val b = ensureFxBackend(t.id)
                 running = b.isCurrentChatActivelyRunning.value
-                // fx permissions surface as tool cards in the chat (answered there), not as a pending list
-                needsApproval = false
+                needsApproval = b.pendingPermissions.value.isNotEmpty()
                 val msgs = b.messages.value
                 val last = msgs.lastOrNull()
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }

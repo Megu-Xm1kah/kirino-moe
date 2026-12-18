@@ -555,7 +555,7 @@ object TeamCore {
     }
 
     /** Harnesses that can run a member, in the order the Teams room banner lists them. */
-    val memberHarnesses = listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY, AgentKind.DSH, AgentKind.CLAUDE)
+    val memberHarnesses = listOf(AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY, AgentKind.DSH, AgentKind.CLAUDE, AgentKind.FX)
 
     /**
      * May [agent] hand the Teams MCP to its member sessions (docs/teams/02-runtime.md § Engine adapters)? Claude, Codex
@@ -564,15 +564,14 @@ object TeamCore {
      */
     fun teamMcpEnabled(agent: AgentKind): Boolean = when (agent) {
         AgentKind.AGY, AgentKind.DSH -> globalAllowed(agent)
-        AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.OPENCODE -> files.readCompany().globalTools[agent.name] != "declined"
-        // fx has no Teams MCP wiring yet: the agent runs the member's turn, but cannot call the team tools
-        AgentKind.FX -> false
+        // fx gets its team server per session (setTeamContext), like Claude, Codex and OpenCode
+        AgentKind.CLAUDE, AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.FX -> files.readCompany().globalTools[agent.name] != "declined"
         AgentKind.LOCAL -> false
     }
 
     /** Turns the Teams MCP for [agent] on or off; on for Antigravity/DSH also installs its global entry now. */
     fun setTeamMcpEnabled(agent: AgentKind, enabled: Boolean) {
-        if (agent == AgentKind.LOCAL || agent == AgentKind.FX) return
+        if (agent == AgentKind.LOCAL) return
         val c = files.readCompany()
         val want = if (enabled) "allowed" else "declined"
         if (c.globalTools[agent.name] != want) saveCompany(c.copy(globalTools = c.globalTools + (agent.name to want)))

@@ -196,7 +196,7 @@ object AgentsMcp {
             }
             AgentKind.FX -> {
                 // no status page yet: the provider is the one setting the app knows directly
-                put("provider", vm.fxBackend.provider.value)
+                put("provider", vm.fxBackendForScreen.provider.value)
             }
             AgentKind.LOCAL -> Unit
         }
@@ -565,7 +565,7 @@ object AgentsMcp {
         AgentKind.OPENCODE -> vm.openCodeBackend.selectedModelId.value
         AgentKind.CODEX -> vm.codexBackend.selectedModelId.value
         AgentKind.DSH -> vm.dshBackend.selectedModelId.value
-        AgentKind.FX -> vm.fxBackend.selectedModelId.value
+        AgentKind.FX -> vm.fxBackendForScreen.selectedModelId.value
         AgentKind.LOCAL -> vm.localBackend.selectedModelId.value
     }
 
