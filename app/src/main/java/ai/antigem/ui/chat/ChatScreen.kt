@@ -589,11 +589,16 @@ fun ChatScreen(
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
         }
     }
+    LaunchedEffect(Unit) {
+        viewModel.remoteFxBackend.toasts.collect {
+            ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
+        }
+    }
     val dshPending by viewModel.dshBackend.pendingApprovals.collectAsState()
     val dshState by viewModel.dshBackend.state.collectAsState()
     val dshStatus by viewModel.dshBackend.status.collectAsState()
     val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
-    val fxPending by viewModel.fxBackend.pendingPermissions.collectAsState()
+    val fxPending by viewModel.fxBackendForScreen.pendingPermissions.collectAsState()
     val isFreshNewChat = currentConv == null || currentConv?.title == "New Chat"
     // AGY runs on the Cloud host (or a fresh chat is aimed there): the phone hub's server / sign-in
     // state must not stand in for it (the Box AGY has its own process and auth on the host)
@@ -954,14 +959,10 @@ fun ChatScreen(
     // Per-agent health for the status dot, accounts, new-chat picker and empty chat (only enabled agents)
     val enabledAgents by viewModel.enabledAgents.collectAsState()
     val isApplyingAgents by viewModel.isApplyingAgents.collectAsState()
-    // Fresh-chat Phone | Cloud mode: Phone offers every harness except DSH (cloud-only) and fx while a Box is
-    // configured (fx has one backend and always dials the selected machine, which is then the Box); Cloud only the
+    // Fresh-chat Phone | Cloud mode: Phone offers every harness except DSH (cloud-only), Cloud only the
     // remote-capable ones. Without a configured remote host the mode toggle is hidden, so the picker stays
     // unfiltered (a stale Cloud pref must not hide phone harnesses with no way back).
-    val phoneAgents = enabledAgents.filter {
-        it != ai.antigem.domain.model.AgentKind.DSH &&
-            !(it == ai.antigem.domain.model.AgentKind.FX && isRemoteBoxConfigured)
-    }
+    val phoneAgents = enabledAgents.filter { it != ai.antigem.domain.model.AgentKind.DSH }
     val cloudAgents = enabledAgents.filter {
         it == ai.antigem.domain.model.AgentKind.AGY ||
             it == ai.antigem.domain.model.AgentKind.OPENCODE || it == ai.antigem.domain.model.AgentKind.CODEX ||
@@ -1017,6 +1018,11 @@ fun ChatScreen(
         val shownAgent = current?.agent ?: newChatAgent
         if (shownAgent !in phoneAgents) {
             preferredPhoneAgent?.let { pickAgent(it) }
+        } else if (shownAgent == ai.antigem.domain.model.AgentKind.FX && current != null && isFreshNewChat &&
+            viewModel.isFxBoxChat(current.id)) {
+            // the fresh fx chat was made on the Box: Phone mode restarts it on this phone's bridge
+            carryDraftToNewChat[0] = true
+            viewModel.startNewChat(ai.antigem.domain.model.AgentKind.FX)
         } else if (shownAgent == ai.antigem.domain.model.AgentKind.AGY && current != null && isFreshNewChat &&
             viewModel.isBoxChatId(current.id, ai.antigem.domain.model.AgentKind.AGY)) {
             // the fresh AGY chat was made on the Box: Phone mode restarts it on the hub backend
@@ -1034,11 +1040,17 @@ fun ChatScreen(
             // or it would keep the phone hub backend with the Cloud switch on
             val agyNeedsRestart = nextAgent == ai.antigem.domain.model.AgentKind.AGY && isFreshNewChat &&
                 current != null && !viewModel.isBoxChatId(current.id, ai.antigem.domain.model.AgentKind.AGY)
+            // the same for a fresh fx chat made on this phone: Cloud mode restarts it on the Box backend
+            val fxNeedsRestart = nextAgent == ai.antigem.domain.model.AgentKind.FX && isFreshNewChat &&
+                current != null && !viewModel.isFxBoxChat(current.id)
             if (nextAgent != shownAgent) {
                 pickAgent(nextAgent)
             } else if (agyNeedsRestart) {
                 carryDraftToNewChat[0] = true
                 viewModel.startNewChat(ai.antigem.domain.model.AgentKind.AGY)
+            } else if (fxNeedsRestart) {
+                carryDraftToNewChat[0] = true
+                viewModel.startNewChat(ai.antigem.domain.model.AgentKind.FX)
             }
             viewModel.ensureRemoteHarnessStarted(nextAgent)
         }
@@ -1216,14 +1228,14 @@ fun ChatScreen(
             onStop = { viewModel.dshBackend.stopServer() }
         )
     } else null
-    val fxState by viewModel.fxBackend.state.collectAsState()
-    val fxProvider by viewModel.fxBackend.provider.collectAsState()
+    val fxState by viewModel.fxBackendForScreen.state.collectAsState()
+    val fxProvider by viewModel.fxBackendForScreen.provider.collectAsState()
     val fxEntry = if (ai.antigem.domain.model.AgentKind.FX in enabledAgents) {
         ai.antigem.ui.agents.fxStatusEntry(
             state = fxState,
             provider = fxProvider,
-            onStart = { viewModel.fxBackend.start() },
-            onStop = { viewModel.fxBackend.stop() }
+            onStart = { viewModel.fxBackendForScreen.start() },
+            onStop = { viewModel.fxBackendForScreen.stop() }
         )
     } else null
     val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, fxEntry)
@@ -1629,7 +1641,7 @@ fun ChatScreen(
     val openCodeSlashCommands by openCodeBackend.slashCommands.collectAsState()
     // each agent's own list (what it really loads: the user's, the plugins' and the project's skills, its commands)
     val dshSlashCommands by viewModel.dshBackend.slashCommands.collectAsState()
-    val fxSlashCommands by viewModel.fxBackend.slashCommands.collectAsState()
+    val fxSlashCommands by viewModel.fxBackendForScreen.slashCommands.collectAsState()
     val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) openCodeSlashCommands else if (isLocalChat) emptyList() else if (isDshChat) dshSlashCommands else if (isFxChat) fxSlashCommands else allSlashCommands
 
     // the "/" menu follows the open chat's project
@@ -1639,7 +1651,7 @@ fun ChatScreen(
             isCodexChat -> codexBackend.refreshSkills(force = false)
             isOpenCodeChat -> openCodeBackend.refreshSlashCommands()
             isLocalChat || isDshChat -> {}
-            isFxChat -> viewModel.fxBackend.refreshSkills()
+            isFxChat -> viewModel.fxBackendForScreen.refreshSkills()
             // Antigravity's list is the chat's own (read again only when the chat, its folder or model changed)
             systemConnectionState.isHubOnline -> ai.antigem.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
         }
@@ -3799,7 +3811,7 @@ fun ChatScreen(
                             isCodexChat -> codexBackend.refreshSkills()
                             isOpenCodeChat -> openCodeBackend.refreshSlashCommands()
                             ai.antigem.ui.dsh.dshChatOnScreenNow() -> viewModel.dshBackend.refreshSkills()
-                            isFxChat -> viewModel.fxBackend.refreshSkills()
+                            isFxChat -> viewModel.fxBackendForScreen.refreshSkills()
                             systemConnectionState.isHubOnline -> ai.antigem.data.remote.SlashCommandsCache.refresh(agyHubUrl)
                         }
                     }
@@ -4137,7 +4149,7 @@ fun ChatScreen(
                     } else if (isClaudeChat) {
                         ai.antigem.ui.claude.claudeApprovalItems(claudePending, viewModel.claudeBackend)
                     } else if (isFxChat) {
-                        ai.antigem.ui.fx.fxApprovalItems(fxPending, viewModel.fxBackend)
+                        ai.antigem.ui.fx.fxApprovalItems(fxPending, viewModel.fxBackendForScreen)
                     } else {
                         ai.antigem.ui.agents.agyApprovalItems(
                             pendingApprovals,
@@ -4165,7 +4177,7 @@ fun ChatScreen(
                         } else if (isClaudeChat) {
                             { claudePending.filter { it.toolName != "ExitPlanMode" }.forEach { viewModel.claudeBackend.approveToolAlways(it.toolUseId, -1) } }
                         } else if (isFxChat) {
-                            { ai.antigem.ui.fx.fxApproveAll(fxPending, viewModel.fxBackend) }
+                            { ai.antigem.ui.fx.fxApproveAll(fxPending, viewModel.fxBackendForScreen) }
                         } else {
                             { viewModel.approveAllPendingTools(pendingApprovals) }
                         },
@@ -4178,7 +4190,7 @@ fun ChatScreen(
                         } else if (isClaudeChat) {
                             { claudePending.forEach { viewModel.claudeBackend.rejectToolById(it.toolUseId, null) } }
                         } else if (isFxChat) {
-                            { ai.antigem.ui.fx.fxDenyAll(fxPending, viewModel.fxBackend) }
+                            { ai.antigem.ui.fx.fxDenyAll(fxPending, viewModel.fxBackendForScreen) }
                         } else {
                             { viewModel.rejectAllPendingTools(pendingApprovals) }
                         }
@@ -4260,7 +4272,7 @@ fun ChatScreen(
                         ai.antigem.ui.dsh.DshControlsStripOnScreen()
                     }
                     if (isFxChat) {
-                        ai.antigem.ui.fx.FxControlsStrip(viewModel.fxBackend)
+                        ai.antigem.ui.fx.FxControlsStrip(viewModel.fxBackendForScreen)
                     }
                     // Antigravity chat: permission preset, thinking level, context window
                     if (isAgyChat && !isReadOnlyChat) {

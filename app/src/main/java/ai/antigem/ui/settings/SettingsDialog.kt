@@ -156,7 +156,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     DSH({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
     /** One DeepSeek Harness page (which one: the dialog's dshPage). */
     DSH_PAGE({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
-    /** fx: its provider and where it runs (no page of its own yet). */
+    /** fx: its provider, permission mode and bridge status. */
     FX({ "fx" }, { L.settings.dialog.fxSubtitle }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),

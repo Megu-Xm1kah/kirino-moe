@@ -266,8 +266,7 @@ fun ChatHistoryDrawer(
     // Box (remote host) OpenCode/Codex chats: ids of the chats that live on the cloud box
     val boxOpenCodeIds by ai.antigem.data.agent.dsh.DshPreferences.boxOpenCodeIdsSnapshot.collectAsState()
     val boxCodexIds by ai.antigem.data.agent.dsh.DshPreferences.boxCodexIdsSnapshot.collectAsState()
-    // fx has one backend for the selected machine: a Box makes its chats cloud ones
-    val activeBox by ai.antigem.data.box.BoxRegistry.of(context).active.collectAsState()
+    val boxFxIds by ai.antigem.data.agent.dsh.DshPreferences.boxFxIdsSnapshot.collectAsState()
     // cross-harness summons (display only): a chat started by another chat nests under it
     remember { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
     val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
@@ -338,14 +337,13 @@ fun ChatHistoryDrawer(
         }
         byId.values.filter(::isArchived).map { it.id }.toSet()
     }
-    // Cloud chats live on the remote box: DSH always does, Box OpenCode/Codex chats do too.
+    // Cloud chats live on the remote box: DSH always does, Box OpenCode/Codex/fx chats do too.
     fun isCloudConv(c: Conversation): Boolean =
-        c.agent == ai.antigem.domain.model.AgentKind.DSH || c.id in boxOpenCodeIds || c.id in boxCodexIds ||
-            (c.agent == ai.antigem.domain.model.AgentKind.FX && activeBox != null)
+        c.agent == ai.antigem.domain.model.AgentKind.DSH || c.id in boxOpenCodeIds || c.id in boxCodexIds || c.id in boxFxIds
     // The Teams tab renders its own tree, not the filtered conversation list: suspend the cloud
     // filter there (no filtering, no banner, no active tint) so it can't silently do nothing.
     val effectiveCloudOnly = showCloudOnly && !filterState.teams
-    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, effectiveCloudOnly, boxOpenCodeIds, boxCodexIds, activeBox) {
+    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, effectiveCloudOnly, boxOpenCodeIds, boxCodexIds, boxFxIds) {
         val byAgent = (if (filterState.jarvis) jarvisConversations
         else if (filterState.teams) emptyList()
         else filterState.agent?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
