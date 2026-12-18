@@ -1,6 +1,6 @@
 # Right sidebar: the Core panel
 
-Status: DRAFT v2 for design review. Date: 2026-12-18. No implementation yet.
+Status: LOCKED 2026-12-18. Decisions recorded below. No implementation yet.
 
 Mockup: `docs/resources/right-sidebar-mockup.html` (open in a browser; tabs switch, `#fl`, `#mm`, `#ac`, `#rn` in the URL open a tab directly). All numbers in the mockup are placeholders.
 
@@ -39,8 +39,8 @@ Core setup files sit in many hidden folders on two machines (`~/.agents`, `~/.co
 
 ### Entry point
 
-- An icon button in the chat header, next to the project pill and the agents status dot, opens the panel. It stays visible on the chat screen, including floating chat if the layout allows.
-- Later, the button can become an item in the configurable Chat Header Icons list.
+- The panel opens from a "Core" button in the chat header, next to the project pill and the agents status dot. It is a new item in Settings > Appearance > Chat Header Icons (`ChatHeaderIconsCard` in `SettingsDialog.kt`), turned on by default, so it shows on every chat until the user hides it there. It also shows on floating chat if the layout allows.
+- The item joins the existing Chat Header Icons choices. If that card gains a new row, tag it per the Settings search rule in `AGENTS.md`.
 - Opening the panel closes any open header menu. The left chat drawer and the right panel never stay open together: opening one closes the other.
 
 ### Panel frame
@@ -51,7 +51,7 @@ Core setup files sit in many hidden folders on two machines (`~/.agents`, `~/.co
 - Header: gradient app mark, title "Core", a one-line live summary ("4 harnesses live · synced 2m ago"), refresh, close.
 - Scope switch under the header: Phone | kirino-lab, styled like `SegmentedSelector` in `AgentSheetUi.kt`. Shown only when a box is configured, the same rule the agents menu uses for its Phone | Cloud tabs.
 - Icon tab bar: Overview, Files, Memory, Activity, Run.
-- State: the active tab and scope survive while the chat lives. A fresh open shows Overview. Search text resets on close.
+- State: the active tab and scope survive while the chat lives. A fresh open shows Overview. Search text resets on close. Nothing persists across app restart.
 - Every tab has loading, empty, offline and error states. The frame and tiles render at once; values settle in per tile.
 
 ### Tile system
@@ -166,7 +166,7 @@ Built from `global/config-map.md`. Paths resolve from the real home directory at
 | Sync and tooling | Sync hub | `~/projects/agent-dotfiles/` | none | Folder |
 | Sync and tooling | Helpers | `~/helpers/` | `/data/home/helpers/` | Folder |
 | Generated copies (folded) | OpenCode, Codex, DSH, AGY rules | `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.dsh/AGENTS.md`, `~/.gemini/AGENTS.md` | same paths | Generated |
-| Generated copies (folded) | Skill copies | `~/.config/opencode/skills/`, `~/.dsh/skills/`, `~/.codex/skills/`, `~/.gemini/skills/` | same paths | Generated, folders |
+| Generated copies (folded) | Skill copies | `~/.config/opencode/skills/`, `~/.dsh/skills/`, `~/.codex/skills/`, `~/.gemini/skills/` | same paths | Generated, folders. Hub skills are overwritten by `sync-skills`; harness-only skills in the same folder are kept |
 | Generated copies (folded) | AGY MCP twin | `~/.gemini/antigravity/mcp_config.json` | none | Generated, Keys |
 
 Catalog rules:
@@ -249,8 +249,8 @@ Each phase stays within its files, gets independent review in the batch review f
 3. **Overview (Cheap tiles), Memory tab, Activity stat row and Waiting on you.** Pins with add, rename, remove.
 4. **Run tab.** Confirm, live output, last run times.
 5. **kirino-lab scope.** Lab paths through the cloud `ExplorerSource` after a live read check on `/data/home`. Read-only first.
-6. **Plumbing, each optional:** 6a usage store and token tiles; 6b CI tile and Live now CI row; 6c drift check.
-7. **Later.** Docked split pane on wide screens, pin from Files screen, reorder and hide tiles, Chat Header Icons entry.
+6. **Plumbing, all three approved, each its own phase:** 6a usage store and token tiles; 6b CI tile and Live now CI row; 6c drift check. Each can still be dropped if it breaks the size budget.
+7. **Later.** Docked split pane on wide screens, pin from Files screen, reorder and hide tiles.
 
 ## Verification checklist
 
@@ -266,12 +266,14 @@ Each phase stays within its files, gets independent review in the batch review f
 - Closed panel causes no extra wakeups or network calls.
 - Build runs on GitHub CI after an approved push, then a live check on device.
 
-## Open questions
+## Decisions (2026-12-18)
 
-1. Panel on the chat screen only, or an app-level overlay usable from every page?
-2. Fixed header icon, or an item in Chat Header Icons from the start?
-3. Which Plumbing items are worth it: tokens, CI, drift, all, or none?
-4. Should the Run tab exist at all in the first release, or stay as script tiles that only open the editor?
-5. Does Overview show the same tiles on both scopes, or a lab-specific set (box machine state, lab services) on kirino-lab?
-6. Return state on reopen: always Overview, or last used tab?
-7. Should custom pins allow non-file shortcuts (a Settings page, a URL)?
+1. The panel lives on the chat screen only. No app-level overlay.
+2. The Core button is a Chat Header Icons item, on by default.
+3. All three Plumbing items are approved: tokens, CI, drift. Each stays its own phase.
+4. The Run tab ships, with the exact command shown, confirm, and live output.
+5. The kirino-lab scope shows the same tiles with lab data.
+6. Reopening shows the last used tab while the chat lives, otherwise Overview.
+7. Pins are files and folders only.
+
+Checked 2026-12-18: `sync-all` runs `sync-skills`, which copies every hub skill into `~/.config/opencode/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.dsh/skills`. Skills that exist only in a target are left untouched, so these folders hold hub copies plus harness-only skills.
