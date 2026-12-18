@@ -2177,12 +2177,15 @@ fun ChatScreen(
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )
     } else if (isFxChat) {
-        enabledModels.find { it.id == selectedModelId } ?: AiModel(
-            id = selectedModelId.ifBlank { "default" },
+        // its listed name, else the id's last part, else the provider it will run with
+        val name = ai.antigem.ui.fx.fxComposerModelName(enabledModels, selectedModelId)
+        AiModel(
+            id = selectedModelId.ifBlank { "fx-default" },
             displayName = when {
-                selectedModelId.isNotBlank() -> selectedModelId
+                name.isNotBlank() -> name
                 isRefreshingModels -> L.chat.screen.loadingModels
-                else -> L.chat.screen.chooseModel
+                fxProvider == ai.antigem.data.agent.fx.FxPreferences.PROVIDER_SAIL -> L.fx.provider.sail
+                else -> L.fx.provider.nano
             },
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )
@@ -4608,6 +4611,8 @@ fun ChatScreen(
             },
             onDismiss = { showModelSelector = false }
         )
+    } else if (showModelSelector && isFxChat) {
+        ai.antigem.ui.fx.FxModelSheet(viewModel.fxBackendForScreen) { showModelSelector = false }
     } else if (showModelSelector) {
         ModelSelectorBottomSheet(
             selectedModelId = selectedModelId,
@@ -4617,8 +4622,7 @@ fun ChatScreen(
             isRefreshing = isRefreshingModels,
             onRefresh = { viewModel.refreshQuotas(force = true, showToastFeedback = true) },
             onSelectModel = { modelId -> viewModel.selectModel(modelId) },
-            onDismiss = { showModelSelector = false },
-            agent = if (isFxChat) ai.antigem.domain.model.AgentKind.FX else ai.antigem.domain.model.AgentKind.AGY
+            onDismiss = { showModelSelector = false }
         )
     }
 

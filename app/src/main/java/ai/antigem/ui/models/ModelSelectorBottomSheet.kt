@@ -84,9 +84,7 @@ fun ModelSelectorBottomSheet(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     onSelectModel: (String) -> Unit,
-    onDismiss: () -> Unit,
-    /** Whose model sheet this is: its mark and name in the header (the quota parts stay Antigravity's). */
-    agent: AgentKind = AgentKind.AGY
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     remember { ModelGroupPrefs.init(context) }
@@ -141,7 +139,7 @@ fun ModelSelectorBottomSheet(
                 .navigationBarsPadding()
         ) {
             AgentSheetHeader(
-                agent,
+                AgentKind.AGY,
                 title = L.common.selectModel,
                 detail = if (availableModels.isNotEmpty()) "${availableModels.size} models" else L.models.modelSelectorBottom.noModelsLoaded,
                 refreshing = isRefreshing,

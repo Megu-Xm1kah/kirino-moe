@@ -2,7 +2,6 @@ package ai.antigem.ui.fx
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -142,56 +140,6 @@ private fun FxState.label(): String = when (this) {
     FxState.DISABLED -> L.fx.state.disabled
     FxState.OUTDATED -> L.fx.state.outdated
     FxState.ERROR -> L.fx.state.error
-}
-
-/**
- * The fx chat's compact provider picker, in the chat's control strip area: nano or sail, the current one marked.
- */
-@Composable
-fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
-    val provider by fx.provider.collectAsState()
-    val efforts by fx.efforts.collectAsState()
-    val effort by fx.effort.collectAsState()
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "fx",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = FxAccent
-            )
-            FxPreferences.PROVIDERS.forEach { id ->
-                FilterChip(
-                    selected = provider == id,
-                    onClick = { fx.setProvider(id) },
-                    label = { Text(id, fontSize = 12.sp) }
-                )
-            }
-        }
-        if (efforts.isNotEmpty()) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                efforts.forEach { id ->
-                    FilterChip(
-                        selected = effort == id,
-                        onClick = { fx.selectEffort(if (effort == id) "" else id) },
-                        label = { Text(id, fontSize = 12.sp) }
-                    )
-                }
-            }
-        }
-    }
 }
 
 private class OptionData(val label: String, val detail: String, val selected: Boolean, val onSelect: () -> Unit)

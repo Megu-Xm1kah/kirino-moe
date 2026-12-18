@@ -1,0 +1,344 @@
+package ai.antigem.ui.fx
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.antigem.data.agent.fx.FxChatBackend
+import ai.antigem.data.agent.fx.FxPreferences
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
+import ai.antigem.i18n.L
+import ai.antigem.ui.agents.AgentSheetHeader
+import ai.antigem.ui.claude.ClaudePickerSheet
+import ai.antigem.ui.claude.ControlChip
+import ai.antigem.ui.claude.PickerOption
+import ai.antigem.ui.components.FxAccent
+import ai.antigem.ui.models.ProviderChip
+import ai.antigem.ui.models.ProviderFilterRow
+
+/**
+ * fx's model picker, in the app's native model-sheet shape: a searchable list with a provider row
+ * (NanoGPT / Sail), active model cards and a refresh in the header. The ACP session advertises one
+ * provider's models at a time, so a provider chip switches the fx process (guarded while a turn runs)
+ * instead of filtering a combined list. No quota or Google sections: fx has neither.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
+    val models by backend.availableModels.collectAsState()
+    val selected by backend.selectedModelId.collectAsState()
+    val provider by backend.provider.collectAsState()
+    val refreshing by backend.isRefreshingModels.collectAsState()
+    val busy by backend.isCurrentChatActivelyRunning.collectAsState()
+    val saved by backend.prefs.model.collectAsState()
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { backend.refreshModels() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()
+        ) {
+            AgentSheetHeader(
+                AgentKind.FX,
+                title = L.common.selectModel,
+                detail = if (models.isNotEmpty()) L.fx.sheet.modelsCount(models.size) else providerName(provider),
+                refreshing = refreshing,
+                onRefresh = { backend.refreshModels() }
+            )
+            Spacer(Modifier.height(10.dp))
+            if (busy) {
+                Text(
+                    L.fx.sheet.busy,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+            if (models.size > 8) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    placeholder = { Text(L.fx.sheet.search) },
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            val chips = FxPreferences.PROVIDERS.map { id ->
+                ProviderChip(
+                    key = id,
+                    label = providerName(id),
+                    count = if (id == provider) models.size else 0,
+                    hasCurrent = id == provider && models.any { it.id == selected }
+                )
+            }
+            ProviderFilterRow(chips, provider, FxAccent) { id ->
+                if (!busy && id != provider) {
+                    backend.setProvider(id)
+                    backend.refreshModels()
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                L.fx.sheet.switchProviderNote,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+            val shown = fxFilterModels(models, query)
+            if (shown.isEmpty()) {
+                val savedName = fxComposerModelName(models, saved)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .then(
+                            if (savedName.isNotBlank() && !busy) Modifier.clickable {
+                                backend.selectModel(saved)
+                                onDismiss()
+                            } else Modifier
+                        )
+                ) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(
+                            if (savedName.isNotBlank()) L.fx.sheet.lastUsed else L.fx.sheet.noModels,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (savedName.isNotBlank()) {
+                            Text(
+                                "$savedName · ${providerName(provider)}",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                    items(shown, key = { it.id }) { m ->
+                        val isOn = m.id == selected
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isOn) FxAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isOn) FxAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .selectable(selected = isOn, role = Role.RadioButton, enabled = !busy) {
+                                    backend.selectModel(m.id)
+                                    onDismiss()
+                                }
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        m.displayName,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (m.description.isNotBlank()) {
+                                        Text(
+                                            m.description,
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (isOn) Icon(Icons.Outlined.Check, null, tint = FxAccent, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The fx composer's pills: the permission mode and the reasoning effort, the two options the backend can
+ * really change. They open the app's native picker sheets and are read-only while a turn runs.
+ */
+@Composable
+fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
+    val permission by fx.prefs.permissionMode.collectAsState()
+    val efforts by fx.efforts.collectAsState()
+    val effort by fx.effort.collectAsState()
+    val busy by fx.isCurrentChatActivelyRunning.collectAsState()
+    var permissionSheet by remember { mutableStateOf(false) }
+    var effortSheet by remember { mutableStateOf(false) }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ControlChip(
+            text = permissionName(permission),
+            icon = Icons.Outlined.Shield,
+            color = if (permission == FxPreferences.MODE_ASK) FxAccent else ai.antigem.theme.AppColors.warning,
+            highlighted = permission != FxPreferences.MODE_ASK,
+            onClick = if (busy) null else ({ permissionSheet = true })
+        )
+        if (efforts.isNotEmpty()) {
+            ControlChip(
+                text = L.fx.composer.effortValue(effort.ifBlank { L.fx.composer.default }),
+                icon = Icons.Outlined.Speed,
+                color = FxAccent,
+                onClick = if (busy) null else ({ effortSheet = true })
+            )
+        }
+    }
+    if (permissionSheet) {
+        ClaudePickerSheet(
+            L.fx.settings.permissionMode, L.fx.settings.permissionModeHint,
+            { permissionSheet = false }, agent = AgentKind.FX
+        ) {
+            FxPreferences.MODES.forEach { id ->
+                PickerOption(
+                    title = permissionName(id),
+                    description = permissionDetail(id),
+                    color = FxAccent,
+                    selected = permission == id,
+                    onClick = {
+                        if (!busy) {
+                            fx.prefs.setPermissionMode(id)
+                            permissionSheet = false
+                        }
+                    }
+                )
+            }
+        }
+    }
+    if (effortSheet) {
+        ClaudePickerSheet(
+            L.fx.sheet.effortTitle, L.fx.sheet.effortHint,
+            { effortSheet = false }, agent = AgentKind.FX
+        ) {
+            PickerOption(
+                title = L.fx.composer.default,
+                description = L.fx.sheet.effortDefault,
+                color = FxAccent,
+                selected = effort.isBlank(),
+                onClick = {
+                    if (!busy) {
+                        fx.selectEffort("")
+                        effortSheet = false
+                    }
+                }
+            )
+            efforts.forEach { id ->
+                PickerOption(
+                    title = id,
+                    description = "",
+                    color = FxAccent,
+                    selected = effort == id,
+                    onClick = {
+                        if (!busy) {
+                            fx.selectEffort(id)
+                            effortSheet = false
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** The models matching [query] by name, id or description (query blank: all). */
+internal fun fxFilterModels(models: List<AiModel>, query: String): List<AiModel> {
+    val q = query.trim()
+    if (q.isEmpty()) return models
+    return models.filter {
+        it.displayName.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) ||
+            it.description.contains(q, ignoreCase = true)
+    }
+}
+
+/**
+ * The model name the composer shows: the listed model's own name, else the id's last segment, else blank
+ * (the caller then shows the provider default).
+ */
+internal fun fxComposerModelName(models: List<AiModel>, selectedId: String): String =
+    models.firstOrNull { it.id == selectedId }?.displayName
+        ?: selectedId.substringAfterLast('/').takeIf { it.isNotBlank() }
+        ?: ""
+
+@Composable
+private fun providerName(provider: String): String =
+    if (provider == FxPreferences.PROVIDER_SAIL) L.fx.provider.sail else L.fx.provider.nano
+
+@Composable
+private fun permissionName(mode: String): String = when (mode) {
+    FxPreferences.MODE_AUTO -> L.fx.settings.modeAuto
+    FxPreferences.MODE_FULL_ACCESS -> L.fx.settings.modeFullAccess
+    else -> L.fx.settings.modeAsk
+}
+
+@Composable
+private fun permissionDetail(mode: String): String = when (mode) {
+    FxPreferences.MODE_AUTO -> L.fx.settings.modeAutoDetail
+    FxPreferences.MODE_FULL_ACCESS -> L.fx.settings.modeFullAccessDetail
+    else -> L.fx.settings.modeAskDetail
+}
