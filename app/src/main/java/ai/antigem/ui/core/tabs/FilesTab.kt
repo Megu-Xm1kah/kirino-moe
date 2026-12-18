@@ -4,10 +4,8 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -251,6 +249,8 @@ fun FilesTab(
             onAction = onAddPin
         )
         val pinTiles = scopePins
+            // Never listed paths stay out of search results; a pin the user added by hand still shows below.
+            .filterNot { q.isNotBlank() && CoreCatalog.isNeverListed(it.path, it.scope) }
             .filter { matches(it.label, it.path) }
             .map { pin ->
                 PinTile(
@@ -268,7 +268,9 @@ fun FilesTab(
                 val pinEntry = tile.entry
                 val pinRole = if (pinEntry != null) roleBadge(pinEntry.roleFor(tile.pin.scope)) else null
                 val pinBadges = ArrayList<CoreBadge>()
-                if (pinEntry?.hasKeys == true) pinBadges.add(keysBadge())
+                if (pinEntry?.hasKeys == true || CoreCatalog.isNeverListed(tile.pin.path, tile.pin.scope)) {
+                    pinBadges.add(keysBadge())
+                }
                 if (missing) pinBadges.add(missingBadge())
                 FileTile(
                     label = tile.pin.label,
@@ -491,11 +493,11 @@ private fun EntryTile(
 private fun <T> TileGrid(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
     items.chunked(2).forEach { row ->
         Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             row.forEach { item ->
-                content(item, Modifier.weight(1f).fillMaxHeight())
+                content(item, Modifier.weight(1f))
             }
             if (row.size == 1) Spacer(Modifier.weight(1f))
         }

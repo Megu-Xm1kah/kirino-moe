@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -37,7 +36,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,13 +50,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgentKind
@@ -822,8 +817,10 @@ private fun CoreProgressBar(progress: Float, color: Color, modifier: Modifier = 
 
 /**
  * One-line text that keeps both ends of a long string and ellipsizes the middle
- * (`~/.agents/…/AGENTS.core.md`), measured against the width it is given. The full string is what
- * the surrounding tile passes to TalkBack.
+ * (`~/.agents/…/AGENTS.core.md`). The full string is what the surrounding tile passes to TalkBack.
+ *
+ * [TextOverflow.MiddleEllipsis] does the truncation in the text layout itself, so this stays a plain
+ * [Text]: no width-reading layout (`BoxWithConstraints`) that would throw under an intrinsic measure.
  */
 @Composable
 private fun MiddleTruncatedText(
@@ -832,68 +829,13 @@ private fun MiddleTruncatedText(
     style: TextStyle = MaterialTheme.typography.bodySmall,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
-    val measurer = rememberTextMeasurer()
-    BoxWithConstraints(modifier) {
-        val width = constraints.maxWidth
-        val shown = remember(text, width, style, measurer) {
-            if (width == Constraints.Infinity || width <= 0) text
-            else middleEllipsize(text, style, measurer, width)
-        }
-        Text(
-            shown,
-            style = style,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip
-        )
-    }
-}
-
-/** Longest `head…tail` of [text] that fits [maxWidth]: the tail (a file name) gets about two thirds. */
-private fun middleEllipsize(
-    text: String,
-    style: TextStyle,
-    measurer: TextMeasurer,
-    maxWidth: Int
-): String {
-    fun fits(candidate: String): Boolean =
-        measurer.measure(candidate, style, maxLines = 1, softWrap = false).size.width <= maxWidth
-
-    if (fits(text)) return text
-    val ellipsis = "…"
-    var low = 0
-    var high = (text.length - 1).coerceAtLeast(0)
-    var best = ellipsis
-    while (low <= high) {
-        val keep = (low + high) / 2
-        val head = keep / 3
-        val tail = keep - head
-        val candidate = text.safeTake(head) + ellipsis + text.safeTakeLast(tail)
-        if (fits(candidate)) {
-            best = candidate
-            low = keep + 1
-        } else {
-            high = keep - 1
-        }
-    }
-    return best
-}
-
-/** [take] that never splits a surrogate pair. */
-private fun String.safeTake(count: Int): String {
-    if (count <= 0) return ""
-    if (count >= length) return this
-    var end = count
-    if (this[end - 1].isHighSurrogate() && this[end].isLowSurrogate()) end--
-    return take(end)
-}
-
-/** [takeLast] that never splits a surrogate pair. */
-private fun String.safeTakeLast(count: Int): String {
-    if (count <= 0) return ""
-    if (count >= length) return this
-    var start = length - count
-    if (this[start].isLowSurrogate() && this[start - 1].isHighSurrogate()) start++
-    return substring(start)
+    Text(
+        text,
+        modifier = modifier.fillMaxWidth(),
+        style = style,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.MiddleEllipsis
+    )
 }

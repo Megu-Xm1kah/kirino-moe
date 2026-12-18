@@ -102,7 +102,9 @@ class AgentStatusSnapshot(
  * arguments and read the same values.
  *
  * @param entries the entries the chat screen already builds (AGY, Claude, OpenCode, Codex, DSH, fx).
- * @param expanded whether the menu (or panel) is open: only then are the Cloud backends started.
+ * @param expanded whether the menu (or panel) is open: only then are live per-host facts read.
+ * @param startRemoteBackends start the Cloud backends when the Cloud tab opens. Off by default: the
+ *   Core panel only reads passive status, and only the agents menu opts in.
  * @param cloudTab the user's Phone | Cloud choice, before [AgentStatusSnapshot.showTabs] masks it.
  * @param cloudMachineState the active box's machine state, lifted from its InstaBox card ("suspended").
  * @param onDismiss closes the menu (a Codex sign-in starts from a row's action).
@@ -115,6 +117,7 @@ fun rememberAgentStatusSnapshot(
     entries: List<AgentStatusEntry>,
     expanded: Boolean,
     cloudTab: Boolean,
+    startRemoteBackends: Boolean = false,
     cloudMachineState: String?,
     onDismiss: () -> Unit,
     onCodexSignIn: (CodexChatBackend) -> Unit,
@@ -147,9 +150,10 @@ fun rememberAgentStatusSnapshot(
     // setup) or a Cloud host is configured; each tab lists strictly its own harnesses.
     val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured)
     val onCloudTab = showTabs && cloudTab
-    LaunchedEffect(expanded, onCloudTab) {
-        // live Cloud statuses need the remote backends running: start them on demand (idempotent)
-        if (expanded && onCloudTab && vm != null) {
+    LaunchedEffect(expanded, onCloudTab, startRemoteBackends) {
+        // live Cloud statuses need the remote backends running. Only a caller that asks for it starts
+        // them (the agents menu); the Core panel reads whatever status already exists, passively.
+        if (startRemoteBackends && expanded && onCloudTab && vm != null) {
             if (AgentKind.AGY in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.AGY)
             if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
             if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)

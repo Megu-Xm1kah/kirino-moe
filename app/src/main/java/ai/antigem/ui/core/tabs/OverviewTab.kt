@@ -135,7 +135,9 @@ fun liveChatsOf(conversations: List<Conversation>): List<CoreLiveChat> =
             CoreLiveChat(
                 title = c.title.ifBlank { "Untitled" },
                 agent = c.agent,
-                startedAtMs = c.createdAt,
+                // the current run's last activity, not when the chat was first created; a zero
+                // timestamp falls back to createdAt so the elapsed line never goes negative
+                startedAtMs = c.updatedAt.takeIf { it > 0L } ?: c.createdAt,
                 subagent = c.parentConversationId != null || c.subagentRole != null
             )
         }
@@ -216,7 +218,8 @@ fun OverviewTab(
         val keys = KeyCatalogIds.mapNotNull { id -> catalog.firstOrNull { it.id == id } }
             .mapNotNull { entry ->
                 val path = entry.pathFor(scope) ?: return@mapNotNull null
-                if (path in pinnedPaths) null else PinnedItem(path, entry.label, entry.kind, entry)
+                if (path in pinnedPaths || CoreCatalog.isNeverListed(path, scope)) null
+                else PinnedItem(path, entry.label, entry.kind, entry)
             }
         pinsAsItems + keys
     }
@@ -329,6 +332,7 @@ fun OverviewTab(
             )
             MemoryStatTile(
                 summary = memories,
+                scope = scope,
                 onRetry = { memoryTick++ },
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
@@ -439,7 +443,7 @@ fun OverviewTab(
         }
         pinnedItems.chunked(2).forEach { row ->
             Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 row.forEach { item ->
@@ -449,7 +453,7 @@ fun OverviewTab(
                         loading = statsLoading,
                         scope = scope,
                         onOpen = onOpenFile,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -529,19 +533,22 @@ private sealed interface MemorySummary {
 @Composable
 private fun MemoryStatTile(
     summary: MemorySummary,
+    scope: CoreScope,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Memories come from the phone's bridge; in the Lab scope say so instead of implying box data.
+    val label = if (scope == CoreScope.LAB) "Memories · Phone" else "Memories"
     val startOfDay = remember {
         LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
     when (summary) {
         MemorySummary.Loading -> StatTile(
-            label = "Memories", value = "…", delta = "Reading the memory bridge",
+            label = label, value = "…", delta = "Reading the memory bridge",
             accent = MaterialTheme.colorScheme.tertiary, modifier = modifier
         )
         is MemorySummary.Failed -> StatTile(
-            label = "Memories", value = "–", delta = "Offline · tap to retry",
+            label = label, value = "–", delta = "Offline · tap to retry",
             deltaColor = MaterialTheme.colorScheme.error,
             accent = MaterialTheme.colorScheme.tertiary, modifier = modifier, onClick = onRetry
         )
@@ -557,7 +564,7 @@ private fun MemoryStatTile(
                 }
             }
             StatTile(
-                label = "Memories",
+                label = label,
                 value = list.size.toString(),
                 delta = if (addedToday > 0) "+$addedToday today" else "Nothing new today",
                 deltaColor = if (addedToday > 0) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -730,7 +737,7 @@ private fun PinnedFileTile(
 ) {
     val missing = stat != null && !stat.exists
     val badges = ArrayList<CoreBadge>()
-    if (item.entry?.hasKeys == true) badges.add(keysBadge())
+    if (item.entry?.hasKeys == true || CoreCatalog.isNeverListed(item.path, scope)) badges.add(keysBadge())
     if (missing) badges.add(missingBadge())
     FileTile(
         label = item.label,

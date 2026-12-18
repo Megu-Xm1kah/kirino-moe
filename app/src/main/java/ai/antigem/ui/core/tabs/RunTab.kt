@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Rule
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Terminal
@@ -46,15 +49,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.core.CoreCatalog
+import ai.antigem.data.core.CoreScope
+import ai.antigem.data.local.LocalCommandResult
 import ai.antigem.data.local.LocalEnvironmentManager
+import ai.antigem.data.local.destroyForciblyCompat
+import ai.antigem.data.local.isAliveCompat
 import ai.antigem.ui.core.ChartCard
 import ai.antigem.ui.core.CoreBadge
 import ai.antigem.ui.core.CoreSectionHeader
+import ai.antigem.ui.core.CoreTileShape
 import ai.antigem.ui.core.FileTile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedReader
 import java.io.File
+import java.io.IOException
+import java.io.InputStreamReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,21 +81,25 @@ import java.util.Locale
  *
  * Nothing runs from a single tap. A tap opens a confirmation card with the exact command and the
  * generated files the script can change; only "Run" there starts it. Output streams live into a
- * terminal card through [LocalEnvironmentManager.executeCommandLive] (the app's local shell on
- * Dispatchers.IO), and the tile's last run time is recorded when the process ends. Long-pressing a
- * tile hands the script's absolute path to [onEditScript] so the host can open the editor. Logs is
- * not a script: it just calls [onOpenLogs].
+ * terminal card through [runCommandLive] (the app's local shell on Dispatchers.IO), and the tile's
+ * last run time is recorded when the process ends. [scope] is the machine the panel shows: scripts
+ * only run on the phone, so the Lab scope disables execution with a "Phone only" notice. Stop
+ * cancels the coroutine and destroys the process, so a script never keeps running unseen.
+ * Long-pressing a tile hands the script's absolute path to [onEditScript] so the host can open the
+ * editor. Logs is not a script: it just calls [onOpenLogs].
  */
 @Composable
 fun RunTab(
     modifier: Modifier = Modifier,
+    scope: CoreScope = CoreScope.PHONE,
     onOpenLogs: () -> Unit = {},
     onEditScript: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val coroutineScope = rememberCoroutineScope()
     val home = remember(context) { CoreCatalog.home(context) }
     val prefs = remember(context) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    val phoneOnly = scope == CoreScope.LAB
     val lastRuns = remember(prefs) {
         mutableStateMapOf<String, Long>().apply {
             SCRIPTS.forEach { put(it.id, prefs.getLong("last:${it.id}", 0L)) }
@@ -94,11 +114,18 @@ fun RunTab(
     var exitCode by remember { mutableStateOf<Int?>(null) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var process by remember { mutableStateOf<Process?>(null) }
+
+    fun stop() {
+        job?.cancel()
+        process?.let { p -> runCatching { p.destroyForciblyCompat() } }
+        process = null
+    }
 
     fun start(script: MaintenanceScript) {
         val command = script.command ?: return
-        if (running) return
-        job = scope.launch {
+        if (running || phoneOnly) return
+        job = coroutineScope.launch {
             running = true
             stopped = false
             exitCode = null
@@ -106,16 +133,22 @@ fun RunTab(
             outputFor = script
             lines.clear()
             try {
-                val result = LocalEnvironmentManager.executeCommandLive(context, command) { line ->
-                    lines.add(line)
-                    while (lines.size > MAX_LINES) lines.removeAt(0)
-                }
+                val result = runCommandLive(
+                    context = context,
+                    command = command,
+                    onProcess = { process = it },
+                    onLine = { line ->
+                        lines.add(line)
+                        while (lines.size > MAX_LINES) lines.removeAt(0)
+                    }
+                )
                 exitCode = result.exitCode
                 durationMs = result.durationMs
             } catch (e: CancellationException) {
                 stopped = true
                 throw e
             } finally {
+                process = null
                 running = false
                 val at = System.currentTimeMillis()
                 lastRuns[script.id] = at
@@ -139,6 +172,40 @@ fun RunTab(
     ) {
         CoreSectionHeader("Maintenance")
 
+        if (phoneOnly) {
+            Surface(
+                shape = CoreTileShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Smartphone,
+                        null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            "Phone only",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            "Maintenance scripts run in the phone's local environment. Switch the scope to Phone to run one.",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SCRIPTS.chunked(2).forEachIndexed { rowIndex, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,6 +222,7 @@ fun RunTab(
                             onClick = {
                                 when {
                                     script.command == null -> onOpenLogs()
+                                    phoneOnly -> Unit
                                     running -> Unit
                                     else -> confirm = script
                                 }
@@ -216,7 +284,7 @@ fun RunTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (running) {
-                        TextButton(onClick = { job?.cancel() }) {
+                        TextButton(onClick = { stop() }) {
                             Text("Stop", color = MaterialTheme.colorScheme.error)
                         }
                     } else {
@@ -266,6 +334,94 @@ fun RunTab(
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } }
         )
+    }
+}
+
+/**
+ * Runs one maintenance command in the phone's local environment and returns its result.
+ *
+ * Unlike `LocalEnvironmentManager.executeCommandLive`, it hands the live [Process] to [onProcess],
+ * so the Stop button can destroy it instead of leaving the script running behind a cancelled UI
+ * job. Cancellation is rethrown (never shown as an execution error), and the process is destroyed
+ * in `finally` on every path.
+ */
+private suspend fun runCommandLive(
+    context: Context,
+    command: String,
+    onProcess: (Process?) -> Unit,
+    onLine: (String) -> Unit
+): LocalCommandResult = withContext(Dispatchers.IO) {
+    val startTime = System.currentTimeMillis()
+    val binDir = LocalEnvironmentManager.getBinDir(context)
+    val prefixDir = LocalEnvironmentManager.getPrefixDir(context)
+    val homeDir = LocalEnvironmentManager.getHomeDir(context)
+    val tmpDir = LocalEnvironmentManager.getTmpDir(context)
+
+    // without the environment there is no home folder to run in (starting the process would throw)
+    if (!LocalEnvironmentManager.isTermuxInstalled(context)) {
+        val msg = "❌ Error: the local environment isn't installed. Install it first, then try again."
+        withContext(Dispatchers.Main) { onLine(msg) }
+        return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
+    }
+
+    val bashPath = when {
+        File(binDir, "bash").exists() -> File(binDir, "bash").absolutePath
+        File(prefixDir, "bin/bash").exists() -> File(prefixDir, "bin/bash").absolutePath
+        File(binDir, "sh").exists() -> File(binDir, "sh").absolutePath
+        else -> "sh"
+    }
+
+    val pb = ProcessBuilder(listOf(bashPath, "-c", command))
+    pb.directory(homeDir)
+    val env = pb.environment()
+    env["PREFIX"] = prefixDir.absolutePath
+    env["HOME"] = homeDir.absolutePath
+    env["TMPDIR"] = tmpDir.absolutePath
+    env["PATH"] = "${homeDir.absolutePath}/.local/bin:${binDir.absolutePath}:${prefixDir.absolutePath}/bin:/system/bin:/system/xbin"
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["TERM"] = "xterm-256color"
+    env["COLORTERM"] = "truecolor"
+    env["LANG"] = "en_US.UTF-8"
+
+    pb.redirectErrorStream(true)
+    // a failed start (e.g. the home folder deleted meanwhile) is shown in the log, not thrown at the caller
+    val process = try {
+        pb.start()
+    } catch (e: IOException) {
+        val msg = "❌ Error: could not start the command: ${e.message}"
+        withContext(Dispatchers.Main) { onLine(msg) }
+        return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
+    }
+    try {
+        withContext(Dispatchers.Main) { onProcess(process) }
+        val outputBuilder = StringBuilder()
+        val reader = BufferedReader(InputStreamReader(process.inputStream))
+        var line: String?
+        while (reader.readLine().also { line = it } != null) {
+            val currentLine = line ?: continue
+            outputBuilder.appendLine(currentLine)
+            withContext(Dispatchers.Main) { onLine(currentLine) }
+        }
+
+        val exitCode = process.waitFor()
+        // the stream can end because Stop destroyed the process: never report that as a normal run
+        currentCoroutineContext().ensureActive()
+        LocalCommandResult(
+            exitCode = exitCode,
+            output = outputBuilder.toString(),
+            durationMs = System.currentTimeMillis() - startTime
+        )
+    } catch (e: Exception) {
+        // Stop destroys the process, which can surface as an IO error: a cancelled run is not a failure
+        currentCoroutineContext().ensureActive()
+        val msg = "❌ Error executing command: ${e.message}"
+        withContext(NonCancellable + Dispatchers.Main) { onLine(msg) }
+        LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
+    } finally {
+        if (process.isAliveCompat) {
+            runCatching { process.destroyForciblyCompat() }
+        }
+        withContext(NonCancellable + Dispatchers.Main) { onProcess(null) }
     }
 }
 

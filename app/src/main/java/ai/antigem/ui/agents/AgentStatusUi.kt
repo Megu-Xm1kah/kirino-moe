@@ -1027,6 +1027,8 @@ fun AgentStatusMenu(
         entries = entries,
         expanded = expanded,
         cloudTab = cloudTab,
+        // the menu is the only place that starts Cloud backends on open; the Core panel stays passive
+        startRemoteBackends = true,
         cloudMachineState = cloudMachineState,
         onDismiss = onDismiss,
         onRestartServer = onRestartServer,
@@ -1143,7 +1145,7 @@ fun AgentStatusMenu(
                 if (status.activeEntries.isNotEmpty()) {
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
                         Text(
-                            "$status.runningCount/${status.activeEntries.size}",
+                            "${status.runningCount}/${status.activeEntries.size}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Search
@@ -98,6 +99,11 @@ fun MemoryTab(
 ) {
     val context = LocalContext.current
     val home = remember(context) { CoreCatalog.home(context) }
+    val phoneHome = home.absolutePath
+    // The memory bridge is the phone's, so its file paths are phone paths: resolve them to the
+    // selected machine before handing them to the host's openers (the same synced tree on the box).
+    fun openFile(path: String) = onOpenFile(scopedMemoryPath(path, scope, phoneHome))
+    fun openFolder(path: String) = onOpenFolder(scopedMemoryPath(path, scope, phoneHome))
     val indexPath = remember(home, scope) {
         CoreCatalog.entry("memory.index", home)?.pathFor(scope)
     }
@@ -175,6 +181,31 @@ fun MemoryTab(
             .padding(horizontal = 12.dp)
             .padding(bottom = 24.dp)
     ) {
+        if (scope == CoreScope.LAB) {
+            Surface(
+                shape = CoreTileShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.DesktopWindows,
+                        null,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "kirino-lab scope · file shortcuts open on the box; memories are read from the phone bridge.",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
+            }
+        }
         when {
             error != null -> CoreStateBanner(
                 state = CoreBannerState.Offline,
@@ -310,14 +341,14 @@ fun MemoryTab(
                 label = "INDEX.md",
                 icon = Icons.Outlined.Description,
                 accent = MaterialTheme.colorScheme.tertiary,
-                onClick = { indexPath?.let(onOpenFile) },
+                onClick = { indexPath?.let { openFile(it) } },
                 modifier = Modifier.weight(1f)
             )
             ActionTile(
                 label = "Memory folder",
                 icon = Icons.Outlined.FolderOpen,
                 accent = MaterialTheme.colorScheme.secondary,
-                onClick = { memoryFolder?.let(onOpenFolder) },
+                onClick = { memoryFolder?.let { openFolder(it) } },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -327,7 +358,7 @@ fun MemoryTab(
         MemoryPreviewDialog(
             memory = memory,
             onDismiss = { preview = null },
-            onOpenFile = onOpenFile
+            onOpenFile = { path -> openFile(path) }
         )
     }
 }
@@ -463,6 +494,23 @@ private fun MemoryPreviewDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * The same path on the selected machine: the memory bridge reports phone paths, so in the Lab
+ * scope they are rebased from the phone home (or `~`) onto [CoreCatalog.LAB_HOME]. Anything else
+ * is left untouched.
+ */
+private fun scopedMemoryPath(path: String, scope: CoreScope, phoneHome: String): String {
+    if (scope != CoreScope.LAB || path.isBlank()) return path
+    val trimmedHome = phoneHome.trimEnd('/')
+    return when {
+        path == "~" -> CoreCatalog.LAB_HOME
+        path.startsWith("~/") -> CoreCatalog.LAB_HOME + path.removePrefix("~")
+        path == trimmedHome -> CoreCatalog.LAB_HOME
+        path.startsWith("$trimmedHome/") -> CoreCatalog.LAB_HOME + path.removePrefix(trimmedHome)
+        else -> path
     }
 }
 
