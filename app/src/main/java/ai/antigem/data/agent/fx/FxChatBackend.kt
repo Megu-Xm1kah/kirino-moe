@@ -1,0 +1,1371 @@
+package ai.antigem.data.agent.fx
+
+import android.app.Application
+import android.util.Log
+import ai.antigem.BuildConfig
+import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.dsh.DshPreferences
+import ai.antigem.data.agent.opencode.a
+import ai.antigem.data.agent.opencode.o
+import ai.antigem.data.agent.opencode.obj
+import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.remote.HostFileUri
+import ai.antigem.data.remote.SlashCommandItem
+import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
+import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatAttachment
+import ai.antigem.domain.model.ChatMessage
+import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.ModelFamily
+import ai.antigem.domain.model.QueuedMessage
+import ai.antigem.domain.model.ToolCall
+import ai.antigem.domain.model.ToolType
+import java.io.File
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+/** How usable the fx bridge is, as the chat and settings show it. */
+enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
+
+/** One choice of an ACP config option (provider, model, mode…). */
+data class FxConfigChoice(val value: String, val name: String, val description: String = "")
+
+/** One ACP config option a session advertises (`configOptions` of session/new and session/load). */
+data class FxConfigOption(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val category: String = "",
+    val type: String = "",
+    val currentValue: String = "",
+    val options: List<FxConfigChoice> = emptyList()
+)
+
+/** One ACP session mode (`modes.availableModes`). */
+data class FxMode(val id: String, val name: String, val description: String = "")
+
+/** One option of an ACP permission request. kind: allow_once, allow_always, reject_once, reject_always. */
+data class FxPermissionOption(val optionId: String, val name: String, val kind: String = "")
+
+/** A permission fx waits on, shown as a card in the chat and answered by its tool card id. */
+data class FxPendingPermission(
+    val cardId: String,
+    val requestId: JsonElement,
+    val sessionId: String,
+    val title: String,
+    val toolName: String,
+    val options: List<FxPermissionOption>
+)
+
+/**
+ * fx chat backend: the ACP agent (`fx-ds nano acp --ask` or sail) that the selected machine's bridge runs, one
+ * process per WebSocket connection to `/api/fx/acp`.
+ *
+ * It lists saved sessions (`session/list`), opens one by replaying its history (`session/load`, or `session/resume`
+ * when the agent cannot load), makes a fresh one (`session/new`), sends prompts and streams their updates
+ * (messages, thoughts, tool calls, plans), answers permission requests (fail closed: anything not answered is
+ * cancelled), and switches the ACP model / effort / mode options the session advertises.
+ */
+class FxChatBackend(
+    private val application: Application,
+    private val backendScope: CoroutineScope,
+    private val store: ChatSessionStore,
+    val prefs: FxPreferences,
+    private val client: FxAcpClient = FxAcpClient(prefs)
+) : AgentChatBackend {
+
+    override val kind = AgentKind.FX
+
+    private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+    override val currentConversation: StateFlow<Conversation?> = store.currentConversation.asStateFlow()
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    override val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+    private val _conversationError = MutableStateFlow<String?>(null)
+    override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
+    private val _isStreaming = MutableStateFlow(false)
+    override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
+    private val _isLoadingConversation = MutableStateFlow(false)
+    override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
+
+    /** The chat on screen is replying (the same flag as [isStreaming]). */
+    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
+
+    private val _state = MutableStateFlow(FxState.IDLE)
+    val state: StateFlow<FxState> = _state.asStateFlow()
+
+    /** The provider new processes run with (nano or sail). */
+    val provider: StateFlow<String> = prefs.provider
+
+    /** Switches the provider; the next connection runs the other fx process. */
+    fun setProvider(value: String) {
+        val next = FxPreferences.normalizeProvider(value)
+        if (prefs.provider.value == next) return
+        prefs.setProvider(next)
+        backendScope.launch {
+            val sid = attachedId
+            if (sid != null && synchronized(lock) { sid in running }) {
+                client.notify("session/cancel", buildJsonObject { put("sessionId", sid) })
+            }
+            cancelPermissions(null)
+            disconnect()
+            _availableModels.value = emptyList()
+            // model ids belong to a provider: the next session publishes its own
+            _selectedModelId.value = ""
+            _state.value = FxState.IDLE
+        }
+    }
+
+    private val _configOptions = MutableStateFlow<List<FxConfigOption>>(emptyList())
+    /** The ACP options of the chat on screen (provider, model, mode…). */
+    val configOptions: StateFlow<List<FxConfigOption>> = _configOptions.asStateFlow()
+    private val _modes = MutableStateFlow<List<FxMode>>(emptyList())
+    val modes: StateFlow<List<FxMode>> = _modes.asStateFlow()
+    private val _modeId = MutableStateFlow("")
+    /** The chat's current ACP mode id (ask, auto, full-access…). */
+    val modeId: StateFlow<String> = _modeId.asStateFlow()
+
+    private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
+    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    private val _isRefreshingModels = MutableStateFlow(false)
+    val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
+    private val _selectedModelId = MutableStateFlow(prefs.model.value)
+    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    private val _efforts = MutableStateFlow<List<String>>(emptyList())
+    val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
+    private val _effort = MutableStateFlow(prefs.effort.value)
+    val effort: StateFlow<String> = _effort.asStateFlow()
+
+    private val _agentCommands = MutableStateFlow<List<SlashCommandItem>>(emptyList())
+    private val _appSkills = MutableStateFlow<List<SlashCommandItem>>(emptyList())
+    /** The agent's own commands (ACP available_commands_update) and the app's fx skills. */
+    val slashCommands: StateFlow<List<SlashCommandItem>> =
+        combine(_agentCommands, _appSkills) { agent, skills -> agent + skills }
+            .stateIn(backendScope, SharingStarted.Eagerly, emptyList())
+
+    private val _pendingPermissions = MutableStateFlow<List<FxPendingPermission>>(emptyList())
+    /** Permissions waiting for the user, across chats (each is also a card in its chat). */
+    val pendingPermissions: StateFlow<List<FxPendingPermission>> = _pendingPermissions.asStateFlow()
+
+    private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
+    val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
+
+    private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val toasts: SharedFlow<String> = _toasts
+
+    /** Called after each finished turn. */
+    var onTurnFinished: () -> Unit = {}
+
+    // ---- connection and session state
+
+    private val lock = Any()
+    private val sessionLock = Mutex()
+
+    @Volatile private var started = false
+    @Volatile private var initialized = false
+    @Volatile private var attachedId: String? = null
+    /** The bridge URL the open connection was dialed with: switching machines reconnects it. */
+    @Volatile private var connectedUrl: String = ""
+    private var eventJob: Job? = null
+    private var listJob: Job? = null
+    private var skillsJob: Job? = null
+
+    private val transcripts = HashMap<String, FxTranscript>()
+    private val loadedSessions = HashSet<String>()
+    private val running = HashSet<String>()
+    /** Chats with a send already being prepared (the ACP session is being made): a second message queues. */
+    private val sending = HashSet<String>()
+    private val drainAfterStop = HashSet<String>()
+    private val localConversations = LinkedHashMap<String, Conversation>()
+    private var lastServerList: List<Conversation> = emptyList()
+    private val customTitles = HashMap<String, String>()
+    private val archivedIds = HashSet<String>()
+    /** Chats deleted in the app: ACP has no delete, so their sessions stay on the agent's disk and are hidden here. */
+    private val deletedIds = HashSet<String>()
+    private val queues = HashMap<String, MutableList<FxQueued>>()
+    private val permissions = LinkedHashMap<String, FxPendingPermission>()
+    private val sessionConfigs = HashMap<String, List<FxConfigOption>>()
+    private val sessionModes = HashMap<String, List<FxMode>>()
+    private val sessionModeIds = HashMap<String, String>()
+    private val chosenModel = HashMap<String, Pair<String, String?>>()
+    private var agentCapabilities: JsonObject? = null
+    private var sessionCapabilities: JsonObject? = null
+
+    private class FxQueued(val id: String, val text: String, val attachments: List<ChatAttachment>)
+
+    private fun now() = System.currentTimeMillis()
+
+    // ------------------------------------------------------------------ lifecycle
+
+    /** fx is enabled: read its chats and keep the bridge connection for this session. */
+    fun start() {
+        val retry = _state.value != FxState.READY && _state.value != FxState.CHECKING
+        if (started && !retry) return
+        started = true
+        refreshSkills()
+        if (!prefs.isBridgeConfigured()) {
+            _state.value = FxState.IDLE
+            return
+        }
+        _state.value = FxState.CHECKING
+        refreshSessions()
+    }
+
+    /** fx was turned off: close the process and forget its chats. */
+    fun stop() {
+        started = false
+        attachedId = null
+        listJob?.cancel(); listJob = null
+        skillsJob?.cancel(); skillsJob = null
+        cancelPermissions(null)
+        disconnect()
+        synchronized(lock) {
+            running.clear()
+            drainAfterStop.clear()
+            transcripts.clear()
+            loadedSessions.clear()
+            queues.clear()
+            localConversations.clear()
+            lastServerList = emptyList()
+        }
+        _conversations.value = emptyList()
+        _messages.value = emptyList()
+        _isStreaming.value = false
+        _isLoadingConversation.value = false
+        _pendingPermissions.value = emptyList()
+        _queuedMessages.value = emptyList()
+        _state.value = FxState.IDLE
+    }
+
+    /** Leaves the chat on screen (another agent's chat opens); background turns keep their state. */
+    fun detach() {
+        attachedId = null
+        _isLoadingConversation.value = false
+        _isStreaming.value = false
+        _messages.value = emptyList()
+        _queuedMessages.value = emptyList()
+    }
+
+    override fun retryConnections() {
+        if (!started) return
+        val previousUrl = connectedUrl
+        backendScope.launch {
+            try {
+                ensureConnected()
+                refreshSessions()
+                // a machine switch starts over: the open chat belonged to the old host
+                val switched = previousUrl.isNotBlank() && previousUrl != connectedUrl
+                val id = attachedId
+                if (!switched && id != null && !isLocalId(id) && synchronized(lock) { id !in running }) openSession(conversationOf(id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _conversationError.value = e.message
+            }
+        }
+    }
+
+    override fun onAppForegrounded() {
+        if (!started || !prefs.isBridgeConfigured()) return
+        if (DshPreferences.isAutoConnectCloud(application)) refreshSessions()
+    }
+
+    private fun disconnect() {
+        eventJob?.cancel(); eventJob = null
+        client.close()
+        initialized = false
+        connectedUrl = ""
+        agentCapabilities = null
+        sessionCapabilities = null
+        synchronized(lock) { loadedSessions.clear() }
+    }
+
+    // ------------------------------------------------------------------ the bridge connection
+
+    private suspend fun ensureConnected() {
+        val url = prefs.bridgeUrl()
+        if (client.isOpen && initialized && connectedUrl == url) return
+        sessionLock.withLock {
+            if (client.isOpen && initialized && connectedUrl == url) return
+            _state.value = FxState.CHECKING
+            client.connect(prefs.provider.value).onFailure { e ->
+                _state.value = when {
+                    e is FxUnavailableException && e.disabled -> FxState.DISABLED
+                    e is FxUnavailableException && e.outdated -> FxState.OUTDATED
+                    else -> FxState.OFFLINE
+                }
+                throw e
+            }
+            connectedUrl = prefs.bridgeUrl()
+            // a new process holds no sessions: they are loaded again when a chat opens
+            synchronized(lock) { loadedSessions.clear() }
+            eventJob?.cancel()
+            eventJob = backendScope.launch { client.events().collect { handleIncoming(it) } }
+            try {
+                val init = client.request("initialize", initializeParams(), 30_000).obj()
+                agentCapabilities = init.o("agentCapabilities")
+                sessionCapabilities = agentCapabilities.o("sessionCapabilities")
+                initialized = true
+                _state.value = FxState.READY
+            } catch (e: Exception) {
+                // a half-open connection is not reused: the next try starts a clean one
+                disconnect()
+                _state.value = FxState.ERROR
+                throw e
+            }
+        }
+    }
+
+    private fun initializeParams(): JsonObject = buildJsonObject {
+        put("protocolVersion", 1)
+        putJsonObject("clientCapabilities") {
+            putJsonObject("fs") {
+                put("readTextFile", false)
+                put("writeTextFile", false)
+            }
+            put("terminal", false)
+        }
+        putJsonObject("clientInfo") {
+            put("name", "Kirino")
+            put("version", BuildConfig.VERSION_NAME)
+        }
+    }
+
+    private fun handleIncoming(event: FxIncoming) {
+        when (event) {
+            is FxIncoming.Opened -> Unit
+            is FxIncoming.Closed -> onConnectionClosed(event)
+            is FxIncoming.Notification -> if (event.method == "session/update") handleSessionUpdate(event.params)
+            is FxIncoming.Request -> handleAgentRequest(event)
+        }
+    }
+
+    private fun onConnectionClosed(closed: FxIncoming.Closed) {
+        initialized = false
+        connectedUrl = ""
+        synchronized(lock) { loadedSessions.clear() }
+        if (started) {
+            _state.value = when {
+                closed.disabled -> FxState.DISABLED
+                closed.outdated -> FxState.OUTDATED
+                else -> FxState.OFFLINE
+            }
+        }
+        closed.error?.takeIf { it.isNotBlank() }?.let { _conversationError.value = it }
+        val wasRunning = synchronized(lock) { running.toList() }
+        wasRunning.forEach { transcriptOf(it).finishTurn() }
+        synchronized(lock) { running.clear() }
+        publishRunning()
+        wasRunning.forEach { publishMessages(it) }
+        cancelPermissions(null)
+    }
+
+    private fun handleSessionUpdate(params: JsonObject) {
+        val sessionId = params.str("sessionId") ?: return
+        val update = params.o("update") ?: return
+        when (update.str("sessionUpdate")) {
+            "user_message_chunk" -> transcriptOf(sessionId).onUserChunk(update.str("messageId"), update.o("content"))
+            "agent_message_chunk" -> transcriptOf(sessionId).onAgentChunk(update.o("content"))
+            "agent_thought_chunk" -> transcriptOf(sessionId).onThoughtChunk(update.o("content"))
+            "tool_call" -> transcriptOf(sessionId).onToolCall(update)
+            "tool_call_update" -> transcriptOf(sessionId).onToolCallUpdate(update)
+            "plan" -> transcriptOf(sessionId).onPlan(update)
+            "available_commands_update" -> setAgentCommands(update.a("availableCommands"))
+            "current_mode_update" -> update.str("currentModeId")?.let { _modeId.value = it }
+            "config_option_update" -> parseConfigOptions(update)?.let { options -> applyConfigOptions(sessionId, options) }
+            "session_info_update" -> updateSessionInfo(sessionId, update)
+            else -> Unit
+        }
+        publishMessages(sessionId)
+    }
+
+    private fun updateSessionInfo(sessionId: String, update: JsonObject) {
+        val title = synchronized(lock) { customTitles[sessionId] } ?: update.str("title")
+        val at = parseTime(update.str("updatedAt")) ?: now()
+        synchronized(lock) {
+            lastServerList = lastServerList.map { if (it.id == sessionId) it.copy(title = title ?: it.title, updatedAt = at) else it }
+        }
+        title?.let { value ->
+            store.currentConversation.value?.takeIf { it.id == sessionId }?.let {
+                store.currentConversation.value = it.copy(title = value, updatedAt = at)
+            }
+        }
+        publishConversations()
+    }
+
+    // ------------------------------------------------------------------ agent requests
+
+    private fun handleAgentRequest(request: FxIncoming.Request) {
+        when (request.method) {
+            "session/request_permission" -> onPermissionRequest(request.id, request.params)
+            "fs/read_text_file", "fs/write_text_file",
+            "terminal/create", "terminal/output", "terminal/wait_for_exit", "terminal/kill", "terminal/release" ->
+                client.respondError(request.id, -32601, "Not supported by the Kirino fx client")
+            else -> client.respondError(request.id, -32601, "Unsupported method: ${request.method}")
+        }
+    }
+
+    private fun onPermissionRequest(requestId: JsonElement, params: JsonObject) {
+        val sessionId = params.str("sessionId").orEmpty()
+        val toolCall = params.o("toolCall")
+        val options = params.a("options").orEmpty().mapNotNull { it.obj() }.mapNotNull { option ->
+            val id = option.str("optionId") ?: return@mapNotNull null
+            FxPermissionOption(id, option.str("name") ?: id, option.str("kind").orEmpty())
+        }
+        val attached = sessionId.isNotBlank() && started &&
+            (sessionId == attachedId || synchronized(lock) { sessionId in running })
+        if (!attached || options.isEmpty()) {
+            respondCancelled(requestId)
+            return
+        }
+        val title = toolCall.str("title") ?: toolCall.str("name") ?: "Permission needed"
+        val toolName = toolCall.str("name") ?: toolCall.str("kind") ?: "tool"
+        val rawInput = toolCall.o("rawInput")
+        val command = rawInput.str("command") ?: rawInput.str("cmd") ?: title
+        val filePath = toolCall.a("locations").orEmpty().mapNotNull { it.obj() }.firstOrNull().str("path")
+            ?: rawInput.str("path")
+        val cardId = FxTranscript.permissionCardId(requestId.toString())
+        val pending = FxPendingPermission(cardId, requestId, sessionId, title, toolName, options)
+        synchronized(lock) { permissions[cardId] = pending }
+        _pendingPermissions.value = synchronized(lock) { permissions.values.toList() }
+        transcriptOf(sessionId).addPermissionCard(
+            requestKey = requestId.toString(),
+            title = title,
+            toolName = toolName,
+            toolType = ToolType.UNKNOWN,
+            options = options.map { FxTranscript.choiceOf(it.optionId, it.name) },
+            command = command,
+            filePath = filePath
+        )
+        publishMessages(sessionId)
+        // A request nobody answers is denied: the turn is not left waiting forever.
+        backendScope.launch {
+            delay(PERMISSION_TIMEOUT_MS)
+            if (synchronized(lock) { permissions.containsKey(cardId) }) answerPermission(cardId) { null }
+        }
+    }
+
+    private fun respondCancelled(requestId: JsonElement) {
+        client.respond(requestId, buildJsonObject {
+            putJsonObject("outcome") { put("outcome", "cancelled") }
+        })
+    }
+
+    private fun answerPermission(cardId: String, pick: (FxPendingPermission) -> String?) {
+        val pending = synchronized(lock) { permissions.remove(cardId) } ?: return
+        val optionId = runCatching { pick(pending) }.getOrNull()
+            ?.takeIf { id -> pending.options.any { it.optionId == id } }
+        val result = if (optionId != null) buildJsonObject {
+            putJsonObject("outcome") {
+                put("outcome", "selected")
+                put("optionId", optionId)
+            }
+        } else buildJsonObject {
+            putJsonObject("outcome") { put("outcome", "cancelled") }
+        }
+        client.respond(pending.requestId, result)
+        _pendingPermissions.value = synchronized(lock) { permissions.values.toList() }
+        val label = optionId?.let { id -> pending.options.firstOrNull { it.optionId == id }?.name ?: id } ?: "Cancelled"
+        transcriptOf(pending.sessionId).answerPermissionCard(cardId, label, optionId != null)
+        publishMessages(pending.sessionId)
+    }
+
+    /** Fails closed: every pending permission of [sessionId] (all when null) is answered cancelled. */
+    private fun cancelPermissions(sessionId: String?) {
+        val cards = synchronized(lock) {
+            permissions.values.filter { sessionId == null || it.sessionId == sessionId }.map { it.cardId }
+        }
+        cards.forEach { answerPermission(it) { null } }
+    }
+
+    // ------------------------------------------------------------------ chats
+
+    private fun isLocalId(id: String): Boolean = id.startsWith(LOCAL_PREFIX)
+
+    private fun transcriptOf(id: String): FxTranscript = synchronized(lock) {
+        transcripts.getOrPut(id) { FxTranscript(id) }
+    }
+
+    private fun publishMessages(sessionId: String?) {
+        if (sessionId == null || sessionId != attachedId) return
+        _messages.value = synchronized(lock) { transcripts[sessionId]?.toChatMessages().orEmpty() }
+    }
+
+    private fun publishRunning() {
+        val id = attachedId
+        _isStreaming.value = id != null && synchronized(lock) { id in running }
+        publishConversations()
+    }
+
+    private fun publishConversations() {
+        val local = synchronized(lock) { localConversations.values.toList() }
+        val server = synchronized(lock) { lastServerList }
+        val runningIds = synchronized(lock) { running.toSet() }
+        val archived = synchronized(lock) { archivedIds.toSet() }
+        _conversations.value = (local + server)
+            .distinctBy { it.id }
+            .map { it.copy(isRunning = it.id in runningIds, archived = it.id in archived) }
+            .sortedByDescending { it.updatedAt }
+    }
+
+    private fun publishQueue() {
+        val id = attachedId
+        _queuedMessages.value = if (id == null) emptyList() else synchronized(lock) {
+            queues[id].orEmpty().map { QueuedMessage(id = it.id, text = it.text, attachmentCount = it.attachments.size) }
+        }
+    }
+
+    private fun conversationOf(session: JsonObject): Conversation? {
+        val id = session.str("sessionId") ?: return null
+        val cwd = session.str("cwd").orEmpty()
+        val at = parseTime(session.str("updatedAt")) ?: now()
+        val title = synchronized(lock) { customTitles[id] }
+            ?: session.str("title")?.takeIf { it.isNotBlank() }
+            ?: "fx chat"
+        return Conversation(
+            id = id,
+            title = title.take(80),
+            sessionId = id,
+            createdAt = at,
+            updatedAt = at,
+            workspaceUri = if (cwd.isNotBlank()) HostFileUri.of(cwd) else "",
+            agent = AgentKind.FX,
+            archived = synchronized(lock) { id in archivedIds }
+        )
+    }
+
+    private fun conversationOf(id: String): Conversation =
+        _conversations.value.find { it.id == id }
+            ?: store.currentConversation.value?.takeIf { it.id == id }
+            ?: Conversation(id = id, title = "fx chat", sessionId = id, agent = AgentKind.FX)
+
+    /** Reads every saved fx session of the machine. */
+    fun refreshSessions() {
+        if (!prefs.isBridgeConfigured()) return
+        if (listJob?.isActive == true) return
+        listJob = backendScope.launch {
+            try {
+                ensureConnected()
+                val result = client.request("session/list", JsonObject(emptyMap()), 30_000).obj()
+                val deleted = synchronized(lock) { deletedIds.toSet() }
+                val list = result.a("sessions").orEmpty().mapNotNull { it.obj() }
+                    .filter { session -> (session.str("sessionId") ?: "") !in deleted }
+                    .mapNotNull { conversationOf(it) }
+                synchronized(lock) {
+                    localConversations.keys.removeAll(list.map { it.id }.toSet())
+                    lastServerList = list
+                }
+                publishConversations()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = FxState.OFFLINE
+            }
+        }
+    }
+
+    override fun startNewChat() {
+        val id = LOCAL_PREFIX + UUID.randomUUID()
+        val conv = Conversation(
+            id = id,
+            title = "New Chat",
+            modelId = _selectedModelId.value,
+            sessionId = id,
+            workspaceUri = defaultWorkspaceUri(),
+            agent = AgentKind.FX
+        )
+        store.currentConversation.value = conv
+        attachedId = id
+        synchronized(lock) { transcripts[id] = FxTranscript(id) }
+        _messages.value = emptyList()
+        _isStreaming.value = false
+        _isLoadingConversation.value = false
+        _conversationError.value = null
+        _queuedMessages.value = emptyList()
+    }
+
+    /** The folder of the fresh chat (nothing sent yet); a chat that exists keeps its own. */
+    fun setWorkspaceOfNewChat(path: String) {
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.FX || path.isBlank() || !isLocalId(conv.id)) return
+        store.currentConversation.value = conv.copy(workspaceUri = HostFileUri.of(path))
+    }
+
+    override fun selectConversation(id: String) {
+        // opening a chat is explicit use: it works after a Stop too (the status panel then shows it running)
+        started = true
+        val conv = conversationOf(id)
+        store.currentConversation.value = conv
+        attachedId = id
+        if (conv.modelId.isNotBlank()) {
+            _selectedModelId.value = conv.modelId
+            syncEfforts()
+        }
+        _conversationError.value = null
+        _isLoadingConversation.value = !isLocalId(id)
+        publishMessages(id)
+        publishRunning()
+        publishQueue()
+        if (isLocalId(id)) {
+            _isLoadingConversation.value = false
+            return
+        }
+        backendScope.launch {
+            try {
+                ensureConnected()
+                openSession(conv)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attachedId == id) _conversationError.value = e.message
+            } finally {
+                if (attachedId == id) _isLoadingConversation.value = false
+            }
+        }
+    }
+
+    /**
+     * Loads [conv]'s ACP session into the running process: its history is replayed as normal updates, then
+     * its config options are read. Returns the ACP session id (a fresh chat keeps its local id until it sends).
+     */
+    private suspend fun openSession(conv: Conversation): String = sessionLock.withLock {
+        val id = conv.id
+        if (isLocalId(id)) return@withLock id
+        if (synchronized(lock) { id in loadedSessions }) {
+            publishConfig(id)
+            return@withLock id
+        }
+        transcriptOf(id).reset(id)
+        val params = buildJsonObject {
+            put("sessionId", id)
+            put("cwd", cwdOf(conv))
+            put("mcpServers", JsonArray(emptyList()))
+        }
+        val canLoad = (agentCapabilities?.get("loadSession") as? JsonPrimitive)?.booleanOrNull == true
+        val canResume = sessionCapabilities?.containsKey("resume") == true
+        val result = when {
+            canLoad -> client.request("session/load", params, 120_000)
+            canResume -> client.request("session/resume", params, 60_000)
+            else -> throw FxRpcException("This fx version cannot reopen chats")
+        }
+        // the replay is complete: its last reply is not still streaming
+        transcriptOf(id).finishTurn()
+        applySessionConfig(id, result)
+        synchronized(lock) { loadedSessions.add(id) }
+        applyRememberedChoice(id)
+        publishMessages(id)
+        id
+    }
+
+    /** A prompt's session: the open one loaded in this connection, a fresh one created (and adopted) first. */
+    private suspend fun ensureSession(conv: Conversation): String {
+        if (!isLocalId(conv.id)) return openSession(conv)
+        return sessionLock.withLock {
+            val localId = conv.id
+            val result = client.request("session/new", buildJsonObject {
+                put("cwd", cwdOf(conv))
+                put("mcpServers", JsonArray(emptyList()))
+            }, 60_000)
+            val sessionId = result.obj().str("sessionId") ?: throw FxRpcException("fx did not name the new session")
+            adoptSession(localId, sessionId)
+            applySessionConfig(sessionId, result)
+            // a fresh session starts on the process default: the pick made in the chat still wins
+            prefs.model.value.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
+            prefs.effort.value.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+            synchronized(lock) { loadedSessions.add(sessionId) }
+            sessionId
+        }
+    }
+
+    /** A fresh chat got its ACP id: the conversation, its transcript and its queue move to it. */
+    private fun adoptSession(localId: String, sessionId: String) {
+        if (localId == sessionId) return
+        val conv = conversationOf(localId)
+        synchronized(lock) {
+            transcripts[sessionId] = (transcripts.remove(localId) ?: FxTranscript(localId)).also { it.retag(sessionId) }
+            queues[sessionId] = queues.remove(localId).orEmpty().toMutableList()
+            chosenModel.remove(localId)?.let { chosenModel[sessionId] = it }
+            if (attachedId == localId) attachedId = sessionId
+            localConversations[sessionId] = conv.copy(id = sessionId, sessionId = sessionId)
+            localConversations.remove(localId)
+            lastServerList = lastServerList.filterNot { it.id == localId }
+        }
+        val current = store.currentConversation.value
+        if (current?.id == localId) store.currentConversation.value = current.copy(id = sessionId, sessionId = sessionId)
+        publishConversations()
+        publishMessages(sessionId)
+        publishQueue()
+    }
+
+    // ------------------------------------------------------------------ config options
+
+    private fun parseConfigOptions(container: JsonElement?): List<FxConfigOption>? {
+        val array = container.obj()?.a("configOptions") ?: return null
+        return array.mapNotNull { it.obj() }.map { option ->
+            FxConfigOption(
+                id = option.str("id").orEmpty(),
+                name = option.str("name").orEmpty(),
+                description = option.str("description").orEmpty(),
+                category = option.str("category").orEmpty(),
+                type = option.str("type").orEmpty(),
+                currentValue = option.str("currentValue").orEmpty(),
+                options = option.a("options").orEmpty().mapNotNull { it.obj() }.map { choice ->
+                    FxConfigChoice(
+                        value = choice.str("value").orEmpty(),
+                        name = choice.str("name") ?: choice.str("value").orEmpty(),
+                        description = choice.str("description").orEmpty()
+                    )
+                }
+            )
+        }.filter { it.id.isNotBlank() }
+    }
+
+    private fun applySessionConfig(sessionId: String, result: JsonElement) {
+        val answer = result.obj() ?: JsonObject(emptyMap())
+        parseConfigOptions(answer)?.let { options ->
+            synchronized(lock) { sessionConfigs[sessionId] = options }
+        }
+        val modesObject = answer.o("modes")
+        val modes = modesObject.a("availableModes").orEmpty().mapNotNull { it.obj() }.map {
+            FxMode(it.str("id").orEmpty(), it.str("name").orEmpty(), it.str("description").orEmpty())
+        }.filter { it.id.isNotBlank() }
+        val modeId = modesObject.str("currentModeId").orEmpty()
+        synchronized(lock) {
+            if (modes.isNotEmpty()) sessionModes[sessionId] = modes
+            if (modeId.isNotBlank()) sessionModeIds[sessionId] = modeId
+        }
+        if (sessionId == attachedId) publishConfig(sessionId)
+    }
+
+    private fun applyConfigOptions(sessionId: String, options: List<FxConfigOption>) {
+        synchronized(lock) { sessionConfigs[sessionId] = options }
+        if (sessionId == attachedId) publishConfig(sessionId)
+    }
+
+    private fun configOf(sessionId: String): List<FxConfigOption> =
+        synchronized(lock) { sessionConfigs[sessionId] }.orEmpty()
+
+    private fun publishConfig(sessionId: String) {
+        val options = configOf(sessionId)
+        val modes = synchronized(lock) { sessionModes[sessionId] }.orEmpty()
+        val modeId = synchronized(lock) { sessionModeIds[sessionId] }.orEmpty()
+        _configOptions.value = options
+        _modes.value = modes
+        if (modeId.isNotBlank()) _modeId.value = modeId
+        val model = options.firstOrNull { it.id == "model" || it.category == "model" }
+        _availableModels.value = model?.options.orEmpty().map {
+            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+        }
+        if (model != null && model.currentValue.isNotBlank()) _selectedModelId.value = model.currentValue
+        val effort = effortOption(options)
+        _efforts.value = effort?.options.orEmpty().map { it.value }
+        if (effort != null && effort.currentValue.isNotBlank()) _effort.value = effort.currentValue
+        syncEfforts()
+    }
+
+    private fun effortOption(options: List<FxConfigOption> = _configOptions.value): FxConfigOption? =
+        options.firstOrNull { it.category == "thought_level" || it.id in EFFORT_IDS }
+
+    private fun syncEfforts() {
+        val list = _efforts.value
+        if (list.isNotEmpty() && _effort.value.isNotBlank() && _effort.value !in list) {
+            _effort.value = list.first()
+        }
+    }
+
+    private suspend fun applyConfigOption(sessionId: String, configId: String, value: String) {
+        if (value.isBlank()) return
+        val result = client.request("session/set_config_option", buildJsonObject {
+            put("sessionId", sessionId)
+            put("configId", configId)
+            put("value", value)
+        }, 30_000)
+        parseConfigOptions(result)?.let { applyConfigOptions(sessionId, it) }
+    }
+
+    /** Puts the chat on the model / effort / mode picked in the app, before its prompt goes. */
+    private suspend fun applyChatConfig(sessionId: String) {
+        // the process holds one provider's key: a loaded chat saved on the other provider follows the selection
+        val providerOption = configOf(sessionId).firstOrNull { it.id == "provider" }
+        val wantedProvider = when (prefs.provider.value) {
+            FxPreferences.PROVIDER_SAIL -> "sail"
+            else -> "nanogpt-custom"
+        }
+        if (providerOption != null && providerOption.currentValue != wantedProvider &&
+            providerOption.options.any { it.value == wantedProvider }
+        ) {
+            runCatching { applyConfigOption(sessionId, "provider", wantedProvider) }
+                .onFailure { _toasts.tryEmit("Could not switch the fx provider: ${it.message}") }
+        }
+        val choice = synchronized(lock) { chosenModel.remove(sessionId) }
+        val model = choice?.first ?: _selectedModelId.value
+        if (model.isNotBlank() && model != currentConfigValue(sessionId, "model")) {
+            runCatching { applyConfigOption(sessionId, "model", model) }
+                .onFailure { _toasts.tryEmit("Could not switch to model $model: ${it.message}") }
+        }
+        val effort = choice?.second ?: _effort.value
+        val effortId = effortOption(configOf(sessionId))?.id.orEmpty()
+        if (!effort.isNullOrBlank() && effortId.isNotBlank() && effort != currentConfigValue(sessionId, effortId)) {
+            runCatching { applyConfigOption(sessionId, effortId, effort) }
+        }
+        val mode = prefs.permissionMode.value
+        val currentMode = synchronized(lock) { sessionModeIds[sessionId] }.orEmpty()
+        if (mode.isNotBlank() && mode != currentMode) {
+            runCatching {
+                client.request("session/set_mode", buildJsonObject {
+                    put("sessionId", sessionId)
+                    put("modeId", mode)
+                }, 30_000)
+                synchronized(lock) { sessionModeIds[sessionId] = mode }
+            }
+        }
+    }
+
+    private fun applyRememberedChoice(sessionId: String) {
+        val choice = synchronized(lock) { chosenModel.remove(sessionId) } ?: return
+        backendScope.launch {
+            if (choice.first.isNotBlank()) runCatching { applyConfigOption(sessionId, "model", choice.first) }
+            choice.second?.takeIf { it.isNotBlank() }?.let { effort ->
+                effortOption(configOf(sessionId))?.id?.takeIf { it.isNotBlank() }?.let { runCatching { applyConfigOption(sessionId, it, effort) } }
+            }
+        }
+    }
+
+    private fun currentConfigValue(sessionId: String, configId: String): String? =
+        configOf(sessionId).firstOrNull { it.id == configId }?.currentValue
+
+    // ------------------------------------------------------------------ models & skills
+
+    fun refreshModels() {
+        backendScope.launch {
+            _isRefreshingModels.value = true
+            try {
+                val id = attachedId
+                if (id != null && !isLocalId(id)) {
+                    ensureConnected()
+                    publishConfig(id)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _conversationError.value = e.message
+            } finally {
+                _isRefreshingModels.value = false
+            }
+        }
+    }
+
+    fun refreshSkills() {
+        skillsJob?.cancel()
+        skillsJob = backendScope.launch {
+            val list = ai.antigem.data.skills.AgentSkillsClient.list(AgentKind.FX).getOrNull() ?: return@launch
+            _appSkills.value = list.skills.filter { it.enabled && it.kind == "skill" }.map { skill ->
+                val name = skill.name.ifBlank { skill.id }
+                SlashCommandItem(
+                    name = name,
+                    command = "/$name",
+                    description = skill.description,
+                    type = "skill",
+                    argumentHint = "What to do"
+                )
+            }
+        }
+    }
+
+    private fun setAgentCommands(array: JsonArray?) {
+        _agentCommands.value = array.orEmpty().mapNotNull { it.obj() }.mapNotNull { command ->
+            val name = command.str("name") ?: return@mapNotNull null
+            SlashCommandItem(
+                name = name,
+                command = "/$name",
+                description = command.str("description").orEmpty(),
+                type = "command",
+                argumentHint = command.o("input").str("hint").orEmpty()
+            )
+        }
+    }
+
+    fun selectModel(modelId: String) {
+        val id = modelId.trim()
+        if (id.isEmpty()) return
+        _selectedModelId.value = id
+        prefs.setModel(id)
+        syncEfforts()
+        store.currentConversation.value?.takeIf { it.agent == AgentKind.FX }?.let {
+            store.currentConversation.value = it.copy(modelId = id)
+        }
+        backendScope.launch {
+            val sid = attachedId ?: return@launch
+            if (isLocalId(sid) || !client.isOpen) return@launch
+            runCatching { applyConfigOption(sid, "model", id) }
+                .onFailure { _toasts.tryEmit("Could not switch the model: ${it.message}") }
+        }
+    }
+
+    fun selectEffort(effort: String) {
+        val value = effort.trim()
+        _effort.value = value
+        prefs.setEffort(value)
+        backendScope.launch {
+            val sid = attachedId ?: return@launch
+            val id = effortOption()?.id.orEmpty()
+            if (id.isBlank() || isLocalId(sid) || !client.isOpen) return@launch
+            runCatching { applyConfigOption(sid, id, value) }
+        }
+    }
+
+    /** Picks the model (and effort) of any chat; applies to its next message (or now, when it is open). */
+    suspend fun switchModelOf(id: String, modelId: String, effort: String? = null): Result<Unit> = runCatching {
+        val model = modelId.trim()
+        if (model.isNotEmpty()) {
+            prefs.setModel(model)
+            _selectedModelId.value = model
+            store.currentConversation.value?.takeIf { it.id == id }?.let { store.currentConversation.value = it.copy(modelId = model) }
+        }
+        if (!effort.isNullOrBlank()) {
+            prefs.setEffort(effort)
+            _effort.value = effort
+        }
+        syncEfforts()
+        if (attachedId == id && client.isOpen && !isLocalId(id)) {
+            if (model.isNotEmpty()) applyConfigOption(id, "model", model)
+            val effortId = effortOption(configOf(id))?.id.orEmpty()
+            if (!effort.isNullOrBlank() && effortId.isNotBlank()) applyConfigOption(id, effortId, effort)
+        } else {
+            synchronized(lock) { chosenModel[id] = model to effort }
+        }
+    }
+
+    // ------------------------------------------------------------------ sending
+
+    override fun sendMessage(content: String) {
+        val attachments = store.attachments.value
+        if (content.isBlank() && attachments.isEmpty()) return
+        val conv = store.currentConversation.value ?: return
+        if (conv.agent != AgentKind.FX) return
+        store.attachments.value = emptyList()
+        sendNow(conv, content, attachments)
+    }
+
+    override fun sendMessage(content: String, attachments: List<ChatAttachment>): Boolean {
+        if (content.isBlank() && attachments.isEmpty()) return false
+        val conv = store.currentConversation.value ?: return false
+        if (conv.agent != AgentKind.FX) return false
+        sendNow(conv, content, attachments)
+        return true
+    }
+
+    private fun sendNow(conv: Conversation, content: String, attachments: List<ChatAttachment>) {
+        val text = content.trim()
+        if (text.isBlank() && attachments.isEmpty()) return
+        // sending is explicit use: it works after a Stop too
+        started = true
+        val title = if (conv.title == "New Chat" || conv.title.isBlank()) {
+            val first = ai.antigem.data.remote.PromptExpansion.collapse(text.ifBlank { "Attachment" })
+                .lines().firstOrNull { it.isNotBlank() }.orEmpty()
+            (first.take(40) + if (first.length > 40) "..." else "").ifBlank { "New Chat" }
+        } else conv.title
+        val updated = conv.copy(title = title, updatedAt = now(), modelId = _selectedModelId.value)
+        store.currentConversation.value = updated
+        _conversationError.value = null
+        val target = attachedId ?: updated.id
+        if (synchronized(lock) { target in running || target in sending }) {
+            queue(target, text, attachments)
+            return
+        }
+        synchronized(lock) { sending.add(target) }
+        backendScope.launch {
+            try {
+                send(updated, text, attachments)
+            } finally {
+                synchronized(lock) { sending.remove(target) }
+            }
+        }
+    }
+
+    private fun queue(id: String, text: String, attachments: List<ChatAttachment>) {
+        synchronized(lock) { queues.getOrPut(id) { mutableListOf() }.add(FxQueued("fxq_" + UUID.randomUUID(), text, attachments)) }
+        publishQueue()
+    }
+
+    /** Sends one prompt and folds its streamed updates in (on [backendScope]). */
+    private suspend fun send(conv: Conversation, text: String, attachments: List<ChatAttachment>) {
+        var sessionId = conv.id
+        var drain = false
+        try {
+            // the prompt shows at once; the ACP session may still have to be made (a fresh chat)
+            transcriptOf(sessionId).onLocalUser(text, attachments)
+            publishMessages(sessionId)
+            ensureConnected()
+            sessionId = ensureSession(conv)
+            // claimed at once: a message sent in the same breath queues instead of making a second session
+            synchronized(lock) { running.add(sessionId) }
+            applyChatConfig(sessionId)
+            val transcript = transcriptOf(sessionId)
+            publishRunning()
+            publishMessages(sessionId)
+            val blocks = promptBlocks(text, attachments)
+            val result = client.request("session/prompt", buildJsonObject {
+                put("sessionId", sessionId)
+                put("prompt", JsonArray(blocks))
+            }, timeoutMs = null)
+            transcript.finishTurn()
+            val stopReason = result.obj().str("stopReason")
+            if (stopReason == "refusal") transcript.addError("fx refused the request", "The model declined this prompt.")
+            drain = stopReason != "cancelled"
+        } catch (e: CancellationException) {
+            transcriptOf(sessionId).finishTurn()
+            throw e
+        } catch (e: Exception) {
+            transcriptOf(sessionId).addError("fx did not answer", e.message ?: "Unknown error")
+        } finally {
+            synchronized(lock) { running.remove(sessionId) }
+            cancelPermissions(sessionId)
+            val forceDrain = synchronized(lock) { drainAfterStop.remove(sessionId) }
+            publishRunning()
+            publishMessages(sessionId)
+            onTurnFinished()
+            if (drain || forceDrain) drainQueue(sessionId)
+        }
+    }
+
+    private fun drainQueue(sessionId: String) {
+        val next = synchronized(lock) { queues[sessionId]?.removeFirstOrNull() }
+        publishQueue()
+        if (next == null) return
+        val conv = conversationOf(sessionId)
+        backendScope.launch { send(conv, next.text, next.attachments) }
+    }
+
+    private suspend fun promptBlocks(text: String, attachments: List<ChatAttachment>): List<JsonObject> {
+        val blocks = ArrayList<JsonObject>()
+        // the app's hidden context (global context, memory) goes in front of what was typed; fx names the chat
+        // after its first lines, so the typed text goes first and the context after it as its own block
+        val lead = LEADING_HIDDEN.find(text)?.value
+        val typed = lead?.let { text.substring(it.length) }
+        if (lead != null && !typed.isNullOrBlank()) {
+            blocks.add(textBlock(typed))
+            blocks.add(textBlock(lead.trim()))
+        } else if (text.isNotBlank()) {
+            blocks.add(textBlock(text))
+        }
+        for (attachment in attachments) attachmentBlocks(attachment, blocks)
+        if (blocks.isEmpty()) blocks.add(textBlock("See the attached file."))
+        return blocks
+    }
+
+    private fun textBlock(text: String): JsonObject = buildJsonObject {
+        put("type", "text")
+        put("text", text)
+    }
+
+    private suspend fun attachmentBlocks(attachment: ChatAttachment, blocks: MutableList<JsonObject>) {
+        val mime = (attachment.mimeType ?: ai.antigem.data.files.AttachedFiles.mimeOf(attachment.name)).orEmpty().lowercase()
+        val base64 = ai.antigem.data.media.InlineMediaStore.base64Of(attachment)
+        val uri = attachment.url?.takeIf { it.startsWith("file:") }
+            ?: attachment.path.takeIf { it.startsWith("/") }?.let { HostFileUri.of(it) }
+            ?: ""
+        if (attachment.reference) {
+            when {
+                uri.isNotBlank() -> blocks.add(resourceLink(uri, attachment.name, mime))
+                !base64.isNullOrBlank() && attachment.isImage -> blocks.add(imageBlock(base64, mime))
+            }
+            return
+        }
+        if (!base64.isNullOrBlank() && (attachment.isImage || mime.startsWith("image/")) && mime in IMAGE_TYPES) {
+            blocks.add(imageBlock(base64, mime))
+            return
+        }
+        if (!base64.isNullOrBlank() && attachment.isAudio && mime.startsWith("audio/")) {
+            blocks.add(buildJsonObject {
+                put("type", "audio")
+                put("data", base64)
+                put("mimeType", mime)
+            })
+            return
+        }
+        val inlineText = if (mime.startsWith("text/") || mime in TEXT_TYPES) withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(attachment.path)
+                if (file.isFile && file.length() <= MAX_INLINE_BYTES) file.readText() else null
+            }.getOrNull()
+        } else null
+        when {
+            inlineText != null && uri.isNotBlank() -> blocks.add(buildJsonObject {
+                put("type", "resource")
+                putJsonObject("resource") {
+                    put("uri", uri)
+                    put("mimeType", mime.ifBlank { "text/plain" })
+                    put("text", inlineText)
+                }
+            })
+            uri.isNotBlank() -> blocks.add(resourceLink(uri, attachment.name, mime))
+            !base64.isNullOrBlank() -> blocks.add(buildJsonObject {
+                put("type", "resource")
+                putJsonObject("resource") {
+                    put("uri", HostFileUri.of(attachment.name))
+                    put("mimeType", mime.ifBlank { "application/octet-stream" })
+                    put("blob", base64)
+                }
+            })
+        }
+    }
+
+    private fun imageBlock(base64: String, mime: String): JsonObject = buildJsonObject {
+        put("type", "image")
+        put("data", base64)
+        put("mimeType", mime.ifBlank { "image/png" })
+    }
+
+    private fun resourceLink(uri: String, name: String, mime: String): JsonObject = buildJsonObject {
+        put("type", "resource_link")
+        put("uri", uri)
+        put("name", name)
+        if (mime.isNotBlank()) put("mimeType", mime)
+    }
+
+    override fun stopStreaming() {
+        val sessionId = attachedId ?: return
+        cancelPermissions(sessionId)
+        // a fresh chat has no ACP session yet: nothing to cancel on the agent
+        if (isLocalId(sessionId)) return
+        client.notify("session/cancel", buildJsonObject { put("sessionId", sessionId) })
+    }
+
+    // ------------------------------------------------------------------ queue
+
+    fun sendQueuedNow(id: String) {
+        val sessionId = attachedId ?: return
+        synchronized(lock) {
+            val list = queues[sessionId] ?: return
+            val found = list.firstOrNull { it.id == id } ?: return
+            list.remove(found)
+            list.add(0, found)
+        }
+        publishQueue()
+        if (synchronized(lock) { sessionId in running }) {
+            synchronized(lock) { drainAfterStop.add(sessionId) }
+            stopStreaming()
+        } else {
+            backendScope.launch { drainQueue(sessionId) }
+        }
+    }
+
+    fun deleteQueued(id: String) {
+        val sessionId = attachedId ?: return
+        synchronized(lock) { queues[sessionId]?.removeAll { it.id == id } }
+        publishQueue()
+    }
+
+    // ------------------------------------------------------------------ messages & actions
+
+    /** Re-sends the prompt the reply [assistantMessageId] answered. */
+    fun regenerate(assistantMessageId: String) {
+        backendScope.launch {
+            if (_isStreaming.value) {
+                _toasts.tryEmit("Stop the reply first")
+                return@launch
+            }
+            val sessionId = attachedId ?: return@launch
+            val user = synchronized(lock) { transcripts[sessionId]?.userMessageBefore(assistantMessageId) } ?: return@launch
+            val conv = store.currentConversation.value ?: return@launch
+            send(conv, user.content, user.attachments)
+        }
+    }
+
+    fun approveTool(toolCall: ToolCall) = answerPermission(toolCall.id) { pending ->
+        pending.options.firstOrNull { it.kind == "allow_once" }?.optionId
+            ?: pending.options.firstOrNull { it.kind.startsWith("allow") }?.optionId
+    }
+
+    fun rejectTool(toolCall: ToolCall, reason: String? = null) {
+        answerPermission(toolCall.id) { pending ->
+            pending.options.firstOrNull { it.kind == "reject_once" }?.optionId
+                ?: pending.options.firstOrNull { it.kind.startsWith("reject") }?.optionId
+        }
+        Log.d(TAG, "rejected ${toolCall.id}: ${reason.orEmpty()}")
+    }
+
+    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
+        answerPermission(toolCall.id) { pending ->
+            responses.firstOrNull()?.selectedOptionIds?.firstOrNull()
+                ?.takeIf { id -> pending.options.any { it.optionId == id } }
+        }
+    }
+
+    fun cancelChoices(toolCall: ToolCall) = answerPermission(toolCall.id) { null }
+
+    /** Messages of a chat that is not open (export, share, memory). */
+    suspend fun loadMessages(id: String): List<ChatMessage> {
+        if (id == attachedId) return _messages.value
+        if (synchronized(lock) { id in running }) return emptyList()
+        // already loaded in this process: its transcript is here (a second process would be refused as busy)
+        val loaded = synchronized(lock) { transcripts[id] }
+        if (loaded != null && synchronized(lock) { id in loadedSessions }) {
+            val messages = loaded.toChatMessages()
+            if (messages.isNotEmpty()) return messages
+        }
+        val temp = FxAcpClient(prefs)
+        return try {
+            temp.connect(prefs.provider.value).getOrThrow()
+            val transcript = FxTranscript(id)
+            coroutineScope {
+                val collector = launch {
+                    temp.events().collect { event ->
+                        when (event) {
+                            is FxIncoming.Notification -> if (event.method == "session/update" && event.params.str("sessionId") == id) {
+                                val update = event.params.o("update") ?: return@collect
+                                when (update.str("sessionUpdate")) {
+                                    "user_message_chunk" -> transcript.onUserChunk(update.str("messageId"), update.o("content"))
+                                    "agent_message_chunk" -> transcript.onAgentChunk(update.o("content"))
+                                    "agent_thought_chunk" -> transcript.onThoughtChunk(update.o("content"))
+                                    "tool_call" -> transcript.onToolCall(update)
+                                    "tool_call_update" -> transcript.onToolCallUpdate(update)
+                                    "plan" -> transcript.onPlan(update)
+                                }
+                            }
+                            is FxIncoming.Request -> temp.respondError(event.id, -32601, "Not supported")
+                            else -> Unit
+                        }
+                    }
+                }
+                try {
+                    temp.request("initialize", initializeParams(), 30_000)
+                    val conv = conversationOf(id)
+                    temp.request("session/load", buildJsonObject {
+                        put("sessionId", id)
+                        put("cwd", cwdOf(conv))
+                        put("mcpServers", JsonArray(emptyList()))
+                    }, 120_000)
+                } finally {
+                    // closing the socket ends the channel; the collector still reads every replayed update
+                    temp.close()
+                }
+                collector.join()
+            }
+            transcript.finishTurn()
+            transcript.toChatMessages()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        } finally {
+            temp.close()
+        }
+    }
+
+    fun renameConversation(id: String, title: String) {
+        val value = title.trim()
+        synchronized(lock) {
+            if (value.isBlank()) customTitles.remove(id) else customTitles[id] = value
+            lastServerList = lastServerList.map { if (it.id == id && value.isNotBlank()) it.copy(title = value) else it }
+        }
+        store.currentConversation.value?.takeIf { it.id == id }?.let {
+            store.currentConversation.value = it.copy(title = value.ifBlank { it.title })
+        }
+        publishConversations()
+    }
+
+    fun setArchived(id: String, archived: Boolean) {
+        synchronized(lock) { if (archived) archivedIds.add(id) else archivedIds.remove(id) }
+        publishConversations()
+    }
+
+    override fun deleteConversation(id: String) {
+        if (store.currentConversation.value?.id == id) startNewChat()
+        backendScope.launch {
+            if (client.isOpen && !isLocalId(id)) {
+                runCatching { client.request("session/close", buildJsonObject { put("sessionId", id) }, 15_000) }
+            }
+            // a permission left waiting for a deleted chat is denied, never left open
+            cancelPermissions(id)
+            synchronized(lock) {
+                deletedIds.add(id)
+                localConversations.remove(id)
+                lastServerList = lastServerList.filterNot { it.id == id }
+                transcripts.remove(id)
+                queues.remove(id)
+                running.remove(id)
+                loadedSessions.remove(id)
+                permissions.entries.removeAll { it.value.sessionId == id }
+            }
+            _pendingPermissions.value = synchronized(lock) { permissions.values.toList() }
+            publishConversations()
+            publishRunning()
+        }
+    }
+
+    override fun forkConversation(id: String) {
+        _toasts.tryEmit("fx chats can't be copied yet")
+    }
+
+    override fun trimToNewest() {
+        val id = attachedId ?: return
+        synchronized(lock) { transcripts[id]?.trimToNewest(TRIM_MESSAGES, TRIM_KEEP) }
+        publishMessages(id)
+    }
+
+    private fun defaultWorkspaceUri(): String {
+        val path = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path.orEmpty()
+        return if (path.isBlank()) "" else HostFileUri.of(path)
+    }
+
+    private fun workspacePath(conv: Conversation): String? =
+        conv.workspaceUri.takeIf { it.isNotBlank() }?.let { HostFileUri.toPath(it) }?.takeIf { it.isNotBlank() }
+
+    /** The session's working folder: the chat's workspace, else the active project, else the bridge's root. */
+    private fun cwdOf(conv: Conversation): String {
+        workspacePath(conv)?.let { return it }
+        // the phone's project path means nothing on a Box: its bridge root is the one path that exists there
+        if (!prefs.isBoxConfigured()) {
+            ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return "/"
+    }
+
+    private fun parseTime(value: String?): Long? =
+        value?.takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+    companion object {
+        private const val TAG = "FxBackend"
+        /** A chat the app made but fx has not named yet (its first message creates the ACP session). */
+        internal const val LOCAL_PREFIX = "fxl_"
+        private const val PERMISSION_TIMEOUT_MS = 10 * 60_000L
+        private const val TRIM_MESSAGES = 80
+        private const val TRIM_KEEP = 40
+        private const val MAX_INLINE_BYTES = 256 * 1024L
+        private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
+        private val TEXT_TYPES = setOf("application/json", "application/xml", "application/javascript", "application/typescript")
+        private val EFFORT_IDS = setOf("effort", "reasoning_effort", "reasoning", "thinking", "thought_level")
+        /** The app's hidden blocks (no visible label) at the start of a prompt. */
+        private val LEADING_HIDDEN = Regex("^(\\s*<antigem-expansion command=\"\">[\\s\\S]*?</antigem-expansion>)+\\s*")
+    }
+}

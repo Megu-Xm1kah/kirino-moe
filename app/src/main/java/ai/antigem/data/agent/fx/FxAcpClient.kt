@@ -1,0 +1,300 @@
+package ai.antigem.data.agent.fx
+
+import ai.antigem.data.agent.dsh.dshApplyAuth
+import ai.antigem.data.agent.dsh.dshRemoteUrl
+import ai.antigem.data.agent.opencode.long
+import ai.antigem.data.agent.opencode.o
+import ai.antigem.data.agent.opencode.obj
+import ai.antigem.data.agent.opencode.str
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+/** The bridge has no fx endpoint (old bridge), has fx turned off, or its URL/token is not configured. */
+class FxUnavailableException(message: String, val disabled: Boolean = false, val outdated: Boolean = false) : Exception(message)
+
+/** fx answered a JSON-RPC error (or the connection closed under a request). */
+class FxRpcException(message: String, val code: Int? = null, val data: JsonElement? = null) : Exception(message)
+
+/** One JSON-RPC object the fx agent sent over the ACP socket (responses are matched by [FxAcpClient]). */
+sealed class FxIncoming {
+    data object Opened : FxIncoming()
+    data class Request(val id: JsonElement, val method: String, val params: JsonObject) : FxIncoming()
+    data class Notification(val method: String, val params: JsonObject) : FxIncoming()
+    data class Closed(val error: String?, val disabled: Boolean = false, val outdated: Boolean = false) : FxIncoming()
+}
+
+/** The ACP JSON dialect: unknown fields are kept out of the way, absent values stay absent. */
+internal val FxJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; isLenient = true }
+
+/** `GET /api/fx/acp?provider=nano|sail` on the bridge, as the WebSocket URL. */
+internal fun fxAcpUrl(base: HttpUrl, provider: String): HttpUrl =
+    dshRemoteUrl(base, "/api/fx/acp", listOf("provider" to FxPreferences.normalizeProvider(provider)))
+
+/** One incoming text frame as an event; a response (it has an id and a result/error) is null, matched by the client. */
+internal fun fxIncomingOf(o: JsonObject): FxIncoming? {
+    val method = o.str("method") ?: return null
+    val id = o["id"]
+    val params = o.o("params") ?: JsonObject(emptyMap())
+    return if (id != null) FxIncoming.Request(id, method, params) else FxIncoming.Notification(method, params)
+}
+
+internal fun parseFxFrame(text: String): FxIncoming? =
+    runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull()?.let { fxIncomingOf(it) }
+
+/**
+ * The ACP side of an fx chat: one authenticated WebSocket to the bridge's `/api/fx/acp` (which runs one fx
+ * process per connection), carrying one raw JSON-RPC object per text frame both ways.
+ *
+ * [request] sends a JSON-RPC request and waits for its answer; [events] publishes what the agent sends on its
+ * own (notifications) and what it asks the client (permission, file system, terminal requests). [respond] answers
+ * an agent request with its own id, unchanged.
+ */
+class FxAcpClient(private val prefs: FxPreferences) {
+    /** One WebSocket and its own event channel: a late callback of an old socket never touches the new one. */
+    private class Conn {
+        val events = Channel<FxIncoming>(Channel.UNLIMITED)
+        val opened = CompletableDeferred<Unit>()
+        @Volatile var socket: WebSocket? = null
+        @Volatile var open = false
+        @Volatile var ended = false
+    }
+
+    private val wsClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    private val nextId = AtomicLong(1)
+    private val pending = ConcurrentHashMap<Long, Pending>()
+    private val connectLock = Mutex()
+
+    private class Pending(val conn: Conn, val deferred: CompletableDeferred<JsonElement>)
+
+    @Volatile private var conn: Conn? = null
+
+    /** Whether a socket is open right now. */
+    val isOpen: Boolean get() = conn?.open == true
+
+    /** What the current connection sends; empty before [connect] and after [close]. */
+    fun events(): Flow<FxIncoming> = conn?.events?.receiveAsFlow() ?: emptyFlow()
+
+    /**
+     * Opens the socket (provider nano or sail picks the fx process on the bridge) and waits until it is up.
+     * A URL/token that is not configured fails with [FxUnavailableException] before dialing.
+     */
+    suspend fun connect(provider: String): Result<Unit> = connectLock.withLock {
+        if (isOpen) return@withLock Result.success(Unit)
+        close()
+        val target = try {
+            val url = prefs.bridgeUrl().toHttpUrlOrNull()
+                ?: throw FxUnavailableException("The fx bridge is not configured: set the server URL and token in Settings.", disabled = true)
+            Triple(url, prefs.bridgeToken(), fxAcpUrl(url, provider).toString().replaceFirst("http", "ws"))
+        } catch (e: FxUnavailableException) {
+            return@withLock Result.failure(e)
+        }
+        val base = target.first
+        val token = target.second
+        val wsUrl = target.third
+        val c = Conn()
+        conn = c
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                c.open = true
+                c.opened.complete(Unit)
+                c.events.trySend(FxIncoming.Opened)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleFrame(c, text)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                finish(c, FxIncoming.Closed(reason.takeIf { it.isNotBlank() }))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
+                val serverError = runCatching { FxJson.parseToJsonElement(body).obj()?.str("error") }.getOrNull()
+                val disabled = response?.code == 503 && body.contains("\"disabled\":true")
+                val outdated = response?.code == 404
+                val hint = when {
+                    disabled -> "fx is turned off on the server"
+                    outdated -> "This server has no fx support yet"
+                    response?.code == 401 -> "The bridge rejected the token (401)"
+                    !serverError.isNullOrBlank() -> serverError
+                    else -> t.message ?: "The fx connection failed"
+                }
+                finish(c, FxIncoming.Closed(hint, disabled = disabled, outdated = outdated))
+            }
+        }
+        val request = if (prefs.isBoxConfigured()) {
+            dshApplyAuth(Request.Builder().url(wsUrl), base, token)
+        } else {
+            // this phone's own bridge: loopback routes need no token
+            Request.Builder().url(wsUrl)
+        }
+        c.socket = wsClient.newWebSocket(request.build(), listener)
+        return@withLock try {
+            withTimeout(CONNECT_TIMEOUT_MS) { c.opened.await() }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            closeConn(c)
+            Result.failure(
+                if (e is FxUnavailableException) e
+                else FxUnavailableException(e.message ?: "Could not connect to the fx bridge")
+            )
+        }
+    }
+
+    /**
+     * Sends one JSON-RPC request and returns its `result` ([JsonNull] when fx sent none).
+     * [timeoutMs] null waits as long as fx takes (a prompt runs until its turn ends).
+     */
+    suspend fun request(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long? = REQUEST_TIMEOUT_MS): JsonElement {
+        val c = conn ?: throw FxRpcException("The fx connection is not open")
+        val socket = c.socket ?: throw FxRpcException("The fx connection is not open")
+        val id = nextId.getAndIncrement()
+        val deferred = CompletableDeferred<JsonElement>()
+        pending[id] = Pending(c, deferred)
+        val frame = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("method", method)
+            put("params", params)
+        }
+        if (!socket.send(frame.toString())) {
+            pending.remove(id)
+            throw FxRpcException("Could not send to fx")
+        }
+        return try {
+            if (timeoutMs == null) deferred.await() else withTimeout(timeoutMs) { deferred.await() }
+        } finally {
+            pending.remove(id)
+        }
+    }
+
+    /** Sends a notification: no id, no answer. */
+    fun notify(method: String, params: JsonObject = JsonObject(emptyMap())) {
+        val socket = conn?.socket ?: return
+        socket.send(buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("method", method)
+            put("params", params)
+        }.toString())
+    }
+
+    /** Answers an agent request ([id] exactly as it came). */
+    fun respond(id: JsonElement, result: JsonElement) {
+        val socket = conn?.socket ?: return
+        socket.send(buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("result", result)
+        }.toString())
+    }
+
+    /** Refuses an agent request (an unsupported capability, a file the app cannot reach). */
+    fun respondError(id: JsonElement, code: Int, message: String) {
+        val socket = conn?.socket ?: return
+        socket.send(buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            putJsonObject("error") {
+                put("code", code)
+                put("message", message)
+            }
+        }.toString())
+    }
+
+    /** Closes the socket (the bridge ends its fx process) and fails every waiting request. */
+    fun close() {
+        val c = conn ?: return
+        conn = null
+        closeConn(c)
+    }
+
+    private fun closeConn(c: Conn) {
+        c.open = false
+        runCatching { c.socket?.close(1000, null) }
+        c.socket = null
+        if (!c.ended) {
+            c.ended = true
+            c.events.close()
+        }
+        if (!c.opened.isCompleted) c.opened.completeExceptionally(FxRpcException("The fx connection was closed"))
+        failPending(c, "The fx connection was closed")
+        if (conn === c) conn = null
+    }
+
+    private fun handleFrame(c: Conn, text: String) {
+        val o = runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull() ?: return
+        val id = (o["id"] as? JsonPrimitive)?.longOrNull
+        if (id != null && (o.containsKey("result") || o.containsKey("error"))) {
+            val waiting = pending.remove(id) ?: return
+            val error = o.o("error")
+            if (error != null) {
+                waiting.deferred.completeExceptionally(
+                    FxRpcException(error.str("message") ?: "fx answered with an error", error.long("code")?.toInt(), error["data"])
+                )
+            } else {
+                waiting.deferred.complete(o["result"] ?: JsonNull)
+            }
+            return
+        }
+        fxIncomingOf(o)?.let { c.events.trySend(it) }
+    }
+
+    /** The socket ended: waiting requests fail, the event flow ends with [closed]. */
+    private fun finish(c: Conn, closed: FxIncoming.Closed) {
+        c.open = false
+        c.socket = null
+        if (!c.ended) {
+            c.ended = true
+            c.events.trySend(closed)
+            c.events.close()
+        }
+        if (!c.opened.isCompleted) c.opened.completeExceptionally(FxRpcException(closed.error ?: "The fx connection closed"))
+        if (conn === c) conn = null
+        failPending(c, closed.error ?: "The fx connection closed")
+    }
+
+    /** Fails only the requests sent on [c]: a late callback of an old socket never touches the new one. */
+    private fun failPending(c: Conn, reason: String) {
+        val error = FxRpcException(reason)
+        for (key in pending.keys.toList()) {
+            val waiting = pending[key] ?: continue
+            if (waiting.conn === c) pending.remove(key)?.deferred?.completeExceptionally(error)
+        }
+    }
+
+    companion object {
+        /** A normal request (initialize, session list, config) answers in seconds; a prompt passes null. */
+        const val REQUEST_TIMEOUT_MS = 60_000L
+        private const val CONNECT_TIMEOUT_MS = 30_000L
+    }
+}
