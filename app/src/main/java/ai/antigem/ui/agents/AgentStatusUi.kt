@@ -77,8 +77,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -591,12 +593,17 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
     val compact = size <= 20.dp
     Box(modifier.size(size)) {
         Box(
-            Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.14f))
-                .border(if (compact) 0.8.dp else 1.dp, accent.copy(alpha = 0.45f), CircleShape)
+            Modifier.size(size).clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(accent.copy(alpha = 0.21f), accent.copy(alpha = 0.07f))
+                    )
+                )
+                .border(if (compact) 0.8.dp else 1.dp, accent.copy(alpha = 0.40f), CircleShape)
                 .clearAndSetSemantics { },
             contentAlignment = Alignment.Center
         ) {
-            AgentGlyph(agent, accent, if (compact) size * 0.64f else size * 0.58f)
+            AgentGlyph(agent, accent, if (compact) size * 0.66f else size * 0.62f)
         }
         if (statusColor != null) {
             Box(
@@ -614,131 +621,187 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
 }
 
 /**
- * The harness's own vector glyph, drawn on a square canvas of [glyphSize] with every coordinate relative
- * to its centre and the shorter side, so the stroke proportions are identical at any size.
+ * The harness's own vector glyph, drawn on a 100x100 normalized square canvas of [glyphSize],
+ * so every path and stroke scales identically from 16dp drawer badges to 60dp status marks.
  */
 @Composable
 private fun AgentGlyph(agent: AgentKind, accent: Color, glyphSize: Dp) {
     val surface = MaterialTheme.colorScheme.surface
     Canvas(Modifier.size(glyphSize)) {
         val u = size.minDimension
+        val ox = (size.width - u) / 2f
+        val oy = (size.height - u) / 2f
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val sw = u * 0.09f
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        fun x(v: Float) = cx + v * u
-        fun y(v: Float) = cy + v * u
+        fun px(v: Float) = ox + (v / 100f) * u
+        fun py(v: Float) = oy + (v / 100f) * u
+        fun s(v: Float) = (v / 100f) * u
         when (agent) {
-            // Antigravity: a sleek A delta-arch with an orbital arc and its satellite dot over the apex.
+            // Antigravity: sculpted smooth rounded A-arch with soft flared feet.
             AgentKind.AGY -> {
-                val a = Path().apply {
-                    moveTo(x(0f), y(-0.40f))
-                    lineTo(x(-0.33f), y(0.36f))
-                    moveTo(x(0f), y(-0.40f))
-                    lineTo(x(0.33f), y(0.36f))
+                val arch = Path().apply {
+                    moveTo(px(22f), py(80f))
+                    cubicTo(px(16f), py(80f), px(14f), py(75f), px(17f), py(69f))
+                    lineTo(px(41f), py(21f))
+                    cubicTo(px(45f), py(13f), px(55f), py(13f), px(59f), py(21f))
+                    lineTo(px(83f), py(69f))
+                    cubicTo(px(86f), py(75f), px(84f), py(80f), px(78f), py(80f))
+                    cubicTo(px(71f), py(80f), px(67f), py(76f), px(64f), py(70f))
+                    cubicTo(px(59f), py(60f), px(56f), py(53f), px(50f), py(53f))
+                    cubicTo(px(44f), py(53f), px(41f), py(60f), px(36f), py(70f))
+                    cubicTo(px(33f), py(76f), px(29f), py(80f), px(22f), py(80f))
+                    close()
                 }
-                drawPath(a, accent, style = stroke)
-                drawLine(
-                    accent, Offset(x(-0.165f), y(0.09f)), Offset(x(0.165f), y(0.09f)),
-                    strokeWidth = sw, cap = StrokeCap.Round
-                )
-                drawArc(
-                    accent.copy(alpha = 0.75f), startAngle = 205f, sweepAngle = 135f, useCenter = false,
-                    topLeft = Offset(x(-0.42f), y(-0.47f)), size = Size(0.84f * u, 0.94f * u),
-                    style = Stroke(width = sw * 0.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawCircle(accent, radius = 0.055f * u, center = Offset(x(0.40f), y(-0.17f)))
+                drawPath(arch, accent)
             }
-            // OpenCode: the layered nested-frame mark, a filled square inside an open double frame.
+            // Claude Code: 12-ray organic asymmetric starburst with tapered rays.
+            AgentKind.CLAUDE -> {
+                val rays = arrayOf(
+                    floatArrayOf(-90f, 42f, 3.1f),
+                    floatArrayOf(-61f, 35f, 2.6f),
+                    floatArrayOf(-32f, 41f, 3.0f),
+                    floatArrayOf(-2f, 36f, 2.7f),
+                    floatArrayOf(27f, 42f, 3.1f),
+                    floatArrayOf(58f, 34f, 2.5f),
+                    floatArrayOf(88f, 41f, 3.0f),
+                    floatArrayOf(118f, 35f, 2.6f),
+                    floatArrayOf(148f, 42f, 3.1f),
+                    floatArrayOf(179f, 36f, 2.7f),
+                    floatArrayOf(209f, 41f, 3.0f),
+                    floatArrayOf(240f, 34f, 2.5f)
+                )
+                val rayStroke = Stroke(width = s(1.8f), join = StrokeJoin.Round)
+                for (ray in rays) {
+                    val rad = Math.toRadians(ray[0].toDouble()).toFloat()
+                    val perp = rad + (Math.PI / 2.0).toFloat()
+                    val tipX = cx + cos(rad) * s(ray[1])
+                    val tipY = cy + sin(rad) * s(ray[1])
+                    val hw = s(ray[2])
+                    val p = Path().apply {
+                        moveTo(cx + cos(perp) * hw, cy + sin(perp) * hw)
+                        lineTo(tipX, tipY)
+                        lineTo(cx - cos(perp) * hw, cy - sin(perp) * hw)
+                        close()
+                    }
+                    drawPath(p, accent)
+                    drawPath(p, accent, style = rayStroke)
+                }
+                drawCircle(accent, radius = s(8.2f), center = Offset(cx, cy))
+            }
+            // OpenCode: sharp architectural outer square frame with two-tone nested inner block.
             AgentKind.OPENCODE -> {
-                drawRoundRect(
-                    accent, topLeft = Offset(x(-0.37f), y(-0.37f)), size = Size(0.74f * u, 0.74f * u),
-                    cornerRadius = CornerRadius(0.15f * u, 0.15f * u),
-                    style = Stroke(width = sw * 1.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val frame = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    moveTo(px(18f), py(18f))
+                    lineTo(px(82f), py(18f))
+                    lineTo(px(82f), py(82f))
+                    lineTo(px(18f), py(82f))
+                    close()
+                    moveTo(px(30f), py(30f))
+                    lineTo(px(30f), py(70f))
+                    lineTo(px(70f), py(70f))
+                    lineTo(px(70f), py(30f))
+                    close()
+                }
+                drawPath(frame, accent)
+                drawRect(
+                    accent.copy(alpha = 0.55f),
+                    topLeft = Offset(px(38f), py(38f)),
+                    size = Size(s(24f), s(24f))
                 )
-                drawRoundRect(
-                    accent, topLeft = Offset(x(-0.16f), y(-0.16f)), size = Size(0.32f * u, 0.32f * u),
-                    cornerRadius = CornerRadius(0.07f * u, 0.07f * u)
+                drawRect(
+                    accent,
+                    topLeft = Offset(px(38f), py(48f)),
+                    size = Size(s(24f), s(14f))
                 )
             }
-            // Codex: six interlocking petals rotated around the centre, the hexagonal knot rosette.
+            // Codex: OpenAI 6-petal interlocking hexagonal blossom.
             AgentKind.CODEX -> {
+                val petal = Path().apply {
+                    moveTo(px(50f), py(38f))
+                    lineTo(px(50f), py(22f))
+                    cubicTo(px(50f), py(13f), px(62f), py(11f), px(69f), py(17f))
+                    cubicTo(px(76f), py(23f), px(74f), py(35f), px(65f), py(39f))
+                    lineTo(px(52f), py(46f))
+                }
+                val petalStroke = Stroke(width = s(6.4f), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 for (i in 0 until 6) {
                     rotate(i * 60f, pivot = Offset(cx, cy)) {
-                        drawOval(
-                            accent, topLeft = Offset(x(-0.14f), y(-0.45f)), size = Size(0.28f * u, 0.48f * u),
-                            style = stroke
-                        )
+                        drawPath(petal, accent, style = petalStroke)
                     }
                 }
             }
-            // DeepSeek Harness: the whale silhouette, head to the left and the fluked tail to the right.
+            // DeepSeek Harness: sculpted whale facing left with sweeping twin-lobed tail fluke.
             AgentKind.DSH -> {
                 val whale = Path().apply {
-                    moveTo(x(-0.42f), y(0.04f))
-                    cubicTo(x(-0.36f), y(-0.26f), x(-0.02f), y(-0.36f), x(0.26f), y(-0.22f))
-                    lineTo(x(0.45f), y(-0.36f))
-                    lineTo(x(0.34f), y(-0.08f))
-                    lineTo(x(0.45f), y(0.12f))
-                    cubicTo(x(0.30f), y(0.24f), x(0.05f), y(0.30f), x(-0.18f), y(0.24f))
-                    cubicTo(x(-0.32f), y(0.20f), x(-0.42f), y(0.14f), x(-0.42f), y(0.04f))
+                    moveTo(px(13f), py(56f))
+                    cubicTo(px(13f), py(36f), px(28f), py(24f), px(48f), py(25f))
+                    cubicTo(px(61f), py(26f), px(70f), py(34f), px(75f), py(43f))
+                    cubicTo(px(80f), py(35f), px(87f), py(28f), px(91f), py(30f))
+                    cubicTo(px(93f), py(31f), px(88f), py(41f), px(83f), py(47f))
+                    cubicTo(px(89f), py(49f), px(94f), py(54f), px(91f), py(57f))
+                    cubicTo(px(88f), py(60f), px(81f), py(55f), px(76f), py(51f))
+                    cubicTo(px(69f), py(65f), px(53f), py(73f), px(35f), py(72f))
+                    cubicTo(px(21f), py(71f), px(13f), py(65f), px(13f), py(56f))
                     close()
                 }
                 drawPath(whale, accent)
                 val fin = Path().apply {
-                    moveTo(x(-0.04f), y(0.22f))
-                    lineTo(x(0.08f), y(0.38f))
-                    lineTo(x(0.16f), y(0.20f))
+                    moveTo(px(40f), py(69f))
+                    cubicTo(px(43f), py(78f), px(52f), py(82f), px(58f), py(78f))
+                    cubicTo(px(54f), py(74f), px(52f), py(69f), px(52f), py(65f))
                     close()
                 }
-                drawPath(fin, accent.copy(alpha = 0.8f))
-                drawCircle(surface, radius = 0.045f * u, center = Offset(x(-0.25f), y(-0.03f)))
+                drawPath(fin, accent.copy(alpha = 0.88f))
+                drawCircle(surface, radius = s(3.8f), center = Offset(px(29f), py(49f)))
             }
-            // Claude Code: the eight-ray sunburst with a solid centre.
-            AgentKind.CLAUDE -> {
-                for (i in 0 until 8) {
-                    val rad = Math.toRadians((i * 45 - 90).toDouble()).toFloat()
-                    val c = cos(rad)
-                    val s = sin(rad)
-                    drawLine(
-                        accent,
-                        Offset(cx + c * 0.13f * u, cy + s * 0.13f * u),
-                        Offset(cx + c * 0.42f * u, cy + s * 0.42f * u),
-                        strokeWidth = sw * 1.3f, cap = StrokeCap.Round
-                    )
-                }
-                drawCircle(accent, radius = 0.085f * u, center = Offset(cx, cy))
-            }
-            // fx: a lowercase f and x monogram.
+            // fx: sharp geometric f with curved top hook + x monogram.
             AgentKind.FX -> {
+                val fStem = Path().apply {
+                    moveTo(px(48f), py(21f))
+                    cubicTo(px(38f), py(20f), px(33f), py(26f), px(32f), py(37f))
+                    lineTo(px(28f), py(79f))
+                }
+                drawPath(fStem, accent, style = Stroke(width = s(8.5f), cap = StrokeCap.Round))
                 drawLine(
-                    accent, Offset(x(-0.26f), y(-0.34f)), Offset(x(-0.26f), y(0.34f)),
-                    strokeWidth = sw, cap = StrokeCap.Round
+                    accent, Offset(px(20f), py(45f)), Offset(px(44f), py(45f)),
+                    strokeWidth = s(8f), cap = StrokeCap.Round
                 )
                 drawLine(
-                    accent, Offset(x(-0.40f), y(-0.10f)), Offset(x(-0.12f), y(-0.10f)),
-                    strokeWidth = sw, cap = StrokeCap.Round
+                    accent, Offset(px(54f), py(43f)), Offset(px(80f), py(77f)),
+                    strokeWidth = s(8.5f), cap = StrokeCap.Round
                 )
                 drawLine(
-                    accent, Offset(x(0.06f), y(-0.10f)), Offset(x(0.36f), y(0.30f)),
-                    strokeWidth = sw, cap = StrokeCap.Round
-                )
-                drawLine(
-                    accent, Offset(x(0.36f), y(-0.10f)), Offset(x(0.06f), y(0.30f)),
-                    strokeWidth = sw, cap = StrokeCap.Round
+                    accent, Offset(px(80f), py(43f)), Offset(px(54f), py(77f)),
+                    strokeWidth = s(8.5f), cap = StrokeCap.Round
                 )
             }
-            // On-device: a smartphone outline with speaker slit and home dot.
+            // On-device: weighted smartphone outline with top pill, 4-point AI star, and gesture bar.
             AgentKind.LOCAL -> {
                 drawRoundRect(
-                    accent, topLeft = Offset(x(-0.20f), y(-0.38f)), size = Size(0.40f * u, 0.76f * u),
-                    cornerRadius = CornerRadius(0.09f * u, 0.09f * u), style = stroke
+                    accent,
+                    topLeft = Offset(px(27f), py(13f)),
+                    size = Size(s(46f), s(74f)),
+                    cornerRadius = CornerRadius(s(11f), s(11f)),
+                    style = Stroke(width = s(7.5f), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 drawLine(
-                    accent, Offset(x(-0.07f), y(-0.26f)), Offset(x(0.07f), y(-0.26f)),
-                    strokeWidth = sw * 0.85f, cap = StrokeCap.Round
+                    accent, Offset(px(43f), py(23f)), Offset(px(57f), py(23f)),
+                    strokeWidth = s(5f), cap = StrokeCap.Round
                 )
-                drawCircle(accent, radius = 0.04f * u, center = Offset(x(0f), y(0.27f)))
+                val star = Path().apply {
+                    moveTo(px(50f), py(37f))
+                    cubicTo(px(51f), py(46f), px(54f), py(49f), px(63f), py(50f))
+                    cubicTo(px(54f), py(51f), px(51f), py(54f), px(50f), py(63f))
+                    cubicTo(px(49f), py(54f), px(46f), py(51f), px(37f), py(50f))
+                    cubicTo(px(46f), py(49f), px(49f), py(46f), px(50f), py(37f))
+                    close()
+                }
+                drawPath(star, accent)
+                drawLine(
+                    accent.copy(alpha = 0.7f), Offset(px(42f), py(77f)), Offset(px(58f), py(77f)),
+                    strokeWidth = s(4.5f), cap = StrokeCap.Round
+                )
             }
         }
     }
