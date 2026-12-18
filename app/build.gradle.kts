@@ -154,6 +154,8 @@ android {
 
     // the glibc runtime of this build's CPU (assets/glibc-min-<abi>.tar.xz)
     sourceSets.getByName("main").assets.srcDir("src/abi/$targetAbi/assets")
+    // kirino-core's JNI library (built by buildKirinoCoreRust; empty with -PskipRust=true)
+    sourceSets.getByName("main").jniLibs.srcDir(project.layout.buildDirectory.dir("intermediates/kirinoCoreJniLibs").get().asFile)
     // a beta release keeps the same "Kirino" name on the home screen (src/beta/res); debug builds stay "Kirino Dev"
     if (isBetaBuild) sourceSets.getByName("release").res.srcDir("src/beta/res")
 
@@ -442,6 +444,40 @@ val compressAgyIdeBridge = tasks.register<Exec>("compressAgyIdeBridge") {
   commandLine("sh", "-c", "xz -6 -T1 -c \"$1\" > \"$2\"", "sh", rawFile.absolutePath, File(binDir, "agy_ide_bridge.xz").absolutePath)
 }
 
+// kirino-core: the Rust Markdown block parser (rust/kirino-core), called through JNI by NativeMarkdown.kt. Its
+// Kotlin bridge falls back to the Kotlin parser when the library is missing (armeabi-v7a, host tests).
+// `-PskipRust=true` leaves it out (the app then always uses the Kotlin parser).
+val skipRust = (findProperty("skipRust") as String?)?.toBoolean() == true
+val kirinoCoreJniLibs = layout.buildDirectory.dir("intermediates/kirinoCoreJniLibs")
+val buildKirinoCoreRust = tasks.register<Exec>("buildKirinoCoreRust") {
+  val rustDir = layout.projectDirectory.dir("../rust/kirino-core").asFile
+  val rustTriple = if (isX86) "x86_64-linux-android" else "aarch64-linux-android"
+  val androidAbi = if (isX86) "x86_64" else "arm64-v8a"
+  val outDir = kirinoCoreJniLibs.get().dir(androidAbi).asFile
+  // Same NDK lookup as buildAgyIdeBridge: ANDROID_NDK_HOME, ANDROID_NDK_LATEST_HOME, then the newest NDK in the SDK.
+  // The linker is only required when the task really runs, so configuring without an NDK still works.
+  val sdkDir: File? = runCatching { androidComponents.sdkComponents.sdkDirectory.get().asFile }.getOrNull()
+  val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
+  val ndkRoots = listOfNotNull(System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_LATEST_HOME")).map(::File) +
+    (sdkDir?.resolve("ndk")?.listFiles()?.sortedByDescending { it.name } ?: emptyList())
+  val clang: File? = ndkRoots.map { File(it, "toolchains/llvm/prebuilt/$host/bin/${rustTriple}24-clang") }.firstOrNull { it.exists() }
+  if (clang != null) {
+    environment("CARGO_TARGET_${rustTriple.uppercase().replace('-', '_')}_LINKER", clang.absolutePath)
+  }
+  workingDir = rustDir
+  doFirst {
+    if (clang == null) {
+      throw GradleException("The kirino-core build needs the Android NDK: install one in ${sdkDir ?: "the SDK"}/ndk or set ANDROID_NDK_HOME")
+    }
+    outDir.mkdirs()
+  }
+  commandLine(
+    "sh", "-c",
+    "cargo build --release --target $rustTriple && " +
+      "cp \"target/$rustTriple/release/libkirino_core.so\" \"$outDir/libkirino_core.so\""
+  )
+}
+
 val copyScriptsToAssets = tasks.register<Copy>("copyScriptsToAssets") {
   from(layout.projectDirectory.file("../scripts/backup_bootstrap.sh")) {
     rename { "backup_bootstrap" }
@@ -466,6 +502,7 @@ val copyScriptsToAssets = tasks.register<Copy>("copyScriptsToAssets") {
 
 tasks.named("preBuild") {
   dependsOn(compressAgyIdeBridge, deleteLegacyLinuxBridgeAsset, copyScriptsToAssets)
+  if (!skipRust) dependsOn(buildKirinoCoreRust)
 }
 
 

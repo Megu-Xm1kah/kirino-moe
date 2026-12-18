@@ -32,6 +32,7 @@ agy_ide_bridge/gemini-server
 gemini-server
 *.exe
 *.test
+rust/kirino-core/target/
 termux-daemon/daemon
 termux-daemon/server
 app/src/main/assets/bin/agy_ide_bridge

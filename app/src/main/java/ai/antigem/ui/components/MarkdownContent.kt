@@ -112,6 +112,7 @@ import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import ai.antigem.data.remote.HubMediaResolver
+import ai.antigem.data.nativecore.NativeMarkdown
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.theme.QuotaGreen
@@ -3446,7 +3447,7 @@ private fun hasOpenFence(lines: List<String>): Boolean {
     return opener > 0
 }
 
-fun parseMarkdownBlocks(
+internal fun parseMarkdownBlocksKotlin(
     rawText: String,
     toolCalls: List<ai.antigem.domain.model.ToolCall> = emptyList()
 ): List<MarkdownBlock> {
@@ -3734,7 +3735,7 @@ fun parseMarkdownBlocks(
             i = details.next
             // text after </details> on its line is markdown of its own (without the reply's tool calls: that parse would
             // add every card it did not place again)
-            if (details.trailing.isNotBlank()) result.addAll(parseMarkdownBlocks(details.trailing))
+            if (details.trailing.isNotBlank()) result.addAll(parseMarkdownBlocksKotlin(details.trailing))
             continue
         }
 
@@ -3960,6 +3961,20 @@ fun parseMarkdownBlocks(
     }
 
     return groupAppFiles(result, lines)
+}
+
+/**
+ * The public block parser: the native Rust core (rust/kirino-core) when its library is available, the Kotlin parser
+ * above otherwise (armeabi-v7a, host JVM tests, or an unexpected native error).
+ */
+fun parseMarkdownBlocks(
+    rawText: String,
+    toolCalls: List<ai.antigem.domain.model.ToolCall> = emptyList()
+): List<MarkdownBlock> {
+    if (NativeMarkdown.isAvailable) {
+        NativeMarkdown.parseBlocks(rawText, toolCalls, ::parseErrorPayloadToBlock)?.let { return it }
+    }
+    return parseMarkdownBlocksKotlin(rawText, toolCalls)
 }
 
 private fun isAppLang(lang: String): Boolean = lang.lowercase() in APP_LANGS

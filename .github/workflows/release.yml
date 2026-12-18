@@ -39,6 +39,16 @@ jobs:
         with:
           go-version-file: 'agy_ide_bridge/go.mod'
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/kirino-core
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
