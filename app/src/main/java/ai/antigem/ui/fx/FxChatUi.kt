@@ -13,7 +13,10 @@ import ai.antigem.ui.agents.ApprovalChoice
 import ai.antigem.ui.agents.ApprovalItem
 
 /**
- * fx's ACP permission requests as approval-panel items.
+ * fx's ACP permission requests for the chat on screen as approval-panel items.
+ *
+ * Only requests of the current session are shown, and every action checks the session again when tapped: a
+ * request left by another chat (or by the chat the user just left) can never be approved from here.
  *
  * The backend's [FxChatBackend.approveTool] answers only a one-time allow (`allow_once`). A permanent allow
  * (`allow_always`) is offered only as its own explicitly named button, answered by [FxChatBackend.submitChoices]
@@ -21,21 +24,26 @@ import ai.antigem.ui.agents.ApprovalItem
  * A request with no allow option offers a deny action instead of a false Allow.
  */
 fun fxApprovalItems(pending: List<FxPendingPermission>, backend: FxChatBackend): List<ApprovalItem> =
-    pending.map { p ->
+    pending.filter { fxIsOnScreen(it, backend.currentConversation.value?.id) }.map { p ->
         // the transcript's card id is what the backend answers permissions by
         val call = p.toToolCall()
         val oneTime = fxOneTimeAllow(p)
         val permanent = fxAlwaysAllow(p)
         val reject = fxRejectOption(p)
+        /** Runs [action] only while [p] is still the open chat's request. */
+        fun guarded(action: () -> Unit): () -> Unit = {
+            if (fxIsOnScreen(p, backend.currentConversation.value?.id)) action()
+        }
         val primary = when {
-            oneTime != null -> ApprovalChoice(L.common.allow) { backend.approveTool(call) }
-            permanent != null -> ApprovalChoice(permanent.name.ifBlank { L.fx.approval.alwaysAllow }) {
+            oneTime != null -> ApprovalChoice(L.common.allow, onClick = guarded { backend.approveTool(call) })
+            permanent != null -> ApprovalChoice(permanent.name.ifBlank { L.fx.approval.alwaysAllow }, onClick = guarded {
                 grantAlways(backend, call, permanent)
-            }
+            })
             // reject only: never show an Allow that cannot work
-            else -> ApprovalChoice(reject?.name?.takeIf { it.isNotBlank() } ?: L.agents.agentApproval.deny) {
-                backend.rejectTool(call, null)
-            }
+            else -> ApprovalChoice(
+                reject?.name?.takeIf { it.isNotBlank() } ?: L.agents.agentApproval.deny,
+                onClick = guarded { backend.rejectTool(call, null) }
+            )
         }
         ApprovalItem(
             key = p.cardId,
@@ -48,7 +56,9 @@ fun fxApprovalItems(pending: List<FxPendingPermission>, backend: FxChatBackend):
             primary = primary,
             // a permanent grant is never a menu default: it is only the explicit button above
             always = emptyList(),
-            onDeny = { feedback -> backend.rejectTool(call, feedback) }
+            onDeny = { feedback ->
+                if (fxIsOnScreen(p, backend.currentConversation.value?.id)) backend.rejectTool(call, feedback)
+            }
         )
     }
 
@@ -67,14 +77,27 @@ private fun grantAlways(backend: FxChatBackend, call: ToolCall, option: FxPermis
 }
 
 /**
- * Allows every waiting fx permission that has a one-time allow (the panel's allow-all). A request offering only
- * a permanent allow stays: it needs its own explicit tap.
+ * Allows every waiting fx permission of the open chat that has a one-time allow (the panel's allow-all).
+ * Requests of other sessions are skipped, and so is a permanent-only allow: it needs its own explicit tap.
  */
-fun fxApproveAll(pending: List<FxPendingPermission>, backend: FxChatBackend) =
-    pending.filter(::fxHasOneTimeAllow).forEach { backend.approveTool(it.toToolCall()) }
+fun fxApproveAll(pending: List<FxPendingPermission>, backend: FxChatBackend) {
+    val sessionId = backend.currentConversation.value?.id
+    pending.filter { fxBulkApprovable(it, sessionId) }.forEach { backend.approveTool(it.toToolCall()) }
+}
 
-fun fxDenyAll(pending: List<FxPendingPermission>, backend: FxChatBackend) =
-    pending.forEach { backend.rejectTool(it.toToolCall()) }
+/** Denies every waiting fx permission of the open chat (the panel's deny-all); other chats are left alone. */
+fun fxDenyAll(pending: List<FxPendingPermission>, backend: FxChatBackend) {
+    val sessionId = backend.currentConversation.value?.id
+    pending.filter { fxIsOnScreen(it, sessionId) }.forEach { backend.rejectTool(it.toToolCall()) }
+}
+
+/** True when [p] belongs to the chat [sessionId] that is open now. */
+internal fun fxIsOnScreen(p: FxPendingPermission, sessionId: String?): Boolean =
+    !sessionId.isNullOrBlank() && p.sessionId == sessionId
+
+/** True when allow-all may answer [p]: it is the open chat's and offers a one-time allow. */
+internal fun fxBulkApprovable(p: FxPendingPermission, sessionId: String?): Boolean =
+    fxIsOnScreen(p, sessionId) && fxHasOneTimeAllow(p)
 
 /** The one-time allow option [FxChatBackend.approveTool] answers; null when there is none. */
 internal fun fxOneTimeAllow(p: FxPendingPermission): FxPermissionOption? =

@@ -2946,7 +2946,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 fxBackend.retryConnections()
                 // the Box changed: drop the connection to the old machine and dial the new one, never reuse it
                 remoteFxBackend.stop()
-                if (isFxEnabled) {
+                // a background machine change follows Auto-connect Cloud; explicit use starts it again
+                if (isFxEnabled && dshPrefs.autoConnectCloud.value) {
                     remoteFxBackend.start()
                     // reload this machine's history (start() only auto-connects when that setting is on)
                     remoteFxBackend.refreshSessions()
@@ -3043,7 +3044,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (isDshEnabled && online && wasOnline == false && dshPrefs.autoConnectCloud.value) dshBackend.retryConnections()
                 if (isFxEnabled && online && wasOnline == false) {
                     fxBackend.retryConnections()
-                    remoteFxBackend.retryConnections()
+                    // the Box is reached in the background only with Auto-connect Cloud on
+                    if (dshPrefs.autoConnectCloud.value) remoteFxBackend.retryConnections()
                 }
                 if (isClaudeEnabled) {
                     if (online && wasOnline == false) {

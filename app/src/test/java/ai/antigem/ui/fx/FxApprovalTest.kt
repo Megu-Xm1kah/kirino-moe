@@ -28,6 +28,8 @@ class FxApprovalTest {
         assertEquals("always", fxAlwaysAllow(p)?.optionId)
         assertFalse(fxIsPermanentAllow(p))
         assertTrue(fxHasOneTimeAllow(p))
+        assertTrue(fxBulkApprovable(p, "session-1"))
+        assertFalse(fxBulkApprovable(p, "another-session"))
     }
 
     @Test fun onlyAPermanentAllowIsMarkedPermanent() {
@@ -36,6 +38,16 @@ class FxApprovalTest {
         assertEquals("always", fxAlwaysAllow(p)?.optionId)
         assertTrue(fxIsPermanentAllow(p))
         assertFalse(fxHasOneTimeAllow(p))
+        // bulk approval never grants a permanent permission
+        assertFalse(fxBulkApprovable(p, "session-1"))
+    }
+
+    @Test fun onlyTheOpenSessionIsOnScreen() {
+        val p = pending(FxPermissionOption("once", "Allow once", "allow_once"))
+        assertTrue(fxIsOnScreen(p, "session-1"))
+        assertFalse(fxIsOnScreen(p, "session-2"))
+        assertFalse(fxIsOnScreen(p, null))
+        assertFalse(fxIsOnScreen(p, " "))
     }
 
     @Test fun aRejectOnlyRequestHasNoAllow() {

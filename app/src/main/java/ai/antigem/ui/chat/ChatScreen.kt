@@ -598,7 +598,11 @@ fun ChatScreen(
     val dshState by viewModel.dshBackend.state.collectAsState()
     val dshStatus by viewModel.dshBackend.status.collectAsState()
     val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
-    val fxPending by viewModel.fxBackendForScreen.pendingPermissions.collectAsState()
+    val fxPendingAll by viewModel.fxBackendForScreen.pendingPermissions.collectAsState()
+    // the panel and its allow-all act on the open chat only, never on a background chat's request
+    val fxPending = remember(fxPendingAll, currentConv?.id) {
+        fxPendingAll.filter { it.sessionId == currentConv?.id }
+    }
     val isFreshNewChat = currentConv == null || currentConv?.title == "New Chat"
     // AGY runs on the Cloud host (or a fresh chat is aimed there): the phone hub's server / sign-in
     // state must not stand in for it (the Box AGY has its own process and auth on the host)
