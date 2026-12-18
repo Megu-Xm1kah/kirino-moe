@@ -159,6 +159,10 @@ type Manager struct {
 	models       []modelInfo
 	currentModel string
 	modelsMu     sync.Mutex // one catalog fetch at a time (it may create a session)
+	// the last successful CLI usage answer, reused for usageTTL
+	usageMu sync.Mutex
+	usage   usageResponse
+	usageAt time.Time
 
 	sessionsMu sync.Mutex
 	sessions   map[string]*session

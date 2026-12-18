@@ -7,14 +7,18 @@ package agy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"gemini-server/pkg/cloudmcp"
+	"gemini-server/pkg/procgroup"
 )
 
 // opTimeout bounds one HTTP operation: a cold agy start plus one ACP call.
@@ -50,6 +54,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "models": models, "current": current})
+	case path == "/usage" && r.Method == http.MethodGet:
+		m.handleUsage(w, r)
 	case path == "/sessions" && r.Method == http.MethodGet:
 		m.handleList(w, r)
 	case path == "/sessions" && r.Method == http.MethodPost:
@@ -79,6 +85,192 @@ func (m *Manager) handleStatus(w http.ResponseWriter) {
 		"version":   version,
 		"logs":      m.recentLogs(20),
 	})
+}
+
+// usageTimeout bounds one usage fetch: two short CLI calls.
+const usageTimeout = 30 * time.Second
+
+// usageTTL is how long a successful usage answer is reused; a variable so
+// tests can expire it.
+var usageTTL = time.Minute
+
+// usageWindow is one quota window: how much is left and when it resets.
+type usageWindow struct {
+	RemainingPercent int     `json:"remainingPercent"`
+	ResetsAt         *string `json:"resetsAt"` // null when the CLI gave no time
+}
+
+// usageGroup is one group of quota windows, e.g. "Gemini Models".
+type usageGroup struct {
+	Title    string                 `json:"title"`
+	FiveHour *usageWindow           `json:"fiveHour,omitempty"`
+	Weekly   *usageWindow           `json:"weekly,omitempty"`
+	Limits   map[string]usageWindow `json:"limits,omitempty"` // unknown limit titles, kept raw
+}
+
+// usageResponse is GET /api/agy/usage.
+type usageResponse struct {
+	Success bool         `json:"success"`
+	Account string       `json:"account,omitempty"`
+	Groups  []usageGroup `json:"groups,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+func (m *Manager) handleUsage(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), usageTimeout)
+	defer cancel()
+	writeJSON(w, http.StatusOK, m.Usage(ctx))
+}
+
+// Usage returns agy's account and quota windows, reusing a fresh answer.
+func (m *Manager) Usage(ctx context.Context) usageResponse {
+	m.usageMu.Lock()
+	cached, at := m.usage, m.usageAt
+	m.usageMu.Unlock()
+	if cached.Success && time.Since(at) < usageTTL {
+		return cached
+	}
+	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+	defer cancel()
+	res := m.fetchUsage(ctx)
+	if res.Success {
+		m.usageMu.Lock()
+		m.usage, m.usageAt = res, time.Now()
+		m.usageMu.Unlock()
+	}
+	return res
+}
+
+// fetchUsage asks the CLI who is signed in and what is left of the quota.
+func (m *Manager) fetchUsage(ctx context.Context) usageResponse {
+	bin, err := m.binary()
+	if err != nil {
+		return usageResponse{Error: err.Error()}
+	}
+	loginOut, err := runAgyCLI(ctx, bin, "login", "--status")
+	if err != nil {
+		return usageResponse{Error: "agy login --status: " + err.Error()}
+	}
+	usageOut, err := runAgyCLI(ctx, bin, "usage")
+	if err != nil {
+		return usageResponse{Error: "agy usage: " + err.Error()}
+	}
+	groups, err := parseAgyUsage(usageOut)
+	if err != nil {
+		return usageResponse{Error: err.Error()}
+	}
+	return usageResponse{Success: true, Account: parseAgyAccount(loginOut), Groups: groups}
+}
+
+// runAgyCLI runs one agy CLI command, bounded by ctx; a variable so tests can
+// fake the CLI.
+var runAgyCLI = func(ctx context.Context, bin string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	procgroup.HideConsole(cmd)
+	cmd.Stdin = nil
+	var out, errOut strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	if err := cmd.Run(); err != nil {
+		if line := cliProblemLine(out.String() + "\n" + errOut.String()); line != "" {
+			return "", fmt.Errorf("%s", line)
+		}
+		return "", fmt.Errorf("agy %s: %w", strings.Join(args, " "), err)
+	}
+	return out.String(), nil
+}
+
+// parseAgyAccount reads the email from "Signed in as <email> (Google OAuth)."
+func parseAgyAccount(out string) string {
+	const prefix = "Signed in as "
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(ansiEscape.ReplaceAllString(raw, ""))
+		i := strings.Index(line, prefix)
+		if i < 0 {
+			continue
+		}
+		rest := line[i+len(prefix):]
+		if j := strings.IndexAny(rest, " \t("); j >= 0 {
+			rest = rest[:j]
+		}
+		return strings.TrimSpace(rest)
+	}
+	return ""
+}
+
+// parseAgyUsage reads `agy usage` lines
+// "<group>\t<limit name>\t<percent>%\t<reset ISO>". Unknown limit names keep
+// their raw title under Limits; a missing reset time stays null.
+func parseAgyUsage(out string) ([]usageGroup, error) {
+	var groups []usageGroup
+	index := map[string]int{}
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(ansiEscape.ReplaceAllString(raw, ""))
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) < 3 {
+			continue // a header or status line, not a quota line
+		}
+		groupTitle := strings.TrimSpace(fields[0])
+		limitTitle := strings.TrimSpace(fields[1])
+		percent, ok := parsePercent(fields[2])
+		if groupTitle == "" || limitTitle == "" || !ok {
+			continue
+		}
+		window := usageWindow{RemainingPercent: percent}
+		if len(fields) > 3 {
+			if reset := strings.TrimSpace(fields[3]); reset != "" {
+				window.ResetsAt = &reset
+			}
+		}
+		gi, ok := index[groupTitle]
+		if !ok {
+			gi = len(groups)
+			index[groupTitle] = gi
+			groups = append(groups, usageGroup{Title: groupTitle})
+		}
+		g := &groups[gi]
+		switch normalizeLimit(limitTitle) {
+		case "fiveHour":
+			g.FiveHour = &window
+		case "weekly":
+			g.Weekly = &window
+		default:
+			if g.Limits == nil {
+				g.Limits = map[string]usageWindow{}
+			}
+			g.Limits[limitTitle] = window
+		}
+	}
+	if len(groups) == 0 {
+		return nil, errors.New("agy usage listed no quota windows")
+	}
+	return groups, nil
+}
+
+// normalizeLimit maps agy's limit titles to the contract's fields; anything
+// else keeps its raw title.
+func normalizeLimit(title string) string {
+	t := strings.ToLower(title)
+	switch {
+	case strings.Contains(t, "five hour") || strings.Contains(t, "5 hour") || strings.Contains(t, "5h"):
+		return "fiveHour"
+	case strings.Contains(t, "weekly") || strings.Contains(t, "week"):
+		return "weekly"
+	}
+	return ""
+}
+
+// parsePercent reads "99%" as 99.
+func parsePercent(s string) (int, bool) {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%"))
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, false
+	}
+	return int(math.Round(v)), true
 }
 
 func (m *Manager) handleList(w http.ResponseWriter, r *http.Request) {

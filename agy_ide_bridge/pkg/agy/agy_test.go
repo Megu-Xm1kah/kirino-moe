@@ -374,6 +374,135 @@ func TestParseModelsCLI(t *testing.T) {
 	}
 }
 
+// fakeCLIAnswer is one faked agy CLI answer.
+type fakeCLIAnswer struct {
+	out string
+	err error
+}
+
+// fakeAgyCLI replaces the CLI runner and returns how many commands ran.
+func fakeAgyCLI(t *testing.T, answers map[string]fakeCLIAnswer) *int {
+	t.Helper()
+	calls := 0
+	old := runAgyCLI
+	runAgyCLI = func(_ context.Context, _ string, args ...string) (string, error) {
+		calls++
+		a, ok := answers[strings.Join(args, " ")]
+		if !ok {
+			return "", errors.New("unexpected agy command: " + strings.Join(args, " "))
+		}
+		return a.out, a.err
+	}
+	t.Cleanup(func() { runAgyCLI = old })
+	return &calls
+}
+
+func TestUsageParsesTheCLI(t *testing.T) {
+	m, _ := newTestManager(t)
+	fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\n"},
+		"usage": {out: "Gemini Models\tWeekly Limit Remaining\t10%\t2026-12-18T23:31:52Z\n" +
+			"Gemini Models\tFive Hour Limit Remaining\t99%\t2026-12-18T03:42:54Z\n" +
+			"Claude and GPT models\tWeekly Limit Remaining\t96%\t2026-12-18T23:32:49Z\n" +
+			"Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"},
+	})
+	res := m.Usage(context.Background())
+	if !res.Success || res.Account != "user@example.com" || len(res.Groups) != 2 {
+		t.Fatalf("Usage() = %+v, want two groups for user@example.com", res)
+	}
+	g := res.Groups[0]
+	if g.Title != "Gemini Models" || g.FiveHour == nil || g.FiveHour.RemainingPercent != 99 ||
+		g.FiveHour.ResetsAt == nil || *g.FiveHour.ResetsAt != "2026-12-18T03:42:54Z" {
+		t.Fatalf("five-hour window = %+v", g.FiveHour)
+	}
+	if g.Weekly == nil || g.Weekly.RemainingPercent != 10 || g.Weekly.ResetsAt == nil {
+		t.Fatalf("weekly window = %+v", g.Weekly)
+	}
+	missing := res.Groups[1].FiveHour
+	if missing == nil || missing.RemainingPercent != 100 || missing.ResetsAt != nil {
+		t.Fatalf("missing reset time = %+v, want null", missing)
+	}
+	if b, _ := json.Marshal(missing); !strings.Contains(string(b), `"resetsAt":null`) {
+		t.Fatalf("missing reset time marshals as %s, want resetsAt null", b)
+	}
+}
+
+func TestUsageKeepsUnknownLimitTitles(t *testing.T) {
+	m, _ := newTestManager(t)
+	fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\n"},
+		"usage":          {out: "Mystery Group\tDaily Limit Remaining\t42%\t\n"},
+	})
+	res := m.Usage(context.Background())
+	if !res.Success || len(res.Groups) != 1 || res.Groups[0].Title != "Mystery Group" {
+		t.Fatalf("Usage() = %+v", res)
+	}
+	w, ok := res.Groups[0].Limits["Daily Limit Remaining"]
+	if !ok || w.RemainingPercent != 42 || w.ResetsAt != nil {
+		t.Fatalf("unknown limit = %+v", res.Groups[0].Limits)
+	}
+}
+
+func TestUsageReportsACLIFailure(t *testing.T) {
+	m, _ := newTestManager(t)
+	fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\n"},
+		"usage":          {err: errors.New("quota backend is unavailable")},
+	})
+	res := m.Usage(context.Background())
+	if res.Success || !strings.Contains(res.Error, "agy usage") || !strings.Contains(res.Error, "quota backend is unavailable") {
+		t.Fatalf("Usage() = %+v, want a clear agy usage error", res)
+	}
+}
+
+func TestUsageCachesASuccess(t *testing.T) {
+	m, _ := newTestManager(t)
+	calls := fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\n"},
+		"usage":          {out: "Gemini Models\tFive Hour Limit Remaining\t99%\t\n"},
+	})
+	oldTTL := usageTTL
+	usageTTL = time.Minute
+	t.Cleanup(func() { usageTTL = oldTTL })
+	for i := 0; i < 2; i++ {
+		if res := m.Usage(context.Background()); !res.Success {
+			t.Fatalf("Usage() = %+v", res)
+		}
+	}
+	if *calls != 2 {
+		t.Fatalf("ran %d CLI commands, want 2 (login and usage once)", *calls)
+	}
+	usageTTL = 0
+	if res := m.Usage(context.Background()); !res.Success {
+		t.Fatalf("Usage() after expiry = %+v", res)
+	}
+	if *calls != 4 {
+		t.Fatalf("ran %d CLI commands after expiry, want 4", *calls)
+	}
+}
+
+func TestHTTPUsage(t *testing.T) {
+	m, _ := newTestManager(t)
+	fakeAgyCLI(t, map[string]fakeCLIAnswer{
+		"login --status": {out: "Signed in as user@example.com (Google OAuth).\n"},
+		"usage":          {out: "Gemini Models\tFive Hour Limit Remaining\t99%\t2026-12-18T03:42:54Z\n"},
+	})
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	res, err := http.Get(srv.URL + "/api/agy/usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out usageResponse
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Success || out.Account != "user@example.com" || len(out.Groups) != 1 || out.Groups[0].FiveHour == nil {
+		t.Fatalf("GET /api/agy/usage = %+v", out)
+	}
+}
+
 func TestContextCancellationKeepsProcess(t *testing.T) {
 	m, _ := newTestManager(t)
 	t.Setenv("AGY_FAKE_SLOW_LIST", "1")
