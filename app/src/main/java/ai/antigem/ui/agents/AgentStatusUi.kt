@@ -1262,7 +1262,7 @@ fun AgentStatusMenu(
         fxNeedsStart
     val showStopAllAction = localBulkActions && localHarnessRunning
     val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
-        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES || it == AgentKind.FX } &&
+        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
         (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
     // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host.
     val showCloudStopAllAction = onCloudTab && cloudEntries.any { it.running }

@@ -57,7 +57,7 @@ class AgentPreferences(context: Context) {
 
         /** Harnesses that run on this phone and can auto-start on launch (DSH is remote, LOCAL runs in-app). */
         val LOCAL_LAUNCH_HARNESSES: List<AgentKind> =
-            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX)
+            listOf(AgentKind.AGY, AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)
 
         private fun key(agent: AgentKind) = "enabled_" + agent.name.lowercase()
 
@@ -101,6 +101,8 @@ class AgentPreferences(context: Context) {
                 if (AgentKind.CLAUDE !in effective) append(" --no-claude")
                 if (AgentKind.OPENCODE !in effective) append(" --no-opencode")
                 if (AgentKind.CODEX !in effective) append(" --no-codex")
+                // fx has no bridge flag: its route is always mounted (the standalone dsh-bridge
+                // rejects unknown flags), so the app applies its launch selection itself.
             }
         }
     }
