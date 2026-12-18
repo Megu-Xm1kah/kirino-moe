@@ -19,12 +19,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -2409,7 +2412,42 @@ fun ChatScreen(
         ai.antigem.ui.components.LocalSnackbarHostState provides snackbarHostState
     ) {
         // the theme's wallpaper behind the whole chat screen (TEST: only a few themes have one, see ThemeExtras)
-        Box(modifier = Modifier.fillMaxSize().themeWallpaper()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .themeWallpaper()
+                // A leftward swipe from the right edge opens the Core panel. Nothing is consumed until the
+                // drag is clearly horizontal and past the threshold, so vertical scrolling, taps and
+                // sideways code blocks keep their own gestures.
+                .pointerInput(coreOpen, showSettingsDialog, showArtifactsDrawer) {
+                    if (coreOpen || showSettingsDialog || showArtifactsDrawer) return@pointerInput
+                    val edgePx = 32.dp.toPx()
+                    val thresholdPx = 48.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (down.position.x < size.width - edgePx) return@awaitEachGesture
+                        var totalX = 0f
+                        var totalY = 0f
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed || change.isConsumed) break
+                            val delta = change.positionChange()
+                            totalX += delta.x
+                            totalY += delta.y
+                            // leftward, past the threshold, and clearly more horizontal than vertical
+                            if (totalX <= -thresholdPx && -totalX > kotlin.math.abs(totalY) * 1.5f) {
+                                change.consume()
+                                statusMenuOpen = false
+                                focusedStatusAgent = null
+                                coreOpen = true
+                                scope.launch { drawerState.close() }
+                                break
+                            }
+                        }
+                    }
+                }
+        ) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 // Keep TalkBack and D-pad focus on the visible page.
@@ -2716,6 +2754,8 @@ fun ChatScreen(
                         ) {
                             // long-press the title: this chat on the home screen (an icon, or a widget)
                             var titleMenuOpen by remember { mutableStateOf(false) }
+                            // opening Core (header button or edge swipe) closes the title menu too
+                            LaunchedEffect(coreOpen) { if (coreOpen) titleMenuOpen = false }
                             // same rule as the long-press below: TalkBack offers it as its long-press action
                             val titleConv = currentConv
                             val canPinTitle = titleConv != null && isChatStarted && !titleConv.readOnly && !isInFloatingWindow

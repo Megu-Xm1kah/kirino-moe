@@ -2,6 +2,7 @@ package ai.antigem.ui.core
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +12,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,13 +66,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import ai.antigem.data.core.CoreEntryKind
 import ai.antigem.data.core.CorePinnedStore
 import ai.antigem.data.core.CoreScope
@@ -138,6 +149,13 @@ fun CoreSidebar(
     var scope by remember { mutableStateOf(CoreScope.PHONE) }
     // The machine the Add pin dialog writes to; null while it is closed.
     var pinScope by remember { mutableStateOf<CoreScope?>(null) }
+    // Swipe right to close: the panel follows the finger, then closes or snaps back. 0 at rest.
+    var swipeOffset by remember { mutableFloatStateOf(0f) }
+    val swipeDrag = rememberDraggableState { delta ->
+        swipeOffset = (swipeOffset + delta).coerceAtLeast(0f)
+    }
+    val swipeClosePx = with(LocalDensity.current) { 64.dp.toPx() }
+    LaunchedEffect(visible) { if (visible) swipeOffset = 0f }
 
     // The stat cache belongs to one open (docs/right-sidebar.md, Refresh rules).
     LaunchedEffect(visible) {
@@ -159,256 +177,296 @@ fun CoreSidebar(
         ciBranch = status?.branch?.takeIf { it.isNotBlank() && it != "HEAD" }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        // min(400.dp, 92%) in portrait, capped at 420.dp on wide windows.
-        val panelWidth = if (maxWidth >= 600.dp) 420.dp else minOf(400.dp, maxWidth * 0.92f)
-        val scrimAlpha by animateFloatAsState(
-            targetValue = if (visible) 0.5f else 0f,
-            animationSpec = tween(220),
-            label = "core_scrim"
-        )
-
-        if (visible || scrimAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = scrimAlpha))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClose
-                    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (visible) 0.5f else 0f,
+        animationSpec = tween(220),
+        label = "core_scrim"
+    )
+    // The panel is its own window while it is open, so an app-level floating overlay (the app switcher pill
+    // on the right edge) can never draw over it. It stays up through the slide-out, then leaves composition.
+    if (visible || scrimAlpha > 0f) {
+        Dialog(
+            onDismissRequest = onClose,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnClickOutside = false
             )
-        }
-
-        AnimatedVisibility(
-            visible = visible,
-            modifier = Modifier.align(Alignment.CenterEnd),
-            enter = slideInHorizontally(animationSpec = tween(260), initialOffsetX = { it }) + fadeIn(tween(180)),
-            exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it }) + fadeOut(tween(160))
         ) {
-            Surface(
-                modifier = Modifier.fillMaxHeight().width(panelWidth),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
-                shadowElevation = 16.dp
-            ) {
-                // Back inside the panel wins over the chat's own Back handlers (it composes after them).
-                BackHandler(enabled = visible, onBack = onClose)
+            // the scrim below is the dim: the window itself stays clear
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            DisposableEffect(window) {
+                window?.setDimAmount(0f)
+                onDispose { }
+            }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                ) {
-                    val snapshot = rememberAgentStatusSnapshot(
-                        entries = entries,
-                        // content only composes while the panel is open (or sliding out)
-                        expanded = true,
-                        cloudTab = scope == CoreScope.LAB,
-                        cloudMachineState = null,
-                        onDismiss = {},
-                        onCodexSignIn = {},
-                        viewModel = viewModel
+            BoxWithConstraints(modifier.fillMaxSize()) {
+                // min(400.dp, 92%) in portrait, capped at 420.dp on wide windows.
+                val panelWidth = if (maxWidth >= 600.dp) 420.dp else minOf(400.dp, maxWidth * 0.92f)
+
+                if (visible || scrimAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = scrimAlpha))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onClose
+                            )
                     )
-                    var refreshKey by remember { mutableIntStateOf(0) }
-                    DisposableEffect(Unit) {
-                        onDispose { CoreStatus.clearCache() }
-                    }
+                }
 
-                    // ------------------------------------------------------------ header
-                    Row(
+                AnimatedVisibility(
+                    visible = visible,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = slideInHorizontally(animationSpec = tween(260), initialOffsetX = { it }) + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it }) + fadeOut(tween(160))
+                ) {
+                    Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(AgentKind.AGY.accent(), AgentKind.CLAUDE.accent())
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Outlined.Hub,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "Core",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (snapshot.liveHarnessCount > 0) Color(0xFF22C55E)
-                                            else MaterialTheme.colorScheme.outline
-                                        )
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (snapshot.liveHarnessCount == 1) "1 harness live"
-                                    else "${snapshot.liveHarnessCount} harnesses live",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        IconButton(onClick = { CoreStatus.clearCache(); refreshKey++ }) {
-                            Icon(Icons.Outlined.Refresh, L.common.refresh, modifier = Modifier.size(19.dp))
-                        }
-                        IconButton(onClick = onClose) {
-                            Icon(Icons.Outlined.Close, L.common.close, modifier = Modifier.size(19.dp))
-                        }
-                    }
-
-                    // ------------------------------------------------------------ scope
-                    if (snapshot.hasCloudBox) {
-                        SegmentedSelector(
-                            options = listOf(CoreScope.PHONE to "Phone", CoreScope.LAB to "kirino-lab"),
-                            selected = scope,
-                            accent = MaterialTheme.colorScheme.primary,
-                            onSelect = { next ->
-                                if (next != scope) {
-                                    scope = next
-                                    CoreStatus.clearCache()
-                                }
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-
-                    // ------------------------------------------------------------ tab bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        CoreTab.entries.forEach { item ->
-                            val selected = item == tab
-                            val tint = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                        else Color.Transparent
-                                    )
-                                    .clickable(role = Role.Tab) { tab = item }
-                                    .padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    item.icon,
-                                    contentDescription = item.label,
-                                    tint = tint,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = item.label,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = tint,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
-
-                    // ------------------------------------------------------------ tab content
-                    // A new scope or a refresh starts the visible tab over; a close disposes it, and with it
-                    // every tab's own state (search text included).
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        val liveChats = remember(conversations) { liveChatsOf(conversations) }
-                        val activityToday = remember(conversations) {
-                            val start = java.time.LocalDate.now()
-                                .atStartOfDay(java.time.ZoneId.systemDefault())
-                                .toInstant()
-                                .toEpochMilli()
-                            ActivityToday(chats = conversations.count { it.createdAt >= start })
-                        }
-                        key(scope, refreshKey) {
-                            when (tab) {
-                                CoreTab.OVERVIEW -> OverviewTab(
-                                    snapshot = snapshot,
-                                    modifier = Modifier.fillMaxSize(),
-                                    scope = scope,
-                                    liveChats = liveChats,
-                                    ciRepo = ciRepo,
-                                    ciBranch = ciBranch,
-                                    refreshKey = refreshKey,
-                                    onOpenAgentsMenu = { agent -> onClose(); onOpenAgentsMenu(agent) },
-                                    onOpenHarnessSettings = { agent -> onClose(); onOpenSettings(settingsSectionFor(agent)) },
-                                    onAddBox = { onClose(); onAddBox() },
-                                    onOpenFile = { path, fileScope, isDir -> onClose(); onOpenFile(path, fileScope, isDir) },
-                                    onQuickRun = { action ->
-                                        // Logs opens the server log; the scripts go to their Run tab, where
-                                        // the exact command is shown and confirmed before anything runs.
-                                        if (action == CoreRunAction.LOGS) {
-                                            onClose()
-                                            onOpenLogs()
-                                        } else {
-                                            tab = CoreTab.RUN
-                                        }
+                            .fillMaxHeight()
+                            .width(panelWidth)
+                            // swipe right to close: follows the finger, then closes or snaps back
+                            .graphicsLayer { translationX = swipeOffset }
+                            .draggable(
+                                state = swipeDrag,
+                                orientation = Orientation.Horizontal,
+                                enabled = visible,
+                                onDragStopped = { velocity ->
+                                    if (swipeOffset > swipeClosePx || velocity > 900f) {
+                                        onClose()
+                                    } else {
+                                        animate(
+                                            initialValue = swipeOffset,
+                                            targetValue = 0f,
+                                            animationSpec = tween(180)
+                                        ) { value, _ -> swipeOffset = value }
                                     }
-                                )
+                                }
+                            ),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)),
+                        shadowElevation = 16.dp
+                    ) {
+                        // Back inside the panel wins over the chat's own Back handlers (it composes after them).
+                        BackHandler(enabled = visible, onBack = onClose)
 
-                                CoreTab.FILES -> FilesTab(
-                                    scope = scope,
-                                    modifier = Modifier.fillMaxSize(),
-                                    refreshKey = refreshKey,
-                                    onOpen = { path, fileScope, isDir -> onClose(); onOpenFile(path, fileScope, isDir) },
-                                    onOpenFolder = { path, fileScope -> onClose(); onOpenFolder(path, fileScope) },
-                                    // the pin dialog floats over the panel, so it stays open behind it
-                                    onAddPin = { pinScope = scope }
-                                )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                        ) {
+                            val snapshot = rememberAgentStatusSnapshot(
+                                entries = entries,
+                                // content only composes while the panel is open (or sliding out)
+                                expanded = true,
+                                cloudTab = scope == CoreScope.LAB,
+                                cloudMachineState = null,
+                                onDismiss = {},
+                                onCodexSignIn = {},
+                                viewModel = viewModel
+                            )
+                            var refreshKey by remember { mutableIntStateOf(0) }
+                            DisposableEffect(Unit) {
+                                onDispose { CoreStatus.clearCache() }
+                            }
 
-                                CoreTab.MEMORY -> MemoryTab(
-                                    onManageMemories = { onClose(); onOpenSettings(SettingsSection.AGENT_MEMORY) },
-                                    onOpenFile = { path -> onClose(); onOpenFile(path, scope, false) },
-                                    onOpenFolder = { path -> onClose(); onOpenFolder(path, scope) },
-                                    modifier = Modifier.fillMaxSize(),
-                                    scope = scope
-                                )
+                            // ------------------------------------------------------------ header
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(AgentKind.AGY.accent(), AgentKind.CLAUDE.accent())
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Hub,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Core",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (snapshot.liveHarnessCount > 0) Color(0xFF22C55E)
+                                                    else MaterialTheme.colorScheme.outline
+                                                )
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (snapshot.liveHarnessCount == 1) "1 harness live"
+                                            else "${snapshot.liveHarnessCount} harnesses live",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { CoreStatus.clearCache(); refreshKey++ }) {
+                                    Icon(Icons.Outlined.Refresh, L.common.refresh, modifier = Modifier.size(19.dp))
+                                }
+                                IconButton(onClick = onClose) {
+                                    Icon(Icons.Outlined.Close, L.common.close, modifier = Modifier.size(19.dp))
+                                }
+                            }
 
-                                CoreTab.ACTIVITY -> ActivityTab(
-                                    modifier = Modifier.fillMaxSize(),
-                                    today = activityToday,
-                                    projectPath = projectPath,
-                                    onOpenChat = { id -> onClose(); onOpenChat(id) }
+                            // ------------------------------------------------------------ scope
+                            if (snapshot.hasCloudBox) {
+                                SegmentedSelector(
+                                    options = listOf(CoreScope.PHONE to "Phone", CoreScope.LAB to "kirino-lab"),
+                                    selected = scope,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                    onSelect = { next ->
+                                        if (next != scope) {
+                                            scope = next
+                                            CoreStatus.clearCache()
+                                        }
+                                    },
+                                    modifier = Modifier.padding(horizontal = 14.dp)
                                 )
+                                Spacer(Modifier.height(6.dp))
+                            }
 
-                                CoreTab.RUN -> RunTab(
-                                    scope = scope,
-                                    modifier = Modifier.fillMaxSize(),
-                                    onOpenLogs = { onClose(); onOpenLogs() },
-                                    onEditScript = { path -> onClose(); onEditScript(path) }
-                                )
+                            // ------------------------------------------------------------ tab bar
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                CoreTab.entries.forEach { item ->
+                                    val selected = item == tab
+                                    val tint = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable(role = Role.Tab) { tab = item }
+                                            .padding(vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            item.icon,
+                                            contentDescription = item.label,
+                                            tint = tint,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = item.label,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = tint,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f))
+
+                            // ------------------------------------------------------------ tab content
+                            // A new scope or a refresh starts the visible tab over; a close disposes it, and with it
+                            // every tab's own state (search text included).
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                val liveChats = remember(conversations) { liveChatsOf(conversations) }
+                                val activityToday = remember(conversations) {
+                                    val start = java.time.LocalDate.now()
+                                        .atStartOfDay(java.time.ZoneId.systemDefault())
+                                        .toInstant()
+                                        .toEpochMilli()
+                                    ActivityToday(chats = conversations.count { it.createdAt >= start })
+                                }
+                                key(scope, refreshKey) {
+                                    when (tab) {
+                                        CoreTab.OVERVIEW -> OverviewTab(
+                                            snapshot = snapshot,
+                                            modifier = Modifier.fillMaxSize(),
+                                            scope = scope,
+                                            liveChats = liveChats,
+                                            ciRepo = ciRepo,
+                                            ciBranch = ciBranch,
+                                            refreshKey = refreshKey,
+                                            onOpenAgentsMenu = { agent -> onClose(); onOpenAgentsMenu(agent) },
+                                            onOpenHarnessSettings = { agent -> onClose(); onOpenSettings(settingsSectionFor(agent)) },
+                                            onAddBox = { onClose(); onAddBox() },
+                                            onOpenFile = { path, fileScope, isDir -> onClose(); onOpenFile(path, fileScope, isDir) },
+                                            onQuickRun = { action ->
+                                                // Logs opens the server log; the scripts go to their Run tab, where
+                                                // the exact command is shown and confirmed before anything runs.
+                                                if (action == CoreRunAction.LOGS) {
+                                                    onClose()
+                                                    onOpenLogs()
+                                                } else {
+                                                    tab = CoreTab.RUN
+                                                }
+                                            }
+                                        )
+
+                                        CoreTab.FILES -> FilesTab(
+                                            scope = scope,
+                                            modifier = Modifier.fillMaxSize(),
+                                            refreshKey = refreshKey,
+                                            onOpen = { path, fileScope, isDir -> onClose(); onOpenFile(path, fileScope, isDir) },
+                                            onOpenFolder = { path, fileScope -> onClose(); onOpenFolder(path, fileScope) },
+                                            // the pin dialog floats over the panel, so it stays open behind it
+                                            onAddPin = { pinScope = scope }
+                                        )
+
+                                        CoreTab.MEMORY -> MemoryTab(
+                                            onManageMemories = { onClose(); onOpenSettings(SettingsSection.AGENT_MEMORY) },
+                                            onOpenFile = { path -> onClose(); onOpenFile(path, scope, false) },
+                                            onOpenFolder = { path -> onClose(); onOpenFolder(path, scope) },
+                                            modifier = Modifier.fillMaxSize(),
+                                            scope = scope
+                                        )
+
+                                        CoreTab.ACTIVITY -> ActivityTab(
+                                            modifier = Modifier.fillMaxSize(),
+                                            today = activityToday,
+                                            projectPath = projectPath,
+                                            onOpenChat = { id -> onClose(); onOpenChat(id) }
+                                        )
+
+                                        CoreTab.RUN -> RunTab(
+                                            scope = scope,
+                                            modifier = Modifier.fillMaxSize(),
+                                            onOpenLogs = { onClose(); onOpenLogs() },
+                                            onEditScript = { path -> onClose(); onEditScript(path) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
