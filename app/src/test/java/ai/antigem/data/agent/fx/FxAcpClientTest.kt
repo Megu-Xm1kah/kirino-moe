@@ -289,6 +289,27 @@ class FxAcpClientTest {
     }
 
     @Test
+    fun phoneBridgeOnlyAcceptsThisPhoneLoopback() {
+        // this phone's bridge: its address, custom port included
+        assertEquals("http://127.0.0.1:1236", fxPhoneBridgeUrl("http://127.0.0.1:1236", false))
+        assertEquals("http://127.0.0.1:4321", fxPhoneBridgeUrl("http://127.0.0.1:4321", false))
+        assertEquals("http://localhost:1236", fxPhoneBridgeUrl(" http://localhost:1236 ", false))
+        assertEquals("http://[::1]:1236", fxPhoneBridgeUrl("http://[::1]:1236", false))
+        // remote mode (a PC, an SSH tunnel or a server) never gets the phone credential, even on loopback
+        assertEquals("", fxPhoneBridgeUrl("http://127.0.0.1:1236", true))
+        // a remote host is refused
+        assertEquals("", fxPhoneBridgeUrl("http://192.168.1.5:1236", false))
+        assertEquals("", fxPhoneBridgeUrl("https://bridge.example.com", false))
+        assertEquals("", fxPhoneBridgeUrl("", false))
+        // loopback hosts only
+        assertTrue(fxIsPhoneHost("127.0.0.1"))
+        assertTrue(fxIsPhoneHost("::1"))
+        assertTrue(fxIsPhoneHost("[::1]"))
+        assertTrue(!fxIsPhoneHost("192.168.1.5"))
+        assertTrue(!fxIsPhoneHost("bridge.example.com"))
+    }
+
+    @Test
     fun configOptions_roundTripForThePickerCache() {
         val options = listOf(FxConfigOption(id = "model", name = "Model", category = "model", currentValue = "m1",
             options = listOf(FxConfigChoice("m1", "M1", "one"))))

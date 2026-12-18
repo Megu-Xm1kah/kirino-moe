@@ -154,6 +154,9 @@ class FxAcpClient(private val prefs: FxPreferences) {
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        // a redirect is never followed with the bridge's credential attached
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val nextId = AtomicLong(1)
@@ -192,9 +195,9 @@ class FxAcpClient(private val prefs: FxPreferences) {
         val base = dial.first
         val token = dial.second
         val wsUrl = dial.third
-        // this phone's bridge authenticates with the framed header (its name encodes the app's token);
-        // a Box uses the bridge token. One snapshot decides reuse: same URL and same auth only.
-        val framed = if (prefs.remote) "" else AuthPreferences.currentFramedHeader
+        // this phone's bridge authenticates with the framed header (its name encodes the app's token), and
+        // only ever to a loopback host; a Box uses the bridge token. One snapshot decides reuse.
+        val framed = if (prefs.remote || !fxIsPhoneHost(base.host)) "" else AuthPreferences.currentFramedHeader
         val target = Target(wsUrl, if (prefs.remote) token else framed, prefs.remote)
         val existing = conn
         if (existing?.open == true && existing.target == target) return@withLock Result.success(Unit)

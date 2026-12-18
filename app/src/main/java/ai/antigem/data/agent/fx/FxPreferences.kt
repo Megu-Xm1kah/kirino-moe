@@ -12,6 +12,28 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
 /**
+ * Loopback only (`127.0.0.1`, `localhost`, `::1`): the address of this phone's own bridge, never a LAN host, a
+ * Box or a tunnel-looking name.
+ */
+internal fun fxIsPhoneHost(host: String): Boolean {
+    val h = host.trim().removePrefix("[").removeSuffix("]").lowercase()
+    return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "0:0:0:0:0:0:0:1"
+}
+
+/**
+ * The phone bridge URL fx may dial: the configured one only while it is this phone's own loopback address and
+ * remote mode (a PC, an SSH tunnel or a server) is off. Anything else is blank - fail closed, so the phone's
+ * credential is never sent to a remote destination and no Box is borrowed. A custom local port is kept.
+ */
+internal fun fxPhoneBridgeUrl(url: String, remoteMode: Boolean): String {
+    if (remoteMode) return ""
+    val candidate = url.trim()
+    if (candidate.isEmpty()) return ""
+    val host = runCatching { java.net.URI(candidate).host }.getOrNull().orEmpty()
+    return if (fxIsPhoneHost(host)) candidate else ""
+}
+
+/**
  * fx choices the app remembers: which provider a new connection runs ([PROVIDER_NANO] or [PROVIDER_SAIL]), the
  * model and effort picked last, and the ACP permission mode.
  *
@@ -36,10 +58,17 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     /** The bridge this instance dials: the Box's for a remote one, this phone's otherwise. Never the other. */
     private fun bridge(): Pair<String, String> {
-        if (!remote) return bridgeFor(false, "", "", AuthPreferences.currentBridgeHttpUrl)
+        if (!remote) return bridgeFor(false, "", "", phoneBridgeUrl())
         val box = boxBridge()
         return bridgeFor(true, box.first, box.second, "")
     }
+
+    /**
+     * This phone's own bridge URL, or blank: a remote-mode URL (PC, SSH tunnel, server) is never dialed with the
+     * phone's credential, even when it looks like loopback.
+     */
+    private fun phoneBridgeUrl(): String =
+        fxPhoneBridgeUrl(AuthPreferences.currentBridgeHttpUrl, AuthPreferences.currentRemoteMode)
 
     fun bridgeUrl(): String = bridge().first
 
