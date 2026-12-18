@@ -1,7 +1,7 @@
 # Kirino working state
-
 - Main checkout `~/projects/kirino`, branch `custom`; the last pushed build is `fa03dbee` (Build APK run `48453819584`).
-- Docs: `docs/MAP.md` (read first), `docs/SPEC.md` (LOCKED), this file (rewrite each session).
+- 2026-12-18 fx through `73439b47` on custom. InstaBox compiled the Android changes and passed 43 focused tests. Astra cleared the last disconnect finding. No push or phone UI test yet.
+- Before cloud chat use, deploy the updated dsh-bridge. Both machines need fx and fx-ds. Cloud Teams tools stay disabled to keep phone credentials local. Test both targets in the signed app.
 
 ## Cloud Desktop, 2026-12-14
 
