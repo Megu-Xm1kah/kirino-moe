@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func setup(t *testing.T) (*Manager, string) {
@@ -33,6 +34,19 @@ func read(t *testing.T, path string) string {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// section is the context text under "### title", up to the next "### " heading.
+func section(text, title string) string {
+	start := strings.Index(text, "### "+title)
+	if start < 0 {
+		return ""
+	}
+	rest := text[start+len("### "+title):]
+	if end := strings.Index(rest, "\n### "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
 }
 
 // writeMemory puts a memory file on disk as an agent or the user would, without the app's Save.
@@ -542,4 +556,128 @@ func TestHistoryNotesShowUndo(t *testing.T) {
 	if text := m.Context(ContextRequest{Project: project, History: true}).Text; !strings.Contains(text, "search all of history/") || !strings.Contains(text, "was removed on purpose") {
 		t.Fatalf("new rules missing:\n%s", text)
 	}
+}
+
+func TestContextInProjectsContainer(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := NewManager(home)
+	container := normPath(filepath.Join(home, "projects"))
+	kirino := filepath.Join(container, "kirino")
+	silly := filepath.Join(container, "sillytavern")
+	for _, d := range []string{kirino, silly} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(project, file, desc, text string) {
+		t.Helper()
+		if _, err := m.Save(SaveRequest{File: file, Scope: "project", Project: project, Description: desc, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(kirino, "palette", "Color palette", "Blue and green.")
+	save(silly, "sampler", "Sampler settings", "Temperature and top-p.")
+	save(silly, "kirino-style", "Kirino style prompt", "It crashes on load.")
+
+	// ~/projects: the child project the prompt names is promoted, its siblings are not dumped.
+	res := m.Context(ContextRequest{Project: container, Message: "fix the kirino theme", Limit: 5})
+	this := section(res.Text, "This project")
+	if !strings.Contains(this, "palette.md") {
+		t.Fatalf("a memory of the named child project should be under This project:\n%s", res.Text)
+	}
+	if strings.Contains(this, "sampler.md") || strings.Contains(this, "kirino-style.md") {
+		t.Fatalf("other projects' memories should not be under This project:\n%s", res.Text)
+	}
+	if strings.Contains(res.Text, "sampler.md") {
+		t.Fatalf("an unrelated sibling project should be left out:\n%s", res.Text)
+	}
+	if !strings.Contains(section(res.Text, "Possibly relevant"), "kirino-style.md") {
+		t.Fatalf("a sibling memory that shares a word should still be listed as possibly relevant:\n%s", res.Text)
+	}
+
+	// an explicit ~/projects/<name> path names the child too.
+	res = m.Context(ContextRequest{Project: container, Message: "check ~/projects/sillytavern settings", Limit: 5})
+	if !strings.Contains(section(res.Text, "This project"), "sampler.md") {
+		t.Fatalf("an explicit child path should promote that project's memories:\n%s", res.Text)
+	}
+
+	// only the exact ~/projects folder is a container: inside a child it is a normal project.
+	res = m.Context(ContextRequest{Project: normPath(kirino), Message: "theme", Limit: 5})
+	if strings.Contains(res.Text, "sampler.md") || strings.Contains(res.Text, "kirino-style.md") {
+		t.Fatalf("a sibling project leaked into a child workspace:\n%s", res.Text)
+	}
+}
+
+func TestContextCustomPathsAndAliases(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := NewManager(home)
+	container := normPath(filepath.Join(home, "projects"))
+	if err := os.MkdirAll(container, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeMemory(t, m, "global/zzz-note.md", "---\ndescription: Compose notes\npaths: [~/projects/kirino, ~/work]\naliases: compose-ui\nupdated: 2026-01-01T00:00:00Z\n---\nNothing about the words.")
+	writeMemory(t, m, "global/newer.md", "---\ndescription: Newer note\nupdated: 2026-02-01T00:00:00Z\n---\nAlso nothing.")
+	listed := func(res ContextResult) bool {
+		return strings.Contains(section(res.Text, "Possibly relevant"), "zzz-note.md")
+	}
+
+	// an alias in the prompt, from the ~/projects container.
+	res := m.Context(ContextRequest{Project: container, Message: "the compose-ui button is broken", Limit: 1})
+	if !listed(res) || strings.Contains(res.Text, "newer.md") {
+		t.Fatalf("an alias match should outrank a newer memory:\n%s", res.Text)
+	}
+
+	// a custom path in the prompt.
+	res = m.Context(ContextRequest{Project: container, Message: "open ~/projects/kirino now", Limit: 1})
+	if !listed(res) {
+		t.Fatalf("a custom path in the prompt should match:\n%s", res.Text)
+	}
+
+	// a custom path that holds the active workspace.
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res = m.Context(ContextRequest{Project: normPath(work), Message: "unrelated words", Limit: 1})
+	if !listed(res) {
+		t.Fatalf("a custom path over the workspace should match:\n%s", res.Text)
+	}
+}
+
+func TestPathsAndAliasesFrontMatter(t *testing.T) {
+	t.Run("inline and comma separated", func(t *testing.T) {
+		mem := parseFile("global/a.md", "---\ndescription: x\npaths: [~/projects/kirino, /srv/a]\naliases: kirino, \"theme ui\"\n---\nBody", time.UnixMilli(0))
+		if strings.Join(mem.Paths, "|") != "~/projects/kirino|/srv/a" {
+			t.Fatalf("bad paths: %q", mem.Paths)
+		}
+		if strings.Join(mem.Aliases, "|") != "kirino|theme ui" {
+			t.Fatalf("bad aliases: %q", mem.Aliases)
+		}
+	})
+	t.Run("comma separated without brackets", func(t *testing.T) {
+		mem := parseFile("global/a.md", "---\npaths: /a, /b\naliases: one,two\n---\nBody", time.UnixMilli(0))
+		if strings.Join(mem.Paths, "|") != "/a|/b" || strings.Join(mem.Aliases, "|") != "one|two" {
+			t.Fatalf("bad lists: %q %q", mem.Paths, mem.Aliases)
+		}
+	})
+	t.Run("old front matter", func(t *testing.T) {
+		mem := parseFile("global/a.md", "---\ndescription: old style\nmode: always\n---\nBody", time.UnixMilli(0))
+		if mem.Paths != nil || mem.Aliases != nil {
+			t.Fatalf("a file without the fields should have none: %q %q", mem.Paths, mem.Aliases)
+		}
+		if mem.Description != "old style" || mem.Mode != ModeAlways || mem.Text != "Body" {
+			t.Fatalf("bad parse: %+v", mem)
+		}
+	})
+	t.Run("INDEX keeps its columns", func(t *testing.T) {
+		m, _ := setup(t)
+		writeMemory(t, m, "global/a.md", "---\ndescription: with paths\npaths: [~/x]\naliases: [y]\n---\nText")
+		m.List()
+		idx := read(t, filepath.Join(m.root, "INDEX.md"))
+		if !strings.Contains(idx, "| Memory | Mode | Description | Updated |") || strings.Contains(idx, "Paths") || strings.Contains(idx, "Aliases") {
+			t.Fatalf("INDEX.md should keep its compact columns:\n%s", idx)
+		}
+	})
 }

@@ -43,18 +43,20 @@ const (
 
 // Memory is one memory file.
 type Memory struct {
-	ID          string `json:"id"`          // path under the memory folder: global/x.md or projects/<dir>/x.md
-	File        string `json:"file"`        // x.md
-	Scope       string `json:"scope"`       // global | project
-	Project     string `json:"project"`     // the project's path (project scope)
-	ProjectDir  string `json:"project_dir"` // the projects/<dir>/ folder (project scope)
-	Mode        string `json:"mode"`        // always | passive
-	Description string `json:"description"` // one line
-	Text        string `json:"text"`
-	Updated     int64  `json:"updated"` // unix ms
-	Agent       string `json:"agent"`   // who saved it: claude, codex, opencode, agy or user
-	Source      string `json:"source"`  // the history file (under the memory folder) of the chat that saved it
-	Path        string `json:"path"`    // absolute path on this machine
+	ID          string   `json:"id"`                // path under the memory folder: global/x.md or projects/<dir>/x.md
+	File        string   `json:"file"`              // x.md
+	Scope       string   `json:"scope"`             // global | project
+	Project     string   `json:"project"`           // the project's path (project scope)
+	ProjectDir  string   `json:"project_dir"`       // the projects/<dir>/ folder (project scope)
+	Mode        string   `json:"mode"`              // always | passive
+	Description string   `json:"description"`       // one line
+	Paths       []string `json:"paths,omitempty"`   // extra paths it is about (front matter paths:)
+	Aliases     []string `json:"aliases,omitempty"` // other names for it (front matter aliases:)
+	Text        string   `json:"text"`
+	Updated     int64    `json:"updated"` // unix ms
+	Agent       string   `json:"agent"`   // who saved it: claude, codex, opencode, agy or user
+	Source      string   `json:"source"`  // the history file (under the memory folder) of the chat that saved it
+	Path        string   `json:"path"`    // absolute path on this machine
 }
 
 // fileChange is one memory file as it was before a block changed it (Prev nil: it did not exist).
@@ -299,6 +301,12 @@ func render(mem *Memory) string {
 	}
 	line("agent", mem.Agent)
 	line("source", mem.Source)
+	if len(mem.Paths) > 0 {
+		line("paths", strings.Join(mem.Paths, ", "))
+	}
+	if len(mem.Aliases) > 0 {
+		line("aliases", strings.Join(mem.Aliases, ", "))
+	}
 	b.WriteString("---\n")
 	b.WriteString(strings.TrimSpace(mem.Text))
 	b.WriteString("\n")
@@ -348,6 +356,10 @@ func parseFile(id, content string, mod time.Time) *Memory {
 					mem.Agent = v
 				case "source":
 					mem.Source = v
+				case "paths":
+					mem.Paths = listValue(v)
+				case "aliases":
+					mem.Aliases = listValue(v)
 				}
 			}
 		}
@@ -360,6 +372,21 @@ func parseFile(id, content string, mod time.Time) *Memory {
 		mem.Updated = mod.UnixMilli()
 	}
 	return mem
+}
+
+// listValue reads a front matter list written inline: [a, b] or a, b (quotes around items are dropped).
+func listValue(v string) []string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+		v = v[1 : len(v)-1]
+	}
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.Trim(strings.TrimSpace(item), `"'`); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func normMode(v, def string) string {

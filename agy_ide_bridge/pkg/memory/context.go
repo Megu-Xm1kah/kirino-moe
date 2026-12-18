@@ -12,6 +12,7 @@ const (
 	defaultLimit  = 10
 	maxLimit      = 50
 	maxAlwaysText = 6000 // characters of "always" memories put in full; the rest are listed as files
+	matchBoost    = 10   // a memory whose custom path/alias or child project the prompt names
 )
 
 // ContextRequest asks for the memory text of a chat's first message.
@@ -35,6 +36,7 @@ type ContextResult struct {
 func (m *Manager) Context(req ContextRequest) ContextResult {
 	project := normPath(req.Project)
 	dir := projectDir(project)
+	container := m.isProjectsDir(project)
 	limit := req.Limit
 	if limit <= 0 {
 		limit = defaultLimit
@@ -50,7 +52,7 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 
 	var always, passive []*Memory
 	for _, mem := range all {
-		if mem.Scope == ScopeProject && (dir == "" || mem.ProjectDir != dir) {
+		if mem.Scope == ScopeProject && (dir == "" || mem.ProjectDir != dir) && !container {
 			continue // another project's
 		}
 		if mem.Mode == ModeAlways {
@@ -59,6 +61,50 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 			passive = append(passive, mem)
 		}
 	}
+	// The project name is part of the query, so memories about this project match it. In ~/projects the
+	// child projects are matched by name instead.
+	query := req.Message
+	if project != "" && !container {
+		query += " " + filepath.Base(project)
+	}
+	words := tokens(query)
+	custom := func(mem *Memory) int {
+		n := 0
+		for _, a := range mem.Aliases {
+			if mentions(req.Message, a) {
+				n++
+			}
+		}
+		for _, p := range mem.Paths {
+			if pathMentioned(p, req.Message, project) {
+				n++
+			}
+		}
+		return n
+	}
+	child := func(mem *Memory) bool {
+		return container && mem.Scope == ScopeProject && mem.ProjectDir != dir &&
+			mentions(req.Message, projectName(mem.ProjectDir, mem.Project))
+	}
+	score := func(mem *Memory) int {
+		s := matchScore(mem, words) + matchBoost*custom(mem)
+		if child(mem) {
+			s += matchBoost
+		}
+		return s
+	}
+
+	// ~/projects holds every project: another project's memories apply only when the prompt names it or they
+	// match its words, never all at once.
+	if container {
+		kept := always[:0]
+		for _, mem := range always {
+			if mem.Scope != ScopeProject || mem.ProjectDir == dir || child(mem) || custom(mem) > 0 {
+				kept = append(kept, mem)
+			}
+		}
+		always = kept
+	}
 	// "always": global ones first, then this project's, newest first in each
 	sort.SliceStable(always, func(i, j int) bool {
 		if always[i].Scope != always[j].Scope {
@@ -66,33 +112,32 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 		}
 		return always[i].Updated > always[j].Updated
 	})
-	// The project name is part of the query, so memories about this project match it.
-	query := req.Message
-	if project != "" {
-		query += " " + filepath.Base(project)
-	}
-	var projectPassive, globalPassive []*Memory
+	var projectPassive, otherPassive []*Memory
 	for _, mem := range passive {
-		if mem.Scope == ScopeProject {
+		switch {
+		case mem.Scope != ScopeProject:
+			otherPassive = append(otherPassive, mem)
+		case !container || mem.ProjectDir == dir || child(mem):
 			projectPassive = append(projectPassive, mem)
-		} else {
-			globalPassive = append(globalPassive, mem)
+		case score(mem) > 0:
+			// a sibling project's memory that shares words with the prompt: listed below, not promoted
+			otherPassive = append(otherPassive, mem)
 		}
 	}
-	rankedProject := rank(projectPassive, query)
-	rankedGlobal := rank(globalPassive, query)
+	rankedProject := order(projectPassive, score)
+	rankedOther := order(otherPassive, score)
 	listedProject := rankedProject
 	if len(listedProject) > limit {
 		listedProject = listedProject[:limit]
 	}
-	listedGlobal := rankedGlobal
-	if len(listedGlobal) > limit {
-		listedGlobal = listedGlobal[:limit]
+	listedOther := rankedOther
+	if len(listedOther) > limit {
+		listedOther = listedOther[:limit]
 	}
 
 	res := ContextResult{
-		Listed: len(listedProject) + len(listedGlobal),
-		More:   len(rankedProject) - len(listedProject) + len(rankedGlobal) - len(listedGlobal),
+		Listed: len(listedProject) + len(listedOther),
+		More:   len(rankedProject) - len(listedProject) + len(rankedOther) - len(listedOther),
 	}
 	root := m.root
 	var b strings.Builder
@@ -133,9 +178,9 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 			fmt.Fprintf(&b, "- %s: %s (%s)\n", mem.ID, oneLine(mem.Description), day(mem.Updated))
 		}
 	}
-	if len(listedGlobal) > 0 {
+	if len(listedOther) > 0 {
 		b.WriteString("\n### Possibly relevant (open a file if it fits the user's request)\n")
-		for _, mem := range listedGlobal {
+		for _, mem := range listedOther {
 			fmt.Fprintf(&b, "- %s: %s (%s)\n", mem.ID, oneLine(mem.Description), day(mem.Updated))
 		}
 	}
@@ -178,29 +223,33 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 	return res
 }
 
-// rank orders memories for a message: word matches first (in the name or description count more than in the text), then
-// the newest.
-func rank(list []*Memory, message string) []*Memory {
-	words := tokens(message)
+// matchScore: how well a memory matches the message's words (in its name or description more than in its text).
+func matchScore(mem *Memory, words map[string]bool) int {
+	if len(words) == 0 {
+		return 0
+	}
+	s := 0
+	head := tokens(strings.TrimSuffix(mem.File, ".md") + " " + mem.Description)
+	body := tokens(mem.Text)
+	for w := range words {
+		if head[w] {
+			s += 3
+		} else if body[w] {
+			s++
+		}
+	}
+	return s
+}
+
+// order sorts memories by score, then this project's before global ones, then the newest.
+func order(list []*Memory, score func(*Memory) int) []*Memory {
 	type scored struct {
 		mem   *Memory
 		score int
 	}
 	out := make([]scored, 0, len(list))
 	for _, mem := range list {
-		s := 0
-		if len(words) > 0 {
-			head := tokens(strings.TrimSuffix(mem.File, ".md") + " " + mem.Description)
-			body := tokens(mem.Text)
-			for w := range words {
-				if head[w] {
-					s += 3
-				} else if body[w] {
-					s++
-				}
-			}
-		}
-		out = append(out, scored{mem, s})
+		out = append(out, scored{mem, score(mem)})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -217,6 +266,74 @@ func rank(list []*Memory, message string) []*Memory {
 		res[i] = s.mem
 	}
 	return res
+}
+
+// rank orders memories for a message: word matches first (in the name or description count more than in the text), then
+// the newest.
+func rank(list []*Memory, message string) []*Memory {
+	words := tokens(message)
+	return order(list, func(mem *Memory) int { return matchScore(mem, words) })
+}
+
+// isProjectsDir: path is the home's projects folder itself (~/projects), the folder that holds every project, rather
+// than one project inside it.
+func (m *Manager) isProjectsDir(path string) bool {
+	if path == "" {
+		return false
+	}
+	home := normPath(filepath.Dir(filepath.Dir(m.root))) // <home>/.antigem/memory
+	return path == filepath.Join(home, "projects")
+}
+
+// mentions: text names word (case-insensitive) as a whole word: "kirino" matches "Kirino's app", not "kirinode".
+func mentions(text, word string) bool {
+	text, word = strings.ToLower(text), strings.ToLower(strings.TrimSpace(word))
+	if word == "" {
+		return false
+	}
+	for from := 0; from < len(text); {
+		i := strings.Index(text[from:], word)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(word)
+		startOK := i == 0 || !wordByte(word[0]) || !wordByte(text[i-1])
+		endOK := end == len(text) || !wordByte(word[len(word)-1]) || !wordByte(text[end])
+		if startOK && endOK {
+			return true
+		}
+		from = end
+	}
+	return false
+}
+
+// wordByte: a byte of a word: an ASCII letter or digit, or part of a multi-byte rune.
+func wordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b >= 0x80
+}
+
+// pathMentioned: the prompt or the workspace names a memory's custom path (as written, absolute, with ~, or by its
+// folder name).
+func pathMentioned(path, message, project string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	abs := normPath(path)
+	if abs == "" {
+		return false
+	}
+	if project != "" && (project == abs || strings.HasPrefix(project, abs+string(filepath.Separator))) {
+		return true
+	}
+	for _, p := range []string{path, abs, shortPath(abs)} {
+		if mentions(message, p) {
+			return true
+		}
+	}
+	base := filepath.Base(abs)
+	return base != "/" && base != "." && mentions(message, base)
 }
 
 // tokens: the distinct words of 3+ letters, lower case, without common words, roughly stemmed.
