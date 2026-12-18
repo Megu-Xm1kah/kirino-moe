@@ -2,6 +2,20 @@
 
 Kirino is an Android app that runs AI agent CLIs in its own Linux environment, with a chat UI, MCP servers, a WebView browser with DevTools automation, a Termux:X11 desktop, and a second virtual screen.
 
+## fx chat
+
+- `agy_ide_bridge/pkg/fx/bridge.go` relays chat messages between the app and fx on the selected machine.
+- `agy_ide_bridge/pkg/fx/bridge_test.go` tests connection checks, message handling and process cleanup.
+- `agy_ide_bridge/cmd/dsh-bridge/fx_route_test.go` checks access to the cloud route.
+- `data/agent/fx/FxAcpClient.kt` carries requests and replies over a WebSocket.
+- `data/agent/fx/FxChatBackend.kt` manages conversations, approvals, team context and cancellation.
+- `data/agent/fx/FxPreferences.kt` selects the phone or cloud address and stores shared provider choices.
+- `data/agent/fx/FxTranscript.kt` converts live and replayed events to chat messages.
+- `ui/fx/FxChatUi.kt` provides fx chat controls.
+- `ui/fx/FxSettingsScreen.kt` shows connection status and provider and permission settings.
+- `app/src/test/java/ai/antigem/data/agent/fx/FxAcpClientTest.kt` checks messages, machine selection and team session setup.
+- `app/src/test/java/ai/antigem/data/agent/fx/FxTranscriptTest.kt` checks transcript rendering data.
+
 ## Modules and folders
 
 - `:app` in `app/` contains the Android manifest, Kotlin and Compose code, resources, assets, and protobuf definitions.
