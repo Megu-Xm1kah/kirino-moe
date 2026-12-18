@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -101,13 +102,46 @@ internal fun fxModeAction(requested: String, current: String, available: List<St
 internal fun fxModeOf(options: List<FxConfigOption>): String? =
     options.firstOrNull { it.id == "mode" || it.category == "mode" }?.currentValue?.takeIf { it.isNotBlank() }
 
+private val FX_EFFORT_IDS = setOf("effort", "reasoning_effort", "reasoning", "thinking", "thought_level")
+
+/** The reasoning effort option, when this fx advertises one (0.0.20 does not: effort is a launch flag there). */
+internal fun fxEffortOption(options: List<FxConfigOption>): FxConfigOption? =
+    options.firstOrNull { it.category == "thought_level" || it.id in FX_EFFORT_IDS }
+
+/**
+ * The cached options as the picker shows them before a session: the app's saved model (only when this
+ * provider lists it), effort and permission mode become their option values; everything else is kept.
+ */
+internal fun fxOptionsForPicker(
+    cached: List<FxConfigOption>,
+    model: String,
+    effort: String,
+    mode: String
+): List<FxConfigOption> = cached.map { option ->
+    when {
+        option.id == "model" || option.category == "model" ->
+            if (model.isNotBlank() && option.options.any { it.value == model }) option.copy(currentValue = model) else option
+        option.id == "mode" || option.category == "mode" -> option.copy(currentValue = mode)
+        option.category == "thought_level" || option.id in FX_EFFORT_IDS ->
+            if (effort.isNotBlank() && option.options.any { it.value == effort }) option.copy(currentValue = effort) else option
+        else -> option
+    }
+}
+
+/** The mode list a config option carries (used when a session sends no separate modes object). */
+internal fun modesFromOptions(options: List<FxConfigOption>): List<FxMode> =
+    options.firstOrNull { it.id == "mode" || it.category == "mode" }?.options.orEmpty()
+        .map { FxMode(it.value, it.name, it.description) }
+
 /** How usable the fx bridge is, as the chat and settings show it. */
 enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
 
 /** One choice of an ACP config option (provider, model, mode…). */
+@Serializable
 data class FxConfigChoice(val value: String, val name: String, val description: String = "")
 
 /** One ACP config option a session advertises (`configOptions` of session/new and session/load). */
+@Serializable
 data class FxConfigOption(
     val id: String,
     val name: String,
@@ -174,24 +208,33 @@ class FxChatBackend(
     /** The provider new processes run with (nano or sail). */
     val provider: StateFlow<String> = prefs.provider
 
-    /** Switches the provider; the next connection runs the other fx process. */
+    /**
+     * Switches the provider. The next connection runs the other fx process, but a turn that is running is
+     * never cancelled for it: the connection is replaced when the last turn ends. The picker shows the new
+     * provider's cached options at once (no connection is opened here).
+     */
     fun setProvider(value: String) {
         val next = FxPreferences.normalizeProvider(value)
         val changed = prefs.currentProvider() != next
         prefs.setProvider(next)
         if (!changed) return
+        // model ids belong to a provider: the next session publishes its own
+        _selectedModelId.value = ""
+        publishCachedOptions()
         backendScope.launch {
-            val sid = attachedId
-            if (sid != null && synchronized(lock) { sid in running }) {
-                client.notify("session/cancel", buildJsonObject { put("sessionId", sid) })
+            if (synchronized(lock) { running.isNotEmpty() }) {
+                synchronized(lock) { providerReconnectPending = true }
+                return@launch
             }
-            cancelPermissions(null)
-            disconnect()
-            _availableModels.value = emptyList()
-            // model ids belong to a provider: the next session publishes its own
-            _selectedModelId.value = ""
-            _state.value = FxState.IDLE
+            reconnectForProvider()
         }
+    }
+
+    /** Drops the old provider's process and state (called only when nothing runs). */
+    private fun reconnectForProvider() {
+        cancelPermissions(null)
+        disconnect()
+        _state.value = FxState.IDLE
     }
 
     private val _configOptions = MutableStateFlow<List<FxConfigOption>>(emptyList())
@@ -242,6 +285,8 @@ class FxChatBackend(
     @Volatile private var started = false
     @Volatile private var initialized = false
     @Volatile private var attachedId: String? = null
+    /** The provider the open connection was made with (a switch may already be saved for the next one). */
+    @Volatile private var connectedProvider: String = ""
     private var eventJob: Job? = null
     private var listJob: Job? = null
     private var skillsJob: Job? = null
@@ -249,6 +294,8 @@ class FxChatBackend(
     private val transcripts = HashMap<String, FxTranscript>()
     private val loadedSessions = HashSet<String>()
     private val running = HashSet<String>()
+    /** A provider switch came while a turn ran: reconnect when it ends (never cancel it). */
+    private var providerReconnectPending = false
     /** Chats with a send already being prepared (the ACP session is being made): a second message queues. */
     private val sending = HashSet<String>()
     private val drainAfterStop = HashSet<String>()
@@ -314,6 +361,7 @@ class FxChatBackend(
         synchronized(lock) {
             running.clear()
             drainAfterStop.clear()
+            providerReconnectPending = false
             transcripts.clear()
             loadedSessions.clear()
             queues.clear()
@@ -372,6 +420,7 @@ class FxChatBackend(
         client.failUnsettled("The fx connection was closed")
         eventJob?.cancel(); eventJob = null
         initialized = false
+        connectedProvider = ""
         agentCapabilities = null
         sessionCapabilities = null
         synchronized(lock) { loadedSessions.clear() }
@@ -381,6 +430,9 @@ class FxChatBackend(
 
     private suspend fun ensureConnected() {
         sessionLock.withLock {
+            // A running turn keeps its process: never replace the connection under it (a provider or
+            // machine switch waits until it ends, so no reply is cancelled by accident).
+            if (client.isOpen && synchronized(lock) { running.isNotEmpty() }) return
             val before = client.connectionId
             _state.value = FxState.CHECKING
             client.connect(prefs.currentProvider()).onFailure { e ->
@@ -393,6 +445,7 @@ class FxChatBackend(
             }
             val changed = client.connectionId != before
             if (changed) {
+                connectedProvider = prefs.currentProvider()
                 // a new process (machine, provider or auth changed) holds no sessions and no options:
                 // nothing from the old one may answer for it
                 synchronized(lock) {
@@ -455,6 +508,7 @@ class FxChatBackend(
 
     private fun onConnectionClosed(closed: FxIncoming.Closed) {
         initialized = false
+        connectedProvider = ""
         synchronized(lock) {
             loadedSessions.clear()
             sessionModes.clear()
@@ -733,6 +787,8 @@ class FxChatBackend(
         _isLoadingConversation.value = false
         _conversationError.value = null
         _queuedMessages.value = emptyList()
+        // the picker of the fresh chat: this provider's last known options (no connection is made)
+        publishCachedOptions()
     }
 
     /** The folder of the fresh chat (nothing sent yet); a chat that exists keeps its own. */
@@ -785,6 +841,7 @@ class FxChatBackend(
         publishQueue()
         if (isLocalId(id)) {
             _isLoadingConversation.value = false
+            publishCachedOptions()
             return
         }
         backendScope.launch {
@@ -1008,10 +1065,47 @@ class FxChatBackend(
         _efforts.value = effort?.options.orEmpty().map { it.value }
         if (effort != null && effort.currentValue.isNotBlank()) _effort.value = effort.currentValue
         syncEfforts()
+        // the picker of the next chat on this provider starts from this list
+        if (options.isNotEmpty()) prefs.saveConfig(connectedProvider.ifBlank { prefs.currentProvider() }, options)
+    }
+
+    /**
+     * The picker before a session exists: the last options this provider advertised, with the app's saved
+     * model / effort / permission mode as their values. It opens no connection (a fresh chat never wakes
+     * a sleeping Box by itself).
+     */
+    private fun publishCachedOptions() {
+        val cached = prefs.cachedConfig()
+        if (cached.isEmpty()) {
+            _configOptions.value = emptyList()
+            // fx always offers these three modes (verified live on 0.0.20), so the mode pill works at once
+            _modes.value = FxPreferences.MODES.map { FxMode(it, it) }
+            _modeId.value = prefs.currentPermissionMode()
+            val savedModel = prefs.currentModel()
+            _availableModels.value = savedModel.takeIf { it.isNotBlank() }
+                ?.let { listOf(AiModel(id = it, displayName = it, family = ModelFamily.OTHER, key = it)) }
+                .orEmpty()
+            savedModel.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
+            _efforts.value = emptyList()
+            return
+        }
+        val options = fxOptionsForPicker(cached, prefs.currentModel(), prefs.currentEffort(), prefs.currentPermissionMode())
+        _configOptions.value = options
+        _modes.value = modesFromOptions(options)
+        _modeId.value = options.firstOrNull { it.id == "mode" }?.currentValue.orEmpty()
+        val model = options.firstOrNull { it.id == "model" || it.category == "model" }
+        _availableModels.value = model?.options.orEmpty().map {
+            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+        }
+        model?.currentValue?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
+        val effort = effortOption(options)
+        _efforts.value = effort?.options.orEmpty().map { it.value }
+        effort?.currentValue?.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+        syncEfforts()
     }
 
     private fun effortOption(options: List<FxConfigOption> = _configOptions.value): FxConfigOption? =
-        options.firstOrNull { it.category == "thought_level" || it.id in EFFORT_IDS }
+        fxEffortOption(options)
 
     private fun syncEfforts() {
         val list = _efforts.value
@@ -1100,19 +1194,13 @@ class FxChatBackend(
 
     // ------------------------------------------------------------------ models & skills
 
+    /** Re-reads the picker: the open session's options, or the cached ones. It never opens a connection. */
     fun refreshModels() {
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
                 val id = attachedId
-                if (id != null && !isLocalId(id)) {
-                    ensureConnected()
-                    publishConfig(id)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _conversationError.value = e.message
+                if (id != null && !isLocalId(id) && client.isOpen) publishConfig(id) else publishCachedOptions()
             } finally {
                 _isRefreshingModels.value = false
             }
@@ -1175,6 +1263,31 @@ class FxChatBackend(
             val id = effortOption()?.id.orEmpty()
             if (id.isBlank() || isLocalId(sid) || !client.isOpen) return@launch
             runCatching { applyConfigOption(sid, id, value) }
+        }
+    }
+
+    /**
+     * Picks the ACP permission mode (ask, auto, full-access). It applies now when a session is open, and to
+     * the next session otherwise; it never opens a connection.
+     */
+    fun selectMode(modeId: String) {
+        val id = modeId.trim()
+        if (id.isEmpty()) return
+        if (id in FxPreferences.MODES) prefs.setPermissionMode(id)
+        _modeId.value = id
+        backendScope.launch {
+            val sid = attachedId ?: return@launch
+            if (isLocalId(sid) || !client.isOpen) return@launch
+            runCatching {
+                client.request("session/set_mode", buildJsonObject {
+                    put("sessionId", sid)
+                    put("modeId", id)
+                }, 30_000)
+            }.onSuccess {
+                synchronized(lock) { sessionModeIds[sid] = id }
+            }.onFailure {
+                _toasts.tryEmit("Could not switch the permission mode: ${it.message}")
+            }
         }
     }
 
@@ -1291,6 +1404,14 @@ class FxChatBackend(
             publishRunning()
             publishMessages(sessionId)
             onTurnFinished()
+            // a provider switch waited for this turn: replace the connection now, without cancelling anything
+            val reconnect = synchronized(lock) {
+                if (running.isEmpty() && providerReconnectPending) {
+                    providerReconnectPending = false
+                    true
+                } else false
+            }
+            if (reconnect) reconnectForProvider()
             if (drain || forceDrain) drainQueue(sessionId)
         }
     }
@@ -1638,7 +1759,6 @@ class FxChatBackend(
         private const val MAX_INLINE_BYTES = 256 * 1024L
         private val IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
         private val TEXT_TYPES = setOf("application/json", "application/xml", "application/javascript", "application/typescript")
-        private val EFFORT_IDS = setOf("effort", "reasoning_effort", "reasoning", "thinking", "thought_level")
         /** The app's hidden blocks (no visible label) at the start of a prompt. */
         private val LEADING_HIDDEN = Regex("^(\\s*<antigem-expansion command=\"\">[\\s\\S]*?</antigem-expansion>)+\\s*")
 

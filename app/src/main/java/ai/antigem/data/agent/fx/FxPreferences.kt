@@ -7,6 +7,9 @@ import ai.antigem.data.preferences.AuthPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 
 /**
  * fx choices the app remembers: which provider a new connection runs ([PROVIDER_NANO] or [PROVIDER_SAIL]), the
@@ -72,6 +75,9 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         _model.value = value
     }
 
+    /** The model as saved now (see [currentProvider]). */
+    fun currentModel(): String = prefs.getString(KEY_MODEL, "").orEmpty()
+
     private val _effort = MutableStateFlow(prefs.getString(KEY_EFFORT, "").orEmpty())
     /** The reasoning effort picked last; blank = the model's default. Applied only when fx advertises an effort option. */
     val effort: StateFlow<String> = _effort.asStateFlow()
@@ -81,6 +87,9 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         prefs.edit().putString(KEY_EFFORT, value).apply()
         _effort.value = value
     }
+
+    /** The effort as saved now (see [currentProvider]). */
+    fun currentEffort(): String = prefs.getString(KEY_EFFORT, "").orEmpty()
 
     private val _permissionMode = MutableStateFlow(normalizeMode(prefs.getString(KEY_PERMISSION_MODE, null)))
     /**
@@ -98,6 +107,37 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     /** The permission mode as saved now (see [currentProvider]). */
     fun currentPermissionMode(): String = normalizeMode(prefs.getString(KEY_PERMISSION_MODE, null))
 
+    // ---- the last option list a provider advertised (the picker before any session exists)
+
+    private val configLock = Any()
+    private val cachedConfigs = HashMap<String, List<FxConfigOption>>()
+
+    /**
+     * The options the last session on [provider] advertised, or empty when none ran yet. fx 0.0.20 has no
+     * `session/options`, so this cache is what fills the model picker of a chat before its first message.
+     */
+    fun cachedConfig(provider: String = currentProvider()): List<FxConfigOption> {
+        val key = normalizeProvider(provider)
+        synchronized(configLock) {
+            cachedConfigs[key]?.let { return it }
+            val raw = prefs.getString(KEY_CONFIG_PREFIX + key, null) ?: return emptyList()
+            val list = runCatching {
+                FxJson.decodeFromString(ListSerializer(FxConfigOption.serializer()), raw)
+            }.getOrDefault(emptyList())
+            cachedConfigs[key] = list
+            return list
+        }
+    }
+
+    /** Remembers a session's options for the next chat on [provider] (lists are provider-specific). */
+    fun saveConfig(provider: String, options: List<FxConfigOption>) {
+        if (options.isEmpty()) return
+        val key = normalizeProvider(provider)
+        synchronized(configLock) { cachedConfigs[key] = options }
+        val raw = FxJson.encodeToString(ListSerializer(FxConfigOption.serializer()), options)
+        prefs.edit().putString(KEY_CONFIG_PREFIX + key, raw).apply()
+    }
+
     companion object {
         const val PROVIDER_NANO = "nano"
         const val PROVIDER_SAIL = "sail"
@@ -113,6 +153,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
         private const val KEY_PERMISSION_MODE = "permission_mode"
+        private const val KEY_CONFIG_PREFIX = "config_"
 
         /**
          * The bridge URL and token for one instance: a remote one takes only the Box's, a phone one only this

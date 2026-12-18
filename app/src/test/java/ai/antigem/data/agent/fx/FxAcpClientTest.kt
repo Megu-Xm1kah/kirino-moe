@@ -1,5 +1,8 @@
 package ai.antigem.data.agent.fx
 
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -236,5 +239,49 @@ class FxAcpClientTest {
         inbox.forget(3L)
         assertTrue(inbox.failPending { true }.isEmpty())
         assertTrue(inbox.dropSettling().isEmpty())
+    }
+
+    @Test
+    fun pickerOptions_useTheSavedChoicesOnlyWhenListed() {
+        val cached = listOf(
+            FxConfigOption(id = "model", name = "Model", category = "model", currentValue = "default",
+                options = listOf(FxConfigChoice("m1", "M1"), FxConfigChoice("m2", "M2"))),
+            FxConfigOption(id = "mode", name = "Mode", category = "mode", currentValue = "ask",
+                options = listOf(FxConfigChoice("ask", "Ask"), FxConfigChoice("full-access", "Full access"))),
+            FxConfigOption(id = "effort", name = "Effort", category = "thought_level", currentValue = "low",
+                options = listOf(FxConfigChoice("low", "Low"), FxConfigChoice("high", "High")))
+        )
+        val picked = fxOptionsForPicker(cached, model = "m2", effort = "high", mode = "ask")
+        assertEquals("m2", picked.first { it.id == "model" }.currentValue)
+        assertEquals("high", picked.first { it.id == "effort" }.currentValue)
+        assertEquals("ask", picked.first { it.id == "mode" }.currentValue)
+        // a model this provider does not list stays as it was
+        assertEquals("default", fxOptionsForPicker(cached, model = "other", effort = "", mode = "ask")
+            .first { it.id == "model" }.currentValue)
+    }
+
+    @Test
+    fun noEffortOptionIsInvented() {
+        // fx 0.0.20 advertises provider, model and mode only
+        assertNull(fxEffortOption(listOf(FxConfigOption(id = "provider", category = "model_config"), FxConfigOption(id = "model", category = "model"))))
+        val withEffort = listOf(FxConfigOption(id = "thinking", name = "Thinking", category = "thought_level",
+            currentValue = "low", options = listOf(FxConfigChoice("low", "Low"))))
+        assertEquals("thinking", fxEffortOption(withEffort)?.id)
+    }
+
+    @Test
+    fun modes_comeFromTheModeOptionWhenTheModesObjectIsMissing() {
+        val options = listOf(FxConfigOption(id = "mode", category = "mode", currentValue = "ask",
+            options = listOf(FxConfigChoice("ask", "Ask"), FxConfigChoice("full-access", "Full access"))))
+        assertEquals(listOf("ask", "full-access"), modesFromOptions(options).map { it.id })
+        assertTrue(modesFromOptions(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun configOptions_roundTripForThePickerCache() {
+        val options = listOf(FxConfigOption(id = "model", name = "Model", category = "model", currentValue = "m1",
+            options = listOf(FxConfigChoice("m1", "M1", "one"))))
+        val raw = FxJson.encodeToString(ListSerializer(FxConfigOption.serializer()), options)
+        assertEquals(options, FxJson.decodeFromString(ListSerializer(FxConfigOption.serializer()), raw))
     }
 }
