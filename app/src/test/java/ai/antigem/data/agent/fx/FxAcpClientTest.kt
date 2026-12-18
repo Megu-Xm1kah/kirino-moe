@@ -281,6 +281,16 @@ class FxAcpClientTest {
     }
 
     @Test
+    fun onlyTheVisibleChatIsReattached() {
+        // the same chat, before or after it got its ACP id
+        assertTrue(fxIsVisibleSession("s1", "s1", "fxl_1"))
+        assertTrue(fxIsVisibleSession("fxl_1", "s1", "fxl_1"))
+        // another chat, or none, is never taken over
+        assertTrue(!fxIsVisibleSession("s2", "s1", "fxl_1"))
+        assertTrue(!fxIsVisibleSession(null, "s1", "fxl_1"))
+    }
+
+    @Test
     fun pinnedDefaultModelFollowsTheProvider() {
         assertEquals("deepseek/deepseek-v4.1-flash-1214:thinking", fxPinnedDefaultModel("nano"))
         assertEquals("deepseek-ai/DeepSeek-V4.1-Flash-1214", fxPinnedDefaultModel("sail"))

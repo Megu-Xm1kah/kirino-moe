@@ -143,6 +143,10 @@ internal fun modesFromOptions(options: List<FxConfigOption>): List<FxMode> =
     options.firstOrNull { it.id == "mode" || it.category == "mode" }?.options.orEmpty()
         .map { FxMode(it.value, it.name, it.description) }
 
+/** Whether a turn of [sessionId] (made from [previousId]) belongs to the chat on screen: never another chat's. */
+internal fun fxIsVisibleSession(visibleId: String?, sessionId: String, previousId: String): Boolean =
+    visibleId != null && (visibleId == sessionId || visibleId == previousId)
+
 /** How usable the fx bridge is, as the chat and settings show it. */
 enum class FxState { IDLE, CHECKING, READY, OFFLINE, DISABLED, OUTDATED, ERROR }
 
@@ -227,10 +231,10 @@ class FxChatBackend(
         val next = FxPreferences.normalizeProvider(value)
         val changed = prefs.currentProvider() != next
         prefs.setProvider(next)
-        if (!changed) return
-        // model ids belong to a provider: the next session publishes its own
-        _selectedModelId.value = ""
+        // the picker follows at once (each provider has its own model and effort), even when another
+        // instance already saved the switch
         publishCachedOptions()
+        if (!changed) return
         backendScope.launch {
             if (synchronized(lock) { running.isNotEmpty() }) {
                 synchronized(lock) { providerReconnectPending = true }
@@ -356,7 +360,7 @@ class FxChatBackend(
             _state.value = FxState.IDLE
             return
         }
-        _state.value = FxState.CHECKING
+        // the state is driven by the connection attempt itself (CHECKING then READY/OFFLINE)
         refreshSessions()
     }
 
@@ -474,7 +478,11 @@ class FxChatBackend(
                 eventJob?.cancel()
                 eventJob = backendScope.launch { client.events().collect { handleIncoming(it) } }
             }
-            if (initialized && !changed) return
+            if (initialized && !changed) {
+                // the healthy connection was reused: CHECKING was only for a dial, restore the real state
+                _state.value = FxState.READY
+                return
+            }
             initialized = false
             try {
                 val init = client.request("initialize", initializeParams(), 30_000).obj()
@@ -914,8 +922,8 @@ class FxChatBackend(
             adoptSession(localId, sessionId)
             applySessionConfig(sessionId, result)
             // a fresh session starts on the process default: the pick made in the chat still wins
-            prefs.model.value.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
-            prefs.effort.value.takeIf { it.isNotBlank() }?.let { _effort.value = it }
+            prefs.currentModel().takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
+            prefs.currentEffort().takeIf { it.isNotBlank() }?.let { _effort.value = it }
             synchronized(lock) { loadedSessions.add(sessionId) }
             sessionId
         }
@@ -1097,7 +1105,7 @@ class FxChatBackend(
             _configOptions.value = emptyList()
             // fx always offers these three modes (verified live on 0.0.20), so the mode pill works at once
             _modes.value = FxPreferences.MODES.map { FxMode(it, it) }
-            _modeId.value = prefs.currentPermissionMode()
+            _modeId.value = prefs.permissionMode.value
             val savedModel = prefs.currentModel()
             // a real model, never a placeholder: the pinned launcher default when nothing was picked
             val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider()) }
@@ -1106,7 +1114,7 @@ class FxChatBackend(
             _efforts.value = emptyList()
             return
         }
-        val options = fxOptionsForPicker(cached, prefs.currentModel(), prefs.currentEffort(), prefs.currentPermissionMode())
+        val options = fxOptionsForPicker(cached, prefs.currentModel(), prefs.currentEffort(), prefs.permissionMode.value)
         _configOptions.value = options
         _modes.value = modesFromOptions(options)
         _modeId.value = options.firstOrNull { it.id == "mode" }?.currentValue.orEmpty()
@@ -1180,7 +1188,7 @@ class FxChatBackend(
             }
         }
         // mode last, and fail closed: a switch that did not happen aborts the prompt instead of running wider
-        val mode = prefs.currentPermissionMode()
+        val mode = prefs.permissionMode.value
         val currentMode = synchronized(lock) { sessionModeIds[sessionId] }.orEmpty()
         val available = synchronized(lock) { sessionModes[sessionId] }.orEmpty().map { it.id }
         when (fxModeAction(mode, currentMode, available)) {
@@ -1389,15 +1397,17 @@ class FxChatBackend(
         var sessionId = conv.id
         var drain = false
         try {
-            // the prompt shows at once; the ACP session may still have to be made (a fresh chat)
-            transcriptOf(sessionId).onLocalUser(text, attachments)
-            publishMessages(sessionId)
             ensureConnected()
+            // the session is made or its history replayed first, so the prompt below is never wiped by it
             sessionId = ensureSession(conv)
+            // the chat on screen keeps showing this turn after a stop, a restart or a detach
+            val visible = store.currentConversation.value?.id
+            if (fxIsVisibleSession(visible, sessionId, conv.id)) attachedId = sessionId
             // claimed at once: a message sent in the same breath queues instead of making a second session
             synchronized(lock) { running.add(sessionId) }
             applyChatConfig(sessionId)
             val transcript = transcriptOf(sessionId)
+            transcript.onLocalUser(text, attachments)
             publishRunning()
             publishMessages(sessionId)
             val blocks = promptBlocks(text, attachments, takePersonaForPrompt(sessionId))

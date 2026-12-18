@@ -104,6 +104,9 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     /** Whether a bridge can be dialed at all (a remote instance needs a configured Box). */
     fun isBridgeConfigured(): Boolean = bridgeUrl().isNotBlank()
 
+    // the old global slots move to the provider that was current before any flow reads them
+    init { migrateLegacyChoices() }
+
     private val _provider = MutableStateFlow(normalizeProvider(prefs.getString(KEY_PROVIDER, null)))
     /** The provider new fx processes run with: [PROVIDER_NANO] or [PROVIDER_SAIL]. */
     val provider: StateFlow<String> = _provider.asStateFlow()
@@ -112,41 +115,44 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         val provider = normalizeProvider(value)
         prefs.edit().putString(KEY_PROVIDER, provider).apply()
         _provider.value = provider
+        // every provider keeps its own model and effort
+        _model.value = currentModel()
+        _effort.value = currentEffort()
     }
 
     /** The provider as saved now: the phone and Box instances share one file, so a flow can lag behind it. */
     fun currentProvider(): String = normalizeProvider(prefs.getString(KEY_PROVIDER, null))
 
-    private val _model = MutableStateFlow(prefs.getString(KEY_MODEL, "").orEmpty())
-    /** The ACP model id picked last; blank = the agent's own choice. */
+    private val _model = MutableStateFlow(currentModel())
+    /** The ACP model id picked last for the current provider; blank = the agent's own choice. */
     val model: StateFlow<String> = _model.asStateFlow()
 
     fun setModel(id: String) {
         val value = id.trim()
-        prefs.edit().putString(KEY_MODEL, value).apply()
+        prefs.edit().putString(KEY_MODEL_PREFIX + currentProvider(), value).apply()
         _model.value = value
     }
 
-    /** The model as saved now (see [currentProvider]). */
-    fun currentModel(): String = prefs.getString(KEY_MODEL, "").orEmpty()
+    /** The model saved for the current provider, read live (a model id belongs to one provider). */
+    fun currentModel(): String = prefs.getString(KEY_MODEL_PREFIX + currentProvider(), "").orEmpty()
 
-    private val _effort = MutableStateFlow(prefs.getString(KEY_EFFORT, "").orEmpty())
+    private val _effort = MutableStateFlow(currentEffort())
     /** The reasoning effort picked last; blank = the model's default. Applied only when fx advertises an effort option. */
     val effort: StateFlow<String> = _effort.asStateFlow()
 
     fun setEffort(effort: String) {
         val value = effort.trim()
-        prefs.edit().putString(KEY_EFFORT, value).apply()
+        prefs.edit().putString(KEY_EFFORT_PREFIX + currentProvider(), value).apply()
         _effort.value = value
     }
 
-    /** The effort as saved now (see [currentProvider]). */
-    fun currentEffort(): String = prefs.getString(KEY_EFFORT, "").orEmpty()
+    /** The effort saved for the current provider, read live (see [currentModel]). */
+    fun currentEffort(): String = prefs.getString(KEY_EFFORT_PREFIX + currentProvider(), "").orEmpty()
 
-    private val _permissionMode = MutableStateFlow(normalizeMode(prefs.getString(KEY_PERMISSION_MODE, null)))
+    private val _permissionMode = sharedPermissionMode(prefs.getString(KEY_PERMISSION_MODE, null))
     /**
      * ACP session mode: [MODE_ASK] (the default, every action that needs it asks), [MODE_AUTO] (fx reviews it
-     * itself) or [MODE_FULL_ACCESS]. Ask is the only fail-closed default.
+     * itself) or [MODE_FULL_ACCESS]. Ask is the only fail-closed default; the flow is shared by every instance.
      */
     val permissionMode: StateFlow<String> = _permissionMode.asStateFlow()
 
@@ -158,6 +164,19 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     /** The permission mode as saved now (see [currentProvider]). */
     fun currentPermissionMode(): String = normalizeMode(prefs.getString(KEY_PERMISSION_MODE, null))
+
+    /** One-time move of the old global model/effort slots to the provider that was current. */
+    private fun migrateLegacyChoices() {
+        val provider = normalizeProvider(prefs.getString(KEY_PROVIDER, null))
+        val legacyModel = prefs.getString(KEY_MODEL, null)
+        val legacyEffort = prefs.getString(KEY_EFFORT, null)
+        if (legacyModel == null && legacyEffort == null) return
+        val edit = prefs.edit()
+        if (legacyModel != null && !prefs.contains(KEY_MODEL_PREFIX + provider)) edit.putString(KEY_MODEL_PREFIX + provider, legacyModel)
+        if (legacyEffort != null && !prefs.contains(KEY_EFFORT_PREFIX + provider)) edit.putString(KEY_EFFORT_PREFIX + provider, legacyEffort)
+        // the global slots are gone: another provider can never inherit them
+        edit.remove(KEY_MODEL).remove(KEY_EFFORT).apply()
+    }
 
     // ---- the last option list a provider advertised (the picker before any session exists)
 
@@ -202,10 +221,27 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
         private const val PREFS = "fx_prefs"
         private const val KEY_PROVIDER = "provider"
+        /** The old global slots (migrated to the current provider's key) and the per-provider ones. */
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
+        private const val KEY_MODEL_PREFIX = "model_"
+        private const val KEY_EFFORT_PREFIX = "effort_"
         private const val KEY_PERMISSION_MODE = "permission_mode"
         private const val KEY_CONFIG_PREFIX = "config_"
+
+        /** One permission mode for the whole process: every backend instance (phone, Box, Teams) sees a change. */
+        private val sharedMode = MutableStateFlow(MODE_ASK)
+        @Volatile private var sharedModeLoaded = false
+
+        private fun sharedPermissionMode(saved: String?): MutableStateFlow<String> {
+            synchronized(sharedMode) {
+                if (!sharedModeLoaded) {
+                    sharedMode.value = normalizeMode(saved)
+                    sharedModeLoaded = true
+                }
+            }
+            return sharedMode
+        }
 
         /**
          * The bridge URL and token for one instance: a remote one takes only the Box's, a phone one only this
