@@ -105,10 +105,8 @@ import ai.antigem.data.agent.fx.FxPreferences
 import ai.antigem.data.agent.fx.FxState
 import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
-import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
-import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.BridgeInfo
@@ -1015,28 +1013,6 @@ fun AgentStatusMenu(
     var cloudMachineState by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val vm = viewModel
-    // Prefer the view model's own preference flows so this menu never drifts from the app's state;
-    // own instances only as a fallback when there is no view model.
-    val agentPrefs = remember(context) { AgentPreferences(context) }
-    val dshPrefs = remember(context) { DshPreferences(context) }
-    val enabledAgents by (vm?.enabledAgents ?: agentPrefs.enabled).collectAsState()
-    val dshRemoteUrl by (vm?.dshPrefs?.remoteUrl ?: dshPrefs.remoteUrl).collectAsState()
-    val dshRemoteToken by (vm?.dshPrefs?.remoteToken ?: dshPrefs.remoteToken).collectAsState()
-    // the box list and the active box drive the Cloud cards (each box has its own machine, key and
-    // cooldown identity); the legacy single-box slot is the fallback while the registry has no box
-    val boxRegistry = remember(context) { BoxRegistry.of(context) }
-    val boxes by boxRegistry.boxes.collectAsState()
-    val activeBoxId by boxRegistry.activeId.collectAsState()
-    val activeBox = boxes.firstOrNull { it.id == activeBoxId }
-    // each box has its own cooldown identity (its machine plus its own dsh host); the active box's
-    // drives the shared tracker scope, and the legacy slot is the fallback while no box exists
-    val activeBoxHostKey = activeBox?.let { CloudCooldownTracker.boxKeyFor(it.instaboxMachine, it.dshUrl) }
-        ?: CloudCooldownTracker.boxKeyFor(CloudDesktopPrefs.machine(context), dshRemoteUrl)
-    // a Cloud host counts as configured only with both its URL and bridge token (like the chat screens)
-    val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
-    val serverStatus by LocalServerManager.status.collectAsState()
-    // Phone | Cloud tabs: shown whenever a box exists (even an unconfigured one, whose card offers
-    // setup) or a Cloud host is configured; each tab lists strictly its own harnesses.
     // The tab the user picked is kept across open/close (and rotation); only the very first open follows
     // the chat on screen (a cloud chat or a DeepSeek Harness chat opens on Cloud).
     var cloudTab by rememberSaveable { mutableStateOf(false) }
@@ -1047,228 +1023,19 @@ fun AgentStatusMenu(
                 vm?.currentConversation?.value?.agent == AgentKind.DSH
         }
     }
-    val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured)
-    val onCloudTab = showTabs && cloudTab
+    val status = rememberAgentStatusSnapshot(
+        entries = entries,
+        expanded = expanded,
+        cloudTab = cloudTab,
+        cloudMachineState = cloudMachineState,
+        onDismiss = onDismiss,
+        onRestartServer = onRestartServer,
+        onCodexSignIn = { codexSignInBackend = it },
+        viewModel = viewModel
+    )
     // the active box can change while the menu is open (a card was tapped): drop the previous box's
     // machine state so the Cloud rows never describe the wrong box
-    LaunchedEffect(activeBoxId, activeBoxHostKey) { cloudMachineState = null }
-    LaunchedEffect(expanded, onCloudTab) {
-        // live Cloud statuses need the remote backends running: start them on demand (idempotent)
-        if (expanded && onCloudTab && vm != null) {
-            if (AgentKind.AGY in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.AGY)
-            if (AgentKind.OPENCODE in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.OPENCODE)
-            if (AgentKind.CODEX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.CODEX)
-            if (AgentKind.FX in enabledAgents) vm.ensureRemoteHarnessStarted(AgentKind.FX)
-        }
-    }
-    // Explicitly local and remote backend flows, collected directly so each tab always reflects its own
-    // host even while a chat of the other host is on screen (the passed entries follow the routed backend).
-    val localOcState = vm?.let { it.openCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
-    val localOcStatus = vm?.let { it.openCodeBackend.status.collectAsState().value }
-    val localCxState = vm?.let { it.codexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
-    val localCxStatus = vm?.let { it.codexBackend.status.collectAsState().value }
-    val localCxAccount = vm?.let { it.codexBackend.account.collectAsState().value }
-    // fx: each tab reads its own backend directly, never the chat on screen (entries follow the routed one)
-    val localFxState = vm?.let { it.fxBackend.state.collectAsState().value } ?: FxState.CHECKING
-    val localFxProvider = vm?.let { it.fxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
-    val remoteFxState = vm?.let { it.remoteFxBackend.state.collectAsState().value } ?: FxState.CHECKING
-    val remoteFxProvider = vm?.let { it.remoteFxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
-    val remoteOcState = vm?.let { it.remoteOpenCodeBackend.state.collectAsState().value } ?: OpenCodeState.CHECKING
-    val remoteOcStatus = vm?.let { it.remoteOpenCodeBackend.status.collectAsState().value }
-    val remoteCxState = vm?.let { it.remoteCodexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
-    val remoteCxStatus = vm?.let { it.remoteCodexBackend.status.collectAsState().value }
-    val remoteCxAccount = vm?.let { it.remoteCodexBackend.account.collectAsState().value }
-    val remoteAgyState = vm?.let { it.remoteAgyBackend.state.collectAsState().value } ?: ai.antigem.data.agent.agy.RemoteAgyState.CHECKING
-    val remoteAgyStatus = vm?.let { it.remoteAgyBackend.status.collectAsState().value }
-    val remoteAgyModel = vm?.let { it.remoteAgyBackend.selectedModelId.collectAsState().value }.orEmpty()
-    val dshState = vm?.let { it.dshBackend.state.collectAsState().value } ?: ai.antigem.data.agent.dsh.DshState.CHECKING
-    val dshStatus = vm?.let { it.dshBackend.status.collectAsState().value }
-    val serverRestarting = serverStatus is LocalServerStatus.Starting
-    // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
-    // OpenCode/Codex rebuilt from the explicitly local backends. Never DSH.
-    // Start (and the offline/start pills) go through startLocalHarness; Restart keeps each harness's own
-    // restart (the hub restart / Claude restart), never a plain start.
-    fun rewirePhone(entry: AgentStatusEntry, onRestart: () -> Unit): AgentStatusEntry = entry.copy(
-        onStart = { startLocalHarness(context, vm!!, entry.agent) },
-        onRestart = onRestart,
-        action = entry.action?.let { act ->
-            if (act.label == L.common.start || act.label == L.common.restart) {
-                AgentStatusAction(act.label) { startLocalHarness(context, vm!!, entry.agent) }
-            } else act
-        }
-    )
-    val phoneEntries: List<AgentStatusEntry> = if (vm == null) {
-        entries
-    } else {
-        val origOc = entries.find { it.agent == AgentKind.OPENCODE }
-        val origCx = entries.find { it.agent == AgentKind.CODEX }
-        listOfNotNull(
-            entries.find { it.agent == AgentKind.AGY }?.let {
-                rewirePhone(it) {
-                    if (AgyBridgeService.instance.systemConnectionState.value is SystemConnectionState.Connected) {
-                        BridgeInfo.controlHub("restart")
-                    } else {
-                        onRestartServer?.invoke() ?: LocalServerManager.restartServer(context)
-                    }
-                }
-            },
-            entries.find { it.agent == AgentKind.CLAUDE }?.let { rewirePhone(it) { vm.claudeAccount.restartServer() } },
-            origOc?.let {
-                openCodeStatusEntry(
-                    state = localOcState, status = localOcStatus, serverRestarting = serverRestarting,
-                    onSetup = { vm.openCodeBackend.startCliJob("install") },
-                    onRestartServer = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
-                    onRetry = { vm.openCodeBackend.retryConnections() },
-                    onStart = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
-                    onRestart = { startLocalHarness(context, vm, AgentKind.OPENCODE) },
-                    onStop = { vm.openCodeBackend.stopServer() }
-                )
-            },
-            origCx?.let {
-                codexStatusEntry(
-                    state = localCxState, status = localCxStatus, account = localCxAccount,
-                    serverRestarting = serverRestarting,
-                    onSetup = { vm.codexBackend.startCliJob("install") },
-                    onSignIn = {
-                        onDismiss()
-                        vm.codexBackend.startLogin(deviceCode = AuthPreferences.currentRemoteMode)
-                        codexSignInBackend = vm.codexBackend
-                    },
-                    onRestartServer = { startLocalHarness(context, vm, AgentKind.CODEX) },
-                    onRetry = { vm.codexBackend.retryConnections() },
-                    onStart = { startLocalHarness(context, vm, AgentKind.CODEX) },
-                    onRestart = { startLocalHarness(context, vm, AgentKind.CODEX) },
-                    onStop = { vm.codexBackend.stopServer() }
-                )
-            },
-            if (AgentKind.FX in enabledAgents) fxStatusEntry(
-                state = localFxState, provider = localFxProvider,
-                onStart = { startLocalHarness(context, vm, AgentKind.FX) },
-                onRestart = {
-                    // an outdated bridge has to be replaced, not just re-dialed; otherwise stop, then start
-                    if (vm.fxBackend.state.value == FxState.OUTDATED) {
-                        startLocalHarness(context, vm, AgentKind.FX)
-                    } else {
-                        vm.fxBackend.stop()
-                        vm.fxBackend.start(explicit = true)
-                    }
-                },
-                onStop = { vm.fxBackend.stop() }
-            ) else null,
-            entries.find { it.agent == AgentKind.LOCAL }
-        )
-    }
-    // Cloud entries: built only from the remote backends (plus DSH), never touching the local server.
-    val cloudEntries: List<AgentStatusEntry> = if (vm == null) {
-        emptyList()
-    } else {
-        listOfNotNull(
-            if (AgentKind.AGY in enabledAgents) remoteAgyStatusEntry(
-                state = remoteAgyState, status = remoteAgyStatus, model = remoteAgyModel, serverRestarting = false,
-                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onRestartServer = { vm.remoteAgyBackend.restartServer() },
-                onRetry = { vm.remoteAgyBackend.retryConnections() },
-                onStart = { vm.remoteAgyBackend.startServer() },
-                onRestart = { vm.remoteAgyBackend.restartServer() },
-                onStop = { vm.remoteAgyBackend.stopServer() }
-            ) else null,
-            if (AgentKind.OPENCODE in enabledAgents) openCodeStatusEntry(
-                state = remoteOcState, status = remoteOcStatus, serverRestarting = false,
-                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onRestartServer = { vm.remoteOpenCodeBackend.restartServer() },
-                onRetry = { vm.remoteOpenCodeBackend.retryConnections() },
-                onStart = { vm.remoteOpenCodeBackend.restartServer() },
-                onRestart = { vm.remoteOpenCodeBackend.restartServer() },
-                onStop = { vm.remoteOpenCodeBackend.stopServer() }
-            ) else null,
-            if (AgentKind.CODEX in enabledAgents) codexStatusEntry(
-                state = remoteCxState, status = remoteCxStatus, account = remoteCxAccount, serverRestarting = false,
-                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onSignIn = {
-                    onDismiss()
-                    vm.remoteCodexBackend.startLogin(deviceCode = true)
-                    codexSignInBackend = vm.remoteCodexBackend
-                },
-                onRestartServer = { vm.remoteCodexBackend.restartServer() },
-                onRetry = { vm.remoteCodexBackend.retryConnections() },
-                onStart = { vm.remoteCodexBackend.restartServer() },
-                onRestart = { vm.remoteCodexBackend.restartServer() },
-                onStop = { vm.remoteCodexBackend.stopServer() }
-            ) else null,
-            if (AgentKind.DSH in enabledAgents) dshStatusEntry(
-                state = dshState, status = dshStatus, serverRestarting = false,
-                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onRestartServer = { vm.dshBackend.restartServer() },
-                onRetry = { vm.dshBackend.retryConnections() },
-                onStart = { vm.dshBackend.restartServer() },
-                onRestart = { vm.dshBackend.restartServer() },
-                onStop = { vm.dshBackend.stopServer() }
-            ) else null,
-            if (AgentKind.FX in enabledAgents) fxStatusEntry(
-                state = remoteFxState, provider = remoteFxProvider,
-                onStart = { vm.remoteFxBackend.start(explicit = true) },
-                onRestart = {
-                    vm.remoteFxBackend.stop()
-                    vm.remoteFxBackend.start(explicit = true)
-                },
-                onStop = { vm.remoteFxBackend.stop() }
-            ) else null
-        )
-    }
-    // When the Cloud box is suspended or cooling down, the remote backends all answer with the same
-    // long raw error ("Sandbox offline: it is paused…", "machine is cooling down…"). Replace those
-    // walls with one clean muted status per row and keep the Cloud rows compact.
-    val cloudCooldownUntil by CloudCooldownTracker.cooldownUntilMs.collectAsState()
-    val cloudCooling = cloudCooldownUntil != null && CloudCooldownTracker.remainingMs(activeBoxHostKey) > 0L
-    val cloudSuspended = cloudMachineState?.lowercase() == "suspended"
-    val cloudPausedDetail = when {
-        cloudSuspended -> "Box suspended"
-        cloudCooling -> "Cooling down"
-        else -> null
-    }
-    val activeCloudEntries = if (cloudPausedDetail != null) {
-        cloudEntries.map { e ->
-            if (e.agent == AgentKind.AGY || e.agent == AgentKind.OPENCODE || e.agent == AgentKind.CODEX || e.agent == AgentKind.DSH || e.agent == AgentKind.FX) {
-                e.copy(detail = cloudPausedDetail)
-            } else e
-        }
-    } else cloudEntries
-    val activeEntries = if (onCloudTab) activeCloudEntries else phoneEntries
-    // Bulk Stop all / Start all act on this phone's harnesses only: never on the routed (cloud) OpenCode/Codex
-    // entries ChatScreen passes during a cloud chat (their callbacks are the remote backends'), and never in
-    // SSH (remote-mode) operation, where the "server" is another machine. The explicitly local backends on
-    // the view model are used instead of entry callbacks.
-    val localBulkActions = !AuthPreferences.currentRemoteMode
-    val serverRunning = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
-    // The bridge hosts AGY/OpenCode/Codex (and spawns Claude): once the local server itself is stopped or
-    // offline they are not running, whatever their cached status flows still report after a Stop all.
-    // The server's explicit state outranks those cached bridge-hosted statuses, or Start all stays hidden.
-    val serverStoppedOrOffline = serverStatus is LocalServerStatus.Stopped ||
-        serverStatus is LocalServerStatus.Idle || serverStatus is LocalServerStatus.Error
-    val anyHarnessRunning = phoneEntries.any { (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.running } ||
-        vm?.openCodeBackend?.status?.value?.running == true ||
-        vm?.codexBackend?.status?.value?.running == true ||
-        localFxState == FxState.READY
-    val localHarnessRunning = !serverStoppedOrOffline && (serverRunning || anyHarnessRunning)
-    // fx has no stopped-by-user latch: anything but ready or starting means Start All should offer to start it
-    val fxNeedsStart = AgentKind.FX in enabledAgents &&
-        localFxState != FxState.READY && localFxState != FxState.CHECKING
-    val anyLatched = phoneEntries.any {
-        (it.agent == AgentKind.AGY || it.agent == AgentKind.CLAUDE) && it.stoppedByUser
-    } ||
-        vm?.claudeAccount?.status?.value?.stopped_by_user == true ||
-        vm?.openCodeBackend?.status?.value?.stopped_by_user == true ||
-        vm?.codexBackend?.status?.value?.stopped_by_user == true ||
-        fxNeedsStart
-    val showStopAllAction = localBulkActions && localHarnessRunning
-    val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
-        enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
-        (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
-    // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host.
-    val showCloudStopAllAction = onCloudTab && cloudEntries.any { it.running }
-    val showCloudStartAllAction = onCloudTab && !showCloudStopAllAction && vm != null &&
-        cloudEntries.any { it.onStart != null || it.onRestart != null }
-    val activeRunningCount = activeEntries.count { it.running }
+    LaunchedEffect(status.activeBoxId, status.activeBoxHostKey) { cloudMachineState = null }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -1279,34 +1046,32 @@ fun AgentStatusMenu(
         modifier = Modifier.width(312.dp).heightIn(max = 520.dp)
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-            if (showTabs) {
+            if (status.showTabs) {
                 Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 1.dp)) {
                     PhoneCloudTabs(cloudSelected = cloudTab, onSelect = { cloudTabPicked = true; cloudTab = it })
                 }
             }
-            if (onCloudTab && vm != null) {
+            if (status.onCloudTab && vm != null) {
                 // one card per box, the active one first and full-size; the others stay compact and
                 // become active when tapped, each with its own machine, key and cooldown scope
-                val orderedBoxes = remember(boxes, activeBoxId) {
-                    boxes.sortedBy { if (it.id == activeBoxId) 0 else 1 }
-                }
+                val orderedBoxes = status.orderedBoxes
                 val refreshCloudAgents: () -> Unit = {
                     vm.viewModelScope.launch {
-                        if (AgentKind.AGY in enabledAgents) runCatching { vm.remoteAgyBackend.refreshStatus() }
-                        if (AgentKind.OPENCODE in enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
-                        if (AgentKind.CODEX in enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
-                        if (AgentKind.DSH in enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
+                        if (AgentKind.AGY in status.enabledAgents) runCatching { vm.remoteAgyBackend.refreshStatus() }
+                        if (AgentKind.OPENCODE in status.enabledAgents) runCatching { vm.remoteOpenCodeBackend.refreshStatus() }
+                        if (AgentKind.CODEX in status.enabledAgents) runCatching { vm.remoteCodexBackend.refreshStatus() }
+                        if (AgentKind.DSH in status.enabledAgents) runCatching { vm.dshBackend.refreshStatus() }
                     }
                 }
                 if (orderedBoxes.isEmpty()) {
                     // no box left: the legacy single-box slots are still the fallback
-                    val legacyMachine = remember(context, expanded, cloudTab, dshRemoteUrl) {
+                    val legacyMachine = remember(context, expanded, cloudTab, status.dshRemoteUrl) {
                         CloudDesktopPrefs.machine(context)
                     }
                     InstaBoxStatusBar(
                         machine = legacyMachine,
-                        hostKey = CloudCooldownTracker.boxKeyFor(legacyMachine, dshRemoteUrl),
-                        apiKey = remember(context, expanded, cloudTab, dshRemoteUrl) {
+                        hostKey = CloudCooldownTracker.boxKeyFor(legacyMachine, status.dshRemoteUrl),
+                        apiKey = remember(context, expanded, cloudTab, status.dshRemoteUrl) {
                             CloudDesktopPrefs.loadKey(context)
                         },
                         scope = vm.viewModelScope,
@@ -1323,44 +1088,44 @@ fun AgentStatusMenu(
                 } else {
                     orderedBoxes.forEach { box ->
                         key(box.id) {
-                            val isActive = box.id == activeBoxId
+                            val isActive = box.id == status.activeBoxId
                             InstaBoxStatusBar(
                                 machine = box.instaboxMachine,
                                 hostKey = CloudCooldownTracker.boxKeyFor(box.instaboxMachine, box.dshUrl),
                                 apiKey = remember(box.id, box.instaboxMachine, expanded) {
-                                    boxRegistry.loadInstaBoxKey(box.id)
+                                    status.boxRegistry.loadInstaBoxKey(box.id)
                                 },
                                 scope = vm.viewModelScope,
                                 active = isActive,
                                 compact = !isActive,
                                 title = box.instaboxMachine.ifBlank { box.name },
-                                onSelect = if (isActive) null else ({ boxRegistry.setActive(box.id) }),
+                                onSelect = if (isActive) null else ({ status.boxRegistry.setActive(box.id) }),
                                 onOpenSettings = {
-                                    if (!isActive) boxRegistry.setActive(box.id)
+                                    if (!isActive) status.boxRegistry.setActive(box.id)
                                     onDismiss()
                                     CloudDesktopActivity.openSetup(context, CloudDesktopActivity.TAB_INSTABOX, box.id)
                                 },
                                 onMachineStateChanged = { state ->
-                                    if (boxRegistry.activeId.value == box.id) cloudMachineState = state
+                                    if (status.boxRegistry.activeId.value == box.id) cloudMachineState = state
                                 },
                                 // dismiss the menu first so the desktop opens on a clear screen; another
                                 // box's desktop makes that box active before it opens
                                 onOpenCloudDesktop = onOpenCloudDesktop?.let { open ->
                                     {
-                                        if (!isActive) boxRegistry.setActive(box.id)
+                                        if (!isActive) status.boxRegistry.setActive(box.id)
                                         onDismiss()
                                         open()
                                     }
                                 },
                                 onWakeComplete = {
                                     // the box just came up: refresh the Cloud rows of the box they describe
-                                    if (boxRegistry.activeId.value == box.id) refreshCloudAgents()
+                                    if (status.boxRegistry.activeId.value == box.id) refreshCloudAgents()
                                 }
                             )
                         }
                     }
                 }
-            } else if (!onCloudTab && vm != null) {
+            } else if (!status.onCloudTab && vm != null) {
                 PhoneStatusHeader()
             }
             Row(
@@ -1375,10 +1140,10 @@ fun AgentStatusMenu(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
-                if (activeEntries.isNotEmpty()) {
+                if (status.activeEntries.isNotEmpty()) {
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
                         Text(
-                            "$activeRunningCount/${activeEntries.size}",
+                            "$status.runningCount/${status.activeEntries.size}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
@@ -1388,7 +1153,7 @@ fun AgentStatusMenu(
                     Spacer(Modifier.width(8.dp))
                 }
                 when {
-                    showCloudStopAllAction -> AgentActionPill(
+                    status.showCloudStopAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
@@ -1397,22 +1162,22 @@ fun AgentStatusMenu(
                         spokenLabel = L.agents.agentStatusUi.stopAll
                     )
 
-                    showCloudStartAllAction -> AgentActionPill(
+                    status.showCloudStartAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
                             vm?.let { v ->
-                                if (AgentKind.AGY in enabledAgents) v.remoteAgyBackend.startServer()
-                                if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.restartServer()
-                                if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.restartServer()
-                                if (AgentKind.DSH in enabledAgents) v.dshBackend.restartServer()
-                                if (AgentKind.FX in enabledAgents) v.remoteFxBackend.start(explicit = true)
+                                if (AgentKind.AGY in status.enabledAgents) v.remoteAgyBackend.startServer()
+                                if (AgentKind.OPENCODE in status.enabledAgents) v.remoteOpenCodeBackend.restartServer()
+                                if (AgentKind.CODEX in status.enabledAgents) v.remoteCodexBackend.restartServer()
+                                if (AgentKind.DSH in status.enabledAgents) v.dshBackend.restartServer()
+                                if (AgentKind.FX in status.enabledAgents) v.remoteFxBackend.start(explicit = true)
                             }
                         },
                         spokenLabel = L.agents.agentStatusUi.startAll
                     )
 
-                    !onCloudTab && showStopAllAction -> AgentActionPill(
+                    !status.onCloudTab && status.showStopAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
@@ -1421,7 +1186,7 @@ fun AgentStatusMenu(
                         spokenLabel = L.agents.agentStatusUi.stopAll
                     )
 
-                    !onCloudTab && showStartAllAction -> AgentActionPill(
+                    !status.onCloudTab && status.showStartAllAction -> AgentActionPill(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -1435,7 +1200,7 @@ fun AgentStatusMenu(
                                 val claudeLatched = vm.claudeAccount.status.value?.stopped_by_user == true
                                 val openCodeLatched = vm.openCodeBackend.status.value?.stopped_by_user == true
                                 val codexLatched = vm.codexBackend.status.value?.stopped_by_user == true
-                                val enabledSnapshot = enabledAgents
+                                val enabledSnapshot = status.enabledAgents
                                 // startServer also clears the manager's own stopped-by-user marker
                                 LocalServerManager.startServer(context)
                                 // In the view-model scope, not a composition scope: this keeps polling
@@ -1476,17 +1241,17 @@ fun AgentStatusMenu(
             }
             Column(
                 Modifier.padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(if (onCloudTab && cloudPausedDetail != null) 8.dp else 12.dp)
+                verticalArrangement = Arrangement.spacedBy(if (status.onCloudTab && status.cloudPausedDetail != null) 8.dp else 12.dp)
             ) {
-                activeEntries.forEach {
+                status.activeEntries.forEach {
                     AgentStatusRow(
                         it,
                         onActionDone = {},
                         onStopRequest = { e ->
                             stopEntry = e
                         },
-                        showCloudBadge = !onCloudTab,
-                        singleLineDetail = onCloudTab && cloudPausedDetail != null
+                        showCloudBadge = !status.onCloudTab,
+                        singleLineDetail = status.onCloudTab && status.cloudPausedDetail != null
                     )
                 }
             }
@@ -1494,7 +1259,7 @@ fun AgentStatusMenu(
                 Modifier.padding(top = 12.dp),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
             )
-            if (!onCloudTab) {
+            if (!status.onCloudTab) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1529,29 +1294,29 @@ fun AgentStatusMenu(
                     Modifier.padding(top = 4.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
-                StartupOnLaunchSection(agentPrefs)
+                StartupOnLaunchSection(status.agentPrefs)
             } else {
-                CloudAutoConnectRow(vm?.dshPrefs ?: dshPrefs, context)
+                CloudAutoConnectRow(vm?.dshPrefs ?: status.dshPrefs, context)
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clickable(role = Role.Button) {
                             vm?.let { v ->
                                 v.viewModelScope.launch {
-                                    if (AgentKind.AGY in enabledAgents) {
+                                    if (AgentKind.AGY in status.enabledAgents) {
                                         runCatching { v.remoteAgyBackend.refreshStatus() }
                                         runCatching { v.remoteAgyBackend.refreshModels() }
                                     }
-                                    if (AgentKind.OPENCODE in enabledAgents) {
+                                    if (AgentKind.OPENCODE in status.enabledAgents) {
                                         runCatching { v.remoteOpenCodeBackend.refreshStatus() }
                                     }
-                                    if (AgentKind.CODEX in enabledAgents) {
+                                    if (AgentKind.CODEX in status.enabledAgents) {
                                         runCatching { v.remoteCodexBackend.refreshStatus() }
                                     }
-                                    if (AgentKind.DSH in enabledAgents) {
+                                    if (AgentKind.DSH in status.enabledAgents) {
                                         runCatching { v.dshBackend.refreshStatus() }
                                     }
-                                    if (AgentKind.FX in enabledAgents) {
+                                    if (AgentKind.FX in status.enabledAgents) {
                                         v.remoteFxBackend.start(explicit = true)
                                     }
                                 }
@@ -1605,7 +1370,7 @@ fun AgentStatusMenu(
                     vm?.fxBackend?.stop()
                     val claudeStatus = vm?.claudeAccount?.status?.value
                     val claudeRunning = claudeStatus != null && claudeStatus.installed && !claudeStatus.stopped_by_user
-                    val stopClaudeFirst = vm != null && AgentKind.CLAUDE in enabledAgents &&
+                    val stopClaudeFirst = vm != null && AgentKind.CLAUDE in status.enabledAgents &&
                         (claudeRunning || entries.any { it.agent == AgentKind.CLAUDE && it.running })
                     if (vm != null && stopClaudeFirst) {
                         // Claude's stop is async (HTTP stop, then a status refresh): wait until it reports
@@ -1638,11 +1403,11 @@ fun AgentStatusMenu(
                     showStopAllCloudConfirm = false
                     // Cloud harnesses only, on the remote host: never the local server.
                     vm?.let { v ->
-                        if (AgentKind.AGY in enabledAgents) v.remoteAgyBackend.stopServer()
-                        if (AgentKind.OPENCODE in enabledAgents) v.remoteOpenCodeBackend.stopServer()
-                        if (AgentKind.CODEX in enabledAgents) v.remoteCodexBackend.stopServer()
-                        if (AgentKind.DSH in enabledAgents) v.dshBackend.stopServer()
-                        if (AgentKind.FX in enabledAgents) v.remoteFxBackend.stop()
+                        if (AgentKind.AGY in status.enabledAgents) v.remoteAgyBackend.stopServer()
+                        if (AgentKind.OPENCODE in status.enabledAgents) v.remoteOpenCodeBackend.stopServer()
+                        if (AgentKind.CODEX in status.enabledAgents) v.remoteCodexBackend.stopServer()
+                        if (AgentKind.DSH in status.enabledAgents) v.dshBackend.stopServer()
+                        if (AgentKind.FX in status.enabledAgents) v.remoteFxBackend.stop()
                     }
                 }) { Text(L.agents.agentStatusUi.stopAll, color = MaterialTheme.colorScheme.error) }
             },
