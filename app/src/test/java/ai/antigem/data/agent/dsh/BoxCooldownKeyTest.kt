@@ -128,15 +128,25 @@ class BoxCooldownKeyTest {
     fun ambiguousHost_isNotAssignedToOneBox() {
         val url = "https://ambiguous.example.com"
         val host = "https://ambiguous.example.com:443"
+        val boxA = "machine-a@$host"
+        val boxB = "machine-b@$host"
+
+        // Both boxes are known on the host first: that is what makes it ambiguous.
         CloudCooldownTracker.boxKeyFor("machine-a", url)
         CloudCooldownTracker.boxKeyFor("machine-b", url)
-        CloudCooldownTracker.switchScope("https://elsewhere.example.com:443")
+        // A deadline recorded under the bare host, before either box is resolved again.
         CloudCooldownTracker.recordUntilIso(iso(future(10)), host)
 
+        // Resolving each box while the host is ambiguous must not let either claim the deadline.
+        assertEquals(boxA, CloudCooldownTracker.boxKeyFor("machine-a", url))
+        assertEquals(boxB, CloudCooldownTracker.boxKeyFor("machine-b", url))
+
+        // Both boxes still fall back to the bare host key, which keeps the deadline.
         assertEquals(host, CloudCooldownTracker.canonicalKeyFor(url))
+        assertEquals(host, CloudCooldownTracker.scopeKey.value)
         assertTrue(CloudCooldownTracker.remainingMs(host) > 0L)
-        assertEquals(0L, CloudCooldownTracker.remainingMs("machine-a@$host"))
-        assertEquals(0L, CloudCooldownTracker.remainingMs("machine-b@$host"))
+        assertEquals(0L, CloudCooldownTracker.remainingMs(boxA))
+        assertEquals(0L, CloudCooldownTracker.remainingMs(boxB))
     }
 
     @Test
