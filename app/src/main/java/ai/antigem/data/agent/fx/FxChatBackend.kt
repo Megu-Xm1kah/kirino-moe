@@ -1245,16 +1245,70 @@ class FxChatBackend(
 
     // ------------------------------------------------------------------ models & skills
 
-    /** Re-reads the picker: the open session's options, or the cached ones. It never opens a connection. */
-    fun refreshModels() {
+    /** The picker's options from the open session, or the cached ones (never opens a connection). */
+    private fun republishOptions() {
+        val id = attachedId
+        if (id != null && !isLocalId(id) && client.isOpen) publishConfig(id) else publishCachedOptions()
+    }
+
+    /**
+     * Re-reads the picker: the open session's options, or the cached ones. With [reload] (the sheet's
+     * refresh button) an idle fx process is restarted so it re-reads its settings for fresh models; a
+     * running turn is never cancelled for it, it only republishes what it already advertises.
+     */
+    fun refreshModels(reload: Boolean = false) {
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
-                val id = attachedId
-                if (id != null && !isLocalId(id) && client.isOpen) publishConfig(id) else publishCachedOptions()
+                if (reload) reloadModelsProcess() else republishOptions()
             } finally {
                 _isRefreshingModels.value = false
             }
+        }
+    }
+
+    /**
+     * Restarts fx for an explicit model refresh, then loads the chat on screen into the new process so
+     * its options are read again. Without an ACP session there is nothing to read options from, so the
+     * picker keeps the cached ones.
+     */
+    private suspend fun reloadModelsProcess() {
+        if (!prefs.isBridgeConfigured()) {
+            publishCachedOptions()
+            return
+        }
+        // one block: a turn starting between the check and the disconnect would lose its process
+        if (synchronized(lock) { running.isNotEmpty() }) {
+            republishOptions()
+            return
+        }
+        requestReconnect()
+        // a turn that started meanwhile: requestReconnect only armed the reconnect for its end
+        if (synchronized(lock) { running.isNotEmpty() }) {
+            republishOptions()
+            return
+        }
+        val id = attachedId
+        try {
+            ensureConnected()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // ensureConnected already set the state and the error text
+            publishCachedOptions()
+            return
+        }
+        if (id == null || isLocalId(id) || synchronized(lock) { id in running || id in sending }) {
+            publishCachedOptions()
+            return
+        }
+        try {
+            openSession(conversationOf(id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (attachedId == id) _conversationError.value = e.message
+            publishCachedOptions()
         }
     }
 

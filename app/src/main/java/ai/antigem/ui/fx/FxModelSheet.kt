@@ -105,7 +105,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                 title = L.common.selectModel,
                 detail = if (models.isNotEmpty()) L.fx.sheet.modelsCount(models.size) else providerName(provider),
                 refreshing = refreshing,
-                onRefresh = { backend.refreshModels() }
+                onRefresh = { backend.refreshModels(reload = true) }
             )
             Spacer(Modifier.height(10.dp))
             if (busy) {
