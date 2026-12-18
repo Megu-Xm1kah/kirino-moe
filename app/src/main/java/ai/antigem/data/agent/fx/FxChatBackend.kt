@@ -235,6 +235,8 @@ class FxChatBackend(
     @Volatile private var started = false
     @Volatile private var initialized = false
     @Volatile private var attachedId: String? = null
+    /** Stop was pressed: the next Start is explicit and may dial the Box even with auto-connect off. */
+    @Volatile private var stoppedByUser = false
     private var eventJob: Job? = null
     private var listJob: Job? = null
     private var skillsJob: Job? = null
@@ -279,9 +281,17 @@ class FxChatBackend(
     fun start() {
         val retry = _state.value != FxState.READY && _state.value != FxState.CHECKING
         if (started && !retry) return
+        val manual = stoppedByUser
+        stoppedByUser = false
+        val first = !started
         started = true
         refreshSkills()
         if (!prefs.isBridgeConfigured()) {
+            _state.value = FxState.IDLE
+            return
+        }
+        // a background start on the Box respects auto-connect; an explicit Start (or a retry) does not
+        if (prefs.remote && first && !manual && !DshPreferences.isAutoConnectCloud(application)) {
             _state.value = FxState.IDLE
             return
         }
@@ -292,6 +302,7 @@ class FxChatBackend(
     /** fx was turned off: close the process and forget its chats. */
     fun stop() {
         started = false
+        stoppedByUser = true
         attachedId = null
         listJob?.cancel(); listJob = null
         skillsJob?.cancel(); skillsJob = null
@@ -379,7 +390,11 @@ class FxChatBackend(
             if (changed) {
                 // a new process (machine, provider or auth changed) holds no sessions and no options:
                 // nothing from the old one may answer for it
-                synchronized(lock) { loadedSessions.clear() }
+                synchronized(lock) {
+                    loadedSessions.clear()
+                    sessionModes.clear()
+                    sessionModeIds.clear()
+                }
                 _configOptions.value = emptyList()
                 _modes.value = emptyList()
                 _modeId.value = ""
@@ -433,7 +448,13 @@ class FxChatBackend(
 
     private fun onConnectionClosed(closed: FxIncoming.Closed) {
         initialized = false
-        synchronized(lock) { loadedSessions.clear() }
+        synchronized(lock) {
+            loadedSessions.clear()
+            sessionModes.clear()
+            sessionModeIds.clear()
+        }
+        _modes.value = emptyList()
+        _modeId.value = ""
         if (started) {
             _state.value = when {
                 closed.disabled -> FxState.DISABLED
@@ -461,7 +482,11 @@ class FxChatBackend(
             "tool_call_update" -> transcriptOf(sessionId).onToolCallUpdate(update)
             "plan" -> transcriptOf(sessionId).onPlan(update)
             "available_commands_update" -> setAgentCommands(update.a("availableCommands"))
-            "current_mode_update" -> update.str("currentModeId")?.let { _modeId.value = it }
+            "current_mode_update" -> update.str("currentModeId")?.takeIf { it.isNotBlank() }?.let { mode ->
+                // the shown mode and the one applyChatConfig checks must never disagree
+                _modeId.value = mode
+                synchronized(lock) { sessionModeIds[sessionId] = mode }
+            }
             "config_option_update" -> parseConfigOptions(update)?.let { options -> applyConfigOptions(sessionId, options) }
             "session_info_update" -> updateSessionInfo(sessionId, update)
             else -> Unit
@@ -531,7 +556,7 @@ class FxChatBackend(
         // A request nobody answers is denied: the turn is not left waiting forever.
         backendScope.launch {
             delay(PERMISSION_TIMEOUT_MS)
-            if (synchronized(lock) { permissions.containsKey(cardId) }) answerPermission(cardId) { null }
+            if (synchronized(lock) { permissions.containsKey(cardId) }) answerPermission(cardId, requireAttached = false) { null }
         }
     }
 
@@ -541,8 +566,14 @@ class FxChatBackend(
         })
     }
 
-    private fun answerPermission(cardId: String, pick: (FxPendingPermission) -> String?) {
-        val pending = synchronized(lock) { permissions.remove(cardId) } ?: return
+    private fun answerPermission(cardId: String, requireAttached: Boolean = true, pick: (FxPendingPermission) -> String?) {
+        val pending = synchronized(lock) { permissions[cardId] } ?: return
+        if (requireAttached && pending.sessionId != attachedId) {
+            // a card of another chat (or a stale panel) is never answered from here
+            _toasts.tryEmit("That permission belongs to another chat: open it to answer.")
+            return
+        }
+        synchronized(lock) { permissions.remove(cardId) }
         val optionId = runCatching { pick(pending) }.getOrNull()
             ?.takeIf { id -> pending.options.any { it.optionId == id } }
         val result = if (optionId != null) buildJsonObject {
@@ -565,7 +596,7 @@ class FxChatBackend(
         val cards = synchronized(lock) {
             permissions.values.filter { sessionId == null || it.sessionId == sessionId }.map { it.cardId }
         }
-        cards.forEach { answerPermission(it) { null } }
+        cards.forEach { answerPermission(it, requireAttached = false) { null } }
     }
 
     // ------------------------------------------------------------------ chats
@@ -678,6 +709,8 @@ class FxChatBackend(
     fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.FX || path.isBlank() || !isLocalId(conv.id)) return
+        // a remote fx runs on the Box: a phone path (or /) is never its workspace
+        if (prefs.remote && isPhoneOnlyPath(HostFileUri.toPath(path))) return
         store.currentConversation.value = conv.copy(workspaceUri = HostFileUri.of(path))
     }
 
@@ -916,7 +949,12 @@ class FxChatBackend(
     }
 
     private fun applyConfigOptions(sessionId: String, options: List<FxConfigOption>) {
-        synchronized(lock) { sessionConfigs[sessionId] = options }
+        // a mode option is the agent's own report: keep the checked mode in step with it
+        val mode = options.firstOrNull { it.id == "mode" || it.category == "mode" }?.currentValue
+        synchronized(lock) {
+            sessionConfigs[sessionId] = options
+            if (!mode.isNullOrBlank()) sessionModeIds[sessionId] = mode
+        }
         if (sessionId == attachedId) publishConfig(sessionId)
     }
 
@@ -1536,6 +1574,8 @@ class FxChatBackend(
     }
 
     private fun defaultWorkspaceUri(): String {
+        // a remote chat gets a Box workspace from the picker; the phone's project path means nothing there
+        if (prefs.remote) return ""
         val path = ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path.orEmpty()
         return if (path.isBlank()) "" else HostFileUri.of(path)
     }
@@ -1543,13 +1583,12 @@ class FxChatBackend(
     private fun workspacePath(conv: Conversation): String? =
         conv.workspaceUri.takeIf { it.isNotBlank() }?.let { HostFileUri.toPath(it) }?.takeIf { it.isNotBlank() }
 
-    /** The session's working folder: the chat's workspace, else the active project, else the bridge's root. */
+    /** The session's working folder: the chat's workspace, else the active project (phone), else the bridge's root. */
     private fun cwdOf(conv: Conversation): String {
-        workspacePath(conv)?.let { return it }
-        // the phone's project path means nothing on a Box: its bridge root is the one path that exists there
-        if (!prefs.remote) {
-            ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path?.takeIf { it.isNotBlank() }?.let { return it }
-        }
+        workspacePath(conv)?.takeIf { !prefs.remote || !isPhoneOnlyPath(it) }?.let { return it }
+        // the Box bridge works from /data/workspace (or its home): never a phone path, never /
+        if (prefs.remote) return CLOUD_WORKSPACE
+        ai.antigem.data.daemon.IdeDaemonManager.activeProject.value?.path?.takeIf { it.isNotBlank() }?.let { return it }
         return "/"
     }
 
@@ -1561,6 +1600,8 @@ class FxChatBackend(
         /** A chat the app made but fx has not named yet (its first message creates the ACP session). */
         internal const val LOCAL_PREFIX = "fxl_"
         private const val PERMISSION_TIMEOUT_MS = 10 * 60_000L
+        /** The Box bridge's workspace when the chat names none (its own default). */
+        private const val CLOUD_WORKSPACE = "/data/workspace"
         private const val TRIM_MESSAGES = 80
         private const val TRIM_KEEP = 40
         private const val MAX_INLINE_BYTES = 256 * 1024L
@@ -1573,5 +1614,10 @@ class FxChatBackend(
         /** The option a plain Allow may pick: only allow_once (a permanent grant needs the card's explicit choice). */
         internal fun approveOptionOf(options: List<FxPermissionOption>): String? =
             options.firstOrNull { it.kind == "allow_once" }?.optionId
+
+        /** A path that only exists on this phone (its app data, shared storage, or the local shell's root). */
+        internal fun isPhoneOnlyPath(path: String): Boolean =
+            path == "/" || path.startsWith("/data/user/") || path.startsWith("/data/data/") ||
+                path.startsWith("/storage/emulated/")
     }
 }

@@ -115,6 +115,8 @@ class FxAcpClient(private val prefs: FxPreferences) {
     private val nextId = AtomicLong(1)
     private val nextConnId = AtomicLong(1)
     private val pending = ConcurrentHashMap<Long, Pending>()
+    /** Responses already received but not yet settled by the ordered collector: a disconnect must not fail them. */
+    private val settling = ConcurrentHashMap<Long, Pending>()
     private val connectLock = Mutex()
 
     private class Pending(val conn: Conn, val deferred: CompletableDeferred<JsonElement>)
@@ -228,6 +230,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
             if (timeoutMs == null) deferred.await() else withTimeout(timeoutMs) { deferred.await() }
         } finally {
             pending.remove(id)
+            settling.remove(id)
         }
     }
 
@@ -280,14 +283,17 @@ class FxAcpClient(private val prefs: FxPreferences) {
             c.events.close()
         }
         if (!c.opened.isCompleted) c.opened.completeExceptionally(FxRpcException("The fx connection was closed"))
-        failPending(c, "The fx connection was closed")
+        failPending(c, "The fx connection was closed", includeSettling = true)
         if (conn === c) conn = null
     }
 
     private fun handleFrame(c: Conn, text: String) {
         val o = runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull() ?: return
-        // everything, responses included, goes through the one ordered stream
-        fxIncomingOf(o)?.let { c.events.trySend(it) }
+        val event = fxIncomingOf(o) ?: return
+        // a received response is kept apart until the collector settles it: the socket ending
+        // must not turn it into a failure first
+        if (event is FxIncoming.Response) pending.remove(event.id)?.let { settling[event.id] = it }
+        c.events.trySend(event)
     }
 
     /**
@@ -295,7 +301,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
      * update fx sent before the response was handled first.
      */
     fun settle(response: FxIncoming.Response) {
-        val waiting = pending.remove(response.id) ?: return
+        val waiting = settling.remove(response.id) ?: pending.remove(response.id) ?: return
         val error = response.error
         if (error != null) {
             waiting.deferred.completeExceptionally(FxRpcException(error.message, error.code, error.data))
@@ -319,12 +325,18 @@ class FxAcpClient(private val prefs: FxPreferences) {
     }
 
     /** Fails only the requests sent on [c]: a late callback of an old socket never touches the new one. */
-    private fun failPending(c: Conn, reason: String) {
+    private fun failPending(c: Conn, reason: String, includeSettling: Boolean = false) {
         val error = FxRpcException(reason)
-        for (key in pending.keys.toList()) {
-            val waiting = pending[key] ?: continue
-            if (waiting.conn === c) pending.remove(key)?.deferred?.completeExceptionally(error)
+        fun fail(map: ConcurrentHashMap<Long, Pending>) {
+            for (key in map.keys.toList()) {
+                val waiting = map[key] ?: continue
+                if (waiting.conn === c) map.remove(key)?.deferred?.completeExceptionally(error)
+            }
         }
+        fail(pending)
+        // a response already in the ordered stream still settles normally; only an intentional
+        // close discards it
+        if (includeSettling) fail(settling)
     }
 
     companion object {

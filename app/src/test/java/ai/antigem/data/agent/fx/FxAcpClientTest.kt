@@ -164,4 +164,16 @@ class FxAcpClientTest {
         assertNull(FxChatBackend.approveOptionOf(listOf(always)))
         assertNull(FxChatBackend.approveOptionOf(emptyList()))
     }
+
+    @Test
+    fun phoneOnlyPaths_areNotRemoteWorkspaces() {
+        assertTrue(FxChatBackend.isPhoneOnlyPath("/"))
+        assertTrue(FxChatBackend.isPhoneOnlyPath("/data/user/0/kirino.moe/files/home/projects"))
+        assertTrue(FxChatBackend.isPhoneOnlyPath("/data/data/kirino.moe/files"))
+        assertTrue(FxChatBackend.isPhoneOnlyPath("/storage/emulated/0/DCIM"))
+        // the Box's own workspace and ordinary remote folders are fine
+        assertTrue(!FxChatBackend.isPhoneOnlyPath("/data/workspace"))
+        assertTrue(!FxChatBackend.isPhoneOnlyPath("/root/projects/kirino"))
+        assertTrue(!FxChatBackend.isPhoneOnlyPath("/home/user"))
+    }
 }
