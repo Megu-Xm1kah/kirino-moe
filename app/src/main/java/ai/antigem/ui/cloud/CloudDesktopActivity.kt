@@ -244,9 +244,10 @@ class CloudDesktopViewerActivity : ComponentActivity() {
         super.onResume()
         // Re-asserted every resume (WebDebug can turn process-wide debugging back on); the
         // remote desktop must never be inspectable. WebDebug is never touched here.
-        // Accepted tradeoff: the debugging flag is process-wide, so a desktop session also
-        // disables browser debugging, and a later browser request can expose this WebView
-        // until the next re-assert. Debug builds only; release never enables it.
+        // Accepted tradeoff: the debugging flag is process-wide. While browser DevTools
+        // automation holds it on, this WebView is inspectable too (WebDebug already exposes
+        // every app WebView, chat and sign-in included); a desktop session can also turn it
+        // off for the browser. The desktop itself never enables it.
         WebView.setWebContentsDebuggingEnabled(false)
         // The box may now point at another machine: follow it instead of the old connected session.
         resolveSession().start(this)
@@ -339,9 +340,10 @@ class ColabDesktopViewerActivity : ComponentActivity() {
         super.onResume()
         // Re-asserted every resume (WebDebug can turn process-wide debugging back on); the
         // remote desktop must never be inspectable. WebDebug is never touched here.
-        // Accepted tradeoff: the debugging flag is process-wide, so a desktop session also
-        // disables browser debugging, and a later browser request can expose this WebView
-        // until the next re-assert. Debug builds only; release never enables it.
+        // Accepted tradeoff: the debugging flag is process-wide. While browser DevTools
+        // automation holds it on, this WebView is inspectable too (WebDebug already exposes
+        // every app WebView, chat and sign-in included); a desktop session can also turn it
+        // off for the browser. The desktop itself never enables it.
         WebView.setWebContentsDebuggingEnabled(false)
         // No-op when already Ready; recovers if stopped. The session and WebView are kept
         // alive across Recents/background and screen-off until explicit teardown.
