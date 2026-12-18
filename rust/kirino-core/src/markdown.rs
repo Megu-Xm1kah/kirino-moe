@@ -133,11 +133,12 @@ lazy_re!(table_sep_cell, r"^:?-+:?$");
 // Kotlin string semantics
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Kotlin's `Char.isWhitespace()` (Java's `Character.isWhitespace`): Unicode spaces, except no-break ones.
+/// Kotlin's `Char.isWhitespace()` (`Character.isWhitespace(c) || Character.isSpaceChar(c)`):
+/// includes Unicode `Zs` spaces (`U+00A0`, `U+2007`, `U+202F`), excludes `U+0085` and `U+180E`.
 fn is_kws(c: char) -> bool {
     match c {
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{1C}'..='\u{1F}' => true,
-        '\u{A0}' | '\u{2007}' | '\u{202F}' | '\u{85}' | '\u{180E}' => false,
+        '\u{85}' | '\u{180E}' => false,
         c => c.is_whitespace(),
     }
 }
@@ -2282,13 +2283,17 @@ mod tests {
 
     #[test]
     fn whitespace_trimming_matches_kotlin() {
-        // Kotlin does not trim a no-break space; Rust's trim would.
-        assert_eq!(ktrim("\u{00A0}x\u{00A0}"), "\u{00A0}x\u{00A0}");
+        // Kotlin's Char.isWhitespace() includes Character.isSpaceChar() (U+00A0, U+2007, U+202F).
+        assert_eq!(ktrim("\u{00A0}x\u{202F}"), "x");
+        assert_eq!(ktrim("\u{2007}y\u{00A0}"), "y");
         assert_eq!(ktrim(" \t x \n"), "x");
-        // A line starting with a no-break space is not a bullet (the Kotlin branch trims with Kotlin rules).
+        // Leading NBSP trims as whitespace just like Kotlin's String.trimStart().
         assert_eq!(
             parse("\u{00A0}- item"),
-            vec![RawBlock::Paragraph("\u{00A0}- item".into())]
+            vec![RawBlock::Bullet {
+                indent: 0,
+                text: "item".into()
+            }]
         );
     }
 
