@@ -62,6 +62,18 @@ class FxApprovalTest {
         assertFalse(fxHasOneTimeAllow(p))
     }
 
+    @Test fun aPermanentGrantSendsExactlyItsOptionId() {
+        val p = pending(
+            FxPermissionOption("always", "Always allow", "allow_always"),
+            FxPermissionOption("other", "Allow for the project", "allow_project")
+        )
+        val call = ai.antigem.domain.model.ToolCall(id = p.cardId, name = p.toolName, command = p.title)
+        val response = fxAlwaysResponse(call, fxAlwaysAllow(p)!!)
+        assertEquals(listOf("always"), response.selectedOptionIds)
+        assertEquals(false, response.isMultiSelect)
+        assertNull(response.writeInResponse)
+    }
+
     @Test fun unknownAllowVariantsAreNeverMatched() {
         // the backend answers allow_once through approveTool and allow_always by explicit option id:
         // any other allow spelling must not become either button

@@ -127,7 +127,7 @@ class FxSession(val b: ai.antigem.data.agent.fx.FxChatBackend, id: String) : Eng
     override fun release() = b.stop()
     override fun approveTeamTools(): Boolean {
         val mine = b.pendingPermissions.value.filter { isTeamTool(it.toolName) }
-        mine.forEach { b.approveTool(ai.antigem.domain.model.ToolCall(id = it.cardId, name = it.toolName, command = it.title)) }
+        mine.forEach { b.approveTool(ai.antigem.domain.model.ToolCall(id = it.cardId, name = it.toolName, command = it.title), expectedSessionId = it.sessionId) }
         return mine.isNotEmpty()
     }
 }

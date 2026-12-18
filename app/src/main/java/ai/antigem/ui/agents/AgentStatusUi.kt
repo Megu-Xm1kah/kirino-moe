@@ -2247,7 +2247,7 @@ private fun startLocalHarnessDirect(viewModel: ChatViewModel, agent: AgentKind) 
         AgentKind.OPENCODE -> viewModel.openCodeBackend.restartServer()
         AgentKind.CODEX -> viewModel.codexBackend.restartServer()
         AgentKind.DSH -> viewModel.dshBackend.restartServer()
-        AgentKind.FX -> viewModel.fxBackendForScreen.start()
+        AgentKind.FX -> viewModel.fxBackendForScreen.start(explicit = true)
         AgentKind.LOCAL -> Unit
     }
 }

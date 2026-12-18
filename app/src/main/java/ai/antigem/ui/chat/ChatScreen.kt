@@ -1238,7 +1238,7 @@ fun ChatScreen(
         ai.antigem.ui.agents.fxStatusEntry(
             state = fxState,
             provider = fxProvider,
-            onStart = { viewModel.fxBackendForScreen.start() },
+            onStart = { viewModel.fxBackendForScreen.start(explicit = true) },
             onStop = { viewModel.fxBackendForScreen.stop() }
         )
     } else null

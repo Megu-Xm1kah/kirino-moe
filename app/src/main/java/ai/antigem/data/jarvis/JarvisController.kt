@@ -2336,8 +2336,8 @@ object JarvisController {
                 key = "fx:${p.sessionId}:${p.cardId}", source = source, chatId = p.sessionId.ifBlank { chatId },
                 tool = p.toolName.ifBlank { "fx" },
                 summary = p.title.take(140), risk = Risk.NORMAL,
-                approve = { b.approveTool(call) },
-                reject = { why -> b.rejectTool(call, why) }
+                approve = { b.approveTool(call, expectedSessionId = p.sessionId) },
+                reject = { why -> b.rejectTool(call, reason = why, expectedSessionId = p.sessionId) }
             )
         }
 

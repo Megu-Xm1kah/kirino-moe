@@ -35,14 +35,14 @@ fun fxApprovalItems(pending: List<FxPendingPermission>, backend: FxChatBackend):
             if (fxIsOnScreen(p, backend.currentConversation.value?.id)) action()
         }
         val primary = when {
-            oneTime != null -> ApprovalChoice(L.common.allow, onClick = guarded { backend.approveTool(call) })
+            oneTime != null -> ApprovalChoice(L.common.allow, onClick = guarded { backend.approveTool(call, expectedSessionId = null) })
             permanent != null -> ApprovalChoice(permanent.name.ifBlank { L.fx.approval.alwaysAllow }, onClick = guarded {
                 grantAlways(backend, call, permanent)
             })
             // reject only: never show an Allow that cannot work
             else -> ApprovalChoice(
                 reject?.name?.takeIf { it.isNotBlank() } ?: L.agents.agentApproval.deny,
-                onClick = guarded { backend.rejectTool(call, null) }
+                onClick = guarded { backend.rejectTool(call, reason = null, expectedSessionId = null) }
             )
         }
         ApprovalItem(
@@ -57,7 +57,9 @@ fun fxApprovalItems(pending: List<FxPendingPermission>, backend: FxChatBackend):
             // a permanent grant is never a menu default: it is only the explicit button above
             always = emptyList(),
             onDeny = { feedback ->
-                if (fxIsOnScreen(p, backend.currentConversation.value?.id)) backend.rejectTool(call, feedback)
+                if (fxIsOnScreen(p, backend.currentConversation.value?.id)) {
+                    backend.rejectTool(call, reason = feedback, expectedSessionId = null)
+                }
             }
         )
     }
@@ -66,15 +68,18 @@ fun fxApprovalItems(pending: List<FxPendingPermission>, backend: FxChatBackend):
 private fun grantAlways(backend: FxChatBackend, call: ToolCall, option: FxPermissionOption) {
     backend.submitChoices(
         call,
-        listOf(
-            AskQuestionResponseItemDto(
-                question = call.command,
-                selectedOptionIds = listOf(option.optionId),
-                isMultiSelect = false
-            )
-        )
+        listOf(fxAlwaysResponse(call, option)),
+        expectedSessionId = null
     )
 }
+
+/** The one answer a permanent grant sends: exactly the chosen option id, never a range of them. */
+internal fun fxAlwaysResponse(call: ToolCall, option: FxPermissionOption): AskQuestionResponseItemDto =
+    AskQuestionResponseItemDto(
+        question = call.command,
+        selectedOptionIds = listOf(option.optionId),
+        isMultiSelect = false
+    )
 
 /**
  * Allows every waiting fx permission of the open chat that has a one-time allow (the panel's allow-all).
@@ -82,13 +87,13 @@ private fun grantAlways(backend: FxChatBackend, call: ToolCall, option: FxPermis
  */
 fun fxApproveAll(pending: List<FxPendingPermission>, backend: FxChatBackend) {
     val sessionId = backend.currentConversation.value?.id
-    pending.filter { fxBulkApprovable(it, sessionId) }.forEach { backend.approveTool(it.toToolCall()) }
+    pending.filter { fxBulkApprovable(it, sessionId) }.forEach { backend.approveTool(it.toToolCall(), expectedSessionId = null) }
 }
 
 /** Denies every waiting fx permission of the open chat (the panel's deny-all); other chats are left alone. */
 fun fxDenyAll(pending: List<FxPendingPermission>, backend: FxChatBackend) {
     val sessionId = backend.currentConversation.value?.id
-    pending.filter { fxIsOnScreen(it, sessionId) }.forEach { backend.rejectTool(it.toToolCall()) }
+    pending.filter { fxIsOnScreen(it, sessionId) }.forEach { backend.rejectTool(it.toToolCall(), expectedSessionId = null) }
 }
 
 /** True when [p] belongs to the chat [sessionId] that is open now. */

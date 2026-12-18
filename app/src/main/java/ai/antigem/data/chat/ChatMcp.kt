@@ -1298,7 +1298,7 @@ object ChatMcp {
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.DSH -> JarvisDriver.dshOf(conv.id)?.submitChoices(pending.toolCall, responses)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
-            conv.agent == AgentKind.FX -> (if (vm.currentConversation.value?.id == conv.id) vm.fxBackendForScreen else JarvisDriver.fxOf(conv.id) ?: vm.fxBackendFor(conv.id))?.submitChoices(pending.toolCall, responses)
+            conv.agent == AgentKind.FX -> (if (vm.currentConversation.value?.id == conv.id) vm.fxBackendForScreen else JarvisDriver.fxOf(conv.id) ?: vm.fxBackendFor(conv.id))?.submitChoices(pending.toolCall, responses, expectedSessionId = conv.id)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
             conv.agent == AgentKind.CLAUDE -> JarvisDriver.claudeOf(conv.id)?.submitChoices(pending.toolCall, responses, summary)
                 ?: return error("That chat has no live backend. Send it a prompt first (chat_prompt).")
