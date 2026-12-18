@@ -24,6 +24,7 @@ import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.data.remote.BridgeInfo
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.Conversation
 import ai.antigem.i18n.L
 import ai.antigem.ui.chat.ChatViewModel
@@ -167,6 +168,11 @@ fun rememberAgentStatusSnapshot(
     val localCxState = vm?.let { it.codexBackend.chatState.collectAsState().value } ?: CodexState.CHECKING
     val localCxStatus = vm?.let { it.codexBackend.status.collectAsState().value }
     val localCxAccount = vm?.let { it.codexBackend.account.collectAsState().value }
+    // AGY model catalogs: the selected model is often a raw enum (MODEL_PLACEHOLDER_M…), so the
+    // display name is resolved through the same list the model picker uses.
+    val localAgyModels = vm?.let { it.agyBackend.availableModels.collectAsState().value } ?: emptyList()
+    val localAgyPreferredName = vm?.let { it.agyBackend.preferredModelName.collectAsState().value }.orEmpty()
+    val remoteAgyModels = vm?.let { it.remoteAgyBackend.availableModels.collectAsState().value } ?: emptyList()
     // fx: each tab reads its own backend directly, never the chat on screen (entries follow the routed one)
     val localFxState = vm?.let { it.fxBackend.state.collectAsState().value } ?: FxState.CHECKING
     val localFxProvider = vm?.let { it.fxBackend.provider.collectAsState().value } ?: FxPreferences.PROVIDER_NANO
@@ -184,7 +190,8 @@ fun rememberAgentStatusSnapshot(
     val dshStatus = vm?.let { it.dshBackend.status.collectAsState().value }
     val serverRestarting = serverStatus is LocalServerStatus.Starting
     // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
-    // OpenCode/Codex rebuilt from the explicitly local backends. Never DSH.
+    // OpenCode/Codex rebuilt from the explicitly local backends, fx from its local backend. DSH is a
+    // Cloud route (it runs on kirino-lab), so it stays in this list only as a cloud-routed row.
     // Start (and the offline/start pills) go through startLocalHarness; Restart keeps each harness's own
     // restart (the hub restart / Claude restart), never a plain start.
     fun rewirePhone(entry: AgentStatusEntry, onRestart: () -> Unit): AgentStatusEntry = entry.copy(
@@ -240,6 +247,17 @@ fun rememberAgentStatusSnapshot(
                     onStop = { vm.codexBackend.stopServer() }
                 )
             },
+            // DSH is remote: keep its row in the Phone list as a Cloud harness, with the same
+            // remote actions the Cloud tab uses (never a local install/restart).
+            if (AgentKind.DSH in enabledAgents) dshStatusEntry(
+                state = dshState, status = dshStatus, serverRestarting = false,
+                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+                onRestartServer = { vm.dshBackend.restartServer() },
+                onRetry = { vm.dshBackend.retryConnections() },
+                onStart = { vm.dshBackend.restartServer() },
+                onRestart = { vm.dshBackend.restartServer() },
+                onStop = { vm.dshBackend.stopServer() }
+            ) else null,
             if (AgentKind.FX in enabledAgents) fxStatusEntry(
                 state = localFxState, provider = localFxProvider,
                 onStart = { startLocalHarness(context, vm, AgentKind.FX) },
@@ -380,7 +398,11 @@ fun rememberAgentStatusSnapshot(
         AgentKind.FX to chatsOf(vm?.remoteFxBackend?.conversations)
     ) else emptyMap()
     val phoneModels: Map<AgentKind, String> = if (expanded) mapOf(
-        AgentKind.AGY to stateOf(vm?.agyBackend?.selectedModelId, ""),
+        AgentKind.AGY to agyModelLabel(
+            localAgyModels,
+            stateOf(vm?.agyBackend?.selectedModelId, ""),
+            localAgyPreferredName
+        ),
         AgentKind.CLAUDE to stateOf(vm?.claudeBackend?.selectedModelId, ""),
         AgentKind.OPENCODE to stateOf(vm?.openCodeBackend?.selectedModelId, ""),
         AgentKind.CODEX to stateOf(vm?.codexBackend?.selectedModelId, ""),
@@ -389,7 +411,7 @@ fun rememberAgentStatusSnapshot(
         AgentKind.LOCAL to stateOf(vm?.localBackend?.selectedModelId, "")
     ) else emptyMap()
     val cloudModels: Map<AgentKind, String> = if (expanded) mapOf(
-        AgentKind.AGY to stateOf(vm?.remoteAgyBackend?.selectedModelId, ""),
+        AgentKind.AGY to agyModelLabel(remoteAgyModels, stateOf(vm?.remoteAgyBackend?.selectedModelId, "")),
         AgentKind.OPENCODE to stateOf(vm?.remoteOpenCodeBackend?.selectedModelId, ""),
         AgentKind.CODEX to stateOf(vm?.remoteCodexBackend?.selectedModelId, ""),
         AgentKind.DSH to stateOf(vm?.dshBackend?.selectedModelId, ""),
@@ -407,7 +429,12 @@ fun rememberAgentStatusSnapshot(
             cloud = cloud
         )
     }
-    val phoneHarnesses = phoneEntries.map { harnessOf(it, cloud = false) }
+    val phoneHarnesses = phoneEntries.map { entry ->
+        val cloudRouted = entry.agent == AgentKind.DSH
+        val harness = harnessOf(entry, cloud = cloudRouted)
+        // DSH runs on kirino-lab: in the Phone list it never reads as an unconfigured local harness.
+        if (cloudRouted && harness.chip == "Set up") harness.copy(chip = "Cloud") else harness
+    }
     // the box rows say "Box suspended" / "Cooling down" instead of every backend's raw error wall
     val hasCloudBox = boxes.isNotEmpty() || cloudConfigured
     // without a box the Cloud entries are never shown, so they are not exposed either
@@ -474,6 +501,14 @@ private fun needsSetup(entry: AgentStatusEntry): Boolean {
     val action = entry.action?.label ?: return !entry.isReady && !entry.running
     return action == L.common.install || action == L.common.setUp || action == L.common.signIn
 }
+
+/**
+ * The human name of an AGY model enum, resolved through the loaded model catalog and the saved
+ * preferred name (the same [AiModel.findInList] the chat header uses): never the raw
+ * `MODEL_PLACEHOLDER_*` id.
+ */
+private fun agyModelLabel(models: List<AiModel>, id: String, fallbackName: String? = null): String =
+    if (id.isBlank()) "" else AiModel.findInList(models, id, fallbackName).displayName
 
 /** The list behind [flow], as Compose state (empty without a backend). */
 @Composable

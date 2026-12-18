@@ -149,7 +149,8 @@ private val HarnessOrder = listOf(
     AgentKind.OPENCODE,
     AgentKind.CODEX,
     AgentKind.DSH,
-    AgentKind.CLAUDE
+    AgentKind.CLAUDE,
+    AgentKind.FX
 )
 
 /** Catalog entries that sit next to the user's pins even when not pinned. */
@@ -389,8 +390,13 @@ fun OverviewTab(
                             name = cell.agent.label(),
                             statusColor = harness?.color ?: cell.agent.accent(),
                             model = harness?.model,
-                            statusLabel = harness?.chip ?: if (harness == null) "Set up" else null,
-                            dimmed = harness == null || (!harness.entry.isReady && !harness.entry.running),
+                            statusLabel = harness?.chip ?: when {
+                                // DSH is a Cloud route, never a local "Set up" card
+                                harness == null && cell.agent == AgentKind.DSH && scope == CoreScope.PHONE -> "Cloud"
+                                harness == null -> "Set up"
+                                else -> null
+                            },
+                            dimmed = harness == null || (!harness.entry.isReady && !harness.entry.running && !harness.cloud),
                             onClick = {
                                 if (needsSetup(harness)) onOpenHarnessSettings(cell.agent)
                                 else onOpenAgentsMenu(cell.agent)
@@ -417,7 +423,8 @@ fun OverviewTab(
                 heroStat.modifiedMs > lastSync + DriftCheck.MTIME_TOLERANCE_MS
             HeroTile(
                 title = heroEntry.label,
-                subtitle = heroPath,
+                // the phone home prefix is noise in a tile: show it as ~ (the real path stays for Open)
+                subtitle = if (scope == CoreScope.PHONE) heroPath.replaceFirst(home.absolutePath, "~") else heroPath,
                 hint = when {
                     statsLoading && heroStat == null -> "Checking…"
                     heroStat == null -> "Not checked yet"

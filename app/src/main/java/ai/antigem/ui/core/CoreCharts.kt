@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -253,12 +254,14 @@ fun DonutRingChart(
 }
 
 /**
- * A contributions-style heatmap drawn on [Canvas]: 7 weekday rows per week column (oldest week first).
+ * A contributions-style heatmap drawn on [Canvas]: 7 day columns per week row (oldest week first).
  * [days] is indexed as `week * 7 + weekday`, so 28 values fill 4 weeks; missing entries draw as empty.
- * Cell opacity follows the value against the largest one.
+ * Cell opacity follows the value against the largest one. Cells cap at [maxCellSize], so the grid
+ * stays a compact, scannable card instead of stretching to the panel width.
  *
- * @param weeks number of week columns.
+ * @param weeks number of week rows.
  * @param gap space between cells.
+ * @param maxCellSize the largest side of one cell; the grid is centered when the row is wider.
  * @param emptyColor color of a day with no activity.
  * @param contentDescription what TalkBack reads; defaults to a summary of [days].
  */
@@ -268,31 +271,34 @@ fun ActivityHeatmap(
     accent: Color,
     modifier: Modifier = Modifier,
     weeks: Int = 4,
-    gap: Dp = 3.dp,
+    gap: Dp = 4.dp,
     cornerRadius: Dp = 3.dp,
+    maxCellSize: Dp = 26.dp,
     emptyColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
     contentDescription: String? = null
 ) {
     val spoken = contentDescription ?: "Activity, last $weeks weeks: " +
         "${days.count { it > 0 }} active days, ${days.sumOf { it.coerceAtLeast(0) }} total"
-    BoxWithConstraints(modifier.fillMaxWidth().clearAndSetSemantics { this.contentDescription = spoken }) {
-        val columns = weeks.coerceAtLeast(1)
-        val height = if (maxWidth.value.isFinite()) {
-            val cell = (maxWidth - gap * (columns - 1).toFloat()) / columns.toFloat()
-            (cell * 7f + gap * 6f).coerceAtLeast(0.dp)
-        } else {
-            14.dp * 7f
-        }
-        Canvas(Modifier.fillMaxWidth().height(height)) {
+    BoxWithConstraints(
+        modifier.fillMaxWidth().clearAndSetSemantics { this.contentDescription = spoken },
+        contentAlignment = Alignment.Center
+    ) {
+        val columns = 7
+        val rows = weeks.coerceAtLeast(1)
+        val widthCell = (maxWidth - gap * (columns - 1).toFloat()) / columns.toFloat()
+        val cell = minOf(widthCell, maxCellSize).coerceAtLeast(0.dp)
+        val gridWidth = cell * columns.toFloat() + gap * (columns - 1).toFloat()
+        val gridHeight = cell * rows.toFloat() + gap * (rows - 1).toFloat()
+        Canvas(Modifier.width(gridWidth).height(gridHeight)) {
             if (size.width <= 0f || size.height <= 0f) return@Canvas
             val gapPx = gap.toPx()
             val cellSize = (size.width - gapPx * (columns - 1)) / columns
             if (cellSize <= 0f) return@Canvas
             val maxValue = days.maxOrNull()?.coerceAtLeast(1) ?: 1
             val radius = CornerRadius(cornerRadius.toPx())
-            for (column in 0 until columns) {
-                for (row in 0 until 7) {
-                    val value = days.getOrElse(column * 7 + row) { 0 }
+            for (row in 0 until rows) {
+                for (column in 0 until columns) {
+                    val value = days.getOrElse(row * 7 + column) { 0 }
                     val color = if (value <= 0) {
                         emptyColor
                     } else {
