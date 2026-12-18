@@ -290,6 +290,15 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 - `GeneratedSettingsIndex.kt` comes from `SearchableSetting` and `Modifier.searchableSetting` tags via `generateSettingsIndex`. See `ui/settings/search/SettingsSearchApi.kt` and `AGENTS.md` for tag rules.
 - All three tasks live in `app/build.gradle.kts`. Edit their inputs instead of their outputs.
 
+## Rust core (`rust/kirino-core`)
+
+- `rust/kirino-core/Cargo.toml` — `kirino_core` (`cdylib` + `rlib`), builds `libkirino_core.so` via `buildKirinoCoreRust` in `app/build.gradle.kts`.
+- `rust/kirino-core/src/lib.rs` — panic-safe JNI entry point (`Java_ai_antigem_data_nativecore_NativeMarkdown_nativeParseBlocks`).
+- `rust/kirino-core/src/markdown.rs` — block Markdown parser mirroring `MarkdownContent.kt` (`parseMarkdownBlocks`).
+- `rust/kirino-core/src/wire.rs` — versioned little-endian binary wire encoder (`0x4B4D4401`) and round-trip tests.
+- `app/src/main/java/ai/antigem/data/nativecore/NativeMarkdown.kt` — JNI loader, wire decoder, and Kotlin fallback bridge.
+- `docs/RUST-ROADMAP.md` — 12-phase Rust core roadmap, architecture rules, and streaming benchmark checks.
+
 ## Flow entry points
 
 - App start: `app/src/main/AndroidManifest.xml` → `AntiGemApplication.kt` → `MainActivity.kt` → `ui/onboarding/OnboardingHost.kt` or `ui/chat/ChatScreen.kt`.

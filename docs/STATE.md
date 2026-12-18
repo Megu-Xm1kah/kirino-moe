@@ -1,5 +1,6 @@
 # Kirino working state
 - Main checkout `~/projects/kirino`, branch `custom`; the last pushed build is `fa03dbee` (Build APK run `48453819584`).
+- 2026-12-19 Phase 1 Rust Markdown Core landed locally (`f429d2a6`, `2fadbe49`, `d6980b71`, `6d4cb423`): `rust/kirino-core` (`libkirino_core.so`), `NativeMarkdown.kt` binary wire bridge + Kotlin fallback, Gradle NDK task, GitHub CI Rust setup. 45/45 `cargo test` passed; GPT-6.3 Astra Low returned `LGTM`. Ready for Pusher -> GitHub CI APK build -> sync `custom` to `kirino-lab` for all future cloud Rust work (`docs/RUST-ROADMAP.md`).
 - 2026-12-18 fx through `73439b47` on custom. InstaBox compiled the Android changes and passed 43 focused tests. Astra cleared the last disconnect finding. No push or phone UI test yet.
 - Before cloud chat use, deploy the updated dsh-bridge. Both machines need fx and fx-ds. Cloud Teams tools stay disabled to keep phone credentials local. Test both targets in the signed app.
 
@@ -11,7 +12,6 @@
 - Pending GitHub CI and device checks include key storage, machine resume, cancelling startup, Disconnect, 30 minute expiry, keyboard, rotation, backgrounding, Recents and process isolation.
 
 - Earlier handoff including automation, chat tools, Teams, live UI and open validation items is preserved at 74ffd1db:docs/STATE.md.
-
 ## For the Teams session
 
 - The DS member's team token is written into its persona text on this device (`company.json.globalTools = {"DSH": "allowed"}`), and `team_message` now redacts secrets like `team_note` did. Moving the token out of the prompt is theirs to pick up.
