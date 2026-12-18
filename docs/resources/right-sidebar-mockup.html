@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kirino Core sidebar mockup</title>
+<style>
+:root{--bg:#0f1115;--sf:#16181d;--sf2:#1d2026;--sf3:#252830;--ln:#2c2f38;--tx:#e4e5eb;--mu:#8b8e99;--dim:#5f626c;
+--agy:#3B82F6;--cl:#D97757;--oc:#10B981;--cx:#8B5CF6;--ds:#4D6BFE;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--pri:#7c9cff}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#07080a;color:var(--tx);font-size:13px;-webkit-font-smoothing:antialiased}
+.stage{min-height:100vh;display:flex;justify-content:center}
+.phone{position:relative;width:100%;max-width:440px;height:100vh;overflow:hidden;background:var(--bg)}
+/* chat behind */
+.chdr{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--ln)}
+.wpill{display:flex;align-items:center;gap:6px;background:var(--sf2);border:1px solid var(--ln);border-radius:99px;padding:5px 11px;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.coreic{margin-left:auto;width:34px;height:34px;border-radius:11px;background:var(--sf2);border:1px solid var(--ln);display:grid;place-items:center}
+.bub{margin:12px 14px;padding:11px 13px;border-radius:16px;background:var(--sf2);max-width:78%;color:var(--mu)}
+.bub.me{margin-left:auto;background:#24304d;color:#cfd8f5}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(2px)}
+/* panel */
+.panel{position:absolute;top:0;right:0;bottom:0;width:min(400px,92%);background:var(--sf);border-left:1px solid var(--ln);display:flex;flex-direction:column;box-shadow:-20px 0 60px rgba(0,0,0,.5)}
+.ph{display:flex;align-items:center;gap:10px;padding:14px 14px 10px}
+.logo{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);display:grid;place-items:center;box-shadow:0 4px 14px rgba(99,102,241,.35)}
+.ph h1{font-size:17px;font-weight:700;letter-spacing:-.01em}
+.ph .sub{font-size:11px;color:var(--mu);display:flex;align-items:center;gap:5px;margin-top:1px}
+.ib{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--mu);background:none;border:0}
+.seg{display:flex;background:var(--sf2);border-radius:12px;padding:3px;gap:3px;margin:0 14px}
+.seg button{flex:1;border:0;background:none;color:var(--mu);font:600 12px inherit;font-family:inherit;padding:7px;border-radius:9px;display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button.on{background:var(--pri);color:#fff}
+.tabs{display:flex;gap:2px;padding:10px 10px 0;border-bottom:1px solid var(--ln);overflow-x:auto;scrollbar-width:none}
+.tab{flex:1;min-width:58px;border:0;background:none;color:var(--dim);font-family:inherit;font-size:10.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 4px 9px;border-bottom:2px solid transparent}
+.tab.on{color:var(--tx);border-color:var(--pri)}
+.tab.on svg{color:var(--pri)}
+.body{flex:1;overflow-y:auto;padding:12px 12px 28px;scrollbar-width:none}
+.view{display:none}.view.on{display:block}
+.lbl{display:flex;justify-content:space-between;align-items:baseline;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:16px 4px 8px}
+.lbl:first-child{margin-top:2px}.lbl a{color:var(--pri);text-transform:none;letter-spacing:0;font-weight:600;font-size:11px;text-decoration:none}
+.grid{display:grid;gap:8px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.card{background:var(--sf2);border:1px solid var(--ln);border-radius:16px;padding:12px;position:relative;overflow:hidden}
+.span2{grid-column:span 2}
+/* stat tiles */
+.stat .k{font-size:10.5px;color:var(--mu);display:flex;align-items:center;gap:6px;font-weight:600}
+.stat .v{font-size:24px;font-weight:750;letter-spacing:-.02em;margin-top:6px;line-height:1}
+.stat .v small{font-size:12px;color:var(--mu);font-weight:600;margin-left:2px}
+.stat .d{font-size:10.5px;margin-top:5px;color:var(--mu)}
+.up{color:var(--ok)!important}
+.spark{position:absolute;right:10px;top:12px;opacity:.9}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:99px;letter-spacing:.02em}
+/* harness tiles */
+.hz{text-align:center;padding:12px 6px 10px}
+.mark{position:relative;width:42px;height:42px;border-radius:50%;margin:0 auto;display:grid;place-items:center}
+.mark .st{position:absolute;right:-1px;bottom:-1px;width:13px;height:13px;border-radius:50%;border:2.5px solid var(--sf2)}
+.hz b{display:block;font-size:12px;margin-top:8px}
+.hz span{display:block;font-size:10px;color:var(--mu);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hz .pl{margin-top:7px}
+/* file tiles */
+.ft{padding:11px;display:flex;flex-direction:column;gap:8px;min-height:96px}
+.fi{width:32px;height:32px;border-radius:10px;display:grid;place-items:center}
+.ft b{font-size:12.5px;font-weight:650;line-height:1.2}
+.ft small{font-size:10px;color:var(--mu);margin-top:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ft .badges{position:absolute;top:10px;right:10px;display:flex;gap:4px}
+.hero{background:linear-gradient(135deg,rgba(59,130,246,.16),rgba(139,92,246,.10)),var(--sf2);min-height:110px}
+.hero b{font-size:15px}
+.hero p{font-size:11px;color:var(--mu);line-height:1.4}
+/* actions */
+.act{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px 10px;font-size:10.5px;font-weight:600;color:var(--mu);text-align:center}
+.act .ai{width:38px;height:38px;border-radius:12px;display:grid;place-items:center}
+/* activity */
+.row{display:flex;align-items:center;gap:10px;padding:9px 2px}
+.row+.row{border-top:1px solid var(--ln)}
+.row .t{flex:1;min-width:0}.row .t b{font-size:12.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t small{font-size:10.5px;color:var(--mu)}
+.bar{height:5px;border-radius:9px;background:var(--sf3);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;border-radius:9px}
+.pulse{animation:p 1.4s infinite}@keyframes p{50%{opacity:.35}}
+/* heat */
+.heat{display:grid;grid-template-columns:repeat(14,1fr);gap:3px;margin-top:10px}
+.heat i{aspect-ratio:1;border-radius:3px;background:var(--sf3)}
+.ring{width:64px;height:64px}
+.legend{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--mu)}
+.legend b{color:var(--tx);font-weight:650;margin-left:auto}
+.legend div{display:flex;align-items:center;gap:7px}
+.search{display:flex;align-items:center;gap:8px;background:var(--sf2);border:1px solid var(--ln);border-radius:12px;padding:9px 11px;color:var(--dim);font-size:12.5px;margin-bottom:4px}
+.kbd{margin-left:auto;font-size:10px;border:1px solid var(--ln);border-radius:6px;padding:1px 6px}
+.diff{display:flex;align-items:center;gap:10px}
+.diff .side{flex:1;text-align:center;padding:8px;border-radius:12px;background:var(--sf3)}
+.diff .side b{display:block;font-size:18px}.diff .side span{font-size:10px;color:var(--mu)}
+.mem{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:14px;background:var(--sf3)}
+.mem+.mem{margin-top:6px}
+.mem b{font-size:12px;display:block}.mem small{font-size:10.5px;color:var(--mu)}
+.note{font-size:10.5px;color:var(--dim);text-align:center;margin-top:16px;line-height:1.5}
+</style></head>
+<body><div class="stage"><div class="phone">
+
+<!-- chat behind the panel -->
+<div class="chdr">
+ <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+ <div class="wpill"><span class="dot" style="background:var(--oc)"></span>kirino</div>
+ <div class="wpill" style="padding:4px"><span class="dot" style="background:var(--ok)"></span><span class="dot" style="background:var(--warn);margin-left:-3px"></span></div>
+ <div class="coreic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c9cff" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M15 3v18"/></svg></div>
+</div>
+<div class="bub me">what do u think of the right sidebar?</div>
+<div class="bub">The doc is a solid spec and could be built as written...</div>
+<div class="scrim"></div>
+
+<aside class="panel">
+ <div class="ph">
+  <div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8.5 5v10L12 22l-8.5-5V7z"/><path d="M12 22V12M20.5 7L12 12 3.5 7"/></svg></div>
+  <div style="flex:1"><h1>Core</h1><div class="sub"><span class="dot pulse" style="background:var(--ok);width:6px;height:6px"></span>4 harnesses live · synced 2m ago</div></div>
+  <button class="ib"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+  <button class="ib"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+ </div>
+ <div class="seg">
+  <button class="on"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Phone</button>
+  <button><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 13 3 3 0 0 0 6 19z"/></svg>kirino-lab</button>
+ </div>
+ <nav class="tabs" id="tabs">
+  <button class="tab on" data-v="ov"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Overview</button>
+  <button class="tab" data-v="fl"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Files</button>
+  <button class="tab" data-v="mm"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9.5 2A2.5 2.5 0 0 0 7 4.5v.3A3 3 0 0 0 4.5 9a3 3 0 0 0 .5 5.5A3 3 0 0 0 9 19.5 2.5 2.5 0 0 0 12 22V4.5A2.5 2.5 0 0 0 9.5 2zM14.5 2A2.5 2.5 0 0 1 17 4.5v.3A3 3 0 0 1 19.5 9a3 3 0 0 1-.5 5.5 3 3 0 0 1-4 5A2.5 2.5 0 0 1 12 22"/></svg>Memory</button>
+  <button class="tab" data-v="ac"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Activity</button>
+  <button class="tab" data-v="rn"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9z"/></svg>Run</button>
+ </nav>
+
+ <div class="body">
+ <!-- ================= OVERVIEW ================= -->
+ <section class="view on" id="ov">
+  <div class="grid g2">
+   <div class="card stat"><div class="k"><span class="dot" style="background:var(--ok)"></span>Agents running</div><div class="v">3<small>/ 5</small></div><div class="d">2 chats, 4 subagents</div>
+    <svg class="spark" width="54" height="22"><polyline fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" points="2,18 10,14 18,16 26,8 34,11 42,5 52,7"/></svg></div>
+   <div class="card stat"><div class="k"><span class="dot" style="background:var(--cx)"></span>Memories</div><div class="v">41</div><div class="d up">+3 today</div>
+    <svg class="spark" width="54" height="22"><g fill="#8B5CF6"><rect x="2" y="14" width="5" height="8" rx="1.5"/><rect x="10" y="10" width="5" height="12" rx="1.5"/><rect x="18" y="16" width="5" height="6" rx="1.5"/><rect x="26" y="6" width="5" height="16" rx="1.5"/><rect x="34" y="12" width="5" height="10" rx="1.5"/><rect x="42" y="2" width="5" height="20" rx="1.5"/></g></svg></div>
+   <div class="card stat"><div class="k"><span class="dot" style="background:var(--warn)"></span>Tokens today</div><div class="v">1.8<small>M</small></div><div class="d">Opus 61% · GPT 24%</div></div>
+   <div class="card stat"><div class="k"><span class="dot" style="background:var(--ok)"></span>Last CI</div><div class="v" style="font-size:19px;margin-top:9px">Passing</div><div class="d">custom · 4m 12s · APK ready</div></div>
+  </div>
+
+  <div class="lbl">Harnesses <a href="#">Agents menu</a></div>
+  <div class="grid g3">
+   <div class="card hz"><div class="mark" style="background:rgba(59,130,246,.14);border:1px solid rgba(59,130,246,.45)">
+     <svg width="24" height="24" viewBox="-1 -1 2 2" fill="none" stroke="#3B82F6" stroke-width=".11" stroke-linecap="round"><path d="M0-.4L-.33.36M0-.4L.33.36M-.165.09H.165"/><path d="M-.36-.12A.42.47 0 0 1 .38-.2" stroke-width=".08" opacity=".75"/><circle cx=".4" cy="-.17" r=".06" fill="#3B82F6" stroke="none"/></svg>
+     <span class="st" style="background:var(--ok)"></span></div><b>AGY</b><span>Opus 5.5 · Med</span><span class="chip pl" style="background:rgba(74,222,128,.12);color:var(--ok)">2 chats</span></div>
+   <div class="card hz"><div class="mark" style="background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.45)">
+     <svg width="24" height="24" viewBox="-1 -1 2 2" fill="none" stroke="#10B981" stroke-width=".11"><rect x="-.37" y="-.37" width=".74" height=".74" rx=".15"/><rect x="-.16" y="-.16" width=".32" height=".32" rx=".07" fill="#10B981" stroke="none"/></svg>
+     <span class="st" style="background:var(--ok)"></span></div><b>OpenCode</b><span>kimi-k3</span><span class="chip pl" style="background:rgba(74,222,128,.12);color:var(--ok)">Ready</span></div>
+   <div class="card hz"><div class="mark" style="background:rgba(139,92,246,.14);border:1px solid rgba(139,92,246,.45)">
+     <svg width="24" height="24" viewBox="-1 -1 2 2" fill="none" stroke="#8B5CF6" stroke-width=".08"><g><ellipse cx="0" cy="-.21" rx=".14" ry=".24"/><ellipse cx="0" cy="-.21" rx=".14" ry=".24" transform="rotate(60)"/><ellipse cx="0" cy="-.21" rx=".14" ry=".24" transform="rotate(120)"/><ellipse cx="0" cy="-.21" rx=".14" ry=".24" transform="rotate(180)"/><ellipse cx="0" cy="-.21" rx=".14" ry=".24" transform="rotate(240)"/><ellipse cx="0" cy="-.21" rx=".14" ry=".24" transform="rotate(300)"/></g></svg>
+     <span class="st pulse" style="background:var(--warn)"></span></div><b>Codex</b><span>GPT-6.3 Astra</span><span class="chip pl" style="background:rgba(251,191,36,.12);color:var(--warn)">Reviewing</span></div>
+   <div class="card hz"><div class="mark" style="background:rgba(77,107,254,.14);border:1px solid rgba(77,107,254,.45)">
+     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4D6BFE" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13c2-5 8-7 13-5 2 .8 4 0 5-2-.2 4-2 6-4 6.5.5 3-2 6-6 6.5C6 19.5 3.5 17 3 13z"/><circle cx="15" cy="11" r=".8" fill="#4D6BFE"/></svg>
+     <span class="st" style="background:var(--ok)"></span></div><b>DSH</b><span>deepseek-v4 · lab</span><span class="chip pl" style="background:rgba(124,156,255,.12);color:var(--pri)">Cloud</span></div>
+   <div class="card hz" style="opacity:.6"><div class="mark" style="background:rgba(217,119,87,.14);border:1px solid rgba(217,119,87,.45)">
+     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></svg>
+     <span class="st" style="background:var(--dim)"></span></div><b>Claude</b><span>Not installed</span><span class="chip pl" style="background:var(--sf3);color:var(--mu)">Set up</span></div>
+   <div class="card hz" style="border-style:dashed;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--dim)">
+     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span style="color:var(--dim);margin-top:6px">Add box</span></div>
+  </div>
+
+  <div class="lbl">Pinned <a href="#">Edit</a></div>
+  <div class="grid g2">
+   <div class="card ft hero span2">
+    <div class="badges"><span class="chip" style="background:rgba(74,222,128,.12);color:var(--ok)">Source</span></div>
+    <div style="display:flex;gap:10px;align-items:center"><div class="fi" style="background:rgba(59,130,246,.18)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7aa7ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div><div><b>Core agent rules</b><p>~/.agents/AGENTS.core.md</p></div></div>
+    <small><span>Edited 1h ago</span><span>·</span><span>Feeds 4 harnesses</span><span class="chip" style="background:rgba(251,191,36,.12);color:var(--warn)">Run sync-all</span></small>
+   </div>
+   <div class="card ft"><div class="badges"><span class="chip" style="background:rgba(251,191,36,.12);color:var(--warn)">Keys</span></div><div class="fi" style="background:rgba(16,185,129,.16)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></div><b>OpenCode config</b><small>opencode.jsonc · 12 KB</small></div>
+   <div class="card ft"><div class="badges"><span class="chip" style="background:rgba(251,191,36,.12);color:var(--warn)">Keys</span></div><div class="fi" style="background:rgba(139,92,246,.16)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg></div><b>Codex config</b><small>config.toml · 3 KB</small></div>
+   <div class="card ft"><div class="fi" style="background:rgba(251,191,36,.14)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.5 5.8 21l1.4-7L2 9.3l7-.8z"/></svg></div><b>Skills hub</b><small>23 skills · 2 new</small></div>
+   <div class="card ft"><div class="fi" style="background:rgba(244,114,182,.14)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="2" stroke-linecap="round"><path d="M4 17l6-10M14 17h6"/></svg></div><b>Slash commands</b><small>14 commands</small></div>
+  </div>
+
+  <div class="lbl">Live now <a href="#">All activity</a></div>
+  <div class="card" style="padding:4px 12px">
+   <div class="row"><div class="mark" style="width:30px;height:30px;background:rgba(59,130,246,.14);border:1px solid rgba(59,130,246,.45)"><span class="dot pulse" style="background:var(--agy)"></span></div><div class="t"><b>Right sidebar review</b><small>AGY · thinking · 3 tool calls</small></div><span class="chip" style="background:rgba(59,130,246,.14);color:#7aa7ff">0:42</span></div>
+   <div class="row"><div class="mark" style="width:30px;height:30px;background:rgba(139,92,246,.14);border:1px solid rgba(139,92,246,.45)"><span class="dot pulse" style="background:var(--cx)"></span></div><div class="t"><b>Reviewer: memory INDEX batch</b><small>Codex · reading 6 files</small></div><span class="chip" style="background:rgba(139,92,246,.14);color:#a78bfa">2:10</span></div>
+   <div class="row"><div class="mark" style="width:30px;height:30px;background:var(--sf3);border:1px solid var(--ln)"><svg width="15" height="15" viewBox="0 0 24 24" fill="#e4e5eb"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg></div><div class="t"><b>CI · Android debug build</b><small>custom · a0063723 · step 6 of 9</small><div class="bar"><i style="width:64%;background:linear-gradient(90deg,var(--ok),#22d3ee)"></i></div></div></div>
+  </div>
+
+  <div class="lbl">Quick run</div>
+  <div class="grid g4">
+   <div class="card act"><div class="ai" style="background:rgba(16,185,129,.16)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M3 21v-5h5"/></svg></div>Sync all</div>
+   <div class="card act"><div class="ai" style="background:rgba(124,156,255,.16)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7c9cff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg></div>Model sync</div>
+   <div class="card act"><div class="ai" style="background:rgba(244,114,182,.16)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div>Lab bundle</div>
+   <div class="card act"><div class="ai" style="background:rgba(251,191,36,.14)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM8 9l3 3-3 3M13 15h3"/></svg></div>Logs</div>
+  </div>
+
+  <div class="lbl">Phone vs kirino-lab</div>
+  <div class="card">
+   <div class="diff">
+    <div class="side"><b>18</b><span>in sync</span></div>
+    <svg width="28" height="20" viewBox="0 0 28 20" fill="none" stroke="#5f626c" stroke-width="2" stroke-linecap="round"><path d="M3 6h20l-4-4M25 14H5l4 4"/></svg>
+    <div class="side" style="background:rgba(251,191,36,.10)"><b style="color:var(--warn)">2</b><span>drifted</span></div>
+   </div>
+   <div style="font-size:11px;color:var(--mu);margin-top:10px;line-height:1.5">opencode.jsonc and dsh/config.json differ. Lab copy is newer by 3h.</div>
+  </div>
+ </section>
+
+ <!-- ================= FILES ================= -->
+ <section class="view" id="fl">
+  <div class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search files and paths<span class="kbd">22</span></div>
+  <div class="lbl">Rules</div>
+  <div class="grid g3" id="rules"></div>
+  <div class="lbl">Harness configs</div>
+  <div class="grid g2" id="hcfg"></div>
+  <div class="lbl">Added by you <a href="#">+ Add</a></div>
+  <div class="grid g3" id="mine"></div>
+ </section>
+
+ <!-- ================= MEMORY ================= -->
+ <section class="view" id="mm">
+  <div class="card" style="display:flex;gap:14px;align-items:center">
+   <svg class="ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="#252830" stroke-width="5"/>
+    <circle cx="18" cy="18" r="15" fill="none" stroke="#8B5CF6" stroke-width="5" stroke-dasharray="18.4 94.2" transform="rotate(-90 18 18)" stroke-linecap="round"/>
+    <circle cx="18" cy="18" r="15" fill="none" stroke="#3B82F6" stroke-width="5" stroke-dasharray="57 94.2" stroke-dashoffset="-20" transform="rotate(-90 18 18)" stroke-linecap="round"/>
+    <circle cx="18" cy="18" r="15" fill="none" stroke="#10B981" stroke-width="5" stroke-dasharray="12 94.2" stroke-dashoffset="-79" transform="rotate(-90 18 18)" stroke-linecap="round"/>
+    <text x="18" y="21" text-anchor="middle" fill="#e4e5eb" font-size="9" font-weight="700">41</text></svg>
+   <div class="legend" style="flex:1"><div><span class="dot" style="background:var(--cx)"></span>Always<b>8</b></div><div><span class="dot" style="background:var(--agy)"></span>Global passive<b>25</b></div><div><span class="dot" style="background:var(--oc)"></span>Project<b>8</b></div></div>
+  </div>
+  <div class="card" style="margin-top:8px"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mu)"><span style="font-weight:600">Saved per day, last 4 weeks</span><span class="up">+12</span></div><div class="heat" id="heat"></div></div>
+  <div class="lbl">Always apply</div>
+  <div class="mem"><span class="dot" style="background:var(--cx);margin-top:5px"></span><div><b>Reviewer seat preference</b><small>all projects · Dec 14</small></div></div>
+  <div class="mem"><span class="dot" style="background:var(--cx);margin-top:5px"></span><div><b>Unslop prose</b><small>all projects · Dec 12</small></div></div>
+  <div class="mem"><span class="dot" style="background:var(--cx);margin-top:5px"></span><div><b>Pusher CI and APK flow</b><small>all projects · Dec 15</small></div></div>
+  <div class="lbl">Recent</div>
+  <div class="mem"><span class="dot" style="background:var(--agy);margin-top:5px"></span><div><b>Config map</b><small>global · today</small></div></div>
+  <div class="mem"><span class="dot" style="background:var(--agy);margin-top:5px"></span><div><b>agent-browser on kirino-lab</b><small>global · today</small></div></div>
+  <div class="grid g2" style="margin-top:10px"><div class="card act" style="flex-direction:row;justify-content:center">Manage memories</div><div class="card act" style="flex-direction:row;justify-content:center">Open INDEX.md</div></div>
+ </section>
+
+ <!-- ================= ACTIVITY ================= -->
+ <section class="view" id="ac">
+  <div class="grid g3">
+   <div class="card stat"><div class="k">Chats</div><div class="v">7</div><div class="d">today</div></div>
+   <div class="card stat"><div class="k">Tool calls</div><div class="v">312</div><div class="d up">+18%</div></div>
+   <div class="card stat"><div class="k">Commits</div><div class="v">9</div><div class="d">1 unpushed</div></div>
+  </div>
+  <div class="card" style="margin-top:8px">
+   <div style="font-size:11px;color:var(--mu);font-weight:600;margin-bottom:8px">Tokens by harness, last 7 days</div>
+   <svg width="100%" height="90" viewBox="0 0 300 90" preserveAspectRatio="none" id="stack"></svg>
+   <div class="legend" style="flex-direction:row;gap:12px;margin-top:6px"><div><span class="dot" style="background:var(--agy)"></span>AGY</div><div><span class="dot" style="background:var(--cx)"></span>Codex</div><div><span class="dot" style="background:var(--oc)"></span>OpenCode</div><div><span class="dot" style="background:var(--ds)"></span>DSH</div></div>
+  </div>
+  <div class="lbl">Waiting on you</div>
+  <div class="card" style="padding:4px 12px">
+   <div class="row"><span class="chip" style="background:rgba(251,191,36,.14);color:var(--warn)">Approve</span><div class="t"><b>Codex wants to run git commit</b><small>Reviewer chat · 1m ago</small></div></div>
+   <div class="row"><span class="chip" style="background:rgba(124,156,255,.14);color:var(--pri)">Answer</span><div class="t"><b>OpenCode asks which DSH host</b><small>Worker 2 · 6m ago</small></div></div>
+  </div>
+ </section>
+
+ <!-- ================= RUN ================= -->
+ <section class="view" id="rn">
+  <div class="grid g2" id="runs"></div>
+  <div class="card" style="margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.7;color:#a3e4b7;background:#0b0d10">
+   $ ~/.local/bin/sync-all<br><span style="color:var(--mu)">rules → opencode, codex, dsh, gemini</span><br><span style="color:var(--mu)">skills → 23 copied</span><br>done in 1.4s ✓
+  </div>
+  <div class="note">Every run shows the exact command and asks to confirm first.</div>
+ </section>
+ </div>
+</aside>
+</div></div>
+<script>
+const ic=(c,p)=>`<div class="fi" style="background:${c}22"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg></div>`;
+const DOC='<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+const DIR='<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
+const GEAR='<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>';
+const chip=(t,c)=>`<span class="chip" style="background:${c}22;color:${c}">${t}</span>`;
+const tile=(i,n,s,b='')=>`<div class="card ft">${b?`<div class="badges">${b}</div>`:''}${i}<b>${n}</b><small>${s}</small></div>`;
+document.getElementById('rules').innerHTML=[
+ tile(ic('#3B82F6',DOC),'Core rules','1h ago',chip('Src','#4ade80')),
+ tile(ic('#3B82F6',DIR),'Harness deltas','5 files'),
+ tile(ic('#10B981',DOC),'OpenCode','gen',chip('Gen','#a78bfa')),
+ tile(ic('#8B5CF6',DOC),'Codex','gen',chip('Gen','#a78bfa')),
+ tile(ic('#4D6BFE',DOC),'DSH','gen',chip('Gen','#a78bfa')),
+ tile(ic('#3B82F6',DOC),'AGY','gen',chip('Gen','#a78bfa'))].join('');
+document.getElementById('hcfg').innerHTML=[
+ tile(ic('#10B981',GEAR),'OpenCode config','opencode.jsonc · 12 KB',chip('Keys','#fbbf24')),
+ tile(ic('#10B981',GEAR),'Bridge config','generated · 4 KB',chip('Keys','#fbbf24')),
+ tile(ic('#4D6BFE',GEAR),'DSH config','kirino-lab · live',chip('Keys','#fbbf24')),
+ tile(ic('#8B5CF6',GEAR),'Codex config','config.toml · 3 KB',chip('Keys','#fbbf24')),
+ tile(ic('#3B82F6',GEAR),'AGY MCP','config/mcp_config.json',chip('Keys','#fbbf24')),
+ tile(ic('#D97757',GEAR),'Claude settings','not found',chip('Missing','#f87171'))].join('');
+document.getElementById('mine').innerHTML=[
+ tile(ic('#f472b6',DOC),'School reader','school-page.js'),
+ tile(ic('#22d3ee',DIR),'docgen','helpers/docgen'),
+ tile(ic('#f87171',DOC),'Old todo','missing',chip('!','#f87171'))].join('');
+const h=document.getElementById('heat');for(let i=0;i<28;i++){const v=[0,0,1,0,2,1,0,3,1,0,0,2,1,4,0,1,2,0,1,3,2,0,1,2,3,1,2,4][i];const e=document.createElement('i');if(v)e.style.background=`rgba(139,92,246,${.2+v*.2})`;h.appendChild(e)}
+const s=document.getElementById('stack');const data=[[30,10,8,6],[42,14,6,9],[25,20,10,4],[50,8,12,10],[38,22,6,8],[44,18,14,6],[56,16,10,12]];const cols=['#3B82F6','#8B5CF6','#10B981','#4D6BFE'];
+data.forEach((d,i)=>{let y=90;d.forEach((v,j)=>{const hh=v*0.85;y-=hh;s.innerHTML+=`<rect x="${i*43+6}" y="${y}" width="30" height="${hh-1}" rx="3" fill="${cols[j]}"/>`})});
+const runs=[['Sync all','~/.local/bin/sync-all','#10B981','2m ago','<path d="M21 12a9 9 0 0 1-15 6.7L3 16M3 12a9 9 0 0 1 15-6.7L21 8"/>'],['Model sync','helpers/sync-models.py','#7c9cff','Yesterday','<path d="M12 2l9 5-9 5-9-5zM3 12l9 5 9-5"/>'],['Lab bundle','sync-kirino-lab-bundle.sh','#f472b6','3h ago','<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>'],['Agent rules','.agents/sync-agents','#fbbf24','Dec 16','<path d="M4 6h16M4 12h10M4 18h7"/>']];
+document.getElementById('runs').innerHTML=runs.map(r=>`<div class="card ft">${ic(r[2],r[4])}<b>${r[0]}</b><small>${r[1]}</small><small style="margin-top:0">${chip('Last '+r[3],r[2])}</small></div>`).join('');
+const show=t=>{document.querySelectorAll('.tab,.view').forEach(x=>x.classList.remove('on'));t.classList.add('on');document.getElementById(t.dataset.v).classList.add('on')};
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>show(t));
+const ht=document.querySelector(`.tab[data-v="${location.hash.slice(1)}"]`);if(ht)show(ht);
+</script>
+</body></html>

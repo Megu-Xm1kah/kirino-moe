@@ -1,238 +1,277 @@
 # Right sidebar: the Core panel
 
-Status: DRAFT for design review. Date: 2026-12-18. No implementation yet.
+Status: DRAFT v2 for design review. Date: 2026-12-18. No implementation yet.
+
+Mockup: `docs/resources/right-sidebar-mockup.html` (open in a browser; tabs switch, `#fl`, `#mm`, `#ac`, `#rn` in the URL open a tab directly). All numbers in the mockup are placeholders.
+
+Path source of truth: the agent memory `global/config-map.md` (also `~/helpers/CONFIG-MAP.md`). When a path in this doc and the config map disagree, the config map wins and this doc gets fixed.
 
 ## Summary
 
-Add a right-edge sidebar to Kirino that opens over the chat. It is a working hub for the user's core agent setup: labeled config files, pinned files, memory, harness status, connections, and maintenance shortcuts. Files are the first view and stay the default. Other views live behind a small view switcher inside the same panel.
+A right-edge panel over the chat that works as a dashboard for the user's agent setup. It opens on an Overview of grid tiles: live stats, harness cards, pinned files, live activity, quick runs, and phone vs kirino-lab drift. Four more tabs go deeper: Files, Memory, Activity, Run.
 
-The panel is a launcher and overview. It reuses the existing editor, Markdown viewer, Files screen, Agent memory screen, and Settings pages for all reading, editing, and managing. It does not create a second file manager, editor, or settings app.
+The look follows the agents menu next to the workspace pill (`AgentStatusMenu`): the same harness accents and round agent marks with status dots, the same Phone / kirino-lab switch, and card tiles in place of plain rows.
+
+The panel is still a launcher. Reading and editing go to the existing editor, Markdown viewer, Files screen, Agent memory screen, and Settings pages. It never becomes a second file manager or settings app.
 
 ## Problem
 
-Core setup files are spread across many hidden folders (`~/.agents`, `~/.config/opencode`, `~/.antigem`, `~/.codex`, `~/.local/share/dsh`, `~/.gemini`, `~/.antigem_bridge`, helper scripts). Finding the right file means remembering paths or digging through Files. The information a user needs while working with agents is also split across Settings pages, memory, harness configs, and sync scripts. There is no single glance-and-jump surface next to the chat.
+Core setup files sit in many hidden folders on two machines (`~/.agents`, `~/.config/opencode`, `~/.antigem`, `~/.codex`, `~/.local/share/dsh`, `~/.gemini`, `~/.antigem_bridge`, `~/helpers`, and the same tree under `/data/home` on kirino-lab). Some are sources, some are generated copies, and some are only copies of a live file on the other machine. The live state the user wants while working (which harness runs, what waits for approval, whether the last CI passed, whether the two machines match) is split across the agents menu, Settings, memory and the terminal. There is no single place next to the chat to see it at a glance and jump to it.
 
 ## Goals
 
-- One-tap access from chat to a labeled list of core setup files.
-- Clear grouping, search, live availability, and badges for generated files and files that can contain keys.
-- User can add files or folders with a custom label and manage them.
-- Room for other core views in the same panel: memory, stack status, MCP/connections, maintenance.
-- Reuse existing screens and file plumbing wherever possible.
-- Work on phone first, with a clean path to a Kirino-lab scope later.
+- One tap from chat to a dense, good-looking overview of the agent setup.
+- Every core file labeled with its role: source, generated, copy, or live, and the machine it lives on.
+- Live status where Kirino already has it, at no extra background cost.
+- User pins with custom labels.
+- Room for new tiles and tabs by registering an entry, without editing the shell.
+- Phone first, kirino-lab read access in the same panel through the scope switch.
 
 ## Non-goals
 
-- Rebuilding the IDE editor, Files screen, or Settings pages inside the sidebar.
-- Editing memory or configs with new APIs when existing screens already do it.
-- Running shell commands silently or adding automation actions in the first version.
-- Full Kirino-lab remote editing before phone behavior is solid.
-- Searching or indexing secret file contents.
+- Rebuilding the editor, Files screen, Agent memory screen or Settings inside the panel.
+- Background polling, timers or services for any tile.
+- Silent shell commands. Every run is shown, confirmed, and streams its output.
+- Reading or indexing file contents to build tiles, badges or search.
+- Showing app internals (`shared_prefs/*.xml`, `auth_prefs.preferences_pb`).
 
 ## Product shape
 
 ### Entry point
 
-- A small icon button in the chat header, next to the project pill, opens the panel. Keep it always visible on the chat screen, including floating chat if the layout allows.
-- The icon is the single entry point in v1. A settings toggle to hide it or an entry in the configurable Chat Header Icons list can come later.
-- Opening the sidebar closes any open chat header menu and does not fight the left chat drawer. If the left drawer opens, the right sidebar closes, and the reverse.
+- An icon button in the chat header, next to the project pill and the agents status dot, opens the panel. It stays visible on the chat screen, including floating chat if the layout allows.
+- Later, the button can become an item in the configurable Chat Header Icons list.
+- Opening the panel closes any open header menu. The left chat drawer and the right panel never stay open together: opening one closes the other.
 
-### Panel behavior
+### Panel frame
 
-- Right-edge overlay with a scrim over the chat, not a permanent split pane on phones.
-- Width: `min(380.dp, 88% of screen)` in portrait. In landscape or on wide windows it can stay capped at about 380 to 420dp. Docking as a true split pane is later.
-- Slides in from the right; tap scrim, close button, or Back closes it. Back handling in the sidebar has priority over chat-level Back handlers.
-- Covers status and navigation bars safely with proper insets. Uses the app's current Material theme colors and shapes; no new palette.
-- Header: small tinted icon, title for the active view (or "Core"), and close button. The Files view adds a `+` add action. A horizontal view switcher sits under the header and can scroll if needed.
-- State: remember the active view while the chat lives. On a fresh open, default to Files. Search text resets when the panel closes. Whether the last selected view persists across app restart is an open question.
-- Loading: render the frame and list immediately; statuses and counts settle in. Every view needs loading, empty, offline, and error states.
+- Right-edge overlay with a scrim. Width `min(400.dp, 92% of screen)` in portrait, capped near 420dp on wide windows. A docked split pane on tablets and landscape comes in a later phase.
+- Slides in from the right. Scrim tap, close button or Back closes it. Back inside the panel wins over chat-level Back handlers.
+- Handles status bar and navigation bar insets for gesture and 3-button navigation. Uses the app's Material theme, with harness accents from `AgentKind.accent()`.
+- Header: gradient app mark, title "Core", a one-line live summary ("4 harnesses live · synced 2m ago"), refresh, close.
+- Scope switch under the header: Phone | kirino-lab, styled like `SegmentedSelector` in `AgentSheetUi.kt`. Shown only when a box is configured, the same rule the agents menu uses for its Phone | Cloud tabs.
+- Icon tab bar: Overview, Files, Memory, Activity, Run.
+- State: the active tab and scope survive while the chat lives. A fresh open shows Overview. Search text resets on close.
+- Every tab has loading, empty, offline and error states. The frame and tiles render at once; values settle in per tile.
 
-### Views and switcher
+### Tile system
 
-Proposed view IDs and order:
+The panel is a grid of tiles in cards. One shared set of tile composables keeps the look consistent and the code small:
 
-1. **Files** (default, v1)
-2. **Memory** (v1)
-3. **Stack** (next)
-4. **MCP** (later, read-only directory first)
-5. **Actions** (later, shortcuts first)
+| Tile | Shape | Used for |
+| --- | --- | --- |
+| `StatTile` | 1 cell: label, big number, delta line, optional sparkline or mini bars | Agents running, memories, tokens, CI |
+| `HarnessTile` | 1 cell of a 3-column grid: agent mark with status dot, name, model, status chip | Harness cards |
+| `FileTile` | 1 cell: tinted icon, label, meta line, role and key badges | Files and pins |
+| `HeroTile` | 2 cells wide: larger file or status card with actions | Core rules, drift |
+| `ActionTile` | 1 cell of a 4-column grid: icon and short label | Quick runs |
+| `ListCard` | Card holding short rows with a chip and optional progress bar | Live now, waiting on you |
+| `ChartCard` | Card with a ring, heatmap or stacked bars drawn on `Canvas` | Memory and activity charts |
 
-The shell owns the view switcher, header, animation, scrim, Back handling, and view selection. Each view is its own composable with its own scroll state and data loader. Adding a view should require registering one entry, not editing the shell. Later tests may rename or merge views after review.
+Grids use plain `Row`/`Column` chunks or `LazyVerticalGrid` inside the tab's scroll. Charts are small `Canvas` drawings. No chart library.
 
-## Views
+## Tabs
 
-### 1. Files (v1, default)
+Every tile below carries a cost tier:
 
-The original request. A curated catalog of core config files plus user-pinned files and folders.
+- **Cheap**: reads state Kirino already has, or file stat metadata.
+- **Plumbing**: needs a new store or a new remote call. Each Plumbing item ships in its own phase and can be dropped without touching the rest.
 
-#### Built-in catalog
+### 1. Overview (default)
 
-Paths are relative to the real home directory at runtime and displayed with `~`. Generated files are labeled as generated so it is clear `sync-all` overwrites direct edits.
-
-| Group | Label | Path | Notes |
+| Section | Content | Data | Tier |
 | --- | --- | --- | --- |
-| Rules | Core agent rules | `~/.agents/AGENTS.core.md` | Source of shared rules |
-| Rules | Harness rule deltas | `~/.agents/harness/` | Folder |
-| Rules | OpenCode rules (generated) | `~/.config/opencode/AGENTS.md` | Generated |
-| Rules | Codex rules (generated) | `~/.codex/AGENTS.md` | Generated |
-| Rules | DSH rules (generated) | `~/.dsh/AGENTS.md` | Generated |
-| Rules | AGY rules (generated) | `~/.gemini/AGENTS.md` | Generated |
-| Harnesses | OpenCode config | `~/.config/opencode/opencode.jsonc` | Keys badge |
-| Harnesses | OpenCode bridge config | `~/.antigem_bridge/opencode/opencode.json` | Generated, keys badge |
-| Harnesses | DSH config | `~/.local/share/dsh/config.json` | Keys badge |
-| Harnesses | Codex config | `~/.codex/config.toml` | Keys badge |
-| Harnesses | AGY MCP config | `~/.gemini/antigravity/mcp_config.json` | Keys badge; twin at `~/.gemini/config/mcp_config.json` |
-| Harnesses | Claude settings | `~/.claude/settings.json` | Optional, hidden when absent |
-| Skills and commands | Skills hub | `~/.agents/skills/` | Folder |
-| Skills and commands | Custom slash commands | `~/.antigem/commands/` | Folder |
-| Skills and commands | OpenCode slash commands | `~/.config/opencode/commands/` | Folder |
-| Memory | Memory index | `~/.antigem/memory/INDEX.md` | Opens Markdown viewer |
-| Memory | Global memories | `~/.antigem/memory/global/` | Folder |
-| Memory | Project memories | `~/.antigem/memory/projects/` | Folder |
-| Sync and tooling | Sync all | `~/.local/bin/sync-all` | Script |
-| Sync and tooling | Sync agent rules | `~/.agents/sync-agents` | Script |
-| Sync and tooling | Kirino-lab bundle script | `~/helpers/sync-kirino-lab-bundle.sh` | Script |
+| Stats | Agents running (with chats and subagents) | Shared agent status holder, see Architecture | Cheap |
+| Stats | Memories, total and added today | `MemoryBridgeClient` | Cheap |
+| Stats | Tokens today, split by model | New daily usage store fed by backends | Plumbing |
+| Stats | Last CI run: result, branch, duration, APK ready | GitHub API with the user's `gh` token | Plumbing |
+| Harnesses | 3-column grid: AGY, OpenCode, Codex, DSH, Claude Code, plus "Add box". Mark, status dot, model, chip (chats, Ready, Reviewing, Cloud, Set up) | Shared agent status holder and existing model prefs | Cheap |
+| Pinned | Hero tile for Core agent rules with "Run sync-all" hint when it changed after the last sync, then 2-column file tiles | Catalog, pins, stat metadata | Cheap |
+| Live now | Running chats and subagents with elapsed time; CI run with step progress | Chat and subagent state; CI from the CI tile's source | Cheap, CI row Plumbing |
+| Quick run | Sync all, Model sync, Lab bundle, Logs | Run tab entries | Cheap |
+| Phone vs kirino-lab | In sync count, drifted count, which files differ and which side is newer | Paired stat and hash over the box bridge | Plumbing |
+
+Tapping a harness tile opens the agents menu focused on that harness, or its Settings page when it is not set up. "Agents menu" in the section label opens `AgentStatusMenu`.
+
+### 2. Files
+
+Grouped grids of `FileTile`s with search over label and path. Groups: Rules, Harness configs, Skills and commands, Memory, Sync and tooling, Added by you, and a folded Generated copies group.
+
+- Each tile shows a role badge: **Source**, **Generated**, **Copy**, **Live**, plus **Keys** when the config holds provider keys or MCP headers, and **Missing** when absent.
+- The scope switch decides the machine. A tile that only exists on one side shows a small machine chip.
+- File tap opens the existing file opener (editor, or Markdown viewer with Edit in IDE). Folder tap opens Files at that folder; add a small "open at folder" route if Files lacks one. The panel closes before navigating so Back returns to chat.
+- Long-press menu: Copy path, Open containing folder, Pin or Unpin, and for custom tiles Rename and Remove.
+- Meta line: modified date, size for files, item count for folders when cheap. No contents are read.
+- `+` in the Added by you label opens the existing picker, then a label field prefilled with the name. Duplicates highlight the existing tile. Pins that go missing stay with a Missing badge and a Remove action.
+
+All tiers Cheap, except kirino-lab metadata, which uses the existing cloud `ExplorerSource` and needs a live check first (phase 5).
+
+### 3. Memory
+
+- Ring chart: Always, global passive, project counts, with the total in the middle.
+- Heatmap: memories saved per day over the last 4 weeks, from each memory's `updated` time.
+- Always apply list, then Recent, each as a compact card with scope and date.
+- Search through `MemoryBridgeClient.search`, memories only. Chat history search stays in Settings > Agents > Agent memory.
+- Tap opens a read-only Markdown preview or the file. Editing, adding and deleting stay in the Agent memory screen.
+- Footer actions: Manage memories, Open INDEX.md, Open memory folder.
+- Bridge offline: error card with Retry and the file shortcuts. No stale or made-up counts.
+
+All Cheap.
+
+### 4. Activity
+
+- Stat row: chats today, tool calls today, local commits today with unpushed count.
+- Stacked bar chart: tokens per harness over 7 days (Plumbing, same store as the Overview token tile).
+- Waiting on you: pending approvals and agent questions across chats, each with Approve or Answer chips that jump to the chat. Source is the existing pending approval and question state (the same data `chat_pending` and `agent_approvals` read); confirm the exact flow during phase 3.
+
+Stat row and Waiting on you are Cheap. Commit counts read `git` metadata for the current project only, on open.
+
+### 5. Run
+
+Tiles for the maintenance scripts, each with last run time:
+
+| Label | Command | What it changes |
+| --- | --- | --- |
+| Sync all | `~/.local/bin/sync-all` | Regenerates harness AGENTS.md copies and skill copies from `~/.agents` |
+| Sync skills | `~/.local/bin/sync-skills` | Skill copies only |
+| Model sync | `python3 ~/helpers/sync-models.py` | Adds OpenCode models to phone DSH, then cloud OpenCode, then cloud DSH. Add-only |
+| Lab bundle | `~/helpers/sync-kirino-lab-bundle.sh` | Bundles phone config, pushes it to kirino-lab, extracts it, deletes both bundle copies |
+| Sync agent rules | `~/.agents/sync-agents` | Agent rules only |
+| Logs | Opens server logs | Nothing |
+
+Run rules: the exact command is shown before running, the user confirms, output streams live into a terminal card, and the card names which generated files can change. A long-press opens the script in the editor. Nothing runs from a single tap.
+
+## Built-in catalog
+
+Built from `global/config-map.md`. Paths resolve from the real home directory at runtime. Never hard-code `/data/user/0/kirino.moe` or the legacy `ai.antigem` id, which some scripts still use. Lab paths sit under `/data/home`.
+
+| Group | Label | Phone path | Lab path | Role and badges |
+| --- | --- | --- | --- | --- |
+| Rules | Core agent rules | `~/.agents/AGENTS.core.md` | same, synced | Source |
+| Rules | Harness rule deltas | `~/.agents/harness/` | same, synced | Source, folder |
+| Rules | Config map | `~/helpers/CONFIG-MAP.md` | same, synced | Source |
+| Harness configs | OpenCode config | `~/.config/opencode/opencode.jsonc` | `/data/home/.config/opencode/opencode.jsonc` | Source, Keys (inline provider keys). Lab copy also has the box `mcp` block |
+| Harness configs | OpenCode bridge config | `~/.antigem_bridge/opencode/opencode.json` | none | Generated, Keys |
+| Harness configs | DSH config | `~/.local/share/dsh/config.json` | `/data/home/.local/share/dsh/config.json` | Phone: Copy. Lab: Live. Keys on both |
+| Harness configs | Codex config | `~/.codex/config.toml` | `/data/home/.codex/config.toml` | Source, Keys (MCP headers) |
+| Harness configs | AGY MCP config | `~/.gemini/config/mcp_config.json` | `/data/home/.gemini/antigravity/mcp_config.json` | Source, Keys. Phone twin `~/.gemini/antigravity/mcp_config.json` is written on the same save and listed under Generated copies |
+| Harness configs | Claude settings | `~/.claude/settings.json` | none | Optional, hidden when absent |
+| Skills and commands | Skills hub | `~/.agents/skills/` | same, synced | Source, folder |
+| Skills and commands | Custom slash commands | `~/.antigem/commands/` | same, synced | Source, folder |
+| Skills and commands | OpenCode slash commands | `~/.config/opencode/commands/` | same | Folder |
+| Skills and commands | Dependency rules | `~/.config/opencode/DEPS.md` | none | Source |
+| Memory | Memory index | `~/.antigem/memory/INDEX.md` | same, synced | Opens Markdown viewer |
+| Memory | Global memories | `~/.antigem/memory/global/` | same, synced | Folder |
+| Memory | Project memories | `~/.antigem/memory/projects/` | same, synced | Folder |
+| Sync and tooling | Sync hub | `~/projects/agent-dotfiles/` | none | Folder |
+| Sync and tooling | Helpers | `~/helpers/` | `/data/home/helpers/` | Folder |
+| Generated copies (folded) | OpenCode, Codex, DSH, AGY rules | `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.dsh/AGENTS.md`, `~/.gemini/AGENTS.md` | same paths | Generated |
+| Generated copies (folded) | Skill copies | `~/.config/opencode/skills/`, `~/.dsh/skills/`, `~/.codex/skills/`, `~/.gemini/skills/` | same paths | Generated, folders |
+| Generated copies (folded) | AGY MCP twin | `~/.gemini/antigravity/mcp_config.json` | none | Generated, Keys |
 
 Catalog rules:
 
-- Every row has a label, optional one-line description, path, group, scope (`PHONE` or `KIRINO_LAB`), kind (file or folder), and badges.
-- Optional built-ins stay hidden when the path does not exist. Required built-ins remain visible with a muted "missing" state so a broken setup is noticeable.
-- Always exclude pure credential stores from the default list: `.codex/auth.json`, `~/.antigem_bridge/csrf_token.txt`, `.dsh/.credentials.yaml`, and similar. Configs that contain provider keys stay in the list with a "Keys" badge.
-- Start with phone paths. Kirino-lab paths use the same entry shape and copy with a scope chip when remote read/write is verified.
+- Entry shape: label, optional description, group, phone path, lab path, kind (file or folder), role, badges, optional flag.
+- Optional entries hide when absent. Required entries stay with a muted Missing state so a broken setup shows.
+- Generated tiles carry a one-line note: "Edit the source and run Sync all; direct edits are overwritten."
 
-#### Rows and actions
+### Never listed
 
-- Row: icon by kind, bold label, muted path on a second line (middle truncation), right side shows status pill or chevron.
-- A file row opens the existing file opener. Text/code goes to the existing editor, Markdown can go to the existing viewer with an Edit in IDE action. Close the sidebar before navigating so Back from the editor returns to chat.
-- A folder row opens the existing Files screen at that folder. If the Files screen needs a small "open at folder" route, add one instead of duplicating the explorer.
-- Row overflow: Copy path, Open containing folder (when supported), and for custom rows Rename and Remove. Built-in hide/show can come later.
-- Status line: "Modified Dec 18", size for files, item count for folders when cheap, "Missing" when absent. No file contents are loaded to build the list.
-- Search filters label, description, and path locally. Search is case-insensitive and does not read file contents.
+Pure credential stores and app internals stay out of the catalog, the search, and the pin picker's suggestions. Picking one by hand from the picker is allowed, with a Keys badge.
 
-#### Adding files and folders
-
-- In the Files view, `+` opens a small choice for file or folder, then the existing picker dialog.
-- After selection, show a label field prefilled with the file or folder name, and save to an "Added by you" group.
-- Custom entries persist as label, path, scope, kind, order, and added time in SharedPreferences JSON. No database.
-- Duplicate paths select or highlight the existing entry instead of adding a second copy.
-- A pinned path that no longer exists stays visible with a "Missing" badge and a Remove action.
-- Later: pin from the Files screen or file viewer overflow menu, reorder custom rows, hide built-ins, and allow non-file pins (Settings page shortcut, URL) if the model stays clean.
-
-### 2. Memory (v1)
-
-A quick overview and lookup for agent memory, using the same `MemoryBridgeClient` the Agent memory settings screen already calls.
-
-- Summary row: total memories, count of "always" memories, number of project folders.
-- Group by "Always" then project groups, matching the existing Agent memory screen. Each row shows description, project or "all projects", passive/always chip, and updated date.
-- A search field can call `MemoryBridgeClient.search` and show matching memories. Chat-history matches can be omitted in the sidebar; history search still lives in Settings -> Agents -> Agent memory.
-- Tapping a memory can open its text in a read-only Markdown preview or its file in the existing viewer. Editing, adding, deleting, and changing settings stay in the existing Agent memory screen.
-- Header or footer links: "Manage memories" (opens the existing Agent memory settings page), "Open INDEX.md", and "Open memory folder".
-- Loading and offline states are required: if the bridge is unreachable, show an error with Retry and the file/settings shortcuts instead of stale or fake counts.
-- Refresh when the panel opens, when the agent memory changes counter bumps, and on manual pull or retry if cheap.
-
-### 3. Stack (next)
-
-A read-only environment overview with links. Good for answering "what is running, which model/harness is where, and where is its config?"
-
-- **Harness cards** for OpenCode, Codex, AGY, DSH, and Claude Code. Show installed or not installed, and current default model/agent only where an existing preference or manager already exposes it cheaply. Do not guess missing values.
-- Each card actions: open its main config, open its rules file, open its Settings page. A missing harness shows "Set up" linking to the existing setup screen.
-- **Connection card**: current target (this phone or Kirino-lab), local bridge/server status, and a link to the Servers settings page. Read-only in the sidebar; start/stop and switching stay in Settings.
-- **Memory status** can appear as a small chip or row (On/Off and list limit) with a link to Memory or Settings. Keep it read-only so there is one owner for each switch.
-- Data comes from existing preferences, bridge state, and manager APIs. If a value cannot be fetched cheaply, omit it instead of adding a new polling loop.
-
-### 4. MCP (later, read-only directory first)
-
-A concise place to see MCP and connection setup without hunting across harness files.
-
-- First version: labeled shortcuts to the MCP config files per harness, the Kirino MCP server/grants entry, and the existing Settings -> MCP page. Connection status for phone bridge and Kirino-lab if already available.
-- Later, if the existing MCP settings data can be normalized cheaply, show configured servers with per-harness scope and a jump to the owning settings page. Editing MCP remains in the existing Settings pages.
-- Avoid parsing arbitrary config dialects in the sidebar unless the data is already normalized elsewhere.
-
-### 5. Actions (later, shortcuts first)
-
-A maintenance view for sync and core scripts.
-
-- v1 of this view lists the sync/tooling scripts with labels, short descriptions, paths, and last modified dates. Tapping opens the script in the editor or runs nothing.
-- Later, guarded actions such as running `sync-all` can be added only with: exact command shown before running, explicit confirmation, visible live output, and a clear note of which generated files can change. No silent actions. Whether command execution belongs here at all is open for review.
-
-### Optional: Overview or Pinned home
-
-If the view list grows, add an Overview view with pinned files, recent opened items, status chips, and shortcuts into each view. Do not add it in v1: opening straight to Files matches the original request and keeps the list immediate.
+- Phone: `~/.codex/auth.json`, `~/.antigem_bridge/csrf_token.txt`, `~/.dsh/.credentials.yaml`, `~/.local/share/keyrings/`, `~/.gemini/jetski-standalone-oauth-token`, `~/.gemini/antigem-accounts/`, `~/.config/antigravity/credential-user-scope`, `~/.config/gh/hosts.yml`, `~/.config/antigem/device-access`, `~/.config/langsearch/config.json`, `~/.config/opencode/service.json`, `~/.local/share/opencode/opencode.db*`.
+- Lab: `/data/home/.config/dsh-bridge/token`, `/data/home/.config/dsh-bridge/private_url`, `/data/home/.codex/auth.json`.
+- App: `shared_prefs/*.xml`, `files/datastore/auth_prefs.preferences_pb`.
 
 ## Data and architecture
 
-All names below are proposals; adjust to fit the codebase style during implementation.
+All names are proposals; match the codebase style during implementation.
 
-### New code areas
+### New code
 
-- `data/core/CoreCatalog.kt`: built-in entries, groups, path resolution from the real home directory, scope, kind, badges, generated and optional flags.
-- `data/core/CorePinnedStore.kt`: custom entries persisted as JSON in SharedPreferences, exposed through `StateFlow`.
-- `data/core/CoreStatus.kt`: status lookup (exists, modified, size, folder count) over `ExplorerSource` for phone paths; cloud lookup only when a Kirino-lab scope exists.
-- `ui/core/CoreSidebar.kt`: shell, header, view switcher, scrim, animation, Back handling.
-- `ui/core/CoreFilesView.kt`, `CoreMemoryView.kt`, plus later `CoreStackView.kt`, `CoreMcpView.kt`, `CoreActionsView.kt`.
-- Small string block in `app/src/main/assets/i18n/en.json` for labels, descriptions, and states.
+- `data/core/CoreCatalog.kt`: built-in entries, roles, groups, phone and lab paths, resolved from the real home.
+- `data/core/CorePinnedStore.kt`: pins as JSON in SharedPreferences, exposed as `StateFlow`.
+- `data/core/CoreStatus.kt`: stat lookup (exists, modified, size, folder count) over `ExplorerSource`, cached in memory per open.
+- `ui/core/CoreSidebar.kt`: shell, header, scope switch, tab bar, scrim, animation, Back handling, tab registry.
+- `ui/core/CoreTiles.kt`: the shared tile set from the table above.
+- `ui/core/CoreCharts.kt`: sparkline, mini bars, ring, heatmap, stacked bars on `Canvas`.
+- `ui/core/tabs/`: `OverviewTab.kt`, `FilesTab.kt`, `MemoryTab.kt`, `ActivityTab.kt`, `RunTab.kt`.
+- Plumbing phases only: `data/core/UsageStore.kt` (daily token totals), `data/core/CiStatusSource.kt`, `data/core/DriftCheck.kt`.
+- Strings in `app/src/main/assets/i18n/en.json`.
 
-### Existing code to reuse and touch
+### Shared agent status holder
 
-- `ui/chat/ChatScreen.kt`: add header button, panel state, Back priority, close on navigation, and avoid overlap with the left `ModalNavigationDrawer`.
-- `data/files/ExplorerSource.kt`, `FileExplorerApi.kt`, `ExplorerDialogs.kt`: status checks, picker dialog, file/folder opening. Existing phone, bridge, and cloud sources already cover the needed machines.
-- `ui/files/FileLinkOpener.kt`, `data/files/IdeFileLauncher.kt`, `ui/components/FileLinkHandler.kt`: file open path, Markdown viewer, IDE editor integration.
-- `data/memory/MemoryBridgeClient.kt`, `AgentMemory.changes`: Memory view data.
-- Existing agent preferences, harness install state, and `AgyBridgeService` status flows for Stack.
-- Existing settings section routing for "Open settings" links.
+`AgentStatusMenu` in `ui/agents/AgentStatusUi.kt` collects every local and remote backend state itself (OpenCode, Codex, AGY, DSH, Claude, Cloud box). The harness tiles need the same values. Copying that collection into the panel would duplicate a large, fragile block.
 
-### State and refresh rules
+Plan: move the per-harness status building out of the composable into one holder (for example `ui/agents/AgentStatusModel.kt`) that both the menu and the panel read. This is a refactor of the menu and gets its own commit and review before any panel tile uses it.
 
-- One small state holder per view (StateFlow or Compose state backed by a repository), owned by the sidebar host. Do not grow `ChatViewModel`.
-- File statuses refresh when the sidebar opens and on explicit refresh. Avoid polling while closed. Apply a short in-memory cache for stats and clear on refresh.
-- Memory loads on first open of its view and when `AgentMemory.changes` changes.
-- Status failures never block the row list. Each row resolves independently.
-- Custom pin changes update immediately and persist synchronously enough to survive process death.
-- No work happens while the sidebar is closed except cheap preference loads.
+### Existing code to reuse
+
+- `ui/chat/ChatScreen.kt`: header button, panel host, Back priority, drawer exclusion. Nothing else goes into this file; it is already over 5,800 lines.
+- `data/files/ExplorerSource.kt`, `FileExplorerApi.kt`, `ExplorerDialogs.kt`: stat, picker, opening, phone and cloud sources.
+- `ui/files/FileLinkOpener.kt`, `data/files/IdeFileLauncher.kt`, `ui/components/FileLinkHandler.kt`: open paths.
+- `data/memory/MemoryBridgeClient.kt`, `AgentMemory.changes`: Memory tab.
+- `ui/agents/AgentSheetUi.kt` (`SegmentedSelector`, `SheetSectionLabel`), `ui/agents/AgentStatusUi.kt` (`AgentMark`, `AgentStatusDot`), `ui/components/AgentPicker.kt` (`accent()`): visual parts.
+- Existing terminal output view for the Run tab.
+- Existing Settings section routing for Settings links.
+
+### Refresh rules
+
+- Nothing runs while the panel is closed except cheap preference reads.
+- On open: stat lookups for the visible tab, memory summary, shared holder values (already live).
+- Pull to refresh and the header refresh clear the stat cache and reload the visible tab.
+- Plumbing tiles (tokens, CI, drift) load only when visible and only on open or refresh. CI and drift show their last result with its age until refreshed.
+- Each tile resolves on its own. One failure never blocks the grid.
+- One state holder per tab, owned by the panel host. `ChatViewModel` does not grow.
+
+## Size budget
+
+- Target: about 4,000 to 6,000 lines of Kotlin for all Cheap phases, about 2% of the current ~270,000.
+- No new dependencies. Icons are vectors; charts are `Canvas`.
+- No change to cold start: the panel composes only when opened.
+- Any Plumbing item that grows past about 600 lines or needs a background job gets cut or redesigned.
 
 ## Safety and privacy
 
-- No file contents are read to list, search, or badge entries. Only paths and stat metadata.
-- Configs that often hold keys get a "Keys" badge. Pure credential stores are left out of defaults. There is no special friction for opening configs the user explicitly taps, since they already have full access to Files.
-- Opening uses existing file open paths so private-path external-open protections stay in effect.
-- Picker-added entries show the badge by path/name heuristic and can be renamed or removed.
-- No automatic writes or shell commands in v1. Any later action must be explicit, confirmed, and show its output.
-- Scope is explicit on every entry. A phone path is never accidentally sent to a remote host.
-- TalkBack labels for rows include label, file/folder, and status. Buttons have content descriptions. Touch targets meet the app's existing accessibility helper rules.
+- Tiles, badges and search use paths and stat metadata only. No file contents are read, except the memory files the Memory tab already reads through the bridge.
+- The Never listed set is enforced in the catalog and in pin suggestions.
+- Opening goes through existing open paths, so private-path protections stay.
+- Run tab: exact command shown, explicit confirm, live output, no chained or hidden commands.
+- Scope is explicit on every tile. A phone path never goes to the box, and the reverse.
+- TalkBack: tiles read label, role, machine and status. Buttons have descriptions. Touch targets use the app's accessibility helpers.
 
-## Phased delivery
+## Phases
 
-1. **Foundation and Files list:** catalog, path resolution, status lookup, pinned store, shell, view switcher, chat header entry, Files rows and open actions, search, badges. Commit.
-2. **Add and manage pins:** picker flow, label prompt, duplicates, custom group rows, rename/remove/copy path, missing state. Commit.
-3. **Memory view:** summary, grouped list, search, preview, links to Agent memory and index files, offline states. Commit.
-4. **Stack view:** harness cards, connection card, deep links to files and Settings. Commit.
-5. **Later:** Kirino-lab scope after a live read/write check to `/data/home`, MCP view, Actions view, pin from Files, reorder/hide, adaptive docked layout.
+Each phase stays within its files, gets independent review in the batch review flow, and commits locally. Push and APK build happen only on explicit user approval.
 
-Each phase stays within its listed files, gets independent review, and commits locally. Pushing and building the APK happen only on explicit user approval through the normal CI flow.
+1. **Shell and tiles.** Header button, panel frame, scope switch (phone only active), tab registry, tile and chart composables, catalog, stat lookup, Files tab with search and badges.
+2. **Shared agent status holder.** Refactor `AgentStatusMenu` to read from it. No visual change to the menu.
+3. **Overview (Cheap tiles), Memory tab, Activity stat row and Waiting on you.** Pins with add, rename, remove.
+4. **Run tab.** Confirm, live output, last run times.
+5. **kirino-lab scope.** Lab paths through the cloud `ExplorerSource` after a live read check on `/data/home`. Read-only first.
+6. **Plumbing, each optional:** 6a usage store and token tiles; 6b CI tile and Live now CI row; 6c drift check.
+7. **Later.** Docked split pane on wide screens, pin from Files screen, reorder and hide tiles, Chat Header Icons entry.
 
 ## Verification checklist
 
-- From a chat, open and close the sidebar from the header, scrim, close button, and Back.
-- Opening the left drawer closes the right sidebar; opening the right sidebar closes the left drawer.
-- Portrait, landscape, narrow width, dark and light theme, and floating chat if supported.
-- File row opens correctly in the existing viewer/editor and Back returns to chat; folder row opens Files at the path.
-- Add file and add folder flows work from phone paths; duplicate and permission errors are handled; pins persist after app restart and rename/remove works.
-- Search filters labels and paths; no matches state is clear.
-- Missing required built-in, hidden optional built-in, generated badge, and keys badge render correctly.
-- Memory counts and search match Settings -> Agents -> Agent memory; bridge offline shows Retry and shortcuts.
-- Stack cards open the correct config, rules, and settings pages; absent harness links to setup.
-- TalkBack reads rows sensibly; no clipped labels or overlap with status/navigation bars.
-- Build verification runs on GitHub CI after an approved push, then APK install and live check.
+- Open and close from header, scrim, close button and Back. Left drawer and panel exclude each other.
+- Portrait, landscape, narrow width, dark and light theme, floating chat, gesture and 3-button navigation.
+- Grid tiles do not clip labels at the narrowest width; long paths truncate in the middle.
+- Harness tiles match the agents menu states for every harness, on both scopes.
+- File tile opens the right viewer and Back returns to chat; folder tile opens Files at that path.
+- Role badges match the config map: DSH phone shows Copy, lab shows Live; AGY primary is `~/.gemini/config/mcp_config.json`.
+- No Never listed path appears in the catalog, search or pin suggestions.
+- Memory counts match Settings > Agents > Agent memory; offline shows Retry.
+- Run tab never runs without a confirm and always shows output.
+- Closed panel causes no extra wakeups or network calls.
+- Build runs on GitHub CI after an approved push, then a live check on device.
 
-## Open questions for reviewers
+## Open questions
 
-1. Should the sidebar live only on the chat screen in v1, or be hoisted to an app-level overlay usable from every page?
-2. Is a fixed header icon next to the project pill acceptable, or should this be an optional item in Chat Header Icons?
-3. Is the split of v1 (Files + Memory) right, or should Stack ship in v1 and Memory move to phase 3?
-4. Should generated rule copies and bridge-generated configs appear in the default catalog, or only the source-of-truth files?
-5. Is a "Keys" badge enough for configs with secrets, or should those rows require a tap-to-reveal confirmation even though Files does not?
-6. Tap-to-open full screen in the existing editor is recommended. Is there value in an inline read-only preview for Markdown/JSON inside the panel?
-7. What is the right label for the panel: "Core", "Core configs", "Workspace", or something else?
-8. Should custom pins allow arbitrary labels and order, folders only, or eventually non-file shortcuts (URLs, settings pages)?
-9. For Kirino-lab entries, is read-only viewing acceptable first, or must editing remote configs work in the same release?
-10. Which view, if any, should be the return state when reopening the panel: always Files, or last used view?
+1. Panel on the chat screen only, or an app-level overlay usable from every page?
+2. Fixed header icon, or an item in Chat Header Icons from the start?
+3. Which Plumbing items are worth it: tokens, CI, drift, all, or none?
+4. Should the Run tab exist at all in the first release, or stay as script tiles that only open the editor?
+5. Does Overview show the same tiles on both scopes, or a lab-specific set (box machine state, lab services) on kirino-lab?
+6. Return state on reopen: always Overview, or last used tab?
+7. Should custom pins allow non-file shortcuts (a Settings page, a URL)?
