@@ -367,9 +367,9 @@ class FxChatBackend(
     }
 
     private fun disconnect() {
-        // close first: it fails every waiting reply (queued ones included), so none waits on a collector
-        // that is about to be cancelled
         client.close()
+        // The socket may already be gone while its last response still waits for this collector.
+        client.failUnsettled("The fx connection was closed")
         eventJob?.cancel(); eventJob = null
         initialized = false
         agentCapabilities = null
