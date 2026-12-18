@@ -330,7 +330,7 @@ fun SettingsDialog(
     onSetFloatingSwitcherItems: (List<String>) -> Unit = {},
     onSetFloatingSwitcherAutoCollapseSec: (Int) -> Unit = {},
     onResetFloatingSwitcherPosition: () -> Unit = {},
-    chatHeaderItems: List<String> = listOf("newchat"),
+    chatHeaderItems: List<String> = listOf("newchat", "core"),
     onSetChatHeaderItems: (List<String>) -> Unit = {},
     commandAutoExecutionPolicy: String = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
     commandSandboxEnabled: Boolean = false,
@@ -3267,7 +3267,7 @@ private fun ChatHeaderIconsCard(
         border = cardBorder,
         modifier = Modifier.searchableSetting(
             SettingsSection.APPEARANCE, L.settings.dialog.chatHeaderIcons, hint = L.settings.dialog.shortcutButtonsInTheChatsTop,
-            keywords = "top bar toolbar buttons shortcuts"
+            keywords = "top bar toolbar buttons shortcuts core panel right sidebar"
         ).fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -3288,7 +3288,7 @@ private fun ChatHeaderIconsCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
             Spacer(modifier = Modifier.height(10.dp))
 
-            val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more")
+            val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more", "core")
             val currentItems = items.filter { it in allAvailable }
             val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
 
@@ -3303,6 +3303,7 @@ private fun ChatHeaderIconsCard(
                     "files" -> L.settings.dialog.filesFileExplorer
                     "run" -> L.settings.dialog.runBuildRunCommands
                     "more" -> L.settings.dialog.chatMenuHeaderItem
+                    "core" -> "Core"
                     else -> itemId
                 }
                 val itemIcon = when (itemId) {
@@ -3314,6 +3315,7 @@ private fun ChatHeaderIconsCard(
                     "files" -> Icons.Outlined.FolderOpen
                     "run" -> Icons.Outlined.PlayCircle
                     "more" -> Icons.Default.MoreVert
+                    "core" -> Icons.Outlined.Dashboard
                     else -> Icons.Outlined.AddComment
                 }
 

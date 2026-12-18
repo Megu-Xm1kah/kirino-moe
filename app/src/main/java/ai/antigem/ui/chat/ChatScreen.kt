@@ -113,6 +113,7 @@ import ai.antigem.ui.components.LocalTerminalContent
 import ai.antigem.ui.settings.LocalToolsInstallDialog
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.ui.drawer.ChatHistoryDrawer
+import ai.antigem.ui.core.CoreSidebar
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.models.ModelSelectorBottomSheet
 import ai.antigem.ui.models.ThinkingSelectorBottomSheet
@@ -707,6 +708,9 @@ fun ChatScreen(
     val showMessageStats by viewModel.showMessageStats.collectAsState()
     val showArchivedChats by viewModel.showArchivedChats.collectAsState()
     val chatHeaderItems by viewModel.chatHeaderItems.collectAsState()
+    // the right-edge Core panel, and the agents menu it can open (both live above the chat)
+    var coreOpen by remember { mutableStateOf(false) }
+    var statusMenuOpen by remember { mutableStateOf(false) }
     // a chat's actions (rename, archive, export…): the sidebar's long-press sheet and the header's ⋮ menu share them
     val chatDrawerActions = remember(viewModel) {
         ai.antigem.ui.drawer.ClaudeDrawerActions(
@@ -749,6 +753,8 @@ fun ChatScreen(
 
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
+            // the left chat drawer and the right Core panel never stay open together
+            coreOpen = false
             viewModel.onDrawerOpened()
         }
     }
@@ -2686,7 +2692,6 @@ fun ChatScreen(
                         val showStatusDot = isLocalToolsInstalled || AuthPreferences.currentRemoteMode ||
                             ai.antigem.data.local.LocalEnvironmentManager.isInstalled(context) ||
                             systemConnectionState.status != ai.antigem.data.remote.SystemStatus.OFFLINE
-                        var statusMenuOpen by remember { mutableStateOf(false) }
 
                         // title on the left; "◐ project" and the new-chat button on the right. Title and project shorten
                         // with "…" and keep a gap between them and from the screen edge, so nothing runs into anything.
@@ -2893,6 +2898,30 @@ fun ChatScreen(
                                     },
                                     viewModel = viewModel
                                 )
+                                // the Core panel (right sidebar), a Chat Header Icons item, on by default
+                                if ("core" in chatHeaderItems) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) {
+                                                statusMenuOpen = false
+                                                titleMenuOpen = false
+                                                coreOpen = true
+                                                scope.launch { drawerState.close() }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Dashboard,
+                                            contentDescription = "Core",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
                             }
                             // the floating window: one tap from any chat, hidden inside the window itself
                             val floatingChatId = currentConv?.id
@@ -2935,6 +2964,8 @@ fun ChatScreen(
                                 ?.let { c -> conversations.firstOrNull { it.id == c.id } ?: jarvisConversations.firstOrNull { it.id == c.id } ?: c }
                                 ?.takeIf { ai.antigem.ui.drawer.conversationHasActions(it) }
                             var chatMenuOpen by remember(headerMenuConv?.id) { mutableStateOf(false) }
+                            // opening Core closes the ⋮ menu too (the drawer and Core exclude each other as well)
+                            LaunchedEffect(coreOpen) { if (coreOpen) chatMenuOpen = false }
                             if (headerShortcuts.isNotEmpty()) Spacer(modifier = Modifier.width(4.dp))
                             headerShortcuts.forEach { id ->
                                 Box(
@@ -4504,6 +4535,51 @@ fun ChatScreen(
             }
         }
     }
+
+    // the Core panel (right sidebar): its content composes only while it is open
+    CoreSidebar(
+        visible = coreOpen,
+        onClose = { coreOpen = false },
+        entries = agentEntries,
+        viewModel = viewModel,
+        conversations = conversations,
+        projectPath = currentConv?.workspaceUri
+            ?.takeIf { it.isNotBlank() }
+            ?.let { ai.antigem.data.remote.HostFileUri.toPath(it) },
+        // the panel closes before any of these run, so Back from them returns to the chat
+        onOpenAgentsMenu = { statusMenuOpen = true },
+        onAddBox = {
+            ai.antigem.ui.cloud.CloudDesktopActivity.openSetup(context, ai.antigem.ui.cloud.CloudDesktopActivity.TAB_INSTABOX)
+        },
+        onOpenFile = { path, fileScope, isDir ->
+            when {
+                isDir -> {
+                    ai.antigem.data.files.ExplorerNav.open("screen", path)
+                    onNavigateToFiles?.invoke()
+                }
+                fileScope == ai.antigem.data.core.CoreScope.PHONE -> fileLinkOpener.open(path)
+                else -> {
+                    // kirino-lab: the Files screen reads the box side; open the file's folder there
+                    ai.antigem.data.files.ExplorerNav.open("screen", path.substringBeforeLast('/'))
+                    onNavigateToFiles?.invoke()
+                }
+            }
+        },
+        onOpenFolder = { path, _ ->
+            ai.antigem.data.files.ExplorerNav.open("screen", path)
+            onNavigateToFiles?.invoke()
+        },
+        onOpenSettings = { section ->
+            requestedSettingsSection = section
+            showSettingsDialog = true
+        },
+        onOpenChat = { id ->
+            conversationBackStack.clear()
+            viewModel.selectConversation(id)
+        },
+        onOpenLogs = { showLocalServerOutputDialog = true },
+        onEditScript = { path -> fileLinkOpener.open(path) }
+    )
 
     // Antigravity cloud agents: projects and connections, preview, run a command
     if (showCloudProjects || showCloudCreate) {

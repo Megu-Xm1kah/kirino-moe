@@ -1292,19 +1292,22 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { it[FLOATING_SWITCHER_ITEMS] = raw }
     }
 
-    /** Shortcut icons in the chat's top bar, in order ("newchat", "ide", "terminal", "browser", "notes", "files"); may be empty. */
+    /** Shortcut icons in the chat's top bar, in order ("newchat", "core", "ide", "terminal", "browser", "notes", "files"); may be empty. */
     val chatHeaderItems: Flow<List<String>> = context.dataStore.data
         .map { parseChatHeaderItems(it[CHAT_HEADER_ITEMS] ?: syncPrefs.getString("chat_header_items", "newchat") ?: "newchat") }
 
     fun getChatHeaderItemsSync(): List<String> =
         parseChatHeaderItems(syncPrefs.getString("chat_header_items", "newchat") ?: "newchat")
 
-    private fun parseChatHeaderItems(raw: String): List<String> =
-        raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    private fun parseChatHeaderItems(raw: String): List<String> {
+        val items = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        // Core joined the header later, on by default: it is added until a save records the user's choice.
+        return if ("core" in items || syncPrefs.getBoolean("chat_header_items_has_core", false)) items else items + "core"
+    }
 
     suspend fun saveChatHeaderItems(items: List<String>) {
         val raw = items.joinToString(",")
-        syncPrefs.edit().putString("chat_header_items", raw).apply()
+        syncPrefs.edit().putString("chat_header_items", raw).putBoolean("chat_header_items_has_core", true).apply()
         context.dataStore.edit { it[CHAT_HEADER_ITEMS] = raw }
     }
 
