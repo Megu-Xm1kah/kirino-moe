@@ -447,6 +447,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val isDshEnabled get() = AgentKind.DSH in enabledAgents.value
     private val isFxEnabled get() = AgentKind.FX in enabledAgents.value
 
+    /** Start on launch for fx: the global toggle and fx's own selection (the bridge has no --no-fx flag). */
+    private fun fxLaunchSelected(): Boolean =
+        ai.antigem.data.agent.AgentPreferences.fxAutoStartSelected(
+            ai.antigem.data.agent.AgentPreferences.autoStartOnLaunchSync(getApplication()),
+            ai.antigem.data.agent.AgentPreferences.autoStartHarnessesSync(getApplication())
+        )
+
+    /**
+     * Whether the phone fx backend may run now: selected for launch, or already started by an explicit Start
+     * or a sent message (both leave IDLE). Stop returns it to IDLE, so background retries never revive it.
+     */
+    private fun fxMayRun(): Boolean =
+        fxLaunchSelected() || fxBackend.state.value != ai.antigem.data.agent.fx.FxState.IDLE
+
     /**
      * Applies an agent selection: saves it, starts / stops Claude Code in the app, leaves a chat of a disabled
      * agent, and restarts the bridge when its flags change (a disabled agent never runs there).
@@ -469,7 +483,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (AgentKind.LOCAL in agents) localBackend.start() else localBackend.stop()
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         if (AgentKind.FX in agents) {
-            fxBackend.start()
+            // implicit start: honors Start on launch; an explicit Start or a sent message is not gated
+            if (fxLaunchSelected()) fxBackend.start()
             if (dshPrefs.isRemoteConfigured()) remoteFxBackend.start()
         } else {
             fxBackend.stop()
@@ -817,7 +832,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isLocalEnabled) localBackend.retryConnections()
         if (isDshEnabled) dshBackend.retryConnections()
         if (isFxEnabled) {
-            fxBackend.retryConnections()
+            // a retry never starts a backend the launch setting left off, or one the user stopped
+            if (fxMayRun()) fxBackend.retryConnections()
             remoteFxBackend.retryConnections()
         }
     }
@@ -836,7 +852,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isLocalEnabled) localBackend.onAppForegrounded()
         if (isDshEnabled) dshBackend.onAppForegrounded()
         if (isFxEnabled) {
-            fxBackend.onAppForegrounded()
+            // foregrounding is a background refresh: it must not start a gated or stopped backend
+            if (fxMayRun()) fxBackend.onAppForegrounded()
             remoteFxBackend.onAppForegrounded()
         }
     }
@@ -2948,7 +2965,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 cloudHostChanged()
                 dshBackend.retryConnections()
-                fxBackend.retryConnections()
+                if (fxMayRun()) fxBackend.retryConnections()
                 // the Box changed: drop the connection to the old machine and dial the new one, never reuse it
                 remoteFxBackend.stop()
                 // a background machine change follows Auto-connect Cloud; explicit use starts it again
@@ -2995,7 +3012,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isLocalEnabled) localBackend.start()
         if (isDshEnabled) dshBackend.start()
         if (isFxEnabled) {
-            fxBackend.start()
+            // implicit launch start: honors Start on launch; an explicit Start or a sent message is not gated
+            if (fxLaunchSelected()) fxBackend.start()
             if (dshPrefs.isRemoteConfigured()) remoteFxBackend.start()
         }
         // the first chat follows the new-chat agent (Antigravity's own start-up chat only fills in when it is AGY)
@@ -3049,7 +3067,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (isDshEnabled && online && wasOnline == false && dshPrefs.autoConnectCloud.value) dshBackend.retryConnections()
                 if (isFxEnabled && online && wasOnline != true) {
                     // the first online reading also retries: fx may have dialed while the bridge was still starting
-                    fxBackend.retryConnections()
+                    // (only for a backend that may run: never a gated or stopped one)
+                    if (fxMayRun()) fxBackend.retryConnections()
                     // the Box is reached in the background only with Auto-connect Cloud on
                     if (dshPrefs.autoConnectCloud.value) remoteFxBackend.retryConnections()
                 }

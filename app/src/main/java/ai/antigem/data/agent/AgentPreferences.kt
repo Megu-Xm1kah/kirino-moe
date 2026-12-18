@@ -89,6 +89,13 @@ class AgentPreferences(context: Context) {
             readAutoStartHarnesses(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
         /**
+         * Whether fx may start implicitly: the global launch toggle is on and fx is selected.
+         * An explicit Start, a sent message or an open cloud connection is not decided here.
+         */
+        fun fxAutoStartSelected(autoStartOnLaunch: Boolean, autoStartHarnesses: Set<AgentKind>): Boolean =
+            autoStartOnLaunch && AgentKind.FX in autoStartHarnesses
+
+        /**
          * Bridge flags that keep a disabled agent from running at all. With [forAutoStart] the launch auto-start
          * selection applies instead, so a harness the user starts manually still runs: only the automatic
          * launch leaves it out.
