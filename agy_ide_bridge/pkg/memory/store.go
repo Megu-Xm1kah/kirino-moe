@@ -5,7 +5,7 @@
 // agents save memories by writing an ```antigem-memory block in their reply, which the app sends back with /sync.
 //
 //	~/.antigem/memory/                      readable and writable by the agents
-//	  INDEX.md                              every memory, one line each
+//	  INDEX.md                              a summary and tables of every memory
 //	  global/<name>.md                      memories for every project
 //	  projects/<name>-<hash8>/<name>.md     memories for one project
 //	  history/<name>-<hash8>/INDEX.md       that project's past chats, newest first
@@ -458,61 +458,134 @@ func (m *Manager) restoreLocked(id string, prev *string) error {
 	return writeFileAtomic(m.abs(id), []byte(*prev))
 }
 
-// indexTextLocked renders INDEX.md: every memory, one line each, grouped by scope.
+// indexTextLocked renders INDEX.md: a summary line, a Projects table and a memory table for global/ and each project.
 func (m *Manager) indexTextLocked(all []*Memory) string {
 	var b strings.Builder
 	b.WriteString("# AntiGem agent memory\n\n")
-	b.WriteString("Every memory, one line each: file · mode · description · last updated. Open a file to read it in full.\n")
 	if len(all) == 0 {
-		b.WriteString("\nNo memories saved yet.\n")
+		b.WriteString("No memories saved yet.\n")
+		return b.String()
 	}
-	groups := map[string][]*Memory{}
-	paths := map[string]string{}
+
+	// One group per folder. The project path comes from its memories: a file edited by hand may not have one.
+	type group struct {
+		dir     string // the projects/<dir> folder
+		project string // the project's path, when known
+		name    string
+		mems    []*Memory
+	}
+	groups := map[string]*group{}
+	var projects []*group
+	var global []*Memory
 	for _, mem := range all {
-		g := "global"
-		if mem.Scope == ScopeProject {
-			g = mem.ProjectDir
-			if paths[g] == "" {
-				paths[g] = mem.Project
+		if mem.Scope != ScopeProject {
+			global = append(global, mem)
+			continue
+		}
+		g := groups[mem.ProjectDir]
+		if g == nil {
+			g = &group{dir: mem.ProjectDir}
+			groups[mem.ProjectDir] = g
+			projects = append(projects, g)
+		}
+		g.mems = append(g.mems, mem)
+		if g.project == "" && mem.Project != "" {
+			g.project = mem.Project
+		}
+	}
+	for _, g := range projects {
+		g.name = projectName(g.dir, g.project)
+	}
+	sort.Slice(projects, func(i, j int) bool {
+		if projects[i].name != projects[j].name {
+			return projects[i].name < projects[j].name
+		}
+		return projects[i].dir < projects[j].dir
+	})
+
+	var latest int64
+	for _, mem := range all {
+		if mem.Updated > latest {
+			latest = mem.Updated
+		}
+	}
+	memWord, folderWord := "memories", "project folders"
+	if len(all) == 1 {
+		memWord = "memory"
+	}
+	if len(projects) == 1 {
+		folderWord = "project folder"
+	}
+	fmt.Fprintf(&b, "%d %s", len(all), memWord)
+	if len(projects) > 0 {
+		fmt.Fprintf(&b, " · %d %s", len(projects), folderWord)
+	}
+	if latest > 0 {
+		fmt.Fprintf(&b, " · updated %s", day(latest))
+	}
+	b.WriteString("\nFiles live in ~/.antigem/memory/. Open one to read it in full.\n")
+
+	cell := func(s string) string { return strings.ReplaceAll(oneLine(s), "|", `\|`) }
+	latestDay := func(list []*Memory) string {
+		var max int64
+		for _, mem := range list {
+			if mem.Updated > max {
+				max = mem.Updated
 			}
 		}
-		groups[g] = append(groups[g], mem)
+		return day(max)
 	}
-	write := func(title string, list []*Memory) {
-		if len(list) == 0 {
-			return
-		}
-		b.WriteString("\n## " + title + "\n")
-		// Always first, then passive; each keeps the newest-first order of the list.
-		ordered := make([]*Memory, 0, len(list))
+	alwaysCount := func(list []*Memory) int {
+		n := 0
 		for _, mem := range list {
 			if mem.Mode == ModeAlways {
-				ordered = append(ordered, mem)
+				n++
 			}
 		}
-		for _, mem := range list {
-			if mem.Mode != ModeAlways {
-				ordered = append(ordered, mem)
-			}
+		return n
+	}
+
+	b.WriteString("\n## Projects\n\n")
+	b.WriteString("| Project | Path | Memories | Always | Updated |\n")
+	b.WriteString("| --- | --- | --- | --- | --- |\n")
+	fmt.Fprintf(&b, "| global | all projects | %d | %d | %s |\n", len(global), alwaysCount(global), latestDay(global))
+	for _, g := range projects {
+		path := g.dir
+		if g.project != "" {
+			path = shortPath(g.project)
 		}
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %s |\n", cell(g.name), cell(path), len(g.mems), alwaysCount(g.mems), latestDay(g.mems))
+	}
+
+	writeTable := func(list []*Memory) {
+		b.WriteString("\n| Memory | Mode | Description | Updated |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		ordered := append([]*Memory(nil), list...)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			a, c := ordered[i], ordered[j]
+			if (a.Mode == ModeAlways) != (c.Mode == ModeAlways) {
+				return a.Mode == ModeAlways
+			}
+			if a.Updated != c.Updated {
+				return a.Updated > c.Updated
+			}
+			return a.File < c.File
+		})
 		for _, mem := range ordered {
-			fmt.Fprintf(&b, "- %s · %s · %s · %s\n", mem.ID, mem.Mode, oneLine(mem.Description), day(mem.Updated))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", mem.File, mem.Mode, cell(mem.Description), day(mem.Updated))
 		}
 	}
-	write("All projects (global/)", groups["global"])
-	var dirs []string
-	for g := range groups {
-		if g != "global" {
-			dirs = append(dirs, g)
+
+	b.WriteString("\n## Global (global/)\n")
+	writeTable(global)
+	for _, g := range projects {
+		title := "## Project: " + g.name
+		if g.project != "" {
+			title += " (" + shortPath(g.project) + ")"
 		}
-	}
-	sort.Strings(dirs)
-	for _, d := range dirs {
-		title := "Project " + d
-		if paths[d] != "" {
-			title = "Project " + filepath.Base(paths[d]) + " (" + shortPath(paths[d]) + ")"
-		}
-		write(title, groups[d])
+		b.WriteString("\n" + title + "\n\n")
+		fmt.Fprintf(&b, "Folder: projects/%s/\n", g.dir)
+		writeTable(g.mems)
 	}
 	return b.String()
 }

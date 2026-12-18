@@ -92,7 +92,7 @@ func TestSyncAppliesOnceWritesHistoryAndUndo(t *testing.T) {
 	if c := read(t, memPath); !strings.Contains(c, "Chat search uses Room FTS4.") || !strings.Contains(c, "mode: passive") || !strings.Contains(c, "source: history/"+dir+"/") {
 		t.Fatalf("bad memory file:\n%s", c)
 	}
-	if c := read(t, filepath.Join(m.root, "INDEX.md")); !strings.Contains(c, "db-choice.md · passive · Room FTS4 for search") {
+	if c := read(t, filepath.Join(m.root, "INDEX.md")); !strings.Contains(c, "| db-choice.md | passive | Room FTS4 for search |") {
 		t.Fatalf("bad INDEX.md:\n%s", c)
 	}
 	hist := read(t, filepath.Join(m.root, filepath.FromSlash(res.HistoryFile)))
@@ -219,6 +219,70 @@ func TestContext(t *testing.T) {
 	}
 	if res := m.Context(ContextRequest{Project: project, History: false}); strings.Contains(res.Text, "### Past chats") {
 		t.Fatal("history note shown with history off")
+	}
+}
+
+func TestIndexTables(t *testing.T) {
+	m, project := setup(t)
+	save := func(req SaveRequest) {
+		t.Helper()
+		if _, err := m.Save(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(SaveRequest{File: "global-always", Scope: "global", Mode: "always", Description: "Always explain", Text: "Explain planned changes."})
+	save(SaveRequest{File: "global-passive", Scope: "global", Description: "Search | FTS4", Text: "Room FTS4 for search."})
+	save(SaveRequest{File: "project-note", Scope: "project", Project: project, Description: "Project note", Text: "Only for this project."})
+
+	idx := read(t, filepath.Join(m.root, "INDEX.md"))
+	for _, want := range []string{
+		"# AntiGem agent memory\n\n3 memories · 1 project folder · updated ",
+		"Files live in ~/.antigem/memory/. Open one to read it in full.",
+		"## Projects",
+		"| Project | Path | Memories | Always | Updated |",
+		"| global | all projects | 2 | 1 |",
+		"| antigem | " + shortPath(project) + " | 1 | 0 |",
+		"## Global (global/)",
+		"| Memory | Mode | Description | Updated |",
+		"| global-always.md | always | Always explain |",
+		`| global-passive.md | passive | Search \| FTS4 |`,
+		"## Project: antigem (" + shortPath(project) + ")",
+		"Folder: projects/" + projectDir(project) + "/",
+		"| project-note.md | passive | Project note |",
+	} {
+		if !strings.Contains(idx, want) {
+			t.Fatalf("INDEX.md missing %q:\n%s", want, idx)
+		}
+	}
+	if strings.Index(idx, "| global-always.md |") > strings.Index(idx, "| global-passive.md |") {
+		t.Fatalf("always memory should come first in the global table:\n%s", idx)
+	}
+}
+
+func TestContextListsProjectMemoryWithoutKeywordOverlap(t *testing.T) {
+	m, project := setup(t)
+	save := func(scope, proj, file, desc, text string) {
+		t.Helper()
+		if _, err := m.Save(SaveRequest{File: file, Scope: scope, Project: proj, Description: desc, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("project", project, "build-notes", "Gradle cache notes", "Clean the build cache after a toolchain update.")
+	save("global", "", "m3u8-global", "m3u8 playback crash fix", "Android 9 codec crash.")
+	save("global", "", "m3u8-second", "Another m3u8 note", "Buffering tweaks.")
+
+	res := m.Context(ContextRequest{Project: project, Message: "the m3u8 player crashes again", Limit: 1})
+	if i, j := strings.Index(res.Text, "### This project"), strings.Index(res.Text, "### Possibly relevant"); i < 0 || j < 0 || i > j {
+		t.Fatalf("want the project section before the global one:\n%s", res.Text)
+	}
+	if !strings.Contains(res.Text, "projects/"+projectDir(project)+"/build-notes.md: Gradle cache notes") {
+		t.Fatalf("project memory with no keyword overlap should still be listed:\n%s", res.Text)
+	}
+	if !strings.Contains(res.Text, "global/m3u8-global.md: m3u8 playback crash fix") || strings.Contains(res.Text, "m3u8-second.md") {
+		t.Fatalf("want only the best global match (limit 1):\n%s", res.Text)
+	}
+	if res.Listed != 2 || res.More != 1 {
+		t.Fatalf("want 2 listed and 1 more, got %d listed and %d more:\n%s", res.Listed, res.More, res.Text)
 	}
 }
 

@@ -66,13 +66,34 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 		}
 		return always[i].Updated > always[j].Updated
 	})
-	ranked := rank(passive, req.Message)
-	listed := ranked
-	if len(listed) > limit {
-		listed = listed[:limit]
+	// The project name is part of the query, so memories about this project match it.
+	query := req.Message
+	if project != "" {
+		query += " " + filepath.Base(project)
+	}
+	var projectPassive, globalPassive []*Memory
+	for _, mem := range passive {
+		if mem.Scope == ScopeProject {
+			projectPassive = append(projectPassive, mem)
+		} else {
+			globalPassive = append(globalPassive, mem)
+		}
+	}
+	rankedProject := rank(projectPassive, query)
+	rankedGlobal := rank(globalPassive, query)
+	listedProject := rankedProject
+	if len(listedProject) > limit {
+		listedProject = listedProject[:limit]
+	}
+	listedGlobal := rankedGlobal
+	if len(listedGlobal) > limit {
+		listedGlobal = listedGlobal[:limit]
 	}
 
-	res := ContextResult{Listed: len(listed), More: len(ranked) - len(listed)}
+	res := ContextResult{
+		Listed: len(listedProject) + len(listedGlobal),
+		More:   len(rankedProject) - len(listedProject) + len(rankedGlobal) - len(listedGlobal),
+	}
 	root := m.root
 	var b strings.Builder
 	b.WriteString("[AntiGem agent memory: from the app, not written by the user. Shared by every agent and chat on this machine.]\n\n")
@@ -106,16 +127,22 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 		}
 	}
 
-	if len(listed) > 0 {
+	if len(listedProject) > 0 {
+		b.WriteString("\n### This project (open a file if it fits the user's request)\n")
+		for _, mem := range listedProject {
+			fmt.Fprintf(&b, "- %s: %s (%s)\n", mem.ID, oneLine(mem.Description), day(mem.Updated))
+		}
+	}
+	if len(listedGlobal) > 0 {
 		b.WriteString("\n### Possibly relevant (open a file if it fits the user's request)\n")
-		for _, mem := range listed {
+		for _, mem := range listedGlobal {
 			fmt.Fprintf(&b, "- %s: %s (%s)\n", mem.ID, oneLine(mem.Description), day(mem.Updated))
 		}
 	}
 	switch {
 	case res.More > 0:
 		fmt.Fprintf(&b, "%d more memories are not listed: %s/INDEX.md lists every memory; you can also search the folder.\n", res.More, root)
-	case len(always) == 0 && len(listed) == 0:
+	case len(always) == 0 && res.Listed == 0:
 		b.WriteString("\nNo memories saved yet.\n")
 	}
 
@@ -151,8 +178,8 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 	return res
 }
 
-// rank orders memories for a message: word matches first (in the name or description count more than in the text),
-// this project's before global ones, then the newest.
+// rank orders memories for a message: word matches first (in the name or description count more than in the text), then
+// the newest.
 func rank(list []*Memory, message string) []*Memory {
 	words := tokens(message)
 	type scored struct {
