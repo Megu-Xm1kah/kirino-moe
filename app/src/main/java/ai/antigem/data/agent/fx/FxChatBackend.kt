@@ -50,19 +50,16 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
-/** The ACP `systemPrompt` (append mode) that carries a team member's persona into its fx session. */
-internal fun fxSystemPrompt(persona: String): JsonObject = buildJsonObject {
-    put("mode", "append")
-    putJsonArray("content") {
-        add(buildJsonObject {
-            put("type", "text")
-            put("text", persona)
-        })
-    }
-}
+/**
+ * The ACP `systemPrompt` that carries a team member's persona into its fx session: an array of content blocks,
+ * as the bridge's fx 0.0.20 takes it (a text block only, no mode wrapper).
+ */
+internal fun fxSystemPrompt(persona: String): JsonArray = JsonArray(listOf(buildJsonObject {
+    put("type", "text")
+    put("text", persona)
+}))
 
 /**
  * The params of `session/new` ([sessionId] null) or `session/load` / `session/resume`: the working folder, the

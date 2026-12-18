@@ -112,10 +112,14 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
         /**
          * The bridge URL and token for one instance: a remote one takes only the Box's, a phone one only this
-         * phone's (and no token: its loopback routes need none). A missing Box is never replaced by the phone.
+         * phone's (and no token: its loopback routes need none). A missing Box is never replaced by the phone,
+         * and an empty or whitespace Box address yields no bridge at all (both parts blank, never a bare token).
          */
-        fun bridgeFor(remote: Boolean, boxUrl: String, boxToken: String, phoneUrl: String): Pair<String, String> =
-            if (remote) boxUrl.trim() to boxToken.trim() else phoneUrl.trim() to ""
+        fun bridgeFor(remote: Boolean, boxUrl: String, boxToken: String, phoneUrl: String): Pair<String, String> {
+            if (!remote) return phoneUrl.trim() to ""
+            val url = boxUrl.trim()
+            return if (url.isEmpty()) "" to "" else url to boxToken.trim()
+        }
 
         /** Unknown or missing values fall back to the safe choice: nano and ask. */
         fun normalizeProvider(value: String?): String {

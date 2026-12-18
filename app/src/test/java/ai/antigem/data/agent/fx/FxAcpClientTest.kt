@@ -97,9 +97,9 @@ class FxAcpClientTest {
     fun bridgeFor_neverFallsBackToTheOtherMachine() {
         assertEquals("https://box" to "box-token", FxPreferences.bridgeFor(true, " https://box ", " box-token ", "http://phone"))
         assertEquals("http://phone" to "", FxPreferences.bridgeFor(false, "https://box", "box-token", " http://phone "))
-        // a remote instance without a Box has no bridge at all (never the phone)
+        // a remote instance without a Box has no bridge at all (never the phone), and no bare token
         assertEquals("" to "", FxPreferences.bridgeFor(true, "", "box-token", "http://phone"))
-        assertEquals("" to "box-token", FxPreferences.bridgeFor(true, " ", "box-token", "http://phone"))
+        assertEquals("" to "", FxPreferences.bridgeFor(true, "   ", "box-token", "http://phone"))
         // a phone instance never borrows the Box
         assertEquals("http://phone" to "", FxPreferences.bridgeFor(false, "https://box", "box-token", "http://phone"))
     }
@@ -123,9 +123,9 @@ class FxAcpClientTest {
 
         val team = fxSessionParams("/work", servers, persona = "You are Ada.", supportsSystemPrompt = true, sessionId = "s1")
         assertEquals("s1", (team["sessionId"] as JsonPrimitive).content)
-        val prompt = team["systemPrompt"] as JsonObject
-        assertEquals("append", (prompt["mode"] as JsonPrimitive).content)
-        val block = (prompt["content"] as JsonArray).single() as JsonObject
+        // fx 0.0.20 (session/new and session/load alike) takes a plain array of content blocks
+        val prompt = team["systemPrompt"] as JsonArray
+        val block = prompt.single() as JsonObject
         assertEquals("text", (block["type"] as JsonPrimitive).content)
         assertEquals("You are Ada.", (block["text"] as JsonPrimitive).content)
     }
