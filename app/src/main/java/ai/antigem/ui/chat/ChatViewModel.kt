@@ -1338,7 +1338,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isCodexActive -> routedCodexBackend.sendMessage(prompt)
         isLocalActive -> localBackend.sendMessage(prompt)
         isDshActive -> dshBackend.sendMessage(prompt)
-        isFxActive -> fxBackendForScreen.sendMessage(prompt)
+        isFxActive -> {
+            // a send is explicit use: retry a stale offline state and dial the chat's own machine
+            fxBackendForScreen.start(explicit = true)
+            fxBackendForScreen.sendMessage(prompt)
+        }
         agyRemoteOnScreen -> remoteAgyBackend.sendMessage(prompt)
         else -> agyBackend.sendMessage(prompt)
     }
@@ -3043,7 +3047,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // DSH lives on the remote Cloud host: a network blip must not auto-ping it while
                 // Auto-connect Cloud is off (an explicit user Retry/Refresh stays ungated)
                 if (isDshEnabled && online && wasOnline == false && dshPrefs.autoConnectCloud.value) dshBackend.retryConnections()
-                if (isFxEnabled && online && wasOnline == false) {
+                if (isFxEnabled && online && wasOnline != true) {
+                    // the first online reading also retries: fx may have dialed while the bridge was still starting
                     fxBackend.retryConnections()
                     // the Box is reached in the background only with Auto-connect Cloud on
                     if (dshPrefs.autoConnectCloud.value) remoteFxBackend.retryConnections()

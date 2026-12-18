@@ -43,7 +43,9 @@ import ai.antigem.ui.settings.search.SearchableSetting
 fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
     val provider by fx.provider.collectAsState()
     val state by fx.state.collectAsState()
-    val permissionMode by fx.prefs.permissionMode.collectAsState()
+    val permissionPref by fx.prefs.permissionMode.collectAsState()
+    val acpMode by fx.modeId.collectAsState()
+    val permissionMode = acpMode.takeIf { it in FxPreferences.MODES } ?: permissionPref
     Column(
         modifier
             .fillMaxSize()
@@ -112,7 +114,7 @@ fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
                             else -> L.fx.settings.modeAskDetail
                         },
                         selected = permissionMode == id,
-                        onSelect = { fx.prefs.setPermissionMode(id) }
+                        onSelect = { fx.selectMode(id) }
                     )
                 }
             )

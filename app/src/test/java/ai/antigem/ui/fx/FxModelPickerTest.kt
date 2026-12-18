@@ -1,8 +1,11 @@
 package ai.antigem.ui.fx
 
+import ai.antigem.data.agent.fx.FxState
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ModelFamily
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FxModelPickerTest {
@@ -37,5 +40,17 @@ class FxModelPickerTest {
 
     @Test fun composerNameIsBlankWithoutAModel() {
         assertEquals("", fxComposerModelName(emptyList(), ""))
+    }
+
+    @Test fun anOfflineOrErrorStateStillLetsTheUserSend() {
+        // sending retries the connection and reports the real error; only a bridge that says fx is
+        // disabled or outdated blocks the composer
+        assertTrue(fxCanSend(FxState.IDLE))
+        assertTrue(fxCanSend(FxState.CHECKING))
+        assertTrue(fxCanSend(FxState.READY))
+        assertTrue(fxCanSend(FxState.OFFLINE))
+        assertTrue(fxCanSend(FxState.ERROR))
+        assertFalse(fxCanSend(FxState.DISABLED))
+        assertFalse(fxCanSend(FxState.OUTDATED))
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.fx.FxChatBackend
 import ai.antigem.data.agent.fx.FxPreferences
+import ai.antigem.data.agent.fx.FxState
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.i18n.L
@@ -223,7 +224,10 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
  */
 @Composable
 fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
-    val permission by fx.prefs.permissionMode.collectAsState()
+    val permissionPref by fx.prefs.permissionMode.collectAsState()
+    val acpMode by fx.modeId.collectAsState()
+    // the live ACP mode when it is one of the app's, else the saved choice
+    val permission = acpMode.takeIf { it in FxPreferences.MODES } ?: permissionPref
     val efforts by fx.efforts.collectAsState()
     val effort by fx.effort.collectAsState()
     val busy by fx.isCurrentChatActivelyRunning.collectAsState()
@@ -263,7 +267,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                     selected = permission == id,
                     onClick = {
                         if (!busy) {
-                            fx.prefs.setPermissionMode(id)
+                            fx.selectMode(id)
                             permissionSheet = false
                         }
                     }
@@ -304,6 +308,23 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** The model matching helpers and the send gate shared with the chat screen. */
+
+/** Whether an fx send is allowed: only a bridge that says fx is disabled or outdated blocks it. An
+ *  offline/error state still lets the user send, which retries the connection and reports the real error. */
+internal fun fxCanSend(state: FxState): Boolean = state != FxState.DISABLED && state != FxState.OUTDATED
+
+/** The one-line reason the composer shows when [fxCanSend] is false. */
+internal fun fxStateMessage(state: FxState): String = when (state) {
+    FxState.DISABLED -> L.fx.state.disabled
+    FxState.OUTDATED -> L.fx.state.outdated
+    FxState.OFFLINE -> L.fx.state.offline
+    FxState.ERROR -> L.fx.state.error
+    FxState.CHECKING -> L.fx.state.checking
+    FxState.READY -> L.fx.state.ready
+    FxState.IDLE -> L.fx.state.idle
 }
 
 /** The models matching [query] by name, id or description (query blank: all). */
