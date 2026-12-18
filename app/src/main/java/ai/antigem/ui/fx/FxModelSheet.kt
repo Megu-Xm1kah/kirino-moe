@@ -19,13 +19,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.PsychologyAlt
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -324,6 +333,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                     description = if (id == FxPreferences.PROVIDER_SAIL) L.fx.settings.sailDetail else L.fx.settings.nanoDetail,
                     color = FxAccent,
                     selected = provider == id,
+                    icon = providerIcon(id),
                     onClick = {
                         if (!busy) {
                             fx.setProvider(id)
@@ -344,6 +354,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
                 description = L.fx.sheet.effortDefault,
                 color = FxAccent,
                 selected = shownEffort.isBlank(),
+                icon = Icons.Outlined.AutoMode,
                 onClick = {
                     if (!busy) {
                         fx.selectEffort("")
@@ -353,10 +364,11 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             )
             effortChoices.filter { it != "auto" }.forEach { id ->
                 PickerOption(
-                    title = id,
-                    description = "",
+                    title = effortLabel(id),
+                    description = effortDetail(id),
                     color = FxAccent,
                     selected = shownEffort == id,
+                    icon = effortIcon(id),
                     onClick = {
                         if (!busy) {
                             fx.selectEffort(id)
@@ -369,15 +381,16 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
     }
     if (speedSheet) {
         ClaudePickerSheet(
-            L.common.speed, "",
+            L.common.speed, "Applies when the model supports it (launch flag)",
             { speedSheet = false }, agent = AgentKind.FX
         ) {
             FxPreferences.SPEEDS.forEach { id ->
                 PickerOption(
                     title = speedName(id),
-                    description = "",
+                    description = speedDetail(id),
                     color = FxAccent,
                     selected = speed == id,
+                    icon = speedIcon(id),
                     onClick = {
                         if (!busy) {
                             fx.setSpeed(id)
@@ -451,6 +464,51 @@ private fun speedName(speed: String): String = when (speed) {
     FxPreferences.SPEED_FAST -> "Fast"
     FxPreferences.SPEED_ULTRAFAST -> "Ultrafast"
     else -> "Standard"
+}
+
+/** The speed's one-line meaning (no fx i18n entry yet). */
+private fun speedDetail(speed: String): String = when (speed) {
+    FxPreferences.SPEED_FAST -> "Quicker replies, lighter work per step"
+    FxPreferences.SPEED_ULTRAFAST -> "Fastest replies, lowest latency"
+    else -> "Default speed and full quality"
+}
+
+private fun speedIcon(speed: String): ImageVector = when (speed) {
+    FxPreferences.SPEED_FAST -> Icons.Outlined.Bolt
+    FxPreferences.SPEED_ULTRAFAST -> Icons.Outlined.FlashOn
+    else -> Icons.Outlined.Speed
+}
+
+private fun providerIcon(provider: String): ImageVector =
+    if (provider == FxPreferences.PROVIDER_SAIL) Icons.Outlined.Public else Icons.Outlined.Cloud
+
+/** The effort's display label: the id stays lowercase for fx, the sheet shows it capitalized. */
+private fun effortLabel(id: String): String = when (id) {
+    "low" -> "Low"
+    "medium" -> "Medium"
+    "high" -> "High"
+    "xhigh" -> "Xhigh"
+    "max" -> "Max"
+    else -> id.replaceFirstChar { it.uppercase() }
+}
+
+/** The effort's one-line meaning. */
+private fun effortDetail(id: String): String = when (id) {
+    "low" -> "Faster, lighter thinking"
+    "medium" -> "Balanced thinking"
+    "high" -> "Deeper thinking"
+    "xhigh" -> "Extended thinking"
+    "max" -> "Maximum thinking"
+    else -> ""
+}
+
+private fun effortIcon(id: String): ImageVector = when (id) {
+    "low" -> Icons.Outlined.Lightbulb
+    "medium" -> Icons.Outlined.Tune
+    "high" -> Icons.Outlined.Psychology
+    "xhigh" -> Icons.Outlined.PsychologyAlt
+    "max" -> Icons.Outlined.RocketLaunch
+    else -> Icons.Outlined.Psychology
 }
 
 @Composable
