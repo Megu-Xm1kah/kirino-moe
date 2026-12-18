@@ -585,6 +585,9 @@ fun ChatScreen(
     val dshStatus by viewModel.dshBackend.status.collectAsState()
     val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
     val isFreshNewChat = currentConv == null || currentConv?.title == "New Chat"
+    // AGY runs on the Cloud host (or a fresh chat is aimed there): the phone hub's server / sign-in
+    // state must not stand in for it (the Box AGY has its own process and auth on the host)
+    val agyOnBox = isAgyChat && (activeRemoteTarget || (isFreshNewChat && newChatBoxTarget && isRemoteBoxConfigured))
     // The workspace picker speaks cloud when this chat runs on the remote host (a DSH chat or a routed box
     // chat), or when a fresh chat is aimed there (Cloud toggle, or DSH picked as the new chat's harness).
     val isCloudWorkspaceMode = (isDshChat || activeRemoteTarget) ||
@@ -593,8 +596,17 @@ fun ChatScreen(
     // when the chat changes, see the draft effect below)
     val carryDraftToNewChat = remember { booleanArrayOf(false) }
     val pickAgent: (ai.antigem.domain.model.AgentKind) -> Unit = { agent ->
+        // AGY picked while the Cloud switch is on but the fresh chat still runs on the hub:
+        // start it again so it is pinned to the Box backend
+        val current = currentConv
+        val needsRemoteRestart = newChatBoxTarget && isRemoteBoxConfigured &&
+            agent == ai.antigem.domain.model.AgentKind.AGY && isFreshNewChat && current != null &&
+            !viewModel.isBoxChatId(current.id, ai.antigem.domain.model.AgentKind.AGY)
         if (viewModel.setNewChatAgent(agent)) {
             carryDraftToNewChat[0] = true
+        } else if (needsRemoteRestart) {
+            carryDraftToNewChat[0] = true
+            viewModel.startNewChat(ai.antigem.domain.model.AgentKind.AGY)
         }
     }
     val claudeBackend = viewModel.claudeBackend
@@ -937,7 +949,8 @@ fun ChatScreen(
     // unfiltered (a stale Cloud pref must not hide phone harnesses with no way back).
     val phoneAgents = enabledAgents.filter { it != ai.antigem.domain.model.AgentKind.DSH }
     val cloudAgents = enabledAgents.filter {
-        it == ai.antigem.domain.model.AgentKind.OPENCODE || it == ai.antigem.domain.model.AgentKind.CODEX ||
+        it == ai.antigem.domain.model.AgentKind.AGY ||
+            it == ai.antigem.domain.model.AgentKind.OPENCODE || it == ai.antigem.domain.model.AgentKind.CODEX ||
             it == ai.antigem.domain.model.AgentKind.DSH
     }
     val newChatPickerAgents = if (!isRemoteBoxConfigured) enabledAgents else if (newChatBoxTarget) cloudAgents else phoneAgents
@@ -986,16 +999,33 @@ fun ChatScreen(
     // each also moves the fresh chat to an agent of the chosen mode and starts that harness when it is remote
     val selectPhoneMode: () -> Unit = {
         viewModel.setNewChatRemoteTarget(false)
-        if ((currentConv?.agent ?: newChatAgent) == ai.antigem.domain.model.AgentKind.DSH) {
+        val current = currentConv
+        val shownAgent = current?.agent ?: newChatAgent
+        if (shownAgent == ai.antigem.domain.model.AgentKind.DSH) {
             preferredPhoneAgent?.let { pickAgent(it) }
+        } else if (shownAgent == ai.antigem.domain.model.AgentKind.AGY && current != null && isFreshNewChat &&
+            viewModel.isBoxChatId(current.id, ai.antigem.domain.model.AgentKind.AGY)) {
+            // the fresh AGY chat was made on the Box: Phone mode restarts it on the hub backend
+            carryDraftToNewChat[0] = true
+            viewModel.startNewChat(ai.antigem.domain.model.AgentKind.AGY)
         }
     }
     val selectCloudMode: () -> Unit = {
         viewModel.setNewChatRemoteTarget(true)
-        val shownAgent = currentConv?.agent ?: newChatAgent
+        val current = currentConv
+        val shownAgent = current?.agent ?: newChatAgent
         val nextAgent = if (shownAgent in cloudAgents) shownAgent else preferredCloudAgent
         if (nextAgent != null) {
-            if (nextAgent != shownAgent) pickAgent(nextAgent)
+            // AGY shown from Phone mode: restart the fresh chat so it is pinned to the Box backend,
+            // or it would keep the phone hub backend with the Cloud switch on
+            val agyNeedsRestart = nextAgent == ai.antigem.domain.model.AgentKind.AGY && isFreshNewChat &&
+                current != null && !viewModel.isBoxChatId(current.id, ai.antigem.domain.model.AgentKind.AGY)
+            if (nextAgent != shownAgent) {
+                pickAgent(nextAgent)
+            } else if (agyNeedsRestart) {
+                carryDraftToNewChat[0] = true
+                viewModel.startNewChat(ai.antigem.domain.model.AgentKind.AGY)
+            }
             viewModel.ensureRemoteHarnessStarted(nextAgent)
         }
     }
@@ -1173,10 +1203,31 @@ fun ChatScreen(
         )
     } else null
     val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry)
+    // Cloud mode: AGY's mark speaks for the Box AGY (the bridge's /api/agy), not the phone hub
+    val cloudAgyOn = newChatBoxTarget && isRemoteBoxConfigured &&
+        ai.antigem.domain.model.AgentKind.AGY in cloudAgents
+    val remoteAgyState by viewModel.remoteAgyBackend.state.collectAsState()
+    val remoteAgyStatus by viewModel.remoteAgyBackend.status.collectAsState()
+    val remoteAgyModel by viewModel.remoteAgyBackend.selectedModelId.collectAsState()
+    val remoteAgyEntry = if (cloudAgyOn) {
+        ai.antigem.ui.agents.remoteAgyStatusEntry(
+            state = remoteAgyState, status = remoteAgyStatus, model = remoteAgyModel, serverRestarting = false,
+            onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
+            onRestartServer = { viewModel.remoteAgyBackend.restartServer() },
+            onRetry = { viewModel.remoteAgyBackend.retryConnections() },
+            onStart = { viewModel.remoteAgyBackend.startServer() },
+            onRestart = { viewModel.remoteAgyBackend.restartServer() },
+            onStop = { viewModel.remoteAgyBackend.stopServer() }
+        )
+    } else null
+    // the picker's marks follow the selected host: Box AGY in Cloud mode, the phone entries otherwise
+    val pickerEntries = if (remoteAgyEntry != null) {
+        agentEntries.map { if (it.agent == ai.antigem.domain.model.AgentKind.AGY) remoteAgyEntry else it }
+    } else agentEntries
     // harnesses the user stopped: the picker marks them and nothing starts them until they do
-    val stoppedAgents = agentEntries.filter { it.stoppedByUser }.map { it.agent }.toSet()
+    val stoppedAgents = pickerEntries.filter { it.stoppedByUser }.map { it.agent }.toSet()
     val startAgent: (ai.antigem.domain.model.AgentKind) -> Unit = { a ->
-        agentEntries.firstOrNull { it.agent == a }?.onStart?.invoke()
+        pickerEntries.firstOrNull { it.agent == a }?.onStart?.invoke()
     }
 
     // The Cloud box can be asleep while this phone's own servers stay green. Its shared machine cooldown
@@ -1196,10 +1247,10 @@ fun ChatScreen(
     // "Asleep" for TalkBack) instead of a Ready borrowed from a backend that cannot even reach the box
     val pickerStatusColors = if (cloudAsleep) {
         newChatPickerAgents.associateWith { ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor }
-    } else agentEntries.associate { it.agent to it.color }
+    } else pickerEntries.associate { it.agent to it.color }
     val pickerStatusLabels = if (cloudAsleep) {
         newChatPickerAgents.associateWith { "Asleep" }
-    } else agentEntries.associate { it.agent to it.label }
+    } else pickerEntries.associate { it.agent to it.label }
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (ai.antigem.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -2990,13 +3041,13 @@ fun ChatScreen(
                         (conversations.any { it.id == currentConv?.id } || jarvisConversations.any { it.id == currentConv?.id })
                     // agy missing: the hub's "agy is not installed" error is also this chat's error, and an existing chat
                     // never finishes loading. Both step aside for the empty view's "not installed" card with Install.
-                    val agyMissingHere = isAgyChat && agyNotInstalled
+                    val agyMissingHere = isAgyChat && agyNotInstalled && !agyOnBox
                     val isExistingChat = (messages.isEmpty() && isExistingConversation && isLoadingConversation && !agyMissingHere) ||
                         // the messages are here but their rows are still being built (a big chat just opened)
                         feedNotReady
                     Log.d("CHAT_OPEN_DEBUG", "🖥️ [ChatScreen Render] convId=${currentConv?.id}, title='${currentConv?.title}', isLoading=$isLoadingConversation, isExisting=$isExistingChat, msgCount=${messages.size}, error=$conversationError, isServerStopped=$isServerStopped")
 
-                    if (isAgyChat && isServerStopped && messages.isEmpty()) {
+                    if (isAgyChat && isServerStopped && messages.isEmpty() && !agyOnBox) {
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -3064,7 +3115,7 @@ fun ChatScreen(
                                 }
                             }
                         }
-                    } else if (isAgyChat && isServerInitializing && messages.isEmpty()) {
+                    } else if (isAgyChat && isServerInitializing && messages.isEmpty() && !agyOnBox) {
                         if (isFreshNewChat && enabledAgents.size > 1) {
                             // a new chat keeps its agent picker while Antigravity starts (Claude can be picked and used
                             // meanwhile); before, the whole view was replaced and the picker vanished until the hub was up
@@ -3264,7 +3315,7 @@ fun ChatScreen(
                                         actionLabel = if (localState == ai.antigem.data.agent.local.LocalState.CHECKING) null else L.chat.screen.openOnDeviceSettings,
                                         onAction = { ai.antigem.ui.local.openLocalSettings() }
                                     )
-                                } else if (isAgyChat && agyNotInstalled) {
+                                } else if (isAgyChat && agyNotInstalled && !agyOnBox) {
                                     ai.antigem.ui.agents.AgentSetupPrompt(
                                         agent = ai.antigem.domain.model.AgentKind.AGY,
                                         title = L.chat.screen.antigravityIsNotInstalled,
@@ -3275,7 +3326,22 @@ fun ChatScreen(
                                         secondaryLabel = L.common.serverLogs,
                                         onSecondary = { showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || ai.antigem.ui.local.isLocalChatOnScreen() || ai.antigem.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
+                                } else if (agyOnBox && (remoteAgyState == ai.antigem.data.agent.agy.RemoteAgyState.OFFLINE ||
+                                        remoteAgyState == ai.antigem.data.agent.agy.RemoteAgyState.ERROR ||
+                                        remoteAgyState == ai.antigem.data.agent.agy.RemoteAgyState.NOT_INSTALLED)) {
+                                    // the Box AGY is unreachable or missing: say so with its own retry,
+                                    // never the phone hub's sign-in or install card
+                                    ai.antigem.ui.agents.AgentSetupPrompt(
+                                        agent = ai.antigem.domain.model.AgentKind.AGY,
+                                        title = remoteAgyEntry?.label ?: L.agents.agentStatusUi.error,
+                                        message = remoteAgyEntry?.detail ?: remoteAgyStatus?.error ?: L.chat.screen.waitingForTheServerToCome,
+                                        statusColor = remoteAgyEntry?.color,
+                                        actionLabel = remoteAgyEntry?.action?.label,
+                                        onAction = { remoteAgyEntry?.action?.onClick?.invoke() ?: viewModel.remoteAgyBackend.retryConnections() },
+                                        secondaryLabel = L.common.serverLogs,
+                                        onSecondary = { showLocalServerOutputDialog = true }
+                                    )
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || ai.antigem.ui.local.isLocalChatOnScreen() || ai.antigem.ui.dsh.isDshChatOnScreen() || agyOnBox) null else systemConnectionState.status) {
                                     ai.antigem.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         ai.antigem.ui.components.NewChatCheckingAuthPromptCard()
                                     }
