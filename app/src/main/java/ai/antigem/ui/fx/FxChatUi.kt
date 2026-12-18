@@ -73,6 +73,9 @@ private fun grantAlways(backend: FxChatBackend, call: ToolCall, option: FxPermis
 fun fxApproveAll(pending: List<FxPendingPermission>, backend: FxChatBackend) =
     pending.filter(::fxHasOneTimeAllow).forEach { backend.approveTool(it.toToolCall()) }
 
+fun fxDenyAll(pending: List<FxPendingPermission>, backend: FxChatBackend) =
+    pending.forEach { backend.rejectTool(it.toToolCall()) }
+
 /** The one-time allow option [FxChatBackend.approveTool] answers; null when there is none. */
 internal fun fxOneTimeAllow(p: FxPendingPermission): FxPermissionOption? =
     p.options.firstOrNull { it.kind == "allow_once" }
