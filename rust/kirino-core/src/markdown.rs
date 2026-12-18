@@ -14,9 +14,14 @@ use std::sync::OnceLock;
 // Regexes (the Kotlin ones, translated: Java's \s and \d are ASCII, so @W@ / @D@ stand for those classes)
 // ---------------------------------------------------------------------------------------------------------------
 
-const JWS: &str = r"[ \t\n\x0B\f\r]";
-const JWC: &str = " \t\n\x0B\x0C\r";
-const JD: &str = "[0-9]";
+const JWS: &str = r"\s";
+const JWC: &str = r"\s";
+const JD: &str = r"\d";
+
+/// `<details>` trailing text is parsed recursively; a line of hundreds of tags would exhaust the stack.
+const MAX_DETAILS_DEPTH: usize = 32;
+/// A table pads every row to the header's column count; a wide header times many rows would exhaust memory.
+const MAX_TABLE_CELLS: usize = 50_000;
 
 fn rx(pattern: &str) -> Regex {
     let pattern = pattern
@@ -707,6 +712,9 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(TableBlock, usize)> {
         })
         .collect();
     let num_cols = raw_headers.len().max(sep_cells.len());
+    if num_cols > MAX_TABLE_CELLS {
+        return None;
+    }
     // raw_headers is never empty in practice (Kotlin's split always returns a cell); no localized column names here.
     let mut headers = raw_headers;
     headers.resize(num_cols, String::new());
@@ -717,6 +725,7 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(TableBlock, usize)> {
 
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut current = start + 2;
+    let mut expanded_cells = num_cols;
     while current < lines.len() {
         let row_line = ktrim(lines[current]);
         if is_kblank(row_line) || !row_line.contains('|') {
@@ -726,6 +735,11 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(TableBlock, usize)> {
         if cells.is_empty() {
             break;
         }
+        // Count before padding: a wide header makes every short row num_cols long.
+        if expanded_cells.saturating_add(num_cols) > MAX_TABLE_CELLS {
+            return None;
+        }
+        expanded_cells += num_cols;
         cells.resize(num_cols, String::new());
         cells.truncate(num_cols);
         rows.push(cells);
@@ -1256,13 +1270,18 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
             i = details.next;
             if !is_kblank(&details.trailing) {
                 // The Kotlin recursion gets no tool calls: nested refs do not resolve against the chat's list.
-                child_index += 1;
-                let mut child_path = path.to_vec();
-                child_path.push(child_index);
-                result.extend(parse_markdown_blocks_in_scope(
-                    &details.trailing,
-                    &child_path,
-                ));
+                if path.len() >= MAX_DETAILS_DEPTH {
+                    // A pile of <details></details> on one line would otherwise recurse without end.
+                    result.push(RawBlock::Paragraph(details.trailing));
+                } else {
+                    child_index += 1;
+                    let mut child_path = path.to_vec();
+                    child_path.push(child_index);
+                    result.extend(parse_markdown_blocks_in_scope(
+                        &details.trailing,
+                        &child_path,
+                    ));
+                }
             }
             continue;
         }
@@ -2328,6 +2347,61 @@ mod tests {
         assert_eq!(
             parse("\u{26A0} boom"),
             vec![RawBlock::Paragraph("\u{26A0} boom".into())]
+        );
+    }
+
+    #[test]
+    fn deep_details_on_one_line_do_not_overflow_the_stack() {
+        let text = "<details></details>".repeat(500);
+        let blocks = parse(&text);
+        let details = blocks
+            .iter()
+            .filter(|block| matches!(block, RawBlock::Details { .. }))
+            .count();
+        assert_eq!(details, MAX_DETAILS_DEPTH + 1);
+        assert!(matches!(blocks.last(), Some(RawBlock::Paragraph(_))));
+    }
+
+    #[test]
+    fn wide_table_falls_back_to_paragraphs() {
+        let header = format!("|{}", " h |".repeat(100));
+        let separator = format!("|{}", "---|".repeat(100));
+        let mut text = format!("{header}\n{separator}\n");
+        for _ in 0..600 {
+            text.push_str("| x |\n");
+        }
+        let blocks = parse(&text);
+        assert!(!blocks
+            .iter()
+            .any(|block| matches!(block, RawBlock::Table(_))));
+        assert!(blocks
+            .iter()
+            .all(|block| matches!(block, RawBlock::Paragraph(_))));
+    }
+
+    #[test]
+    fn unicode_digits_and_whitespace_match_android_pattern() {
+        // Android's ICU-backed java.util.regex treats \d and \s as Unicode classes.
+        assert_eq!(
+            parse("١. Item"),
+            vec![RawBlock::Numbered {
+                number: "١.".into(),
+                text: "Item".into()
+            }]
+        );
+        assert_eq!(
+            parse("1.\u{00A0}Item"),
+            vec![RawBlock::Numbered {
+                number: "1.".into(),
+                text: "Item".into()
+            }]
+        );
+        assert_eq!(
+            parse("#\u{00A0}Title"),
+            vec![RawBlock::Header {
+                level: 1,
+                text: "Title".into()
+            }]
         );
     }
 }

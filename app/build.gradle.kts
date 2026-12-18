@@ -112,6 +112,10 @@ val targetAbi = (findProperty("abi") as String?)?.trim()?.ifEmpty { null } ?: "a
 require(targetAbi == "arm64" || targetAbi == "x86_64") { "-Pabi must be arm64 or x86_64, not $targetAbi" }
 val isX86 = targetAbi == "x86_64"
 
+// `-PskipRust=true` leaves the Rust Markdown core (rust/kirino-core) out of the APK: NativeMarkdown then can't load
+// and the app always uses the Kotlin parser.
+val skipRust = (findProperty("skipRust") as String?)?.toBoolean() == true
+
 // The rooted Ubuntu chroot runs a Linux build of the bridge (~4 MB), so the normal arm64 release leaves it out and the
 // chroot one carries it: `-Pchroot=true` (Kirino-v<version>-chroot.apk). The x86_64 APK always has it (there is one
 // x86_64 APK). Without the flag debug builds have it and release builds don't; `-Pchroot=false` leaves it out of debug
@@ -154,8 +158,11 @@ android {
 
     // the glibc runtime of this build's CPU (assets/glibc-min-<abi>.tar.xz)
     sourceSets.getByName("main").assets.srcDir("src/abi/$targetAbi/assets")
-    // kirino-core's JNI library (built by buildKirinoCoreRust; empty with -PskipRust=true)
-    sourceSets.getByName("main").jniLibs.srcDir(project.layout.buildDirectory.dir("intermediates/kirinoCoreJniLibs").get().asFile)
+    // kirino-core's JNI library (built by buildKirinoCoreRust). Not registered with -PskipRust=true, so a .so left
+    // in build/ by an earlier build is not packaged.
+    if (!skipRust) {
+        sourceSets.getByName("main").jniLibs.srcDir(project.layout.buildDirectory.dir("intermediates/kirinoCoreJniLibs").get().asFile)
+    }
     // a beta release keeps the same "Kirino" name on the home screen (src/beta/res); debug builds stay "Kirino Dev"
     if (isBetaBuild) sourceSets.getByName("release").res.srcDir("src/beta/res")
 
@@ -446,8 +453,6 @@ val compressAgyIdeBridge = tasks.register<Exec>("compressAgyIdeBridge") {
 
 // kirino-core: the Rust Markdown block parser (rust/kirino-core), called through JNI by NativeMarkdown.kt. Its
 // Kotlin bridge falls back to the Kotlin parser when the library is missing (armeabi-v7a, host tests).
-// `-PskipRust=true` leaves it out (the app then always uses the Kotlin parser).
-val skipRust = (findProperty("skipRust") as String?)?.toBoolean() == true
 val kirinoCoreJniLibs = layout.buildDirectory.dir("intermediates/kirinoCoreJniLibs")
 val buildKirinoCoreRust = tasks.register<Exec>("buildKirinoCoreRust") {
   val rustDir = layout.projectDirectory.dir("../rust/kirino-core").asFile
