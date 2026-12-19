@@ -2766,18 +2766,39 @@ private fun buildRichAnnotatedString(
     // Pre-process <br> tags to newlines
     val cleanText = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
 
-    val matcher = INLINE_MARKDOWN_PATTERN.matcher(cleanText)
+    // The Rust core's inline spans when it loaded and every span is a valid ordered UTF-16 range; otherwise
+    // (32-bit phones, host tests, a bad payload) the regex below stays in charge, exactly as before.
+    val nativeSpans = nativeInlineSpans(cleanText)
+    val matcher = if (nativeSpans == null) INLINE_MARKDOWN_PATTERN.matcher(cleanText) else null
+    var spanIndex = 0
     var lastEnd = 0
 
-    while (matcher.find()) {
-        val start = matcher.start()
-        val end = matcher.end()
+    while (true) {
+        val start: Int
+        val end: Int
+        val fullMatch: String
+        var nativeLinkUrl: String? = null
+        var nativeLinkTitle: String? = null
+        if (nativeSpans != null) {
+            if (spanIndex >= nativeSpans.size) break
+            val span = nativeSpans[spanIndex++]
+            start = span.start
+            end = span.end
+            fullMatch = cleanText.substring(start, end)
+            if (fullMatch.startsWith("<a", ignoreCase = true)) {
+                nativeLinkUrl = htmlLinkUrl(fullMatch)
+                nativeLinkTitle = htmlLinkTitle(fullMatch)
+            }
+        } else {
+            if (!matcher!!.find()) break
+            start = matcher.start()
+            end = matcher.end()
+            fullMatch = matcher.group()
+        }
 
         if (start > lastEnd) {
             builder.append(cleanText.substring(lastEnd, start))
         }
-
-        val fullMatch = matcher.group()
 
         if (fullMatch.startsWith("[") && fullMatch.contains("](")) {
             // Markdown Link [title](url)
@@ -2864,8 +2885,8 @@ private fun buildRichAnnotatedString(
             }
         } else if (fullMatch.startsWith("<a", ignoreCase = true)) {
             // HTML Link <a href="url">title</a>
-            val linkUrl = matcher.group(5) ?: ""
-            val linkTitle = matcher.group(6) ?: ""
+            val linkUrl = nativeLinkUrl ?: matcher?.group(5) ?: ""
+            val linkTitle = nativeLinkTitle ?: matcher?.group(6) ?: ""
             val isConversation = linkUrl.startsWith("conversation://", ignoreCase = true)
             val isFile = linkUrl.startsWith("file://", ignoreCase = true) || linkUrl.startsWith("/")
 
@@ -3189,6 +3210,38 @@ private fun buildRichAnnotatedString(
     }
 
     return FormattedInlineResult(builder.toAnnotatedString(), inlineContentMap)
+}
+
+/**
+ * The Rust core's inline spans for [text], or null when the library is missing, the call fails, or any span is
+ * not an ordered UTF-16 range inside [text]: the caller then runs the Kotlin regex path.
+ */
+private fun nativeInlineSpans(text: String): List<NativeMarkdown.InlineSpan>? {
+    if (!NativeMarkdown.isAvailable) return null
+    val spans = NativeMarkdown.parseInlineSpans(text) ?: return null
+    var lastEnd = 0
+    for (span in spans) {
+        if (span.start < lastEnd || span.start > text.length || span.end < span.start || span.end > text.length) return null
+        lastEnd = span.end
+    }
+    return spans
+}
+
+/** The href of a native `<a href="…">…</a>` span (the regex's group 5). */
+private fun htmlLinkUrl(token: String): String {
+    val at = token.indexOf("href=", ignoreCase = true)
+    if (at < 0) return ""
+    val rest = token.substring(at + 5)
+    val quote = rest.firstOrNull()?.takeIf { it == '"' || it == '\'' } ?: return ""
+    return rest.substring(1).substringBefore(quote)
+}
+
+/** The title of a native `<a href="…">…</a>` span (the regex's group 6). */
+private fun htmlLinkTitle(token: String): String {
+    val open = token.indexOf('>')
+    if (open < 0) return ""
+    val close = token.indexOf("</a>", startIndex = open + 1, ignoreCase = true)
+    return if (close > open) token.substring(open + 1, close) else token.substring(open + 1)
 }
 
 /**

@@ -95,6 +95,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import ai.antigem.data.remote.AgyHubClient
+import ai.antigem.data.nativecore.NativeSearch
 import ai.antigem.domain.model.Conversation
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.Code
@@ -350,10 +351,7 @@ fun ChatHistoryDrawer(
             .filter { (it.id in archivedIds) == showArchived }
             .filter { !effectiveCloudOnly || isCloudConv(it) }
         if (searchQuery.isBlank()) byAgent
-        else byAgent.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-                    (it.subagentRole != null && it.subagentRole.contains(searchQuery, ignoreCase = true))
-        }
+        else searchChats(byAgent, searchQuery)
     }
 
     val allFilteredIds = remember(filtered) { filtered.map { it.id }.toSet() }
@@ -1985,6 +1983,30 @@ private fun dateSections(chats: List<Conversation>, pinnedIds: Set<String>): Lis
         }
     }
     return DateSection.entries.mapNotNull { section -> bySection[section]?.let { section to it } }
+}
+
+/**
+ * [chats] matching [query] in their title or subagent role, the Rust ranker's order first.
+ *
+ * nucleo's Unicode normalization can match more than Java's `equalsIgnoreCase`, so the native rank is only
+ * trusted when the query is ASCII and no candidate has a non-ASCII letter (emoji and punctuation are fine:
+ * they cannot case-fold into an ASCII query). Every native hit is still checked with the exact Kotlin rule,
+ * and a null rank (no library, host tests) or any other text keeps the plain filter and its order.
+ */
+private fun searchChats(chats: List<Conversation>, query: String): List<Conversation> {
+    fun matches(c: Conversation) =
+        c.title.contains(query, ignoreCase = true) ||
+            (c.subagentRole != null && c.subagentRole.contains(query, ignoreCase = true))
+    if (query.isBlank()) return chats
+    val plainText = query.all { it.code < 128 } && chats.all { c ->
+        (c.title + (c.subagentRole ?: "")).all { it.code < 128 || !it.isLetter() }
+    }
+    if (plainText) {
+        val candidates = chats.map { it.title + "\n" + (it.subagentRole ?: "") }
+        val hits = NativeSearch.substringRank(query, candidates, topK = chats.size)
+        if (hits != null) return hits.mapNotNull { hit -> chats.getOrNull(hit.index)?.takeIf { matches(it) } }
+    }
+    return chats.filter { matches(it) }
 }
 
 /** A date section's title in the chat list. */

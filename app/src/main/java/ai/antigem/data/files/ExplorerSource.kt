@@ -3,6 +3,7 @@ package ai.antigem.data.files
 import android.content.Context
 import android.os.Environment
 import android.os.StatFs
+import ai.antigem.data.nativecore.NativeFsScan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -95,15 +96,15 @@ object PhoneSource : ExplorerSource {
         else -> File(path)
     }
 
-    private fun entryOf(f: File): ExplorerEntry {
-        val isDir = f.isDirectory
+    private fun entryOf(f: File, meta: NativeFsScan.Entry? = null): ExplorerEntry {
+        val isDir = meta?.isDir ?: f.isDirectory
         val symlink = runCatching { f.canonicalPath != f.absolutePath }.getOrDefault(false)
         return ExplorerEntry(
             name = f.name,
             path = f.absolutePath,
             isDir = isDir,
-            size = if (isDir) 0 else f.length(),
-            modTime = f.lastModified(),
+            size = if (isDir) 0 else (meta?.size ?: f.length()),
+            modTime = meta?.modifiedMs?.takeIf { it >= 0 } ?: f.lastModified(),
             ext = if (isDir) "" else f.extension.lowercase(),
             symlink = symlink,
             mode = (if (isDir) "d" else "-") + (if (f.canRead()) "r" else "-") + (if (f.canWrite()) "w" else "-"),
@@ -122,7 +123,13 @@ object PhoneSource : ExplorerSource {
         val d = resolve(dir)
         if (!d.isDirectory) return@withContext Result.failure(Exception(if (d.exists()) "${d.name} is not a folder" else "${d.absolutePath} does not exist"))
         val files = d.listFiles() ?: return@withContext Result.failure(Exception(noAccess(d)))
-        Result.success(ExplorerListing(d.absolutePath, d.parent ?: "/", home, files.map(::entryOf)))
+        // One Rust readdir pass for the entry metadata (name, folder, size, mtime). The listing keeps
+        // `files`' exact set and order: the native listing skips heavy folders and caps its count, so it is
+        // used per name and anything it left out keeps the File metadata.
+        val native = NativeFsScan.listDir(d.absolutePath)
+            ?.takeIf { it.size < NativeFsScan.MAX_ENTRIES }
+            ?.associateBy { it.name }
+        Result.success(ExplorerListing(d.absolutePath, d.parent ?: "/", home, files.map { entryOf(it, native?.get(it.name)) }))
     }
 
     override suspend fun roots(): Pair<String, List<ExplorerRoot>> = withContext(Dispatchers.IO) {

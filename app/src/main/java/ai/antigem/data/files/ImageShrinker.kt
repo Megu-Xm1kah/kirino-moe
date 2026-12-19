@@ -9,9 +9,11 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import ai.antigem.data.nativecore.NativeImageShrink
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -84,9 +86,41 @@ object ImageShrinker {
         val big = max(decoded.width, decoded.height)
         if (big <= MAX_SIDE) return decoded
         val scale = MAX_SIDE.toFloat() / big
-        val scaled = Bitmap.createScaledBitmap(decoded, max(1, (decoded.width * scale).roundToInt()), max(1, (decoded.height * scale).roundToInt()), true)
+        val scaled = scaleBitmap(decoded, max(1, (decoded.width * scale).roundToInt()), max(1, (decoded.height * scale).roundToInt()))
         if (scaled !== decoded) decoded.recycle()
         return scaled
+    }
+
+    /**
+     * [src] scaled to [width] x [height]: the Rust RGBA downscaler for ARGB_8888 pixels when the library is
+     * there, Android's own scaler otherwise (or when the native call returns nothing usable).
+     */
+    private fun scaleBitmap(src: Bitmap, width: Int, height: Int): Bitmap {
+        if (src.config == Bitmap.Config.ARGB_8888 && (width < src.width || height < src.height)) {
+            nativeScale(src, width, height)?.let { return it }
+        }
+        return Bitmap.createScaledBitmap(src, width, height, true)
+    }
+
+    /**
+     * Downscales [src] through [NativeImageShrink]. `Bitmap.Config.ARGB_8888` keeps a pixel as R, G, B, A
+     * bytes, the RGBA8888 order the Rust engine reads and writes, so the buffers round-trip unchanged through
+     * [Bitmap.copyPixelsToBuffer] / [Bitmap.copyPixelsFromBuffer] (both need direct buffers).
+     */
+    private fun nativeScale(src: Bitmap, width: Int, height: Int): Bitmap? {
+        val result = runCatching {
+            val inBuffer = ByteBuffer.allocateDirect(src.width * src.height * 4)
+            src.copyPixelsToBuffer(inBuffer)
+            val pixels = ByteArray(inBuffer.capacity()).also {
+                inBuffer.rewind()
+                inBuffer.get(it)
+            }
+            val scaled = NativeImageShrink.downscale(pixels, src.width, src.height, width, height)
+            if (scaled == null || scaled.size != width * height * 4) return@runCatching null
+            val outBuffer = ByteBuffer.allocateDirect(scaled.size).also { it.put(scaled); it.rewind() }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(outBuffer) }
+        }
+        return result.getOrNull()
     }
 
     /** JPEG has no transparency: transparent parts become white instead of black. */

@@ -30,6 +30,27 @@ Kotlin when `libkirino_core.so` is missing (32-bit phones, host tests).
 | 11 Hybrid recall | `recall.rs` | Landed |
 | 12 Image downscaler | `image_shrink.rs` | Landed |
 
+## Live wiring
+
+Last updated 2026-12-19. A caller is **live** only when the production Kotlin path calls its `Native*` bridge and
+keeps the Kotlin path as the fallback when the library is missing (32-bit phones, host tests) or a payload is invalid.
+
+| Engine | Caller | State |
+| --- | --- | --- |
+| `NativeMarkdown` blocks | `MarkdownContent.parseMarkdownBlocks` | Live |
+| `NativeMarkdown` inline spans | `MarkdownContent.buildRichAnnotatedString` | Live |
+| `NativeSearch` | `ChatHistoryDrawer` chat search (`substringRank`) | Live |
+| `NativeFsScan` probe | `FileProbe` | Live |
+| `NativeFsScan` listing | `ExplorerSource.PhoneSource.list` (entry metadata) | Live |
+| `NativeImageShrink` | `ImageShrinker.decodeSampled` | Live |
+| `NativeScrub` | `CrashReportScrubber.scrub`, `Policy.isOutward` / `isRisky` | Live |
+| `NativeDiff` | `UnifiedDiffViewer`, `DiffHighlight` | Ready: both only parse and paint an already-computed unified diff, so there is no Kotlin line/word diff to replace |
+| `NativeGit` | `GitApiClient` | Ready: it is strictly an HTTP client for `agy_ide_bridge`, not a local `.git` reader |
+| `NativeTrajectory`, `NativeHighlight`, `NativeTmux`, `NativeTermGrid`, `NativeCheckpoint`, `NativeRecall` | their domain callers | Ready for their callers |
+
+`NativeFsScan.walk` stays ready too: it skips dependency folders (`.git`, `node_modules`, …) and caps depth at 64,
+while `ExplorerSource.PhoneSource.search` must still return exactly what `File.walkTopDown` returns today.
+
 ## Architectural rules
 
 1. **One `.so`, many modules:** Keep all native engines in `rust/kirino-core` (`crate-type = ["cdylib", "rlib"]`) with `opt-level = "s"`, `lto = true`, `codegen-units = 1`, and `strip = true`. This avoids duplicating the Rust standard library across multiple native libraries and keeps APK growth around 150 to 300 KB.

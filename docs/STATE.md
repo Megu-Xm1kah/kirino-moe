@@ -1,5 +1,6 @@
 # Kirino working state
 - Main checkout `~/projects/kirino`, branch `custom`; last pushed build `fa03dbee` (Build APK run `48453819584`). `kirino-lab` is the cloud box for Rust work.
+- 2026-12-19 Live Rust wiring on `kirino-lab` (not pushed): inline Markdown spans, chat-history search ranking, phone file listing metadata, image downscaling and Policy safety matchers now call `libkirino_core.so`, each with its Kotlin fallback. `NativeDiff`/`NativeGit` stay ready: the diff viewers compute no diff, and `GitApiClient` is HTTP-only.
 - 2026-12-19 Rust Waves 1-3 landed locally on `kirino-lab` (not pushed): all 12 phases now have a pure-Rust core in `rust/kirino-core` (Markdown, inline, highlight, tmux, diff, trajectory, search, fs_scan, term_grid, git, checkpoint, image_shrink), each with a Kotlin fallback. 167/167 `cargo test` passed, `cargo check` for `aarch64-linux-android` is clean, `:app:compileDebugKotlin -PskipRust=true` succeeded.
 - 2026-12-19 Phase 1 Rust Markdown Core (`f429d2a6`, `2fadbe49`, `d6980b71`, `6d4cb423`): `libkirino_core.so`, `NativeMarkdown.kt` binary wire bridge, Gradle NDK task and GitHub CI Rust setup. The next APK build can package it.
 - 2026-12-18 fx through `73439b47` on custom; InstaBox compiled the Android changes and passed 43 focused tests. No push or phone UI test yet.

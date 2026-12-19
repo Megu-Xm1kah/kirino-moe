@@ -1,5 +1,6 @@
 package ai.antigem.data.teams.safety
 
+import ai.antigem.data.nativecore.NativeScrub
 import ai.antigem.data.teams.Access
 
 /**
@@ -31,10 +32,14 @@ object Policy {
     )
     private val readTools = setOf("read", "grep", "glob", "search", "web", "ls", "list", "view", "find", "fetch")
 
+    // `scrub.rs` mirrors these rule lists one by one (including the redirect exception); the Kotlin path below
+    // stays the fallback when the library is missing (32-bit phones, host tests) or a native call fails.
     fun isOutward(tool: String, text: String): Boolean =
-        outward.any { it.containsMatchIn(text) } || (tool.startsWith("mcp") && outwardTool.containsMatchIn(text))
+        NativeScrub.isOutward(tool, text)
+            ?: (outward.any { it.containsMatchIn(text) } || (tool.startsWith("mcp") && outwardTool.containsMatchIn(text)))
 
-    fun isRisky(text: String): Boolean = risky.any { it.containsMatchIn(text) }
+    fun isRisky(text: String): Boolean =
+        NativeScrub.isRisky(text) ?: risky.any { it.containsMatchIn(text) }
 
     /**
      * The decision for one request: [kind] approval / question / plan, [tool] the agent's tool kind (bash, edit, read, mcp…),
