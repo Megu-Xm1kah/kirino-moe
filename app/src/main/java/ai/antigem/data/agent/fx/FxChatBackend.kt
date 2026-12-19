@@ -129,6 +129,36 @@ internal fun fxPinnedDefaultModel(provider: String, providers: List<FxProviderIn
 }
 
 /**
+ * The model list a picker shows: every model the provider's bridge entry names, in its order, with the
+ * richer ACP entry (name, description…) kept where the ids overlap. The live ACP options win while they
+ * are at least as complete as the bridge; an ACP list that advertised only one model (or none) is filled
+ * in from the bridge. The saved model stays listed when the bridge does not name it, and no id repeats.
+ */
+internal fun fxMergedModels(
+    acpModels: List<AiModel>,
+    providerModels: List<String>,
+    saved: String = ""
+): List<AiModel> {
+    val bridge = providerModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val acp = acpModels.filter { it.id.isNotBlank() }.distinctBy { it.id }
+    val byId = acp.associateBy { it.id }
+    val merged = LinkedHashMap<String, AiModel>()
+    if (bridge.size > acp.size) {
+        bridge.forEach { id ->
+            merged[id] = byId[id] ?: AiModel(id = id, displayName = id, family = ModelFamily.OTHER, key = id)
+        }
+    }
+    // a genuine ACP entry the bridge no longer names is never dropped from the picker
+    acp.forEach { merged.putIfAbsent(it.id, it) }
+    val savedId = saved.trim()
+    if (savedId.isNotEmpty() && savedId !in merged) {
+        merged[savedId] = byId[savedId]
+            ?: AiModel(id = savedId, displayName = savedId, family = ModelFamily.OTHER, key = savedId)
+    }
+    return merged.values.toList()
+}
+
+/**
  * The cached options as the picker shows them before a session: the app's saved model (only when this
  * provider lists it), effort and permission mode become their option values; everything else is kept.
  */
@@ -242,15 +272,53 @@ class FxChatBackend(
      * user-opened sheet or settings page), and a failed read keeps the last known list.
      */
     fun refreshProviders(force: Boolean = false) {
-        if (!prefs.isBridgeConfigured()) return
-        if (!force && prefs.remote && !DshPreferences.isAutoConnectCloud(application)) return
-        if (!force && now() - providersReadAt < PROVIDERS_TTL_MS) return
+        if (!shouldReadProviders(force)) return
+        backendScope.launch { readProviders() }
+    }
+
+    private fun shouldReadProviders(force: Boolean): Boolean {
+        if (!prefs.isBridgeConfigured()) return false
+        if (!force && prefs.remote && !DshPreferences.isAutoConnectCloud(application)) return false
+        if (!force && now() - providersReadAt < PROVIDERS_TTL_MS) return false
         providersReadAt = now()
-        backendScope.launch {
-            client.providers().onSuccess { list ->
-                if (list.isNotEmpty()) _availableProviders.value = list
+        return true
+    }
+
+    /** The model sheet's refresh waits for this read, so it never republishes one synthetic model first. */
+    private suspend fun refreshProvidersNow() {
+        if (shouldReadProviders(true)) readProviders()
+    }
+
+    private suspend fun readProviders() {
+        client.providers().onSuccess { list ->
+            if (list.isNotEmpty()) {
+                _availableProviders.value = list
+                // a provider list that arrived late fills the picker in at once (no one-model flash)
+                syncModelsFromProviders()
             }
         }
+    }
+
+    /** The provider's bridge entry, matched by canonical id (`nano` and `nanogpt-custom` are one). */
+    private fun providerInfoOf(provider: String): FxProviderInfo? {
+        val canonical = FxPreferences.canonicalProvider(provider)
+        return _availableProviders.value.firstOrNull { FxPreferences.canonicalProvider(it.id) == canonical }
+    }
+
+    /** The picker's list for the current provider: ACP's options merged with the bridge's models. */
+    private fun mergedModelsFor(acpModels: List<AiModel>, saved: String = ""): List<AiModel> =
+        fxMergedModels(acpModels, providerInfoOf(prefs.currentProvider())?.models.orEmpty(), saved)
+
+    /**
+     * Keeps [availableModels] in step with a refreshed provider list while it is only a synthetic or
+     * incomplete entry: a real ACP list is already exact and is left alone.
+     */
+    private fun syncModelsFromProviders() {
+        if (!_isShowingDefaultModel.value && _availableModels.value.size != 1) return
+        val saved = _selectedModelId.value.ifBlank { prefs.currentModel() }
+        val merged = mergedModelsFor(_availableModels.value, saved)
+        _availableModels.value = merged
+        _isShowingDefaultModel.value = _isShowingDefaultModel.value && merged.size <= 1
     }
 
     /**
@@ -1137,9 +1205,13 @@ class FxChatBackend(
         _modes.value = modes
         if (modeId.isNotBlank()) _modeId.value = modeId
         val model = options.firstOrNull { it.id == "model" || it.category == "model" }
-        _availableModels.value = model?.options.orEmpty().map {
-            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
-        }
+        // ACP may advertise only one model of a provider the bridge lists many for: merge instead
+        _availableModels.value = mergedModelsFor(
+            model?.options.orEmpty().map {
+                AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+            },
+            model?.currentValue.orEmpty()
+        )
         _isShowingDefaultModel.value = false
         if (model != null && model.currentValue.isNotBlank()) _selectedModelId.value = model.currentValue
         val effort = effortOption(options)
@@ -1165,9 +1237,10 @@ class FxChatBackend(
             val savedModel = prefs.currentModel()
             // a real model, never a placeholder: the pinned launcher default when nothing was picked
             val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider(), _availableProviders.value) }
-            _availableModels.value = listOf(AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model))
-            // one synthetic entry: the sheet shows the provider's real count from the bridge instead
-            _isShowingDefaultModel.value = true
+            val synthetic = AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model)
+            // the bridge's whole list for the provider, not just the one model ACP has not advertised yet
+            _availableModels.value = mergedModelsFor(listOf(synthetic), model)
+            _isShowingDefaultModel.value = _availableModels.value.size <= 1
             _selectedModelId.value = model
             _efforts.value = emptyList()
             // each provider keeps its own effort: the pill must follow the provider that was just picked
@@ -1179,9 +1252,13 @@ class FxChatBackend(
         _modes.value = modesFromOptions(options)
         _modeId.value = options.firstOrNull { it.id == "mode" }?.currentValue.orEmpty()
         val model = options.firstOrNull { it.id == "model" || it.category == "model" }
-        _availableModels.value = model?.options.orEmpty().map {
-            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
-        }
+        // the cached ACP list may be one model while the bridge knows the provider's whole list
+        _availableModels.value = mergedModelsFor(
+            model?.options.orEmpty().map {
+                AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+            },
+            model?.currentValue?.takeIf { it.isNotBlank() } ?: prefs.currentModel()
+        )
         _isShowingDefaultModel.value = false
         model?.currentValue?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
         val effort = effortOption(options)
@@ -1304,8 +1381,9 @@ class FxChatBackend(
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
-                // the sheet shows fx's real provider list, not the legacy pair
-                refreshProviders(force = true)
+                // the sheet shows fx's real provider list, not the legacy pair, and waits for it:
+                // republishing first would show one synthetic model and then replace it
+                refreshProvidersNow()
                 if (reload) reloadModelsProcess() else republishOptions()
             } finally {
                 _isRefreshingModels.value = false

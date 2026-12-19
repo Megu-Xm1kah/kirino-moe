@@ -86,7 +86,6 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
     val selected by backend.selectedModelId.collectAsState()
     val provider by backend.provider.collectAsState()
     val providers by backend.availableProviders.collectAsState()
-    val showingDefaultModel by backend.isShowingDefaultModel.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
     val busy by backend.isCurrentChatActivelyRunning.collectAsState()
     val saved by backend.prefs.model.collectAsState()
@@ -104,13 +103,9 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()
         ) {
             val currentProvider = fxCanonicalProvider(provider, providers)
-            // before a session advertises its own options the list holds one synthetic default:
-            // the provider's real count comes from the bridge instead
-            val currentCount = if (showingDefaultModel) {
-                providers.firstOrNull { it.id == currentProvider }?.models?.size ?: 0
-            } else {
-                models.size
-            }
+            // the list already holds every model the bridge names for the provider: its size is the
+            // real count, so the badge can never disagree with what the sheet shows
+            val currentCount = models.size
             AgentSheetHeader(
                 AgentKind.FX,
                 title = L.common.selectModel,
