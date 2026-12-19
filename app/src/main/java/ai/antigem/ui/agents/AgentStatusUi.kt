@@ -534,11 +534,8 @@ fun fxStatusEntry(
         FxState.ERROR -> AgentStatusAction(L.common.retry, onStart)
         else -> null
     }
-    val providerLabel = when (provider) {
-        FxPreferences.PROVIDER_NANO -> L.fx.provider.nano
-        FxPreferences.PROVIDER_SAIL -> L.fx.provider.sail
-        else -> provider
-    }
+    // the legacy pair's own names, a custom provider's id (never "NanoGPT" for something else)
+    val providerLabel = ai.antigem.ui.fx.fxProviderLabel(provider)
     return AgentStatusEntry(
         AgentKind.FX, label, color, "${L.fx.settings.provider}: $providerLabel", action,
         pending = state == FxState.CHECKING,

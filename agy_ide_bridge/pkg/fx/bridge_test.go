@@ -2,6 +2,7 @@ package fx
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -62,6 +63,188 @@ func waitFile(t *testing.T, path string, timeout time.Duration) []byte {
 			t.Fatalf("%s was not written within %s", path, timeout)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// writeFxSettings puts fx's own settings file in a test home.
+func writeFxSettings(t *testing.T, home, body string) {
+	t.Helper()
+	t.Setenv("FX_HOME", "")
+	dir := filepath.Join(home, ".fx")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
+	home := t.TempDir()
+	writeFxSettings(t, home, `{
+  "providers": {
+    "sail": {
+      "protocol": "openai-chat-completions",
+      "base_url": "https://api.sailresearch.com/v1",
+      "auth": {"type": "bearer", "env": "PING_KEY"},
+      "api_key": "sk-sail-secret",
+      "model_metadata": {"deepseek-ai/DeepSeek-V4.1-Flash-1214": {"context_window": 65536}}
+    },
+    "nanogpt-custom": {
+      "base_url": "https://nano-gpt.com/api/v1",
+      "apiKey": "sk-nano-secret",
+      "headers": {"X-Provider": {"env": "ROUTE"}},
+      "model_metadata": {"deepseek/deepseek-v4.1-flash-1214:thinking": {"context_window": 65536}}
+    },
+    "coralbricks": {
+      "base_url": "https://coral.example/v1",
+      "api_key": "sk-coral-secret",
+      "model_metadata": {"coral/model-a": {}, "coral/model-b": {}}
+    }
+  },
+  "models": {
+    "nanogpt-custom": "deepseek/deepseek-v4.1-flash-1214:thinking",
+    "coralbricks": "coral/model-b"
+  }
+}`)
+	m := NewManager(home, "")
+	srv := testServer(t, m)
+
+	resp, err := http.Get(srv.URL + "/api/fx/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, body)
+	}
+	var answer struct {
+		Success   bool `json:"success"`
+		Providers []struct {
+			ID     string   `json:"id"`
+			Label  string   `json:"label"`
+			Models []string `json:"models"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	if !answer.Success {
+		t.Fatalf("success = false: %s", body)
+	}
+	byID := map[string][]string{}
+	ids := make([]string, 0, len(answer.Providers))
+	for _, p := range answer.Providers {
+		ids = append(ids, p.ID)
+		if p.Label != p.ID {
+			t.Errorf("%s: label = %q, want its id", p.ID, p.Label)
+		}
+		byID[p.ID] = p.Models
+	}
+	// the configured providers, the legacy names, one entry each, stable order
+	wantIDs := []string{"coralbricks", "nano", "nanogpt-custom", "sail"}
+	if strings.Join(ids, ",") != strings.Join(wantIDs, ",") {
+		t.Fatalf("ids = %v, want %v", ids, wantIDs)
+	}
+	if got := strings.Join(byID["coralbricks"], ","); got != "coral/model-b,coral/model-a" {
+		t.Errorf("coralbricks models = %q (default first, then sorted)", got)
+	}
+	// nano is the legacy alias of nanogpt-custom: same models, real count
+	if got := strings.Join(byID["nano"], ","); got != strings.Join(byID["nanogpt-custom"], ",") || len(byID["nano"]) != 1 {
+		t.Errorf("nano models = %v, nanogpt-custom = %v", byID["nano"], byID["nanogpt-custom"])
+	}
+	if len(byID["sail"]) != 1 {
+		t.Errorf("sail models = %v, want 1", byID["sail"])
+	}
+	// a key, a base URL or a header name must never reach the app
+	for _, secret := range []string{"sk-sail-secret", "sk-nano-secret", "sk-coral-secret", "api_key", "apiKey", "base_url", "coral.example", "PING_KEY", "X-Provider"} {
+		if strings.Contains(string(body), secret) {
+			t.Errorf("the answer leaks %q: %s", secret, body)
+		}
+	}
+}
+
+func TestProvidersEndpointWithoutConfigKeepsLegacyNames(t *testing.T) {
+	m := NewManager(t.TempDir(), "")
+	srv := testServer(t, m)
+	resp, err := http.Get(srv.URL + "/api/fx/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	for _, id := range []string{`"id":"nano"`, `"id":"sail"`, `"success":true`} {
+		if !strings.Contains(string(body), id) {
+			t.Errorf("body %s lacks %s", body, id)
+		}
+	}
+}
+
+func TestConfiguredProviderRunsOnAcp(t *testing.T) {
+	home := t.TempDir()
+	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{"coral/model-a":{}}},"a.b-c_d":{"model_metadata":{}}}}`)
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("FX_TEST_ARGS", argsFile)
+	m := NewManager(home, "")
+	m.BinPath = fakeFxDs(t, `printf '%s\n' "$@" > "$FX_TEST_ARGS"
+while IFS= read -r line; do :; done
+`)
+	srv := testServer(t, m)
+	for _, provider := range []string{"coralbricks", "a.b-c_d"} {
+		_ = dial(t, srv, "?provider="+provider, nil).Close()
+		if args := string(waitFile(t, argsFile, 5*time.Second)); args != provider+"\nacp\n--ask\n" {
+			t.Fatalf("%s: launcher args = %q", provider, args)
+		}
+		_ = os.Remove(argsFile)
+	}
+}
+
+func TestProviderIDIsStrict(t *testing.T) {
+	home := t.TempDir()
+	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{}}}}`)
+	m := NewManager(home, "")
+	srv := testServer(t, m)
+	for _, query := range []string{
+		"?provider=",
+		"?provider=other",
+		"?provider=NANO",
+		"?provider=--flag",
+		"?provider=../etc",
+		"?provider=bad%20id",
+		"?provider=nano%2F..%2Fetc",
+		"?provider=-leading",
+		"?provider=" + strings.Repeat("a", 65),
+		"?provider=coralbricks&provider=sail",
+	} {
+		resp, err := http.Get(srv.URL + "/api/fx/acp" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%q: status %d, want 400 (body %s)", query, resp.StatusCode, body)
+		}
+		if !strings.Contains(string(body), "provider") {
+			t.Errorf("%q: body %s", query, body)
+		}
+	}
+}
+
+func TestProvidersEndpointIsGetOnly(t *testing.T) {
+	m := NewManager(t.TempDir(), "")
+	srv := testServer(t, m)
+	resp, err := http.Post(srv.URL+"/api/fx/providers", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", resp.StatusCode)
 	}
 }
 

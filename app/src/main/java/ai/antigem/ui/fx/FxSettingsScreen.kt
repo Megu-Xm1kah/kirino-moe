@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -36,14 +37,18 @@ import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.SearchableSetting
 
 /**
- * Settings → fx: the provider its ACP session asks for (nano or sail) and what fx may do without asking.
- * fx connects to the selected machine's existing bridge, so there is no server of its own to install or start here.
+ * Settings → fx: the provider its ACP session asks for (every one fx's config lists) and what fx may do
+ * without asking. fx connects to the selected machine's existing bridge, so there is no server of its own
+ * to install or start here.
  */
 @Composable
 fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
     val provider by fx.provider.collectAsState()
+    val providers by fx.availableProviders.collectAsState()
     val state by fx.state.collectAsState()
     val permissionMode by fx.prefs.permissionMode.collectAsState()
+    // opening the page reads fx's own config, so the list is current
+    LaunchedEffect(Unit) { fx.refreshProviders(force = true) }
     Column(
         modifier
             .fillMaxSize()
@@ -77,16 +82,17 @@ fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
             SettingsSection.FX,
             L.fx.settings.provider,
             hint = L.fx.settings.providerHint,
-            keywords = "nano sail model"
+            keywords = "nano sail nanogpt model"
         ) {
+            val currentProvider = fxCanonicalProvider(provider, providers)
             OptionGroup(
                 title = L.fx.settings.provider,
-                options = FxPreferences.PROVIDERS.map { id ->
+                options = fxProviderChoices(providers).map { info ->
                     OptionData(
-                        label = if (id == FxPreferences.PROVIDER_NANO) L.fx.settings.nano else L.fx.settings.sail,
-                        detail = if (id == FxPreferences.PROVIDER_NANO) L.fx.settings.nanoDetail else L.fx.settings.sailDetail,
-                        selected = provider == id,
-                        onSelect = { fx.setProvider(id) }
+                        label = fxProviderLabel(info.id, providers),
+                        detail = fxProviderDetail(info),
+                        selected = currentProvider == info.id,
+                        onSelect = { fx.setProvider(info.id) }
                     )
                 }
             )

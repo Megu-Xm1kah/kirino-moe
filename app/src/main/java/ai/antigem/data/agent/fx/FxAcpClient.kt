@@ -10,19 +10,24 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -279,6 +284,49 @@ class FxAcpClient(private val prefs: FxPreferences) {
                 if (e is FxUnavailableException) e
                 else FxUnavailableException(e.message ?: "Could not connect to the fx bridge")
             )
+        }
+    }
+
+    /**
+     * `GET /api/fx/providers`: the providers fx's own config names, with their models. A plain HTTP read (no ACP
+     * process is started), authenticated like the socket, and it never carries a key back.
+     */
+    suspend fun providers(): Result<List<FxProviderInfo>> = withContext(Dispatchers.IO) {
+        runCatching {
+            // one snapshot: URL and token always belong to the same machine
+            val (bridgeUrl, bridgeToken) = prefs.bridgeTarget()
+            val base = bridgeUrl.toHttpUrlOrNull()
+                ?: throw FxUnavailableException("The fx bridge is not configured: set the server URL and token in Settings.", disabled = true)
+            val url = dshRemoteUrl(base, "/api/fx/providers")
+            val framed = if (prefs.remote || !fxIsPhoneHost(base.host)) "" else prefs.phoneFramedHeader()
+            val request = if (prefs.remote) {
+                dshApplyAuth(Request.Builder().url(url), base, bridgeToken)
+            } else {
+                Request.Builder().url(url).apply {
+                    if (framed.isNotBlank()) header(framed, "true")
+                }
+            }
+            val text = wsClient.newCall(request.build()).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val reason = runCatching { FxJson.parseToJsonElement(body).obj()?.str("error") }.getOrNull()
+                    throw FxUnavailableException(
+                        reason?.takeIf { it.isNotBlank() } ?: "The fx bridge answered HTTP ${response.code} for its providers"
+                    )
+                }
+                body
+            }
+            val answer = FxJson.parseToJsonElement(text).obj()
+                ?: throw FxUnavailableException("The fx bridge sent no provider list")
+            if ((answer["success"] as? JsonPrimitive)?.booleanOrNull != true) {
+                throw FxUnavailableException(answer.str("error")?.takeIf { it.isNotBlank() } ?: "The fx bridge sent no provider list")
+            }
+            (answer["providers"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { provider ->
+                val id = provider.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val models = (provider["models"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { model -> model.isNotEmpty() } }
+                FxProviderInfo(id, provider.str("label").orEmpty().trim().ifBlank { id }, models)
+            }
         }
     }
 

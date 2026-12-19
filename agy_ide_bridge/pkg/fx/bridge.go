@@ -1,12 +1,13 @@
 // Package fx runs fx, the fx-ds ACP agent, for the app.
 //
-// The app talks to fx over one WebSocket: GET /api/fx/acp?provider=nano|sail,
+// The app talks to fx over one WebSocket: GET /api/fx/acp?provider=<id>,
 // behind the bridge's token like every other route. Each connection starts one
 // `fx-ds <provider> acp --ask` (plus the validated effort/fast/ultrafast flags)
 // and relays it: every text frame is one raw ACP JSON-RPC object (JSON-RPC 2.0
 // over stdio, one object per line), both ways. fx-ds picks the provider's base
-// URL, model and key from ~/.fx and the app's config; the bridge never reads or
-// logs a key. The process and everything it started end when the connection
+// URL, model and key from ~/.fx and the app's config; the bridge reads only the
+// provider ids and model names there (GET /api/fx/providers) and never logs or
+// returns a key. The process and everything it started end when the connection
 // does.
 package fx
 
@@ -22,6 +23,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,10 +36,12 @@ import (
 )
 
 const (
-	// providerNano and providerSail are the only providers fx-ds serves here.
-	// The value becomes an argument of fx-ds, so anything else is refused.
-	providerNano = "nano"
-	providerSail = "sail"
+	// providerNano and providerSail are the legacy names every app version may
+	// ask for. nano is fx-ds's own alias for providerNanoTarget; any other
+	// provider fx's config names is allowed too (see Manager.allowedProvider).
+	providerNano       = "nano"
+	providerSail       = "sail"
+	providerNanoTarget = "nanogpt-custom"
 
 	// maxFrame is the biggest ACP line relayed, each way: ACP messages can
 	// carry whole files and pictures.
@@ -61,6 +66,10 @@ var errFrameTooLarge = errors.New("ACP line is too large")
 var effortLevels = map[string]bool{
 	"auto": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
 }
+
+// providerIDPattern is the only shape a provider may have: it becomes one argv
+// word of fx-ds, so a slash, a space or a leading dash can never get through.
+var providerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // launchFlags are the optional launch flags of one connection, already
 // validated. A nil bool means the query did not give it: no flag.
@@ -149,6 +158,127 @@ func NewManager(homeDir, workspaceDir string) *Manager {
 	return &Manager{HomeDir: homeDir, WorkspaceDir: workspaceDir, sessions: map[*session]struct{}{}}
 }
 
+// fxProviderInfo is one provider as /api/fx/providers lists it. Nothing else
+// from the settings file (a base URL, an auth env, a key) is ever included.
+type fxProviderInfo struct {
+	ID     string   `json:"id"`
+	Label  string   `json:"label"`
+	Models []string `json:"models"`
+}
+
+// fxSettings is the part of ~/.fx/settings.json the bridge reads. Every other
+// field (auth, headers, keys) is dropped by encoding/json.
+type fxSettings struct {
+	Providers map[string]struct {
+		ModelMetadata map[string]json.RawMessage `json:"model_metadata"`
+	} `json:"providers"`
+	Models map[string]string `json:"models"`
+}
+
+// settingsPath is fx's own settings file: $FX_HOME/settings.json when set, else
+// <home>/.fx/settings.json (the same file fx-ds reads).
+func (m *Manager) settingsPath() string {
+	dir := strings.TrimSpace(os.Getenv("FX_HOME"))
+	if dir == "" {
+		if m.HomeDir == "" {
+			return ""
+		}
+		dir = filepath.Join(m.HomeDir, ".fx")
+	}
+	return filepath.Join(dir, "settings.json")
+}
+
+// readSettings reads fx's settings file. A missing or unreadable one is an
+// empty config: the legacy providers still work.
+func (m *Manager) readSettings() fxSettings {
+	settings := fxSettings{}
+	path := m.settingsPath()
+	if path == "" {
+		return settings
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return settings
+	}
+	_ = json.Unmarshal(raw, &settings)
+	return settings
+}
+
+// configuredProviders maps every provider fx's config names to its models. An
+// id /api/fx/acp would refuse (it could never run) is left out.
+func (m *Manager) configuredProviders() map[string]fxProviderInfo {
+	settings := m.readSettings()
+	providers := make(map[string]fxProviderInfo, len(settings.Providers))
+	for id, p := range settings.Providers {
+		if !providerIDPattern.MatchString(id) {
+			continue
+		}
+		models := make([]string, 0, len(p.ModelMetadata)+1)
+		seen := make(map[string]bool, len(p.ModelMetadata)+1)
+		add := func(model string) {
+			model = strings.TrimSpace(model)
+			if model == "" || seen[model] {
+				return
+			}
+			seen[model] = true
+			models = append(models, model)
+		}
+		// the saved default first (what fx runs when no model is picked), then the rest
+		add(settings.Models[id])
+		names := make([]string, 0, len(p.ModelMetadata))
+		for model := range p.ModelMetadata {
+			names = append(names, model)
+		}
+		sort.Strings(names)
+		for _, model := range names {
+			add(model)
+		}
+		providers[id] = fxProviderInfo{ID: id, Label: id, Models: models}
+	}
+	return providers
+}
+
+// providerList is /api/fx/providers: the configured providers plus the legacy
+// nano and sail names every app version knows. nano carries its configured
+// provider's models (nanogpt-custom) when there is one. Sorted, so two reads of
+// the same config agree.
+func (m *Manager) providerList() []fxProviderInfo {
+	providers := m.configuredProviders()
+	if _, ok := providers[providerNano]; !ok {
+		models := []string{}
+		if target, ok := providers[providerNanoTarget]; ok {
+			models = append(models, target.Models...)
+		}
+		providers[providerNano] = fxProviderInfo{ID: providerNano, Label: providerNano, Models: models}
+	}
+	if _, ok := providers[providerSail]; !ok {
+		providers[providerSail] = fxProviderInfo{ID: providerSail, Label: providerSail, Models: []string{}}
+	}
+	ids := make([]string, 0, len(providers))
+	for id := range providers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	list := make([]fxProviderInfo, 0, len(ids))
+	for _, id := range ids {
+		list = append(list, providers[id])
+	}
+	return list
+}
+
+// allowedProvider: the legacy names always, any other only when fx's config
+// currently names it and its shape is safe for fx-ds's argv.
+func (m *Manager) allowedProvider(id string) bool {
+	if id == providerNano || id == providerSail {
+		return true
+	}
+	if !providerIDPattern.MatchString(id) {
+		return false
+	}
+	_, ok := m.configuredProviders()[id]
+	return ok
+}
+
 // ResolveBinary finds fx-ds: BinPath, $FX_DS_BIN, <home>/.local/bin, then PATH.
 // An explicit BinPath or $FX_DS_BIN that does not exist resolves to "", never
 // to some other fx-ds.
@@ -170,15 +300,33 @@ func (m *Manager) ResolveBinary() string {
 
 // ServeHTTP routes /api/fx/.
 //
-//	GET /api/fx/acp?provider=nano|sail[&effort=<level>][&fast=true|false][&ultrafast=true|false]
+//	GET /api/fx/acp?provider=<id>[&effort=<level>][&fast=true|false][&ultrafast=true|false]
 //	    WebSocket: one ACP process per connection
+//	GET /api/fx/providers
+//	    The providers fx's config names, with their models (never a key)
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/fx"), "/")
-	if path != "/acp" {
+	switch path {
+	case "/acp":
+		m.serveACP(w, r)
+	case "/providers":
+		m.serveProviders(w, r)
+	default:
 		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown fx endpoint"})
+	}
+}
+
+// serveProviders lists fx's providers for the app's pickers. Only ids, labels
+// and model names leave the bridge: keys, base URLs and headers stay on disk.
+//
+//	GET /api/fx/providers
+func (m *Manager) serveProviders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "GET only"})
 		return
 	}
-	m.serveACP(w, r)
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "providers": m.providerList()})
 }
 
 // StopAll ends every running connection and its process. The bridge calls it
@@ -220,11 +368,12 @@ func (m *Manager) serveACP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "GET only"})
 		return
 	}
-	// Strict: the provider is one of two words, never passed through.
+	// Strict: a safe id that is the legacy names or one fx's config names now,
+	// never an arbitrary string passed to fx-ds.
 	providers := r.URL.Query()["provider"]
-	if len(providers) != 1 || (providers[0] != providerNano && providers[0] != providerSail) {
+	if len(providers) != 1 || !m.allowedProvider(providers[0]) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
-			"success": false, "error": `provider must be "nano" or "sail"`,
+			"success": false, "error": `provider must be "nano", "sail" or a provider in fx's config`,
 		})
 		return
 	}

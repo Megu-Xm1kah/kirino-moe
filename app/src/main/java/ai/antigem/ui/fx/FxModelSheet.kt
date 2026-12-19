@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.fx.FxChatBackend
 import ai.antigem.data.agent.fx.FxPreferences
+import ai.antigem.data.agent.fx.FxProviderInfo
 import ai.antigem.data.agent.fx.FxState
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
@@ -74,9 +75,9 @@ import ai.antigem.ui.models.ProviderFilterRow
 
 /**
  * fx's model picker, in the app's native model-sheet shape: a searchable list with a provider row
- * (NanoGPT / Sail), active model cards and a refresh in the header. The ACP session advertises one
- * provider's models at a time, so a provider chip switches the fx process (guarded while a turn runs)
- * instead of filtering a combined list. No quota or Google sections: fx has neither.
+ * (every provider fx's config lists), active model cards and a refresh in the header. The ACP session
+ * advertises one provider's models at a time, so a provider chip switches the fx process (guarded while
+ * a turn runs) instead of filtering a combined list. No quota or Google sections: fx has neither.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +85,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
     val models by backend.availableModels.collectAsState()
     val selected by backend.selectedModelId.collectAsState()
     val provider by backend.provider.collectAsState()
+    val providers by backend.availableProviders.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
     val busy by backend.isCurrentChatActivelyRunning.collectAsState()
     val saved by backend.prefs.model.collectAsState()
@@ -103,7 +105,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
             AgentSheetHeader(
                 AgentKind.FX,
                 title = L.common.selectModel,
-                detail = if (models.isNotEmpty()) L.fx.sheet.modelsCount(models.size) else providerName(provider),
+                detail = if (models.isNotEmpty()) L.fx.sheet.modelsCount(models.size) else fxProviderLabel(provider, providers),
                 refreshing = refreshing,
                 onRefresh = { backend.refreshModels(reload = true) }
             )
@@ -125,16 +127,18 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            val chips = FxPreferences.PROVIDERS.map { id ->
+            val currentProvider = fxCanonicalProvider(provider, providers)
+            val chips = fxProviderChoices(providers).map { info ->
                 ProviderChip(
-                    key = id,
-                    label = providerName(id),
-                    count = if (id == provider) models.size else 0,
-                    hasCurrent = id == provider && models.any { it.id == selected }
+                    key = info.id,
+                    label = fxProviderLabel(info.id, providers),
+                    // the open process's live list is exact; another provider shows what fx's config names
+                    count = if (info.id == currentProvider && models.isNotEmpty()) models.size else info.models.size,
+                    hasCurrent = info.id == currentProvider && models.any { it.id == selected }
                 )
             }
-            ProviderFilterRow(chips, provider, FxAccent) { id ->
-                if (!busy && id != provider) {
+            ProviderFilterRow(chips, currentProvider, FxAccent) { id ->
+                if (!busy && id != currentProvider) {
                     backend.setProvider(id)
                     backend.refreshModels()
                 }
@@ -257,6 +261,8 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
     // a remembered effort the current model does not offer is not shown as if it applied
     val shownEffort = fxComposerEffort(effortChoices, effort)
     val provider by fx.provider.collectAsState()
+    val providers by fx.availableProviders.collectAsState()
+    val currentProvider = fxCanonicalProvider(provider, providers)
     val speed by fx.prefs.speed.collectAsState()
     val busy by fx.isCurrentChatActivelyRunning.collectAsState()
     var permissionSheet by remember { mutableStateOf(false) }
@@ -277,8 +283,8 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             onClick = if (busy) null else ({ permissionSheet = true })
         )
         ControlChip(
-            text = providerName(provider),
-            icon = Icons.Outlined.Cloud,
+            text = fxProviderLabel(provider, providers),
+            icon = providerIcon(provider),
             color = FxAccent,
             onClick = if (busy) null else ({ providerSheet = true })
         )
@@ -327,16 +333,16 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
             L.fx.settings.provider, L.fx.settings.providerHint,
             { providerSheet = false }, agent = AgentKind.FX
         ) {
-            FxPreferences.PROVIDERS.forEach { id ->
+            fxProviderChoices(providers).forEach { info ->
                 PickerOption(
-                    title = providerName(id),
-                    description = if (id == FxPreferences.PROVIDER_SAIL) L.fx.settings.sailDetail else L.fx.settings.nanoDetail,
+                    title = fxProviderLabel(info.id, providers),
+                    description = fxProviderDetail(info),
                     color = FxAccent,
-                    selected = provider == id,
-                    icon = providerIcon(id),
+                    selected = currentProvider == info.id,
+                    icon = providerIcon(info.id),
                     onClick = {
                         if (!busy) {
-                            fx.setProvider(id)
+                            fx.setProvider(info.id)
                             providerSheet = false
                         }
                     }
@@ -455,9 +461,40 @@ internal fun fxComposerModelName(models: List<AiModel>, selectedId: String): Str
 internal fun fxComposerEffort(efforts: List<String>, effort: String): String =
     effort.trim().takeIf { it.isNotEmpty() && it in efforts }.orEmpty()
 
-@Composable
-private fun providerName(provider: String): String =
-    if (provider == FxPreferences.PROVIDER_SAIL) L.fx.provider.sail else L.fx.provider.nano
+/**
+ * The providers the pickers show: one entry per provider. The legacy `nano` alias is folded into
+ * `nanogpt-custom` when fx's config has it, so the same provider never gets two chips.
+ */
+internal fun fxProviderChoices(providers: List<FxProviderInfo>): List<FxProviderInfo> =
+    if (providers.none { it.id == FxPreferences.PROVIDER_NANO_TARGET }) providers
+    else providers.filterNot { it.id == FxPreferences.PROVIDER_NANO }
+
+/** The provider a saved choice really is: `nano` is the legacy alias of `nanogpt-custom` when it exists. */
+internal fun fxCanonicalProvider(provider: String, providers: List<FxProviderInfo>): String {
+    val id = FxPreferences.normalizeProvider(provider)
+    return if (id == FxPreferences.PROVIDER_NANO && providers.any { it.id == FxPreferences.PROVIDER_NANO_TARGET }) {
+        FxPreferences.PROVIDER_NANO_TARGET
+    } else {
+        id
+    }
+}
+
+/** A provider's display name: the app's own for the legacy pair, the bridge's label for the rest. */
+internal fun fxProviderLabel(provider: String, providers: List<FxProviderInfo> = emptyList()): String {
+    val id = FxPreferences.normalizeProvider(provider)
+    return when (id) {
+        FxPreferences.PROVIDER_SAIL -> L.fx.provider.sail
+        FxPreferences.PROVIDER_NANO, FxPreferences.PROVIDER_NANO_TARGET -> L.fx.provider.nano
+        else -> providers.firstOrNull { it.id == id }?.label?.trim()?.ifBlank { id } ?: id
+    }
+}
+
+/** A provider's one-line description: the legacy pair's own, a real model count for the rest. */
+internal fun fxProviderDetail(info: FxProviderInfo): String = when (info.id) {
+    FxPreferences.PROVIDER_SAIL -> L.fx.settings.sailDetail
+    FxPreferences.PROVIDER_NANO, FxPreferences.PROVIDER_NANO_TARGET -> L.fx.settings.nanoDetail
+    else -> if (info.models.isNotEmpty()) L.fx.sheet.modelsCount(info.models.size) else info.label.ifBlank { info.id }
+}
 
 /** The speed's short name (no fx i18n entry yet: the values are fx's own flag names). */
 private fun speedName(speed: String): String = when (speed) {
@@ -479,8 +516,11 @@ private fun speedIcon(speed: String): ImageVector = when (speed) {
     else -> Icons.Outlined.Speed
 }
 
-private fun providerIcon(provider: String): ImageVector =
-    if (provider == FxPreferences.PROVIDER_SAIL) Icons.Outlined.Public else Icons.Outlined.Cloud
+/** The legacy providers keep their own mark; a custom provider gets the generic cloud. */
+private fun providerIcon(provider: String): ImageVector = when (FxPreferences.normalizeProvider(provider)) {
+    FxPreferences.PROVIDER_SAIL -> Icons.Outlined.Public
+    else -> Icons.Outlined.Cloud
+}
 
 /** The effort's display label: the id stays lowercase for fx, the sheet shows it capitalized. */
 private fun effortLabel(id: String): String = when (id) {

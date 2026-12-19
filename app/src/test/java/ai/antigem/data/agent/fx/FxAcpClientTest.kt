@@ -30,19 +30,31 @@ class FxAcpClientTest {
     }
 
     @Test
-    fun acpUrl_normalizesTheProvider() {
+    fun acpUrl_keepsAValidCustomProvider() {
         val base = "http://127.0.0.1:4196".toHttpUrlOrNull()!!
         assertEquals("nano", fxAcpUrl(base, "NANO").queryParameter("provider"))
-        assertEquals("nano", fxAcpUrl(base, "something-else").queryParameter("provider"))
         assertEquals("sail", fxAcpUrl(base, " sail ").queryParameter("provider"))
+        // a configured custom provider is never coerced back to nano
+        assertEquals("coralbricks", fxAcpUrl(base, " coralbricks ").queryParameter("provider"))
+        assertEquals("nanogpt-2-custom", fxAcpUrl(base, "nanogpt-2-custom").queryParameter("provider"))
+        // an unsafe id never travels as an argv word
+        assertEquals("nano", fxAcpUrl(base, "--flag").queryParameter("provider"))
+        assertEquals("nano", fxAcpUrl(base, "a/b").queryParameter("provider"))
     }
 
     @Test
-    fun providerNames_areOnlyNanoAndSail() {
+    fun providerNames_keepTheLegacyDefaultsButAcceptCustomIds() {
         assertEquals(listOf("nano", "sail"), FxPreferences.PROVIDERS)
         assertEquals("nano", FxPreferences.normalizeProvider(null))
         assertEquals("nano", FxPreferences.normalizeProvider(""))
         assertEquals("sail", FxPreferences.normalizeProvider("Sail"))
+        assertEquals("coralbricks", FxPreferences.normalizeProvider(" coralbricks "))
+        assertEquals("nanogpt-2-custom", FxPreferences.normalizeProvider("nanogpt-2-custom"))
+        // only a blank or unsafe value falls back
+        assertEquals("nano", FxPreferences.normalizeProvider("has space"))
+        assertEquals("nano", FxPreferences.normalizeProvider("../etc"))
+        assertEquals("nano", FxPreferences.normalizeProvider("--flag"))
+        assertEquals("nano", FxPreferences.normalizeProvider("a/" + "b".repeat(64)))
     }
 
     @Test
@@ -294,8 +306,10 @@ class FxAcpClientTest {
     fun pinnedDefaultModelFollowsTheProvider() {
         assertEquals("deepseek/deepseek-v4.1-flash-1214:thinking", fxPinnedDefaultModel("nano"))
         assertEquals("deepseek-ai/DeepSeek-V4.1-Flash-1214", fxPinnedDefaultModel("sail"))
-        // an unknown provider falls back to nano's real model, never a placeholder
-        assertEquals("deepseek/deepseek-v4.1-flash-1214:thinking", fxPinnedDefaultModel("other"))
+        // a custom provider is its own id when nothing was listed, its first listed model otherwise
+        assertEquals("coralbricks", fxPinnedDefaultModel("coralbricks"))
+        val providers = listOf(FxProviderInfo("coralbricks", "coralbricks", listOf("coral/model-a", "coral/model-b")))
+        assertEquals("coral/model-a", fxPinnedDefaultModel("coralbricks", providers))
     }
 
     @Test

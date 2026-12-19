@@ -116,11 +116,16 @@ internal fun fxSpeedOption(options: List<FxConfigOption>): FxConfigOption? =
 /**
  * The model fx-ds runs when nothing was picked yet: the verified default of the pinned launcher config
  * (`~/.fx/settings.json` models). Only fills the picker before the first session - it is never sent as a
- * session choice unless the user keeps it.
+ * session choice unless the user keeps it. A custom provider uses the first model the bridge lists for it,
+ * else its own id (never another provider's model).
  */
-internal fun fxPinnedDefaultModel(provider: String): String = when (FxPreferences.normalizeProvider(provider)) {
-    FxPreferences.PROVIDER_SAIL -> "deepseek-ai/DeepSeek-V4.1-Flash-1214"
-    else -> "deepseek/deepseek-v4.1-flash-1214:thinking"
+internal fun fxPinnedDefaultModel(provider: String, providers: List<FxProviderInfo> = emptyList()): String {
+    val id = FxPreferences.normalizeProvider(provider)
+    return when (id) {
+        FxPreferences.PROVIDER_SAIL -> "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+        FxPreferences.PROVIDER_NANO -> "deepseek/deepseek-v4.1-flash-1214:thinking"
+        else -> providers.firstOrNull { it.id == id }?.models?.firstOrNull()?.takeIf { it.isNotBlank() } ?: id
+    }
 }
 
 /**
@@ -188,8 +193,8 @@ data class FxPendingPermission(
 )
 
 /**
- * fx chat backend: the ACP agent (`fx-ds nano acp --ask` or sail) that the selected machine's bridge runs, one
- * process per WebSocket connection to `/api/fx/acp`.
+ * fx chat backend: the ACP agent (`fx-ds <provider> acp --ask`, any provider the bridge lists) that the selected
+ * machine's bridge runs, one process per WebSocket connection to `/api/fx/acp`.
  *
  * It lists saved sessions (`session/list`), opens one by replaying its history (`session/load`, or `session/resume`
  * when the agent cannot load), makes a fresh one (`session/new`), sends prompts and streams their updates
@@ -224,8 +229,29 @@ class FxChatBackend(
     private val _state = MutableStateFlow(FxState.IDLE)
     val state: StateFlow<FxState> = _state.asStateFlow()
 
-    /** The provider new processes run with (nano or sail). */
+    /** The provider new processes run with (any provider the bridge lists). */
     val provider: StateFlow<String> = prefs.provider
+
+    private val _availableProviders = MutableStateFlow(FxPreferences.PROVIDERS.map { FxProviderInfo(it, it) })
+    /** The providers fx's config lists, for the pickers; the legacy pair until the bridge answers. */
+    val availableProviders: StateFlow<List<FxProviderInfo>> = _availableProviders.asStateFlow()
+    @Volatile private var providersReadAt = 0L
+
+    /**
+     * Re-reads the provider list from the bridge. It never wakes a suspended Box on its own ([force] is a
+     * user-opened sheet or settings page), and a failed read keeps the last known list.
+     */
+    fun refreshProviders(force: Boolean = false) {
+        if (!prefs.isBridgeConfigured()) return
+        if (!force && prefs.remote && !DshPreferences.isAutoConnectCloud(application)) return
+        if (!force && now() - providersReadAt < PROVIDERS_TTL_MS) return
+        providersReadAt = now()
+        backendScope.launch {
+            client.providers().onSuccess { list ->
+                if (list.isNotEmpty()) _availableProviders.value = list
+            }
+        }
+    }
 
     /**
      * Switches the provider. The next connection runs the other fx process, but a turn that is running is
@@ -370,6 +396,8 @@ class FxChatBackend(
             _state.value = FxState.IDLE
             return
         }
+        // the pickers follow fx's own config, not a hardcoded pair
+        refreshProviders()
         // the state is driven by the connection attempt itself (CHECKING then READY/OFFLINE)
         refreshSessions()
     }
@@ -500,6 +528,8 @@ class FxChatBackend(
                 sessionCapabilities = agentCapabilities.o("sessionCapabilities")
                 initialized = true
                 _state.value = FxState.READY
+                // a live bridge can have a newer provider list than the last read
+                refreshProviders()
             } catch (e: Exception) {
                 // a half-open connection is not reused: the next try starts a clean one
                 disconnect()
@@ -1125,7 +1155,7 @@ class FxChatBackend(
             _modeId.value = prefs.permissionMode.value
             val savedModel = prefs.currentModel()
             // a real model, never a placeholder: the pinned launcher default when nothing was picked
-            val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider()) }
+            val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider(), _availableProviders.value) }
             _availableModels.value = listOf(AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model))
             _selectedModelId.value = model
             _efforts.value = emptyList()
@@ -1180,9 +1210,11 @@ class FxChatBackend(
         // provider first: the model list and the process's key belong to it. A chat saved on the other
         // provider is switched, and a provider this fx does not offer aborts the prompt.
         val providerOption = configOf(sessionId).firstOrNull { it.id == "provider" }
-        val wantedProvider = when (prefs.currentProvider()) {
+        // nano and sail stay the legacy names of fx-ds; every other provider is asked for by its own id
+        val wantedProvider = when (val saved = prefs.currentProvider()) {
             FxPreferences.PROVIDER_SAIL -> "sail"
-            else -> "nanogpt-custom"
+            FxPreferences.PROVIDER_NANO -> FxPreferences.PROVIDER_NANO_TARGET
+            else -> saved
         }
         if (providerOption != null && providerOption.currentValue != wantedProvider) {
             if (providerOption.options.none { it.value == wantedProvider }) {
@@ -1260,6 +1292,8 @@ class FxChatBackend(
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
+                // the sheet shows fx's real provider list, not the legacy pair
+                refreshProviders(force = true)
                 if (reload) reloadModelsProcess() else republishOptions()
             } finally {
                 _isRefreshingModels.value = false
@@ -1908,6 +1942,8 @@ class FxChatBackend(
         /** A chat the app made but fx has not named yet (its first message creates the ACP session). */
         internal const val LOCAL_PREFIX = "fxl_"
         private const val PERMISSION_TIMEOUT_MS = 10 * 60_000L
+        /** How long a provider list read is reused before the next connection reads it again. */
+        private const val PROVIDERS_TTL_MS = 60_000L
         /** The Box bridge's workspace when the chat names none (its own default). */
         private const val CLOUD_WORKSPACE = "/data/workspace"
         private const val TRIM_MESSAGES = 80

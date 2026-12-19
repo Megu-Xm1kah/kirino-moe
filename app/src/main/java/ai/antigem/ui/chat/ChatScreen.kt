@@ -1245,6 +1245,7 @@ fun ChatScreen(
     } else null
     val fxState by viewModel.fxBackendForScreen.state.collectAsState()
     val fxProvider by viewModel.fxBackendForScreen.provider.collectAsState()
+    val fxProviders by viewModel.fxBackendForScreen.availableProviders.collectAsState()
     val fxEntry = if (ai.antigem.domain.model.AgentKind.FX in enabledAgents) {
         ai.antigem.ui.agents.fxStatusEntry(
             state = fxState,
@@ -2195,8 +2196,8 @@ fun ChatScreen(
             displayName = when {
                 name.isNotBlank() -> name
                 isRefreshingModels -> L.chat.screen.loadingModels
-                fxProvider == ai.antigem.data.agent.fx.FxPreferences.PROVIDER_SAIL -> L.fx.provider.sail
-                else -> L.fx.provider.nano
+                // the legacy pair's own names, a custom provider's label or id
+                else -> ai.antigem.ui.fx.fxProviderLabel(fxProvider, fxProviders)
             },
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )

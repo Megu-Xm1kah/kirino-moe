@@ -12,6 +12,12 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
 /**
+ * One provider the bridge's `GET /api/fx/providers` lists: its id (what a launch asks for), a display label
+ * and the models fx's own config names for it. It never carries a key, a base URL or a header.
+ */
+data class FxProviderInfo(val id: String, val label: String, val models: List<String> = emptyList())
+
+/**
  * Loopback only (`127.0.0.1`, `localhost`, `::1`): the address of this phone's own bridge, never a LAN host, a
  * Box or a tunnel-looking name.
  */
@@ -38,8 +44,8 @@ internal fun fxPhoneBridgeUrl(url: String, remoteMode: Boolean, defaultLocalUrl:
 }
 
 /**
- * fx choices the app remembers: which provider a new connection runs ([PROVIDER_NANO] or [PROVIDER_SAIL]), the
- * model, effort and speed picked last, and the ACP permission mode.
+ * fx choices the app remembers: which provider a new connection runs (any provider the bridge lists; [PROVIDER_NANO]
+ * and [PROVIDER_SAIL] are the legacy fallbacks), the model, effort and speed picked last, and the ACP permission mode.
  *
  * [remote] picks the machine this instance talks to, with no fallback: true is only the selected Box's bridge,
  * false is only this phone's own bridge. The Box URL and token are read live from the active Box
@@ -108,7 +114,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     init { migrateLegacyChoices() }
 
     private val _provider = MutableStateFlow(normalizeProvider(prefs.getString(KEY_PROVIDER, null)))
-    /** The provider new fx processes run with: [PROVIDER_NANO] or [PROVIDER_SAIL]. */
+    /** The provider new fx processes run with: any provider the bridge lists, [PROVIDER_NANO] by default. */
     val provider: StateFlow<String> = _provider.asStateFlow()
 
     fun setProvider(value: String) {
@@ -231,7 +237,13 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     companion object {
         const val PROVIDER_NANO = "nano"
         const val PROVIDER_SAIL = "sail"
+        /** fx-ds's own name for the provider [PROVIDER_NANO] is a legacy alias of. */
+        const val PROVIDER_NANO_TARGET = "nanogpt-custom"
+        /** The default list before the bridge answers (or while it is offline): the legacy pair. */
         val PROVIDERS = listOf(PROVIDER_NANO, PROVIDER_SAIL)
+
+        /** The bridge's provider id shape: one safe argv word (no slash, space or leading dash). */
+        private val PROVIDER_ID = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
         const val MODE_ASK = "ask"
         const val MODE_AUTO = "auto"
@@ -284,10 +296,19 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
             return if (url.isEmpty()) "" to "" else url to boxToken.trim()
         }
 
-        /** Unknown or missing values fall back to the safe choice: nano and ask. */
+        /**
+         * The provider as fx-ds gets it: trimmed and of the bridge's safe shape, so a valid custom id like
+         * `coralbricks` or `nanogpt-2-custom` stays what it is (never coerced back to nano). Only a blank or
+         * unsafe value falls back to [PROVIDER_NANO]; the legacy names keep their lowercase spelling.
+         */
         fun normalizeProvider(value: String?): String {
-            val v = value?.trim()?.lowercase().orEmpty()
-            return if (v in PROVIDERS) v else PROVIDER_NANO
+            val v = value?.trim().orEmpty()
+            if (!PROVIDER_ID.matches(v)) return PROVIDER_NANO
+            return when {
+                v.equals(PROVIDER_NANO, ignoreCase = true) -> PROVIDER_NANO
+                v.equals(PROVIDER_SAIL, ignoreCase = true) -> PROVIDER_SAIL
+                else -> v
+            }
         }
 
         fun normalizeMode(value: String?): String {
