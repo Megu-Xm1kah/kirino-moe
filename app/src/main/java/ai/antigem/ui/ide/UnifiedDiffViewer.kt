@@ -69,20 +69,23 @@ fun UnifiedDiffViewer(
         parsedLines.count { it.type == DiffLineType.Deletion }
     }
 
-    // word-level highlights for paired removed / added lines, by index, off the main thread; empty until ready
-    val wordRanges by produceState(initialValue = emptyMap<Int, List<IntRange>>(), parsedLines) {
-        value = withContext(Dispatchers.Default) {
-            wordHighlights(
-                lines = parsedLines.map { it.text },
-                kinds = parsedLines.map {
-                    when (it.type) {
-                        DiffLineType.Addition -> DiffLineKind.ADDED
-                        DiffLineType.Deletion -> DiffLineKind.REMOVED
-                        else -> DiffLineKind.OTHER
-                    }
-                },
-                content = { it }
-            )
+    // word-level highlights for paired removed / added lines, by index, off the main thread; empty until ready.
+    // key(parsedLines) resets the whole state at once, so a new diff never shows the previous one's highlights.
+    val wordRanges by key(parsedLines) {
+        produceState(initialValue = emptyMap<Int, List<IntRange>>(), parsedLines) {
+            value = withContext(Dispatchers.Default) {
+                wordHighlights(
+                    lines = parsedLines.map { it.text },
+                    kinds = parsedLines.map {
+                        when (it.type) {
+                            DiffLineType.Addition -> DiffLineKind.ADDED
+                            DiffLineType.Deletion -> DiffLineKind.REMOVED
+                            else -> DiffLineKind.OTHER
+                        }
+                    },
+                    content = { it }
+                )
+            }
         }
     }
 
@@ -325,7 +328,7 @@ private fun DiffLineRow(line: ParsedDiffLine, wordRanges: List<IntRange>) {
     }
 }
 
-private fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
+internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
     if (diffText.isBlank()) return emptyList()
 
     val result = mutableListOf<ParsedDiffLine>()
@@ -333,6 +336,8 @@ private fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
 
     var oldLineTracker = 0
     var newLineTracker = 0
+    // "--- " / "+++ " are file headers only outside a hunk: inside one they are a removed / added line
+    var inHunk = false
 
     val hunkRegex = Regex("""^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)""")
 
@@ -342,8 +347,9 @@ private fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
             continue
         }
 
+        if (raw.startsWith("diff --git")) inHunk = false
         if (raw.startsWith("diff --git") || raw.startsWith("index ") ||
-            raw.startsWith("---") || raw.startsWith("+++") ||
+            (!inHunk && (raw.startsWith("---") || raw.startsWith("+++"))) ||
             raw.startsWith("new file mode") || raw.startsWith("deleted file mode")) {
             result.add(ParsedDiffLine(type = DiffLineType.Meta, text = raw))
             continue
@@ -351,6 +357,7 @@ private fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
 
         val hunkMatch = hunkRegex.find(raw)
         if (hunkMatch != null) {
+            inHunk = true
             oldLineTracker = hunkMatch.groupValues[1].toIntOrNull() ?: 1
             newLineTracker = hunkMatch.groupValues[2].toIntOrNull() ?: 1
             result.add(ParsedDiffLine(type = DiffLineType.HunkHeader, text = raw))

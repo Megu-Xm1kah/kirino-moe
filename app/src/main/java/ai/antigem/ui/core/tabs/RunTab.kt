@@ -726,8 +726,10 @@ fun RunTab(
     // a ~/.shortcuts script: the exact command, then the live terminal card
     confirmShortcut?.let { script ->
         var shortcutError by remember(script.path) { mutableStateOf<String?>(null) }
+        // bumped when the file changed under the dialog: re-read it and show the new command before any run
+        var shortcutCheck by remember(script.path) { mutableStateOf(0) }
         // the file is checked again here (and once more on Run): the list may be older than the link
-        val real = remember(script.path, shortcutError) { HomeScripts.trustedScript(context, script.path) }
+        val real = remember(script.path, shortcutCheck) { HomeScripts.trustedScript(context, script.path) }
         val command = real?.let { HomeScripts.command(it) }
         AlertDialog(
             onDismissRequest = { confirmShortcut = null },
@@ -743,6 +745,11 @@ fun RunTab(
                     } else {
                         Text("Runs exactly this command:", fontSize = 12.sp)
                         CommandBlock(command)
+                        Text(
+                            "Script: ${real.canonicalPath}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     shortcutError?.let {
                         Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
@@ -753,11 +760,14 @@ fun RunTab(
                 if (command != null) {
                     TextButton(onClick = {
                         val checked = HomeScripts.trustedScript(context, script.path)
-                        if (checked == null) {
-                            shortcutError = "The script changed since it was listed; it can no longer run."
+                        val checkedCommand = checked?.let { HomeScripts.command(it) }
+                        // same file and same command as shown, or nothing runs: a swapped link needs a fresh confirm
+                        if (checked == null || checkedCommand == null || checkedCommand != command || checked.canonicalPath != real.canonicalPath) {
+                            shortcutError = "The script changed since this was shown. Check the new command and confirm again."
+                            shortcutCheck++
                         } else {
                             confirmShortcut = null
-                            start(RunTarget("shortcut:${script.path}", script.label, HomeScripts.command(checked)))
+                            start(RunTarget("shortcut:${script.path}", script.label, checkedCommand))
                         }
                     }) { Text("Run") }
                 } else {
