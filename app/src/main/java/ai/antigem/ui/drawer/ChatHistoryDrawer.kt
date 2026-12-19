@@ -1986,7 +1986,7 @@ private fun dateSections(chats: List<Conversation>, pinnedIds: Set<String>): Lis
 }
 
 /**
- * [chats] matching [query] in their title or subagent role, the Rust ranker's order first.
+ * [chats] matching [query] in their title or subagent role, in list order.
  *
  * nucleo's Unicode normalization can match more than Java's `equalsIgnoreCase`, so the native rank is only
  * trusted when the query is ASCII and no candidate has a non-ASCII letter (emoji and punctuation are fine:
@@ -2004,7 +2004,8 @@ private fun searchChats(chats: List<Conversation>, query: String): List<Conversa
     if (plainText) {
         val candidates = chats.map { it.title + "\n" + (it.subagentRole ?: "") }
         val hits = NativeSearch.substringRank(query, candidates, topK = chats.size)
-        if (hits != null) return hits.mapNotNull { hit -> chats.getOrNull(hit.index)?.takeIf { matches(it) } }
+        // the ranker only filters here: hits keep the list's own (chronological) order
+        if (hits != null) return hits.sortedBy { it.index }.mapNotNull { hit -> chats.getOrNull(hit.index)?.takeIf { matches(it) } }
     }
     return chats.filter { matches(it) }
 }

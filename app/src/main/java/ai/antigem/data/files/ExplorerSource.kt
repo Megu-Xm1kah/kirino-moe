@@ -97,14 +97,17 @@ object PhoneSource : ExplorerSource {
     }
 
     private fun entryOf(f: File, meta: NativeFsScan.Entry? = null): ExplorerEntry {
-        val isDir = meta?.isDir ?: f.isDirectory
         val symlink = runCatching { f.canonicalPath != f.absolutePath }.getOrDefault(false)
+        // listDir stats without following symlinks: a link to a folder would look like a file with the
+        // link's own size and mtime, so symlinks always take the File metadata (which follows them).
+        val native = if (symlink) null else meta
+        val isDir = native?.isDir ?: f.isDirectory
         return ExplorerEntry(
             name = f.name,
             path = f.absolutePath,
             isDir = isDir,
-            size = if (isDir) 0 else (meta?.size ?: f.length()),
-            modTime = meta?.modifiedMs?.takeIf { it >= 0 } ?: f.lastModified(),
+            size = if (isDir) 0 else (native?.size ?: f.length()),
+            modTime = native?.modifiedMs?.takeIf { it >= 0 } ?: f.lastModified(),
             ext = if (isDir) "" else f.extension.lowercase(),
             symlink = symlink,
             mode = (if (isDir) "d" else "-") + (if (f.canRead()) "r" else "-") + (if (f.canWrite()) "w" else "-"),

@@ -34,12 +34,19 @@ object Policy {
 
     // `scrub.rs` mirrors these rule lists one by one (including the redirect exception); the Kotlin path below
     // stays the fallback when the library is missing (32-bit phones, host tests) or a native call fails.
-    fun isOutward(tool: String, text: String): Boolean =
-        NativeScrub.isOutward(tool, text)
-            ?: (outward.any { it.containsMatchIn(text) } || (tool.startsWith("mcp") && outwardTool.containsMatchIn(text)))
+    // Non-ASCII text always takes Kotlin: Unicode whitespace and word boundaries must match Android's Pattern.
+    fun isOutward(tool: String, text: String): Boolean {
+        if (tool.any { it.code > 0x7F } || text.any { it.code > 0x7F }) return kotlinIsOutward(tool, text)
+        return NativeScrub.isOutward(tool, text) ?: kotlinIsOutward(tool, text)
+    }
 
-    fun isRisky(text: String): Boolean =
-        NativeScrub.isRisky(text) ?: risky.any { it.containsMatchIn(text) }
+    fun isRisky(text: String): Boolean {
+        if (text.any { it.code > 0x7F }) return risky.any { it.containsMatchIn(text) }
+        return NativeScrub.isRisky(text) ?: risky.any { it.containsMatchIn(text) }
+    }
+
+    private fun kotlinIsOutward(tool: String, text: String): Boolean =
+        outward.any { it.containsMatchIn(text) } || (tool.startsWith("mcp") && outwardTool.containsMatchIn(text))
 
     /**
      * The decision for one request: [kind] approval / question / plan, [tool] the agent's tool kind (bash, edit, read, mcp…),

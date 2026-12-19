@@ -3238,10 +3238,24 @@ private fun htmlLinkUrl(token: String): String {
 
 /** The title of a native `<a href="…">…</a>` span (the regex's group 6). */
 private fun htmlLinkTitle(token: String): String {
-    val open = token.indexOf('>')
+    val open = htmlLinkOpenTagEnd(token)
     if (open < 0) return ""
     val close = token.indexOf("</a>", startIndex = open + 1, ignoreCase = true)
     return if (close > open) token.substring(open + 1, close) else token.substring(open + 1)
+}
+
+/**
+ * The `>` that ends the `<a href="…">` opening tag: the href's closing quote is located first, so a `>`
+ * inside the quoted URL cannot end the tag early.
+ */
+private fun htmlLinkOpenTagEnd(token: String): Int {
+    val at = token.indexOf("href=", ignoreCase = true)
+    if (at < 0) return token.indexOf('>')
+    val rest = token.substring(at + 5)
+    val quote = rest.firstOrNull()?.takeIf { it == '"' || it == '\'' } ?: return token.indexOf('>')
+    val closeQuote = rest.indexOf(quote, startIndex = 1)
+    if (closeQuote < 0) return token.indexOf('>')
+    return token.indexOf('>', startIndex = at + 5 + closeQuote + 1)
 }
 
 /**

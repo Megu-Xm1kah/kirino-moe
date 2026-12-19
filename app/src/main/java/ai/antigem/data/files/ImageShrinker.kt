@@ -9,6 +9,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import ai.antigem.data.nativecore.KirinoCoreLib
 import ai.antigem.data.nativecore.NativeImageShrink
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -25,6 +26,8 @@ import kotlin.math.roundToInt
  */
 object ImageShrinker {
     const val MAX_SIDE = 2048
+    /** Largest source buffer handed to the Rust downscaler; bigger images go straight to Android's scaler. */
+    private const val MAX_NATIVE_BYTES = 32L * 1024 * 1024
     private const val KEEP_BYTES = 3_000_000L
     private const val JPEG_QUALITY = 85
     private val KEEP_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
@@ -105,20 +108,20 @@ object ImageShrinker {
     /**
      * Downscales [src] through [NativeImageShrink]. `Bitmap.Config.ARGB_8888` keeps a pixel as R, G, B, A
      * bytes, the RGBA8888 order the Rust engine reads and writes, so the buffers round-trip unchanged through
-     * [Bitmap.copyPixelsToBuffer] / [Bitmap.copyPixelsFromBuffer] (both need direct buffers).
+     * [Bitmap.copyPixelsToBuffer] / [Bitmap.copyPixelsFromBuffer] (both accept array-backed buffers).
      */
     private fun nativeScale(src: Bitmap, width: Int, height: Int): Bitmap? {
+        if (!KirinoCoreLib.isAvailable) return null
+        val srcBytes = src.width.toLong() * src.height * 4
+        if (srcBytes > MAX_NATIVE_BYTES) return null
         val result = runCatching {
-            val inBuffer = ByteBuffer.allocateDirect(src.width * src.height * 4)
-            src.copyPixelsToBuffer(inBuffer)
-            val pixels = ByteArray(inBuffer.capacity()).also {
-                inBuffer.rewind()
-                inBuffer.get(it)
-            }
+            val pixels = ByteArray(srcBytes.toInt())
+            src.copyPixelsToBuffer(ByteBuffer.wrap(pixels))
             val scaled = NativeImageShrink.downscale(pixels, src.width, src.height, width, height)
             if (scaled == null || scaled.size != width * height * 4) return@runCatching null
-            val outBuffer = ByteBuffer.allocateDirect(scaled.size).also { it.put(scaled); it.rewind() }
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.copyPixelsFromBuffer(outBuffer) }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                it.copyPixelsFromBuffer(ByteBuffer.wrap(scaled))
+            }
         }
         return result.getOrNull()
     }
