@@ -158,6 +158,8 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     DSH_PAGE({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
     /** fx: its provider, permission mode and bridge status. */
     FX({ "fx" }, { L.settings.dialog.fxSubtitle }),
+    /** The bridge's unified provider registry and the ACP harnesses it knows. */
+    UNIFIED_REGISTRY({ "Providers & Harnesses" }, { "Shared model providers and the ACP CLIs this bridge knows" }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),
     AGENT_MEMORY({ L.settings.dialog.agentMemoryHistory }, { L.settings.dialog.memoriesEveryAgentKeepsAcrossChats }),
@@ -1092,6 +1094,16 @@ fun SettingsDialog(
                     SettingsSection.FX -> if (fx != null) {
                         ai.antigem.ui.fx.FxSettingsScreen(fx)
                     }
+                    SettingsSection.UNIFIED_REGISTRY -> {
+                        val appContext = LocalContext.current.applicationContext
+                        val registryPrefs = remember(appContext) {
+                            ai.antigem.data.agent.fx.FxPreferences(
+                                appContext,
+                                remote = ai.antigem.data.preferences.AuthPreferences.currentRemoteMode
+                            )
+                        }
+                        UnifiedRegistryScreen(registryPrefs)
+                    }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         ai.antigem.ui.opencode.OpenCodeSettingsScreen(openCode, openCodePage)
                     }
@@ -1464,6 +1476,7 @@ private fun MainSettingsMenu(
                 title = L.settings.dialog.extensionsTools,
                 items = listOf(
                     row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
+                    row(SettingsSection.UNIFIED_REGISTRY, Icons.Outlined.Hub, c.accentTeal),
                     stemRow
                 )
             ),
