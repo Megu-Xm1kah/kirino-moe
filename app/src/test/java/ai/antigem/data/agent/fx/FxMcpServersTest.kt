@@ -112,22 +112,21 @@ class FxMcpServersTest {
     fun merge_teamEntryWinsByName() {
         val normal = fxMcpServersFromConfig("""{"mcpServers":{"team":{"command":"normal-team"},"web":{"command":"web"}}}""")
         val team = JsonArray(listOf(buildJsonObject {
-            put("type", "http")
+            put("type", "stdio")
             put("name", "team")
-            put("url", "http://127.0.0.1/team")
+            put("command", "scoped-team")
         }))
         val merged = fxMergeMcpServers(normal, team)
         assertEquals(2, merged.size)
-        assertEquals("http://127.0.0.1/team", (merged.entry("team")["url"] as JsonPrimitive).content)
-        assertNull(merged.entry("team")["command"])
+        assertEquals("scoped-team", (merged.entry("team")["command"] as JsonPrimitive).content)
         assertEquals("web", (merged.entry("web")["command"] as JsonPrimitive).content)
     }
 
     @Test
     fun merge_emptySidesAndUnnamedEntries() {
-        val team = JsonArray(listOf(buildJsonObject { put("name", "team"); put("url", "u") }))
+        val team = JsonArray(listOf(buildJsonObject { put("name", "team"); put("command", "u") }))
         assertEquals(team, fxMergeMcpServers(JsonArray(emptyList()), team))
-        val normal = JsonArray(listOf(buildJsonObject { put("name", "web"); put("url", "w") }))
+        val normal = JsonArray(listOf(buildJsonObject { put("name", "web"); put("command", "w") }))
         assertEquals(normal, fxMergeMcpServers(normal, JsonArray(emptyList())))
 
         val unnamed = JsonArray(listOf(buildJsonObject { put("command", "a") }, buildJsonObject { put("command", "b") }))
@@ -135,10 +134,38 @@ class FxMcpServersTest {
         assertEquals(3, fxMergeMcpServers(unnamed, team).size)
         // duplicates by name collapse to the last entry
         val twice = JsonArray(listOf(
-            buildJsonObject { put("name", "x"); put("url", "first") },
-            buildJsonObject { put("name", "x"); put("url", "second") }
+            buildJsonObject { put("name", "x"); put("command", "first") },
+            buildJsonObject { put("name", "x"); put("command", "second") }
         ))
         assertEquals(1, fxMergeMcpServers(twice, JsonArray(emptyList())).size)
-        assertEquals("second", (fxMergeMcpServers(twice, JsonArray(emptyList())).entry("x")["url"] as JsonPrimitive).content)
+        assertEquals("second", (fxMergeMcpServers(twice, JsonArray(emptyList())).entry("x")["command"] as JsonPrimitive).content)
+    }
+
+    @Test
+    fun merge_filtersUnsupportedTeamHttpAndSseEntries() {
+        val normal = JsonArray(listOf(buildJsonObject {
+            put("type", "stdio")
+            put("name", "local")
+            put("command", "/usr/bin/local")
+        }))
+        val team = JsonArray(listOf(
+            buildJsonObject {
+                put("type", "http")
+                put("name", "team-http")
+                put("url", "https://mcp.example.com/team")
+            },
+            buildJsonObject {
+                put("type", "sse")
+                put("name", "team-sse")
+                put("url", "https://mcp.example.com/sse")
+            },
+            buildJsonObject {
+                put("type", "stdio")
+                put("name", "team-stdio")
+                put("command", "/usr/bin/team")
+            }
+        ))
+        val merged = fxMergeMcpServers(normal, team)
+        assertEquals(setOf("local", "team-stdio"), merged.names())
     }
 }

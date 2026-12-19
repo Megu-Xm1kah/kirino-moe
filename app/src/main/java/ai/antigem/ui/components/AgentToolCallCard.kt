@@ -436,9 +436,9 @@ fun AgentToolCallCard(
 
         // Always-visible Image Preview for Generate Image tool (once generated)
         if (isImageOutput && !isRunning && (toolCall.output.isNotBlank() || isSuccess)) {
-            val displayUri = resolvedImageUri.ifBlank { toolCall.output }
-            val coilData: Any? = remember(displayUri, resolvedImageUri) {
-                    val cachedFile = HubMediaResolver.cachedFile(toolCall.output)
+            val displayUri = if (isBoxChat) resolvedImageUri else resolvedImageUri.ifBlank { toolCall.output }
+            val coilData: Any? = remember(displayUri, resolvedImageUri, isBoxChat) {
+                    val cachedFile = if (isBoxChat) null else HubMediaResolver.cachedFile(toolCall.output)
                     when {
                         cachedFile != null -> cachedFile
                         displayUri.startsWith("data:image/") -> {

@@ -159,6 +159,10 @@ internal fun fxMergeMcpServers(normal: JsonArray, team: JsonArray): JsonArray {
     val unnamed = ArrayList<JsonObject>()
     for (element in normal + team) {
         val entry = element.obj() ?: continue
+        val type = entry.str("type")?.trim()?.lowercase().orEmpty()
+        val hasUrl = !entry.str("url").isNullOrBlank() || !entry.str("serverUrl").isNullOrBlank()
+        // fx ACP rejects http/sse transports with "Unsupported MCP server transport"; keep stdio entries only
+        if (hasUrl || (type.isNotEmpty() && type != "stdio")) continue
         val name = entry.str("name")?.trim().orEmpty()
         if (name.isEmpty()) unnamed.add(entry) else named[name] = entry
     }

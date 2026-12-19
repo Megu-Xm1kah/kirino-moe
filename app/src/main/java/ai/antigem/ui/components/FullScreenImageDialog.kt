@@ -72,7 +72,8 @@ fun FullScreenImageDialog(
         }
     }
 
-    val finalUri = resolvedUri.ifBlank { imageUrl }
+    val isBoxPath = isBoxChat && memKey.startsWith("/")
+    val finalUri = if (isBoxPath) resolvedUri else resolvedUri.ifBlank { imageUrl }
     val coilData: Any? = remember(finalUri, memKey, isBoxChat) {
         val cachedFile = if (isBoxChat) null else ai.antigem.data.remote.HubMediaResolver.cachedFile(memKey)
         when {
@@ -138,7 +139,7 @@ fun FullScreenImageDialog(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(coilData)
-                            .memoryCacheKey(memKey.ifBlank { null })
+                            .memoryCacheKey((if (isBoxPath) finalUri else memKey).ifBlank { null })
                             .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
                             .decoderFactory(SvgDecoder.Factory())
                             .crossfade(false)
