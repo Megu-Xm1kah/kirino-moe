@@ -54,8 +54,8 @@
     native <methods>;
 }
 
-# kirino-core: the Rust Markdown parser called through JNI (data/nativecore/NativeMarkdown.kt)
--keep class ai.antigem.data.nativecore.NativeMarkdown { native <methods>; }
+# kirino-core: the Rust engines called through JNI (data/nativecore/Native*.kt)
+-keep class ai.antigem.data.nativecore.** { native <methods>; }
 
 # Commons Compress & XZ
 -dontwarn org.apache.commons.compress.**

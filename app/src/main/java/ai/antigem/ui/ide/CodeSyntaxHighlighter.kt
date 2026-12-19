@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import ai.antigem.data.nativecore.NativeHighlight
 import java.util.regex.Pattern
 
 /** The IDE's syntax colors: the app theme's syntax tokens, so the editor follows the theme. */
@@ -39,7 +40,8 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
             cached
         } else {
             val ext = fileName.substringAfterLast('.', "").lowercase()
-            val result = highlightCode(raw, ext)
+            // the Rust core keeps this file's line states between edits; the Kotlin highlighter is the fallback
+            val result = highlightCodeNative(fileName, raw, ext) ?: highlightCode(raw, ext)
             lastRawText = raw
             lastTransformed = result
             result
@@ -143,6 +145,34 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
                 // 5. Comments (Applied LAST so comments override strings/keywords inside them)
                 highlightMatches(SINGLE_LINE_COMMENT.matcher(code), SpanStyle(color = CodeSyntaxColors.Comment))
                 highlightMatches(MULTI_LINE_COMMENT.matcher(code), SpanStyle(color = CodeSyntaxColors.Comment))
+            }
+        }
+
+        /**
+         * The Rust core's spans as Compose styles, in the same order as [highlightCode], or null when the native
+         * library is missing (32-bit phones, host tests) or returns an invalid payload. Spans are UTF-16 ranges,
+         * exactly like Kotlin string indices.
+         */
+        private fun highlightCodeNative(fileKey: String, code: String, ext: String): AnnotatedString? {
+            val spans = NativeHighlight.spans(fileKey, code, ext) ?: return null
+            return buildAnnotatedString {
+                append(code)
+                for (span in spans) {
+                    if (span.start < 0 || span.end > code.length || span.start >= span.end) continue
+                    val style = when (span.kind) {
+                        NativeHighlight.STRING -> SpanStyle(color = CodeSyntaxColors.String)
+                        NativeHighlight.TAG -> SpanStyle(color = CodeSyntaxColors.Tag)
+                        NativeHighlight.PROPERTY -> SpanStyle(color = CodeSyntaxColors.Property)
+                        NativeHighlight.NUMBER -> SpanStyle(color = CodeSyntaxColors.Number)
+                        NativeHighlight.CONTROL_KEYWORD -> SpanStyle(color = CodeSyntaxColors.ControlKeyword, fontWeight = FontWeight.Bold)
+                        NativeHighlight.KEYWORD -> SpanStyle(color = CodeSyntaxColors.Keyword, fontWeight = FontWeight.Bold)
+                        NativeHighlight.TYPE -> SpanStyle(color = CodeSyntaxColors.Type)
+                        NativeHighlight.FUNCTION -> SpanStyle(color = CodeSyntaxColors.Function)
+                        NativeHighlight.COMMENT -> SpanStyle(color = CodeSyntaxColors.Comment)
+                        else -> continue
+                    }
+                    addStyle(style, span.start, span.end)
+                }
             }
         }
 

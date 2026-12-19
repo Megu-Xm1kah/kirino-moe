@@ -293,10 +293,16 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 ## Rust core (`rust/kirino-core`)
 
 - `rust/kirino-core/Cargo.toml` — `kirino_core` (`cdylib` + `rlib`), builds `libkirino_core.so` via `buildKirinoCoreRust` in `app/build.gradle.kts`.
-- `rust/kirino-core/src/lib.rs` — panic-safe JNI entry point (`Java_ai_antigem_data_nativecore_NativeMarkdown_nativeParseBlocks`).
+- `rust/kirino-core/src/lib.rs` — panic-safe JNI entry points (`NativeMarkdown`, `NativeHighlight` handles, `NativeTmux`, `NativeDiff`).
 - `rust/kirino-core/src/markdown.rs` — block Markdown parser mirroring `MarkdownContent.kt` (`parseMarkdownBlocks`).
 - `rust/kirino-core/src/wire.rs` — versioned little-endian binary wire encoder (`0x4B4D4401`) and round-trip tests.
-- `app/src/main/java/ai/antigem/data/nativecore/NativeMarkdown.kt` — JNI loader, wire decoder, and Kotlin fallback bridge.
+- `rust/kirino-core/src/inline.rs` — inline Markdown tokenizer mirroring `INLINE_MARKDOWN_PATTERN` (`0x4B4D4901`), UTF-16 spans.
+- `rust/kirino-core/src/highlight.rs` — IDE syntax highlighter mirroring `CodeSyntaxHighlighter.kt` (`0x4B4D4801`), incremental line states, UTF-16 spans.
+- `rust/kirino-core/src/tmux.rs` — `TmuxControlParser.kt` byte helpers: octal decode, hex encode, screen-title strip.
+- `rust/kirino-core/src/diff.rs` — Patience/Myers line and Unicode-word diffs on `similar` (`0x4B444601`).
+- `app/src/main/java/ai/antigem/data/nativecore/KirinoCoreLib.kt` — one `System.loadLibrary("kirino_core")` for every bridge.
+- `app/src/main/java/ai/antigem/data/nativecore/NativeMarkdown.kt` — block and inline span wire decoders, Kotlin fallback bridge.
+- `app/src/main/java/ai/antigem/data/nativecore/NativeHighlight.kt` / `NativeTmux.kt` / `NativeDiff.kt` — JNI bridges with null-on-failure and Kotlin fallbacks.
 - `docs/RUST-ROADMAP.md` — 12-phase Rust core roadmap, architecture rules, and streaming benchmark checks.
 
 ## Flow entry points

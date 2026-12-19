@@ -1,5 +1,6 @@
 package ai.antigem.data.local
 
+import ai.antigem.data.nativecore.NativeTmux
 import java.io.ByteArrayOutputStream
 
 /**
@@ -227,8 +228,14 @@ class TmuxControlParser(
         /**
          * Decodes tmux -CC octal escapes (\nnn and \134) into exact binary bytes.
          * Pure byte manipulation prevents any UTF-8 decoding corruption.
+         *
+         * Runs in the Rust core when it is loaded; the Kotlin implementation is the fallback (32-bit phones,
+         * host tests, invalid ranges).
          */
-        fun decodeOctalBytes(input: ByteArray, offset: Int = 0, length: Int = input.size): ByteArray {
+        fun decodeOctalBytes(input: ByteArray, offset: Int = 0, length: Int = input.size): ByteArray =
+            NativeTmux.decodeOctalBytes(input, offset, length) ?: decodeOctalBytesKotlin(input, offset, length)
+
+        private fun decodeOctalBytesKotlin(input: ByteArray, offset: Int, length: Int): ByteArray {
             val out = ByteArrayOutputStream(length)
             var i = offset
             val end = offset + length
@@ -263,8 +270,12 @@ class TmuxControlParser(
 
         /**
          * Encodes a ByteArray into space-separated hex bytes format for `send-keys -H` (e.g. "1b 5b 41").
+         * Native first, Kotlin fallback.
          */
-        fun encodeToHex(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size): String {
+        fun encodeToHex(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size): String =
+            NativeTmux.encodeToHex(bytes, offset, count) ?: encodeToHexKotlin(bytes, offset, count)
+
+        private fun encodeToHexKotlin(bytes: ByteArray, offset: Int, count: Int): String {
             if (count <= 0) return ""
             val sb = StringBuilder(count * 3)
             for (i in offset until (offset + count)) {
@@ -281,8 +292,13 @@ class TmuxControlParser(
          * Strips GNU Screen / Tmux window title escape sequence: ESC k <title> (ESC \ | BEL)
          * which Zsh / Oh-My-Zsh / Bash preexec outputs to update window titles, but standard
          * xterm / Termux emulators do not implement, causing <title> to be printed as literal text.
+         *
+         * Native first, Kotlin fallback.
          */
-        fun stripScreenTitle(data: ByteArray): ByteArray {
+        fun stripScreenTitle(data: ByteArray): ByteArray =
+            NativeTmux.stripScreenTitle(data) ?: stripScreenTitleKotlin(data)
+
+        private fun stripScreenTitleKotlin(data: ByteArray): ByteArray {
             if (data.isEmpty()) return data
             var hasEscK = false
             for (idx in 0 until data.size - 1) {

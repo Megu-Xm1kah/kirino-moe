@@ -23,6 +23,9 @@ object NativeMarkdown {
     /** Magic and format version of the wire format: "KMD" + version 1. Must match `wire::MAGIC`. */
     private const val MAGIC = 0x4B4D4401
 
+    /** Magic and format version of the inline span format: "KMI" + version 1. Must match `inline::INLINE_MAGIC`. */
+    private const val INLINE_MAGIC = 0x4B4D4901
+
     // Block tags, ToolRef kinds and enum codes: must match rust/kirino-core/src/wire.rs.
     private const val TAG_PARAGRAPH = 0
     private const val TAG_ALERT = 1
@@ -55,10 +58,13 @@ object NativeMarkdown {
     private const val TOOL_READ_URL = 5
 
     /** True when the native library could be loaded for this ABI. */
-    val isAvailable: Boolean = runCatching { System.loadLibrary("kirino_core") }.isSuccess
+    val isAvailable: Boolean = KirinoCoreLib.isAvailable
 
     @JvmStatic
     private external fun nativeParseBlocks(input: String): ByteArray?
+
+    @JvmStatic
+    private external fun nativeParseInlineSpans(input: String): ByteArray?
 
     /**
      * Parses [rawText] with the Rust core. [toolCalls] resolves the tool markers the text embeds (exactly like the
@@ -73,6 +79,40 @@ object NativeMarkdown {
         if (!isAvailable) return null
         val bytes = runCatching { nativeParseBlocks(rawText) }.getOrNull() ?: return null
         return runCatching { decode(bytes, toolCalls, parseError) }.getOrNull()
+    }
+
+    /**
+     * One inline Markdown token: [kind] is a code of `inline::InlineKind` and [start]/[end] are UTF-16 indices
+     * in the source text (the indices Android's AnnotatedString uses).
+     */
+    data class InlineSpan(val kind: Int, val start: Int, val end: Int)
+
+    /**
+     * Tokenizes inline Markdown (links, code, math, emphasis, HTML tags) with the Rust core. Returns null when
+     * the library is missing or the payload cannot be decoded, so the caller keeps its Kotlin formatting.
+     */
+    fun parseInlineSpans(text: String): List<InlineSpan>? {
+        if (!isAvailable) return null
+        val bytes = runCatching { nativeParseInlineSpans(text) }.getOrNull() ?: return null
+        return runCatching { decodeInlineSpans(bytes) }.getOrNull()
+    }
+
+    private fun decodeInlineSpans(bytes: ByteArray): List<InlineSpan>? {
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (buffer.int != INLINE_MAGIC) return null
+        val count = buffer.int
+        // every span takes nine bytes, so a count larger than the payload is corrupt
+        if (count < 0 || count > bytes.size / 9) return null
+        val spans = ArrayList<InlineSpan>(count)
+        repeat(count) {
+            val kind = buffer.get().toInt() and 0xFF
+            val start = buffer.int
+            val end = buffer.int
+            if (start < 0 || end < start) return null
+            spans.add(InlineSpan(kind, start, end))
+        }
+        if (buffer.hasRemaining()) return null
+        return spans
     }
 
     // -----------------------------------------------------------------------------------------------------------

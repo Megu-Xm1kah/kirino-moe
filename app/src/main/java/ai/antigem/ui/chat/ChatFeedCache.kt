@@ -306,14 +306,167 @@ object ChatFeedCache {
     /**
      * The last parse of a reply that is still coming in: the list is often rebuilt while that reply did not change
      * (another state changed), and then its text is not parsed again.
+     *
+     * [completedEnd] is the end of the reply's completed prefix: a blank-line boundary where the text before it
+     * parses into blocks on its own ([completedBlocks]) and the text after it cannot change them. Appended text
+     * only parses the tail; any edit, open fence, open `<details>`, footnote definition or tool call falls back to
+     * a full parse.
      */
-    private class StreamingParse(val messageId: String, val text: String, val toolCalls: List<ai.antigem.domain.model.ToolCall>, val blocks: List<MarkdownBlock>)
+    private class StreamingParse(
+        val messageId: String,
+        val text: String,
+        val toolCalls: List<ai.antigem.domain.model.ToolCall>,
+        val blocks: List<MarkdownBlock>,
+        val completedEnd: Int = 0,
+        val completedBlocks: List<MarkdownBlock> = emptyList()
+    )
     @Volatile private var lastStreamingParse: StreamingParse? = null
 
     private fun parseStreaming(messageId: String, text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): List<MarkdownBlock> {
         val last = lastStreamingParse
-        if (last != null && last.messageId == messageId && last.text == text && last.toolCalls == toolCalls) return last.blocks
-        return parseMarkdownBlocks(text, toolCalls).also { lastStreamingParse = StreamingParse(messageId, text, toolCalls, it) }
+        if (last != null && last.messageId == messageId && last.toolCalls == toolCalls) {
+            if (last.text == text) return last.blocks
+            // appended text only: reuse the completed prefix when the boundary is certainly safe
+            if (text.startsWith(last.text)) {
+                val reused = parseAppended(last, messageId, text, toolCalls)
+                if (reused != null) return reused
+            }
+        }
+        return parseWhole(messageId, text, toolCalls).also { lastStreamingParse = it }.blocks
+    }
+
+    /** A full parse, still split at safe boundaries so the next update can reuse the completed prefix. */
+    private fun parseWhole(messageId: String, text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): StreamingParse {
+        val reuse = canReuse(text, toolCalls)
+        var end = 0
+        var completed: List<MarkdownBlock> = emptyList()
+        if (reuse) {
+            while (true) {
+                val next = nextSafeBoundary(text, end) ?: break
+                if (!segmentIsSafe(text, end, next)) break
+                completed = completed + parseMarkdownBlocks(text.substring(end, next), toolCalls)
+                end = next
+            }
+        }
+        val tail = if (end < text.length) parseMarkdownBlocks(text.substring(end), toolCalls) else emptyList()
+        val blocks = if (end == 0) tail else completed + tail
+        return StreamingParse(messageId, text, toolCalls, blocks, end, completed)
+    }
+
+    /** Parses only the appended text of [text] after [last]'s completed prefix; null when reuse is unsafe. */
+    private fun parseAppended(
+        last: StreamingParse,
+        messageId: String,
+        text: String,
+        toolCalls: List<ai.antigem.domain.model.ToolCall>
+    ): List<MarkdownBlock>? {
+        if (!canReuse(text, toolCalls)) return null
+        var end = last.completedEnd
+        var completed = last.completedBlocks
+        while (true) {
+            val next = nextSafeBoundary(text, end) ?: break
+            if (!segmentIsSafe(text, end, next)) break
+            completed = completed + parseMarkdownBlocks(text.substring(end, next), toolCalls)
+            end = next
+        }
+        val tail = if (end < text.length) parseMarkdownBlocks(text.substring(end), toolCalls) else emptyList()
+        val blocks = if (end == 0) tail else completed + tail
+        lastStreamingParse = StreamingParse(messageId, text, toolCalls, blocks, end, completed)
+        return blocks
+    }
+
+    /**
+     * Whether a reply may be parsed in pieces at all. Footnote definitions anywhere resolve references earlier
+     * in the text, and interactive app markers regroup code blocks after the whole parse: both need the whole
+     * reply. Tool cards are resolved per parse invocation, so reuse waits until the reply has no tool calls.
+     */
+    private fun canReuse(text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): Boolean {
+        if (toolCalls.isNotEmpty()) return false
+        if (FOOTNOTE_DEFINITION.containsMatchIn(text)) return false
+        if (text.contains("interactive_ui", ignoreCase = true) ||
+            text.contains("render_ui", ignoreCase = true) ||
+            text.contains("interactive_app", ignoreCase = true)
+        ) return false
+        return true
+    }
+
+    private val FOOTNOTE_DEFINITION = Regex("(?m)^ {0,3}\\[\\^[^\\]]+\\]:")
+
+    /**
+     * The start of the first non-blank line after a blank line at or after [from]: the prefix ending there is a
+     * completed block, and the next line starts a fresh one.
+     */
+    private fun nextSafeBoundary(text: String, from: Int): Int? {
+        var lineStart = 0
+        var sawBlank = false
+        while (lineStart <= text.length) {
+            val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+            val blank = text.substring(lineStart, lineEnd).isBlank()
+            // lines before the current boundary are already inside the parsed prefix: their blanks do not count
+            if (lineStart >= from) {
+                if (blank) sawBlank = true else if (sawBlank) return lineStart
+            }
+            if (lineEnd >= text.length) break
+            lineStart = lineEnd + 1
+        }
+        return null
+    }
+
+    /**
+     * True when [text]`[start, end)` can be parsed on its own at this boundary: it is balanced (no open code
+     * fence, `<details>`, thought, error or HTML comment), and its first line starts a block that cannot attach
+     * to the one before (no indentation, blockquote, table row or separator, reference or footnote definition).
+     */
+    private fun segmentIsSafe(text: String, start: Int, end: Int): Boolean {
+        if (end <= start) return false
+        val segment = text.substring(start, end)
+        if (!segmentBalanced(segment)) return false
+        val firstLine = segment.lineSequence().firstOrNull { it.isNotBlank() } ?: return false
+        if (firstLine.first().isWhitespace()) return false
+        val trimmed = firstLine.trimStart()
+        if (trimmed.startsWith(">")) return false
+        if (trimmed.startsWith("</")) return false
+        if (trimmed.startsWith("|")) return false
+        if (TABLE_SEPARATOR.matches(trimmed)) return false
+        if (trimmed.startsWith("[^")) return false
+        if (LINK_REFERENCE.matches(trimmed)) return false
+        return true
+    }
+
+    private val TABLE_SEPARATOR = Regex("^\\|?[\\s:|-]*-[\\s:|-]*$")
+    private val LINK_REFERENCE = Regex("^\\[[^\\]]+\\]:")
+
+    /** No multiline construct left open at the end of [segment]. */
+    private fun segmentBalanced(segment: String): Boolean {
+        var opener = 0
+        for (line in segment.lineSequence()) {
+            val trimmed = line.trimStart()
+            if (opener == 0) {
+                val ticks = trimmed.takeWhile { it == '`' }.length
+                if (ticks >= 3) opener = ticks else if (trimmed.startsWith("~~~")) opener = -1
+            } else if (opener > 0) {
+                val ticks = trimmed.takeWhile { it == '`' }.length
+                if (ticks >= opener && trimmed.substring(ticks).isBlank()) opener = 0
+            } else if (trimmed.startsWith("~~~")) {
+                opener = 0
+            }
+        }
+        if (opener != 0) return false
+        if (countOccurrences(segment, "<details", true) != countOccurrences(segment, "</details>", true)) return false
+        if (countOccurrences(segment, "<thought", true) != countOccurrences(segment, "</thought>", true)) return false
+        if (countOccurrences(segment, "<error", true) != countOccurrences(segment, "</error>", true)) return false
+        if (countOccurrences(segment, "<!--", false) != countOccurrences(segment, "-->", false)) return false
+        return true
+    }
+
+    private fun countOccurrences(text: String, needle: String, ignoreCase: Boolean): Int {
+        var count = 0
+        var index = text.indexOf(needle, ignoreCase = ignoreCase)
+        while (index >= 0) {
+            count++
+            index = text.indexOf(needle, index + needle.length, ignoreCase = ignoreCase)
+        }
+        return count
     }
 
     /**
