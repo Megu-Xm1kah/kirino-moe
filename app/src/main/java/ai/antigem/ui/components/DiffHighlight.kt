@@ -68,10 +68,29 @@ internal fun isDiffFileHeader(line: String): Boolean =
     line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("+++ ") || line.startsWith("--- ") ||
         line.startsWith("new file mode") || line.startsWith("deleted file mode")
 
+/**
+ * The kind of each of a diff's lines. "--- " / "+++ " count as file headers only outside a hunk (before its first
+ * "@@" and until the next "diff --git"): inside a hunk they are ordinary removed / added lines.
+ */
+internal fun diffLineKinds(lines: List<String>): List<DiffLineKind> {
+    var inHunk = false
+    return lines.map { line ->
+        when {
+            line.startsWith("diff --git ") -> inHunk = false
+            line.startsWith("@@") -> inHunk = true
+        }
+        if (!inHunk && isDiffFileHeader(line)) DiffLineKind.OTHER else diffLineKind(line)
+    }
+}
+
 // ---------------------------------------------------------------- inline word highlights
 
 /** Lines longer than this (UTF-16 units) skip the word diff: the whole line stays highlighted. */
 internal const val WORD_DIFF_MAX_LINE = 2000
+
+/** Per diff view, at most this many paired lines (and this many UTF-16 units in total) get a word diff. */
+internal const val MAX_WORD_DIFF_PAIRS = 200
+internal const val MAX_WORD_DIFF_CHARS = 40_000
 
 /** The changed UTF-16 ranges of a paired removed / added line. */
 internal data class WordRanges(val old: List<IntRange>, val new: List<IntRange>)
@@ -155,10 +174,19 @@ internal fun wordHighlights(
     content: (String) -> String = { stripDiffMarker(it) }
 ): Map<Int, List<IntRange>> {
     val highlights = HashMap<Int, List<IntRange>>()
+    var pairs = 0
+    var chars = 0
     for (pair in pairChangedLines(kinds)) {
+        if (pairs >= MAX_WORD_DIFF_PAIRS) break
         val oldLine = lines.getOrNull(pair.removed) ?: continue
         val newLine = lines.getOrNull(pair.added) ?: continue
-        val ranges = wordDiffRanges(content(oldLine), content(newLine), diffWords) ?: continue
+        val oldContent = content(oldLine)
+        val newContent = content(newLine)
+        // a large diff keeps the whole-line highlight after the budget, instead of blocking composition
+        if (chars + oldContent.length + newContent.length > MAX_WORD_DIFF_CHARS) break
+        pairs++
+        chars += oldContent.length + newContent.length
+        val ranges = wordDiffRanges(oldContent, newContent, diffWords) ?: continue
         if (ranges.old.isNotEmpty()) highlights[pair.removed] = ranges.old
         if (ranges.new.isNotEmpty()) highlights[pair.added] = ranges.new
     }
@@ -199,14 +227,14 @@ internal fun wordHighlightedText(text: String, ranges: List<IntRange>, backgroun
  */
 internal fun highlightDiff(text: String, colors: DiffColors, fileHeaders: Boolean = false): AnnotatedString {
     val lines = text.split('\n')
-    // file headers ("--- a/x", "+++ b/x") are not a removed / added pair
-    val kinds = lines.map { if (isDiffFileHeader(it)) DiffLineKind.OTHER else diffLineKind(it) }
+    // "--- " / "+++ " before a hunk are headers, but inside one they are a removed / added pair
+    val kinds = diffLineKinds(lines)
     val words = wordHighlights(lines, kinds)
     return buildAnnotatedString {
         lines.forEachIndexed { i, line ->
             if (i > 0) append('\n')
             val lineStart = length
-            if (fileHeaders && isDiffFileHeader(line)) {
+            if (fileHeaders && kinds[i] == DiffLineKind.OTHER && isDiffFileHeader(line)) {
                 withStyle(SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) { append(line) }
                 return@forEachIndexed
             }

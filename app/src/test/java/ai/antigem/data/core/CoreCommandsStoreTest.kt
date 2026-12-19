@@ -26,7 +26,8 @@ class CoreCommandsStoreTest {
         assertEquals("dev-ops", normalizeCommandTag("Dev Ops"))
         assertEquals("a-b", normalizeCommandTag("A -- B"))
         assertEquals("keep_this", normalizeCommandTag("keep_this"))
-        assertEquals(MAX_COMMAND_TAG, normalizeCommandTag("x".repeat(40))!!.length)
+        // normalization does not cut: validateCommand refuses a tag over the limit
+        assertEquals("x".repeat(40), normalizeCommandTag("x".repeat(40)))
         assertNull(normalizeCommandTag(null))
         assertNull(normalizeCommandTag("   "))
         assertNull(normalizeCommandTag("---"))
@@ -51,7 +52,7 @@ class CoreCommandsStoreTest {
     }
 
     @Test
-    fun fieldsAreTrimmedCappedAndTagsNormalized() {
+    fun fieldsAreTrimmedAndTagsNormalized() {
         val clean = sanitizeCommand(
             cmd(
                 label = "  Deploy  ",
@@ -65,10 +66,30 @@ class CoreCommandsStoreTest {
         assertEquals("sail flex", clean.command)
         assertEquals("sail", clean.tag)
         assertEquals("~/bin/deploy.sh", clean.path)
-        assertEquals(MAX_COMMAND_LABEL, sanitizeCommand(cmd(label = "l".repeat(200)))!!.label.length)
-        assertEquals(MAX_COMMAND_TEXT, sanitizeCommand(cmd(command = "c".repeat(5000)))!!.command.length)
-        assertEquals(MAX_COMMAND_PATH, sanitizeCommand(cmd(path = "p".repeat(800)))!!.path!!.length)
         assertNull(sanitizeCommand(cmd(path = "   "))!!.path)
+        // exactly at each limit is kept
+        assertTrue(
+            sanitizeCommand(
+                cmd(
+                    label = "l".repeat(MAX_COMMAND_LABEL),
+                    command = "c".repeat(MAX_COMMAND_TEXT),
+                    tag = "t".repeat(MAX_COMMAND_TAG),
+                    path = "p".repeat(MAX_COMMAND_PATH)
+                )
+            ) != null
+        )
+    }
+
+    @Test
+    fun oversizedFieldsAreRejectedNotTruncated() {
+        assertNull(sanitizeCommand(cmd(label = "l".repeat(MAX_COMMAND_LABEL + 1))))
+        assertNull(sanitizeCommand(cmd(command = "c".repeat(MAX_COMMAND_TEXT + 1))))
+        assertNull(sanitizeCommand(cmd(tag = "t".repeat(MAX_COMMAND_TAG + 1))))
+        assertNull(sanitizeCommand(cmd(path = "p".repeat(MAX_COMMAND_PATH + 1))))
+        assertEquals(
+            "The command is too long (max $MAX_COMMAND_TEXT characters).",
+            validateCommand(cmd(command = "c".repeat(MAX_COMMAND_TEXT + 1)))
+        )
     }
 
     @Test
@@ -123,6 +144,17 @@ class CoreCommandsStoreTest {
         assertEquals(emptyList<SavedCommand>(), decodeCommands("{}"))
         assertEquals(emptyList<SavedCommand>(), decodeCommands(null))
         assertEquals(emptyList<SavedCommand>(), decodeCommands("  "))
+    }
+
+    @Test
+    fun oversizedEntriesAreSkippedOnDecode() {
+        val raw = """
+            [
+              {"id":"ok","label":"OK","command":"echo ok"},
+              {"id":"long","label":"Long","command":"${"x".repeat(MAX_COMMAND_TEXT + 1)}"}
+            ]
+        """.trimIndent()
+        assertEquals(listOf("ok"), decodeCommands(raw).map { it.id })
     }
 
     @Test

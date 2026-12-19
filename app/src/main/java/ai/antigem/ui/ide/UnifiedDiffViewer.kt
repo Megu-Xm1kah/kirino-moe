@@ -27,6 +27,8 @@ import ai.antigem.ui.components.DiffLineKind
 import ai.antigem.ui.components.wordBackground
 import ai.antigem.ui.components.wordHighlightedText
 import ai.antigem.ui.components.wordHighlights
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed class DiffLineType {
     object HunkHeader : DiffLineType()
@@ -67,19 +69,21 @@ fun UnifiedDiffViewer(
         parsedLines.count { it.type == DiffLineType.Deletion }
     }
 
-    // word-level highlights for paired removed / added lines, by index; empty when the native diff is unavailable
-    val wordRanges = remember(parsedLines) {
-        wordHighlights(
-            lines = parsedLines.map { it.text },
-            kinds = parsedLines.map {
-                when (it.type) {
-                    DiffLineType.Addition -> DiffLineKind.ADDED
-                    DiffLineType.Deletion -> DiffLineKind.REMOVED
-                    else -> DiffLineKind.OTHER
-                }
-            },
-            content = { it }
-        )
+    // word-level highlights for paired removed / added lines, by index, off the main thread; empty until ready
+    val wordRanges by produceState(initialValue = emptyMap<Int, List<IntRange>>(), parsedLines) {
+        value = withContext(Dispatchers.Default) {
+            wordHighlights(
+                lines = parsedLines.map { it.text },
+                kinds = parsedLines.map {
+                    when (it.type) {
+                        DiffLineType.Addition -> DiffLineKind.ADDED
+                        DiffLineType.Deletion -> DiffLineKind.REMOVED
+                        else -> DiffLineKind.OTHER
+                    }
+                },
+                content = { it }
+            )
+        }
     }
 
     Column(

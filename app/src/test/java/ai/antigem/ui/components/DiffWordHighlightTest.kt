@@ -85,6 +85,59 @@ class DiffWordHighlightTest {
     }
 
     @Test
+    fun changedLinesStartingWithFileHeaderMarkersInsideAHunkAreStillPaired() {
+        val lines = listOf(
+            "diff --git a/x b/x",
+            "--- a/x",
+            "+++ b/x",
+            "@@ -1,2 +1,2 @@",
+            "--- old comment",
+            "+++ new comment",
+            " context",
+            "diff --git a/y b/y",
+            "--- a/y",
+            "+++ b/y"
+        )
+        val kinds = diffLineKinds(lines)
+        assertEquals(
+            listOf(
+                DiffLineKind.OTHER, DiffLineKind.OTHER, DiffLineKind.OTHER, DiffLineKind.HUNK,
+                DiffLineKind.REMOVED, DiffLineKind.ADDED, DiffLineKind.OTHER,
+                DiffLineKind.OTHER, DiffLineKind.OTHER, DiffLineKind.OTHER
+            ),
+            kinds
+        )
+        // inside the hunk the "--- " / "+++ " lines are a change, outside they are file headers
+        assertEquals(listOf(DiffLinePair(4, 5)), pairChangedLines(kinds))
+    }
+
+    @Test
+    fun wordDiffStopsAtThePairBudget() {
+        var calls = 0
+        val lines = (1..MAX_WORD_DIFF_PAIRS + 20).flatMap { listOf("-a$it", "+b$it") }
+        val kinds = lines.map { diffLineKind(it) }
+        wordHighlights(lines, kinds, diffWords = { _, _ ->
+            calls++
+            emptyList()
+        })
+        assertEquals(MAX_WORD_DIFF_PAIRS, calls)
+    }
+
+    @Test
+    fun wordDiffStopsAtTheCharacterBudget() {
+        var calls = 0
+        val chunk = "x".repeat(1000)
+        val lines = (1..100).flatMap { listOf("-$chunk", "+$chunk") }
+        val kinds = lines.map { diffLineKind(it) }
+        wordHighlights(lines, kinds, diffWords = { _, _ ->
+            calls++
+            emptyList()
+        })
+        // 2000 units per pair: the pair that would cross MAX_WORD_DIFF_CHARS is not diffed
+        assertEquals(MAX_WORD_DIFF_CHARS / (chunk.length * 2), calls)
+    }
+
+    @Test
     fun wordHighlightsFollowThePairs() {
         val lines = listOf("@@ -1 +1 @@", "-the quick fox", "+the slow fox", " context", "-only removed")
         val kinds = lines.map { diffLineKind(it) }

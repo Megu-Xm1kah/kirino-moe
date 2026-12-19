@@ -61,6 +61,7 @@ import ai.antigem.data.core.CoreCommandsStore
 import ai.antigem.data.core.CoreScope
 import ai.antigem.data.core.MAX_SAVED_COMMANDS
 import ai.antigem.data.core.SavedCommand
+import ai.antigem.data.core.validateCommand
 import ai.antigem.data.homescreen.HomeScripts
 import ai.antigem.data.local.LocalCommandResult
 import ai.antigem.data.local.LocalEnvironmentManager
@@ -143,6 +144,9 @@ fun RunTab(
     var durationMs by remember { mutableLongStateOf(0L) }
     var job by remember { mutableStateOf<Job?>(null) }
     var process by remember { mutableStateOf<Process?>(null) }
+
+    // the entry whose run is streaming now: its edit / delete actions stay locked until it ends
+    val runningId = if (running) outputFor?.id else null
 
     // a filter tag that was deleted (or edited away) falls back to All
     LaunchedEffect(savedCommands) {
@@ -350,6 +354,7 @@ fun RunTab(
                                 else -> CoreBadge(scopeText, accent)
                             }
                             val last = lastRun(saved.id)
+                            val isRunning = runningId == saved.id
                             val badges = buildList {
                                 if (saved.tag != null && !phoneOnlyHere) add(CoreBadge(scopeText, accent))
                                 if (last > 0) add(CoreBadge(lastRunLabel(last), MaterialTheme.colorScheme.onSurfaceVariant))
@@ -372,13 +377,13 @@ fun RunTab(
                                 role = role,
                                 badges = badges,
                                 missing = phoneOnlyHere,
-                                onLongClick = { editTarget = saved },
+                                onLongClick = if (isRunning) null else ({ editTarget = saved }),
                                 onClickLabel = when {
                                     runsHere && scope == CoreScope.PHONE -> "Show command"
                                     runsHere || labOnlyHere -> "Show command to copy"
                                     else -> "Phone only"
                                 },
-                                onLongClickLabel = "Edit or delete command"
+                                onLongClickLabel = if (isRunning) null else "Edit or delete command"
                             )
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
@@ -512,7 +517,9 @@ fun RunTab(
                     CommandBlock(saved.command)
                     if (!saved.path.isNullOrBlank()) {
                         Text(
-                            "Script: ${resolveScriptPath(home, saved.path)}",
+                            // a Lab path is not on this phone: never resolve it against the phone's home
+                            if (saved.scope == CommandScope.LAB) "Script: ${saved.path} (on the Lab)"
+                            else "Script: ${resolveScriptPath(home, saved.path)}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -559,8 +566,11 @@ fun RunTab(
         )
     }
 
-    // long-press: edit, delete, or open the script file
+    // long-press: edit, delete, or open the script file (locked while this entry runs; a Lab path is not on this phone)
     editTarget?.let { saved ->
+        val locked = runningId == saved.id
+        val canOpenScript =
+            !saved.path.isNullOrBlank() && saved.scope != CommandScope.LAB && scope != CoreScope.LAB
         AlertDialog(
             onDismissRequest = { editTarget = null },
             title = { Text(saved.label) },
@@ -572,27 +582,52 @@ fun RunTab(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (locked) {
+                        Text(
+                            "Running now: edit or delete it when the run ends.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                     if (!saved.path.isNullOrBlank()) {
-                        TextButton(onClick = {
-                            onEditScript(resolveScriptPath(home, saved.path))
-                            editTarget = null
-                        }) { Text("Open script file") }
+                        if (canOpenScript) {
+                            TextButton(onClick = {
+                                onEditScript(resolveScriptPath(home, saved.path))
+                                editTarget = null
+                            }) { Text("Open script file") }
+                        } else {
+                            Text(
+                                "Script: ${saved.path} (on the Lab; open it there)",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    formError = null
-                    draft = CommandDraft(saved, isNew = false)
-                    editTarget = null
-                }) { Text("Edit") }
+                TextButton(
+                    enabled = !locked,
+                    onClick = {
+                        if (!locked) {
+                            formError = null
+                            draft = CommandDraft(saved, isNew = false)
+                            editTarget = null
+                        }
+                    }
+                ) { Text("Edit") }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
-                        CoreCommandsStore.delete(context, saved.id)
-                        editTarget = null
-                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(
+                        enabled = !locked,
+                        onClick = {
+                            if (!locked) {
+                                CoreCommandsStore.delete(context, saved.id)
+                                editTarget = null
+                            }
+                        }
+                    ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     TextButton(onClick = { editTarget = null }) { Text("Cancel") }
                 }
             }
@@ -605,6 +640,7 @@ fun RunTab(
         // reads the latest draft, so fast typing (IME composing) never loses a change
         fun edit(transform: (SavedCommand) -> SavedCommand) {
             draft = draft?.let { it.copy(command = transform(it.command)) }
+            formError = null
         }
         AlertDialog(
             onDismissRequest = { draft = null; formError = null },
@@ -662,12 +698,23 @@ fun RunTab(
                 TextButton(
                     enabled = command.label.isNotBlank() && command.command.isNotBlank(),
                     onClick = {
-                        val saved = CoreCommandsStore.save(context, command)
-                        if (saved == null) {
-                            formError = "Could not save: check the label and command, or delete one (at most $MAX_SAVED_COMMANDS)."
+                        val problem = validateCommand(command)
+                        if (problem != null) {
+                            formError = problem
                         } else {
-                            draft = null
-                            formError = null
+                            val previous = CoreCommandsStore.find(command.id)
+                            val saved = CoreCommandsStore.save(context, command)
+                            if (saved == null) {
+                                formError = "Could not save: the list is full (at most $MAX_SAVED_COMMANDS)."
+                            } else {
+                                // an edited command is not the old run any more, so its time would be misleading
+                                if (previous != null && (previous.command != saved.command || previous.scope != saved.scope)) {
+                                    lastRuns.remove(saved.id)
+                                    prefs.edit().remove("last:${saved.id}").apply()
+                                }
+                                draft = null
+                                formError = null
+                            }
                         }
                     }
                 ) { Text("Save") }
@@ -678,24 +725,48 @@ fun RunTab(
 
     // a ~/.shortcuts script: the exact command, then the live terminal card
     confirmShortcut?.let { script ->
-        val command = remember(script.path) { HomeScripts.command(File(script.path)) }
+        var shortcutError by remember(script.path) { mutableStateOf<String?>(null) }
+        // the file is checked again here (and once more on Run): the list may be older than the link
+        val real = remember(script.path, shortcutError) { HomeScripts.trustedScript(context, script.path) }
+        val command = real?.let { HomeScripts.command(it) }
         AlertDialog(
             onDismissRequest = { confirmShortcut = null },
             icon = { Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary) },
             title = { Text(script.label) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Runs exactly this command:", fontSize = 12.sp)
-                    CommandBlock(command)
+                    if (command == null) {
+                        Text(
+                            "This script is gone, or no longer a trusted file in ~/.shortcuts, so it can't run.",
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        Text("Runs exactly this command:", fontSize = 12.sp)
+                        CommandBlock(command)
+                    }
+                    shortcutError?.let {
+                        Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmShortcut = null
-                    start(RunTarget("shortcut:${script.path}", script.label, command))
-                }) { Text("Run") }
+                if (command != null) {
+                    TextButton(onClick = {
+                        val checked = HomeScripts.trustedScript(context, script.path)
+                        if (checked == null) {
+                            shortcutError = "The script changed since it was listed; it can no longer run."
+                        } else {
+                            confirmShortcut = null
+                            start(RunTarget("shortcut:${script.path}", script.label, HomeScripts.command(checked)))
+                        }
+                    }) { Text("Run") }
+                } else {
+                    TextButton(onClick = { confirmShortcut = null }) { Text("Close") }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirmShortcut = null }) { Text("Cancel") } }
+            dismissButton = if (command != null) {
+                { TextButton(onClick = { confirmShortcut = null }) { Text("Cancel") } }
+            } else null
         )
     }
 }

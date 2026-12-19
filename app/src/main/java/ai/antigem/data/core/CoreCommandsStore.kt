@@ -60,7 +60,7 @@ internal fun parseCommandScope(raw: String?): CommandScope =
         else -> CommandScope.PHONE
     }
 
-/** A tag as shown and filtered: trimmed, lowercase, words joined by "-", letters, digits, "_" and "-", max 24. */
+/** A tag as shown and filtered: trimmed, lowercase, words joined by "-", letters, digits, "_" and "-". */
 internal fun normalizeCommandTag(raw: String?): String? {
     val text = raw?.trim()?.lowercase().orEmpty()
     if (text.isEmpty()) return null
@@ -78,21 +78,39 @@ internal fun normalizeCommandTag(raw: String?): String? {
                 }
             }
         }
-    }.take(MAX_COMMAND_TAG).trim('-')
+    }.trim('-')
     return clean.ifEmpty { null }
 }
 
 /**
- * [command] cleaned for storage: trimmed and capped label, command and path, a normalized tag. With [newId] a blank
- * id becomes a new UUID; without it (decoding) a blank id is a corrupt entry and gives null.
+ * Why [command] cannot be saved, or null when it can: a blank field, or a label, command, tag or path over its limit.
+ * Oversized values are refused, never cut down (cutting a command or a path changes what it means).
+ */
+internal fun validateCommand(command: SavedCommand): String? {
+    val label = command.label.trim()
+    val text = command.command.trim()
+    val tag = normalizeCommandTag(command.tag).orEmpty()
+    val path = command.path?.trim().orEmpty()
+    return when {
+        label.isBlank() -> "A label is required."
+        text.isBlank() -> "A command is required."
+        label.length > MAX_COMMAND_LABEL -> "The label is too long (max $MAX_COMMAND_LABEL characters)."
+        text.length > MAX_COMMAND_TEXT -> "The command is too long (max $MAX_COMMAND_TEXT characters)."
+        tag.length > MAX_COMMAND_TAG -> "The tag is too long (max $MAX_COMMAND_TAG characters)."
+        path.length > MAX_COMMAND_PATH -> "The script path is too long (max $MAX_COMMAND_PATH characters)."
+        else -> null
+    }
+}
+
+/**
+ * [command] cleaned for storage: trimmed fields and a normalized tag, when [validateCommand] accepts it. With [newId]
+ * a blank id becomes a new UUID; without it (decoding) a blank id is a corrupt entry and gives null.
  */
 internal fun sanitizeCommand(command: SavedCommand, newId: Boolean = false): SavedCommand? {
-    val label = command.label.trim().take(MAX_COMMAND_LABEL)
-    val text = command.command.trim().take(MAX_COMMAND_TEXT)
-    if (label.isBlank() || text.isBlank()) return null
+    if (validateCommand(command) != null) return null
     val id = command.id.trim().ifBlank { if (newId) UUID.randomUUID().toString() else return null }
-    val path = command.path?.trim()?.take(MAX_COMMAND_PATH)?.takeIf { it.isNotEmpty() }
-    return SavedCommand(id, label, text, command.scope, normalizeCommandTag(command.tag), path)
+    val path = command.path?.trim()?.takeIf { it.isNotEmpty() }
+    return SavedCommand(id, command.label.trim(), command.command.trim(), command.scope, normalizeCommandTag(command.tag), path)
 }
 
 /** The saved commands as a compact JSON array. */

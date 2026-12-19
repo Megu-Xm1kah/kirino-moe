@@ -239,6 +239,18 @@ object HomeScripts {
     private fun inShortcuts(root: String, path: String): Boolean =
         path.startsWith("$root/") && path.split('/').none { it == "." || it == ".." }
 
+    /**
+     * The real file to run for [path] of AntiGem's own ~/.shortcuts, or null when it is gone or its real file is
+     * outside the trusted roots (AntiGem's home or programs). Checked again right before a run, so a link changed
+     * after the list was read cannot run.
+     */
+    fun trustedScript(context: Context, path: String): File? {
+        if (!inShortcuts(dir(context).absolutePath, path)) return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return allowedReal(context, file)
+    }
+
     /** The real file to run for a link of AntiGem's own ~/.shortcuts, or null after telling why not. */
     private fun termuxReal(context: Context, path: String): File? {
         val file = File(path)
@@ -274,7 +286,8 @@ object HomeScripts {
             val exe = parts.firstOrNull()?.substringAfterLast('/').orEmpty()
             // "#!/usr/bin/env python3" → python3; "#!/bin/bash -e" → bash -e (Android has no /usr/bin/env)
             val chosen = if (exe == "env") parts.drop(1).filterNot { it.startsWith("-") } else listOf(exe) + parts.drop(1)
-            chosen.joinToString(" ").ifBlank { "bash" }
+            // every argument quoted: a shebang line is file content, so it must never add shell syntax
+            chosen.joinToString(" ") { quote(it) }.ifBlank { "bash" }
         } else "bash"
         return "$interp ${quote(real.absolutePath)}"
     }
