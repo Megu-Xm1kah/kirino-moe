@@ -20,7 +20,7 @@ class FxMcpServersTest {
         mapNotNull { it as? JsonObject }.mapNotNull { (it["name"] as? JsonPrimitive)?.content }.toSet()
 
     @Test
-    fun config_buildsStdioHttpAndSseEntries() {
+    fun config_buildsStdioAndSkipsHttpAndSseEntries() {
         val servers = fxMcpServersFromConfig(
             """
             {"mcpServers":{
@@ -30,7 +30,7 @@ class FxMcpServersTest {
             }}
             """.trimIndent()
         )
-        assertEquals(3, servers.size)
+        assertEquals(setOf("local"), servers.names())
 
         val local = servers.entry("local")
         assertEquals("stdio", (local["type"] as JsonPrimitive).content)
@@ -41,14 +41,6 @@ class FxMcpServersTest {
         assertEquals("value", (env["value"] as JsonPrimitive).content)
         // stdio entries carry no URL
         assertNull(local["url"])
-
-        val remote = servers.entry("remote")
-        assertEquals("http", (remote["type"] as JsonPrimitive).content)
-        assertEquals("https://mcp.example.com/mcp", (remote["url"] as JsonPrimitive).content)
-        val header = (remote["headers"] as JsonArray).single() as JsonObject
-        assertEquals("X-Api-Key", (header["name"] as JsonPrimitive).content)
-
-        assertEquals("sse", (servers.entry("events")["type"] as JsonPrimitive).content)
     }
 
     @Test
@@ -91,8 +83,8 @@ class FxMcpServersTest {
             }}
             """.trimIndent()
         )
-        assertEquals(setOf("ok"), servers.names())
-        assertEquals("https://mcp.example.com/mcp", (servers.entry("ok")["url"] as JsonPrimitive).content)
+        // all URL-based transports (even valid https) are skipped because fx ACP rejects http/sse
+        assertTrue(servers.isEmpty())
     }
 
     @Test

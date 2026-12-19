@@ -137,24 +137,25 @@ fun AgentToolCallCard(
         (toolCall.output.startsWith("file://") && toolCall.output.matches(IMAGE_FILE_REGEX))
     }
 
-    var resolvedImageUri by remember(toolCall.output) {
-        mutableStateOf(if (isImageOutput && toolCall.output.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, toolCall.output) else "")
+    val isBoxChat = LocalChatIsBox.current
+    var resolvedImageUri by remember(toolCall.output, isBoxChat) {
+        mutableStateOf(if (isImageOutput && toolCall.output.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, toolCall.output, isBoxChat = isBoxChat) else "")
     }
-    var isResolvingImage by remember(toolCall.output) {
-        mutableStateOf(isImageOutput && toolCall.output.isNotBlank() && !HubMediaResolver.isLocalOrCached(context, toolCall.output))
+    var isResolvingImage by remember(toolCall.output, isBoxChat) {
+        mutableStateOf(isImageOutput && toolCall.output.isNotBlank() && !HubMediaResolver.isLocalOrCached(context, toolCall.output, isBoxChat = isBoxChat))
     }
     var showFullScreenViewer by remember { mutableStateOf(false) }
     var showFullOutput by remember { mutableStateOf(false) }
 
-    LaunchedEffect(toolCall.output, isImageOutput) {
+    LaunchedEffect(toolCall.output, isImageOutput, isBoxChat) {
         if (isImageOutput && toolCall.output.isNotBlank()) {
-            if (!HubMediaResolver.isLocalOrCached(context, toolCall.output)) {
+            if (!HubMediaResolver.isLocalOrCached(context, toolCall.output, isBoxChat = isBoxChat)) {
                 isResolvingImage = true
-                val res = HubMediaResolver.resolveMediaUri(context, toolCall.output)
+                val res = HubMediaResolver.resolveMediaUri(context, toolCall.output, isBoxChat = isBoxChat)
                 if (res.isNotBlank()) resolvedImageUri = res
                 isResolvingImage = false
             } else {
-                resolvedImageUri = HubMediaResolver.getResolvedUriSync(context, toolCall.output)
+                resolvedImageUri = HubMediaResolver.getResolvedUriSync(context, toolCall.output, isBoxChat = isBoxChat)
                 isResolvingImage = false
             }
         }

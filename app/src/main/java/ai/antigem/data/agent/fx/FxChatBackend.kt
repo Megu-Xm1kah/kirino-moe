@@ -131,13 +131,7 @@ internal fun fxMcpServersFromConfig(raw: String?): JsonArray {
             if ((entry["disabled"] as? JsonPrimitive)?.booleanOrNull == true) continue
             val url = entry.str("serverUrl")?.trim().orEmpty().ifBlank { entry.str("url")?.trim().orEmpty() }
             if (url.isNotBlank()) {
-                val checked = fxRemoteMcpUrl(url) ?: continue
-                add(buildJsonObject {
-                    put("type", if (entry.str("type")?.trim()?.lowercase() == "sse") "sse" else "http")
-                    put("name", name)
-                    put("url", checked)
-                    entry.o("headers")?.takeIf { it.isNotEmpty() }?.let { put("headers", fxNameValueList(it)) }
-                })
+                // fx ACP rejects http/sse transports with "Unsupported MCP server transport"; keep stdio entries only
                 continue
             }
             val command = entry.str("command")?.trim().orEmpty()

@@ -57,14 +57,15 @@ fun FullScreenImageDialog(
     val dialogSnackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
+    val isBoxChat = LocalChatIsBox.current
     val memKey = remember(imageUrl) { ai.antigem.data.remote.HubMediaResolver.normalizeKey(imageUrl) }
-    var resolvedUri by remember(imageUrl) {
-        mutableStateOf(if (imageUrl.isNotBlank()) ai.antigem.data.remote.HubMediaResolver.getResolvedUriSync(context, imageUrl) else "")
+    var resolvedUri by remember(imageUrl, isBoxChat) {
+        mutableStateOf(if (imageUrl.isNotBlank()) ai.antigem.data.remote.HubMediaResolver.getResolvedUriSync(context, imageUrl, isBoxChat = isBoxChat) else "")
     }
 
-    LaunchedEffect(imageUrl) {
-        if (imageUrl.isNotBlank() && !ai.antigem.data.remote.HubMediaResolver.isLocalOrCached(context, imageUrl)) {
-            val res = ai.antigem.data.remote.HubMediaResolver.resolveMediaUri(context, imageUrl)
+    LaunchedEffect(imageUrl, isBoxChat) {
+        if (imageUrl.isNotBlank() && !ai.antigem.data.remote.HubMediaResolver.isLocalOrCached(context, imageUrl, isBoxChat = isBoxChat)) {
+            val res = ai.antigem.data.remote.HubMediaResolver.resolveMediaUri(context, imageUrl, isBoxChat = isBoxChat)
             if (res.isNotBlank()) {
                 resolvedUri = res
             }
@@ -72,8 +73,8 @@ fun FullScreenImageDialog(
     }
 
     val finalUri = resolvedUri.ifBlank { imageUrl }
-    val coilData: Any? = remember(finalUri, memKey) {
-        val cachedFile = ai.antigem.data.remote.HubMediaResolver.cachedFile(memKey)
+    val coilData: Any? = remember(finalUri, memKey, isBoxChat) {
+        val cachedFile = if (isBoxChat) null else ai.antigem.data.remote.HubMediaResolver.cachedFile(memKey)
         when {
             cachedFile != null -> cachedFile
             finalUri.startsWith("data:image/") -> {
