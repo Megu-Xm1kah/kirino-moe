@@ -221,10 +221,12 @@ fun FullScreenImageDialog(
                     onClick = {
                         ImageDownloadHelper.downloadImage(
                             context = context,
-                            imageSource = finalUri,
+                            // a Box picture downloads by its original path, resolved through the Box, not a phone cache key
+                            imageSource = if (isBoxPath) imageUrl else finalUri,
                             title = title,
                             coroutineScope = coroutineScope,
-                            snackbarHostState = dialogSnackbarHostState
+                            snackbarHostState = dialogSnackbarHostState,
+                            isBoxChat = isBoxChat
                         )
                     },
                     modifier = Modifier

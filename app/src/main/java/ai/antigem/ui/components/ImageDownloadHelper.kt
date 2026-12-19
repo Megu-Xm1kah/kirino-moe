@@ -36,7 +36,8 @@ object ImageDownloadHelper {
         imageSource: String,
         title: String = "",
         coroutineScope: CoroutineScope,
-        snackbarHostState: SnackbarHostState? = null
+        snackbarHostState: SnackbarHostState? = null,
+        isBoxChat: Boolean = false
     ) {
         if (imageSource.isBlank()) {
             Toast.makeText(context, L.components.imageDownloadHelper.noImageToDownload, Toast.LENGTH_SHORT).show()
@@ -45,7 +46,7 @@ object ImageDownloadHelper {
 
         coroutineScope.launch {
             val (savedUri, mimeType) = withContext(Dispatchers.IO) {
-                saveImageToDownloads(context, imageSource, title)
+                saveImageToDownloads(context, imageSource, title, isBoxChat)
             }
 
             if (savedUri != null) {
@@ -70,14 +71,14 @@ object ImageDownloadHelper {
     /**
      * Saves a video (local path, file://, content:// or http(s) URL) to Downloads/AntiGem, streaming it to disk.
      */
-    fun downloadVideo(context: Context, videoSource: String, title: String, coroutineScope: CoroutineScope) {
+    fun downloadVideo(context: Context, videoSource: String, title: String, coroutineScope: CoroutineScope, isBoxChat: Boolean = false) {
         if (videoSource.isBlank()) {
             Toast.makeText(context, L.components.imageDownloadHelper.noVideoToDownload, Toast.LENGTH_SHORT).show()
             return
         }
         coroutineScope.launch {
             Toast.makeText(context, L.components.imageDownloadHelper.savingVideo, Toast.LENGTH_SHORT).show()
-            val saved = withContext(Dispatchers.IO) { saveVideoToDownloads(context, videoSource, title) }
+            val saved = withContext(Dispatchers.IO) { saveVideoToDownloads(context, videoSource, title, isBoxChat) }
             if (saved != null) {
                 Toast.makeText(context, L.components.imageDownloadHelper.videoSavedToDownloadsAntigem, Toast.LENGTH_SHORT).show()
             } else {
@@ -86,7 +87,7 @@ object ImageDownloadHelper {
         }
     }
 
-    private fun saveVideoToDownloads(context: Context, source: String, title: String): Uri? = try {
+    private fun saveVideoToDownloads(context: Context, source: String, title: String, isBoxChat: Boolean): Uri? = try {
         val clean = ai.antigem.data.remote.HubMediaResolver.displayNameOf(source)
         val extension = clean.substringBefore('?').substringAfterLast('.', "mp4").lowercase().takeIf { it.length in 2..4 } ?: "mp4"
         val mimeType = when (extension) {
@@ -99,11 +100,18 @@ object ImageDownloadHelper {
         val safeTitle = title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(30).trimEnd('_')
         val fileName = if (safeTitle.isNotBlank()) "VID_${safeTitle}_$timestamp.$extension" else "VID_$timestamp.$extension"
 
-        // a file only the bridge sees (Server mode, a Linux distro) is streamed from it, never loaded whole into memory
-        val media = ai.antigem.data.remote.HubMediaResolver.mediaStreamFor(source)
+        // a file only the bridge sees (Server mode, a Linux distro, or the cloud box) is streamed from it, never loaded whole into memory
+        val media = ai.antigem.data.remote.HubMediaResolver.mediaStreamFor(source, isBoxChat)
         val input: java.io.InputStream? = when {
             media.viaBridge -> {
-                val resp = ai.antigem.data.files.FileExplorerApi.transferClient.newCall(Request.Builder().url(media.uri.toString()).get().build()).execute()
+                val req = Request.Builder().url(media.uri.toString()).get().apply {
+                    media.headers.forEach { (name, value) -> header(name, value) }
+                }
+                // a Box request never follows a redirect
+                val client = if (isBoxChat) ai.antigem.data.agent.CloudHttpPool.client(15, 300, 15).newBuilder()
+                    .followRedirects(false).followSslRedirects(false).build()
+                else ai.antigem.data.files.FileExplorerApi.transferClient
+                val resp = client.newCall(req.build()).execute()
                 if (resp.isSuccessful) resp.body?.byteStream() else { resp.close(); null }
             }
             media.uri.scheme == "http" || media.uri.scheme == "https" -> {
@@ -155,10 +163,11 @@ object ImageDownloadHelper {
     private suspend fun saveImageToDownloads(
         context: Context,
         imageSource: String,
-        title: String
+        title: String,
+        isBoxChat: Boolean
     ): Pair<Uri?, String> = withContext(Dispatchers.IO) {
         try {
-            val bytes = resolveImageBytes(context, imageSource) ?: return@withContext Pair(null, "image/png")
+            val bytes = resolveImageBytes(context, imageSource, isBoxChat) ?: return@withContext Pair(null, "image/png")
             val mimeType = detectMimeType(imageSource, bytes)
             val extension = if (mimeType.contains("jpeg") || mimeType.contains("jpg")) ".jpg" else if (mimeType.contains("webp")) ".webp" else ".png"
 
@@ -209,8 +218,10 @@ object ImageDownloadHelper {
         }
     }
 
-    private suspend fun resolveImageBytes(context: Context, source: String): ByteArray? {
-        HubMediaResolver.cachedFile(source)?.let { f -> runCatching { f.readBytes() }.getOrNull()?.let { return it } }
+    private suspend fun resolveImageBytes(context: Context, source: String, isBoxChat: Boolean): ByteArray? {
+        // a Box path is the cloud host's: never read the phone's cache entry for the same bare path
+        val boxRemote = isBoxChat && isRemotePath(source)
+        if (!boxRemote) HubMediaResolver.cachedFile(source)?.let { f -> runCatching { f.readBytes() }.getOrNull()?.let { return it } }
 
         if (source.startsWith("data:image/")) {
             val b64 = source.substringAfter("base64,")
@@ -249,7 +260,7 @@ object ImageDownloadHelper {
             }
         }
 
-        val resolved = HubMediaResolver.resolveMediaUri(context, source)
+        val resolved = HubMediaResolver.resolveMediaUri(context, source, isBoxChat = isBoxChat)
         if (resolved.startsWith("data:image/")) {
             val b64 = resolved.substringAfter("base64,")
             return try {
@@ -272,6 +283,9 @@ object ImageDownloadHelper {
 
         return null
     }
+
+    /** A path only the agent's machine/host has (not a content:// or http link). */
+    private fun isRemotePath(source: String): Boolean = source.startsWith("/") || source.startsWith("file:///")
 
     private fun detectMimeType(source: String, bytes: ByteArray): String {
         if (source.startsWith("data:image/jpeg") || source.endsWith(".jpg", ignoreCase = true) || source.endsWith(".jpeg", ignoreCase = true)) {

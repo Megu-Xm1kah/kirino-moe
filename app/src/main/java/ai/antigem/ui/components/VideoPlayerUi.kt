@@ -88,8 +88,8 @@ object FullscreenVideo {
     }
 
     /** Plays a file or link full screen in the built-in player ("Play in Kirino"). */
-    fun play(context: Context, source: String, title: String? = null) {
-        val c = VideoPlayerController(context, source)
+    fun play(context: Context, source: String, title: String? = null, isBoxChat: Boolean = false) {
+        val c = VideoPlayerController(context, source, isBoxChat)
         open(c, title?.takeIf { it.isNotBlank() } ?: c.name)
         c.play()
     }
@@ -192,7 +192,8 @@ private fun FullscreenVideoDialog(c: VideoPlayerController, title: String, onClo
 @Composable
 fun ChatVideoPlayer(source: String, caption: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val c = remember(source) { VideoPlayerController(context, source) }
+    val isBoxChat = LocalChatIsBox.current
+    val c = remember(source, isBoxChat) { VideoPlayerController(context, source, isBoxChat) }
     DisposableEffect(c) {
         c.retain()
         onDispose { c.releaseRef() }
@@ -470,7 +471,7 @@ private fun VideoOverlay(
                                 DropdownMenuItem(
                                     text = { Text(L.common.download) },
                                     leadingIcon = { Icon(Icons.Filled.Download, null) },
-                                    onClick = { menuOpen = false; ImageDownloadHelper.downloadVideo(context, c.source, title, scope) }
+                                    onClick = { menuOpen = false; ImageDownloadHelper.downloadVideo(context, c.source, title, scope, isBoxChat = c.isBoxChat) }
                                 )
                                 DropdownMenuItem(
                                     text = { Text(L.common.share) },

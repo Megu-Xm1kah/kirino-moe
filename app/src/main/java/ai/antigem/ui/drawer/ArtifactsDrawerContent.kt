@@ -35,6 +35,7 @@ import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.ui.components.ArtifactDownloadHelper
 import ai.antigem.ui.components.FullScreenImageDialog
+import ai.antigem.ui.components.LocalChatIsBox
 import ai.antigem.ui.components.LocalFileLinkHandler
 import ai.antigem.ui.components.LocalSnackbarHostState
 import ai.antigem.ui.components.a11yMinTouchTarget
@@ -57,6 +58,7 @@ fun ArtifactsDrawerContent(
     val snackbarHostState = LocalSnackbarHostState.current
     val fileLinkHandler = LocalFileLinkHandler.current
     val talkBackOn = rememberTalkBackOn()
+    val isBoxChat = LocalChatIsBox.current
 
     var selectedImageForPreview by remember { mutableStateOf<ArtifactSnapshot?>(null) }
     val imageArtifacts = remember(artifacts) { artifacts.filter { isImageArtifact(it) } }
@@ -213,7 +215,8 @@ fun ArtifactsDrawerContent(
                                             context = context,
                                             artifact = artifact,
                                             coroutineScope = coroutineScope,
-                                            snackbarHostState = snackbarHostState
+                                            snackbarHostState = snackbarHostState,
+                                            isBoxChat = isBoxChat
                                         )
                                     },
                                     modifier = Modifier.weight(1f)
@@ -244,7 +247,8 @@ fun ArtifactsDrawerContent(
                                     context = context,
                                     artifact = artifact,
                                     coroutineScope = coroutineScope,
-                                    snackbarHostState = snackbarHostState
+                                    snackbarHostState = snackbarHostState,
+                                    isBoxChat = isBoxChat
                                 )
                             }
                         )

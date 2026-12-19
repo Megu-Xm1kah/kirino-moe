@@ -1326,17 +1326,19 @@ internal fun UserMessageImageItem(
     onImageClick: ((String) -> Unit)?
 ) {
     val context = LocalContext.current
+    val isBoxChat = LocalChatIsBox.current
     val rawUri = remember(attachment) { attachmentRawUri(attachment).let { if (it.startsWith("data:") && !attachment.base64.isNullOrBlank()) "" else it } }
     val memKey = remember(rawUri) { HubMediaResolver.normalizeKey(rawUri) }
-    var resolvedUri by remember(rawUri) {
-        mutableStateOf(if (rawUri.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, rawUri) else "")
+    val isBoxPath = isBoxChat && memKey.startsWith("/")
+    var resolvedUri by remember(rawUri, isBoxChat) {
+        mutableStateOf(if (rawUri.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, rawUri, isBoxChat = isBoxChat) else "")
     }
     // only when the caller wants to hear of a failure (a user's own pictures keep nothing extra)
     val load = if (onFailed != null) remember(rawUri) { ImageLoadState() } else null
 
-    LaunchedEffect(rawUri) {
-        if (rawUri.isNotBlank() && !HubMediaResolver.isLocalOrCached(context, rawUri)) {
-            val res = HubMediaResolver.resolveMediaUri(context, rawUri)
+    LaunchedEffect(rawUri, isBoxChat) {
+        if (rawUri.isNotBlank() && !HubMediaResolver.isLocalOrCached(context, rawUri, isBoxChat = isBoxChat)) {
+            val res = HubMediaResolver.resolveMediaUri(context, rawUri, isBoxChat = isBoxChat)
             if (res.isNotBlank()) {
                 resolvedUri = res
             }
@@ -1344,10 +1346,10 @@ internal fun UserMessageImageItem(
         load?.fetching?.value = false
     }
 
-    // a bridge file needs the authenticated fetch above; Coil alone would be refused
-    val finalUri = resolvedUri.ifBlank { if (HubMediaResolver.isBridgeFileUrl(rawUri)) "" else rawUri }
-    val coilData: Any? = remember(finalUri, attachment.base64, memKey) {
-        val cachedFile = HubMediaResolver.cachedFile(memKey)
+    // a bridge file needs the authenticated fetch above; Coil alone would be refused, and a Box path has no auth either
+    val finalUri = resolvedUri.ifBlank { if (isBoxPath || HubMediaResolver.isBridgeFileUrl(rawUri)) "" else rawUri }
+    val coilData: Any? = remember(finalUri, attachment.base64, memKey, isBoxChat) {
+        val cachedFile = if (isBoxChat) null else HubMediaResolver.cachedFile(memKey)
         when {
             cachedFile != null -> cachedFile
             finalUri.startsWith("data:image/") -> {
@@ -1376,7 +1378,8 @@ internal fun UserMessageImageItem(
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
             .then(if (onImageClick == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = L.components.a11y.viewImage) {
                 when {
-                    finalUri.isNotBlank() -> onImageClick(finalUri)
+                    // a Box picture opens by its original path: the dialog resolves it to the Box cache key
+                    finalUri.isNotBlank() -> onImageClick(if (isBoxPath) rawUri else finalUri)
                     // image kept only as data (e.g. a reopened Claude chat)
                     !attachment.base64.isNullOrBlank() -> onImageClick("data:${attachment.mimeType ?: "image/jpeg"};base64,${attachment.base64}")
                 }
@@ -1386,7 +1389,8 @@ internal fun UserMessageImageItem(
             AsyncImage(
                 model = coil.request.ImageRequest.Builder(context)
                     .data(coilData)
-                    .memoryCacheKey(memKey.ifBlank { null }?.let { k -> sizePx?.let { "$k@$it" } ?: k })
+                    // a Box picture is keyed by its resolved Box URI, never by the bare path a phone picture may share
+                    .memoryCacheKey((if (isBoxPath) finalUri else memKey).ifBlank { null }?.let { k -> sizePx?.let { "$k@$it" } ?: k })
                     .apply { sizePx?.let { size(it) } }
                     .crossfade(false)
                     .listener(

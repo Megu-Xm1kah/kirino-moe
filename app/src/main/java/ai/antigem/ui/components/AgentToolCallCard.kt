@@ -543,10 +543,12 @@ fun AgentToolCallCard(
                                 onClick = {
                                     ImageDownloadHelper.downloadImage(
                                         context = context,
-                                        imageSource = displayUri,
+                                        // a Box picture downloads by its original path, resolved through the Box, not a phone cache key
+                                        imageSource = if (isBoxChat) toolCall.output else displayUri,
                                         title = toolCall.command,
                                         coroutineScope = coroutineScope,
-                                        snackbarHostState = snackbarHostState
+                                        snackbarHostState = snackbarHostState,
+                                        isBoxChat = isBoxChat
                                     )
                                 },
                                 modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)

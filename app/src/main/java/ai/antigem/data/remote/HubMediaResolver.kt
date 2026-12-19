@@ -122,7 +122,7 @@ object HubMediaResolver {
     suspend fun downloadBridgeFile(context: Context, url: String, name: String): File? = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "claude-attachments").apply { mkdirs() }
         val target = File(dir, name.substringAfterLast('/').ifBlank { "attachment" })
-        if (streamToFile(url, target) { }) {
+        if (streamToFile(url, target, onProgress = { })) {
             ai.antigem.data.files.CacheJanitor.trimAll(context)
             target
         } else null
@@ -137,6 +137,18 @@ object HubMediaResolver {
         ai.antigem.data.preferences.AuthPreferences.edgeHeader()?.let { (n, v) -> put(n, v) }
     }
 
+    /** The auth headers a cloud request was built with (the request itself came from one settings snapshot). */
+    private fun requestAuthHeaders(request: okhttp3.Request): Map<String, String> =
+        request.headers.names().filterNot { it.equals("Host", ignoreCase = true) }
+            .associateWith { request.headers[it].orEmpty() }
+
+    /** A Cloud client that never follows a redirect: a Box request stays on the host it was built for. */
+    private fun boxClient(readSec: Long = 30): okhttp3.OkHttpClient =
+        ai.antigem.data.agent.CloudHttpPool.client(15, readSec, 15).newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
     private fun bridgeRawUrl(path: String): String =
         ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl.trimEnd('/') +
             "/api/fs/raw?path=" + java.net.URLEncoder.encode(path, "UTF-8")
@@ -150,8 +162,14 @@ object HubMediaResolver {
      * else is a file only the bridge sees (Server mode, or a Linux distro in local mode): it is streamed from
      * `/api/fs/raw`, which supports seeking and never loads the whole file into the bridge's memory.
      */
-    fun mediaStreamFor(source: String): MediaStream {
+    fun mediaStreamFor(source: String, isBoxChat: Boolean = false): MediaStream {
         val s = source.trim()
+        // a Box chat's paths are the cloud host's: one snapshot gives the URL and the exact auth headers
+        if (isBoxChat && (s.startsWith("/") || s.startsWith("file:///"))) {
+            val request = ai.antigem.data.files.CloudFileExplorerApi.rawRequest(localPathOf(s))?.second
+                ?: return MediaStream(android.net.Uri.EMPTY, emptyMap(), true)
+            return MediaStream(android.net.Uri.parse(request.url.toString()), requestAuthHeaders(request), true)
+        }
         if (s.startsWith("http://") || s.startsWith("https://")) {
             val fixed = ai.antigem.data.preferences.AuthPreferences.rebaseBridgeUrl(s)
             if (!ai.antigem.data.preferences.AuthPreferences.isBridgeUrl(fixed)) return MediaStream(android.net.Uri.parse(s), emptyMap(), false)
@@ -177,11 +195,19 @@ object HubMediaResolver {
     }
 
     /** Copies [url] from the bridge into [target] in chunks (no whole-file buffer); false on any failure. */
-    private suspend fun streamToFile(url: String, target: File, onProgress: (Float?) -> Unit): Boolean {
+    private suspend fun streamToFile(
+        url: String,
+        target: File,
+        onProgress: (Float?) -> Unit,
+        headers: Map<String, String> = emptyMap(),
+        client: okhttp3.OkHttpClient = ai.antigem.data.files.FileExplorerApi.transferClient
+    ): Boolean {
         val part = File(target.parentFile, target.name + ".part")
         try {
-            val client = ai.antigem.data.files.FileExplorerApi.transferClient
-            client.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { resp ->
+            val request = okhttp3.Request.Builder().url(url).get().apply {
+                headers.forEach { (name, value) -> header(name, value) }
+            }.build()
+            client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return false
                 val body = resp.body ?: return false
                 val total = body.contentLength()
@@ -223,9 +249,13 @@ object HubMediaResolver {
      * uri, or (local mode) a file on this phone. A link to the bridge needs its security header, and in Server mode a
      * plain path such as `/home/me/clip.mp4` is a file on the SERVER, so it is read through the bridge as well.
      */
-    fun bridgeUrlFor(source: String): String? {
+    fun bridgeUrlFor(source: String, isBoxChat: Boolean = false): String? {
         val s = source.trim()
         if (s.isEmpty()) return null
+        // a Box chat's paths are the cloud host's: never fall back to the phone bridge's URL for them
+        if (isBoxChat && (s.startsWith("/") || s.startsWith("file:///"))) {
+            return ai.antigem.data.files.CloudFileExplorerApi.rawRequest(localPathOf(s))?.second?.url?.toString()
+        }
         if (s.startsWith("http://") || s.startsWith("https://")) {
             val fixed = ai.antigem.data.preferences.AuthPreferences.rebaseBridgeUrl(s)
             return fixed.takeIf { ai.antigem.data.preferences.AuthPreferences.isBridgeUrl(it) }
@@ -260,12 +290,16 @@ object HubMediaResolver {
         context: Context,
         url: String,
         alternatives: List<String> = emptyList(),
-        onProgress: (Float?) -> Unit = {}
+        onProgress: (Float?) -> Unit = {},
+        headers: Map<String, String> = emptyMap(),
+        isBoxChat: Boolean = false
     ): File? = withContext(Dispatchers.IO) {
         downloadMutex.withLock {
             cachedBridgeMedia(context, url)?.let { return@withLock it }
             val target = mediaCacheFile(context, url)
-            val ok = (listOf(url) + alternatives).distinct().any { streamToFile(it, target, onProgress) }
+            // a Box request carries its own auth headers and never follows a redirect
+            val client = if (isBoxChat) boxClient(readSec = 60) else ai.antigem.data.files.FileExplorerApi.transferClient
+            val ok = (listOf(url) + alternatives).distinct().any { streamToFile(it, target, onProgress, headers, client) }
             ai.antigem.data.files.CacheJanitor.trimAll(context, force = true)
             target.takeIf { ok && it.exists() }
         }
@@ -422,10 +456,7 @@ object HubMediaResolver {
 
     /** Reads an image from the remote cloud box (`/api/fs/raw`) into the cache; its `file://` uri, or null. */
     private suspend fun viaBoxBridge(context: Context, path: String, cacheKey: String, request: okhttp3.Request): String? {
-        val client = ai.antigem.data.agent.CloudHttpPool.client(15, 30, 15).newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        val client = boxClient()
         val bytes = runCatching {
             client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null

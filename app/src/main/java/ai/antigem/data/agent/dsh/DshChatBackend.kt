@@ -1669,7 +1669,10 @@ class DshChatBackend(
         val id = attachedId ?: return
         val scope = attachedScope ?: return
         // a late answer from another box (or an older attachment) never reaches the cache or the UI
-        if (!boxScope.isCurrent(scope)) return
+        if (!boxScope.isCurrent(scope)) {
+            if (!transcript.isTurnActive) _isStreaming.value = false
+            return
+        }
         // a chat opened before the one now wanted: nothing of it goes on screen
         if (wantedId != null && wantedId != id) return
         if (loadingHistory) return

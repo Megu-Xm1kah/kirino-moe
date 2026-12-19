@@ -59,7 +59,7 @@ internal object ActiveVideo {
  * Owners call [retain] / [releaseRef]; the player is freed when the last owner lets go.
  */
 @Stable
-class VideoPlayerController(context: Context, val source: String) {
+class VideoPlayerController(context: Context, val source: String, val isBoxChat: Boolean = false) {
 
     enum class Phase { IDLE, PREPARING, READY, ERROR }
 
@@ -72,7 +72,7 @@ class VideoPlayerController(context: Context, val source: String) {
     val isStream: Boolean = source.substringBefore('?').substringBefore('#').endsWith(".m3u8", ignoreCase = true)
 
     /** Where the thumbnail is read from (the original source, even after a fallback download). */
-    val previewStream: HubMediaResolver.MediaStream = HubMediaResolver.mediaStreamFor(source)
+    val previewStream: HubMediaResolver.MediaStream = HubMediaResolver.mediaStreamFor(source, isBoxChat)
     private var stream = previewStream
 
     var phase by mutableStateOf(Phase.IDLE); private set
@@ -335,10 +335,10 @@ class VideoPlayerController(context: Context, val source: String) {
 
     private fun downloadThenPlay() {
         val primary = stream.uri.toString()
-        val legacy = listOfNotNull(HubMediaResolver.bridgeUrlFor(source))
+        val legacy = listOfNotNull(HubMediaResolver.bridgeUrlFor(source, isBoxChat))
         phase = Phase.PREPARING
         runTask(L.components.videoPlayerController.loadingVideo) { progress ->
-            val file = HubMediaResolver.downloadBridgeMedia(appContext, primary, legacy, progress)
+            val file = HubMediaResolver.downloadBridgeMedia(appContext, primary, legacy, progress, headers = stream.headers, isBoxChat = isBoxChat)
             if (file == null) {
                 phase = Phase.ERROR
                 error = L.components.videoPlayerController.couldNotLoadThisVideoFrom
@@ -395,7 +395,7 @@ class VideoPlayerController(context: Context, val source: String) {
     private suspend fun shareableUri(onProgress: (Float?) -> Unit): Uri? {
         val s = previewStream
         return when {
-            s.viaBridge -> HubMediaResolver.downloadBridgeMedia(appContext, s.uri.toString(), listOfNotNull(HubMediaResolver.bridgeUrlFor(source)), onProgress)
+            s.viaBridge -> HubMediaResolver.downloadBridgeMedia(appContext, s.uri.toString(), listOfNotNull(HubMediaResolver.bridgeUrlFor(source, isBoxChat)), onProgress, headers = s.headers, isBoxChat = isBoxChat)
                 ?.let { runCatching { FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", it) }.getOrNull() }
             s.uri.scheme == "file" -> s.uri.path?.let { p ->
                 runCatching { FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", File(p)) }.getOrNull()

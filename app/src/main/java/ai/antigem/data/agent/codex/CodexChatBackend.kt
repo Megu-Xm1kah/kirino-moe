@@ -2302,7 +2302,10 @@ class CodexChatBackend(
         val id = attachedId ?: return
         val scope = attachedScope
         // a late answer from another box (or an older attachment) never reaches the cache or the UI
-        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) return
+        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) {
+            if (!transcript.isTurnActive) _isStreaming.value = false
+            return
+        }
         // a chat opened before the one now wanted: nothing of it goes on screen
         if (wantedId != null && wantedId != id) return
         if (loadingHistory) return

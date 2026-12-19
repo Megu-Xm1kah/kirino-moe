@@ -31,7 +31,8 @@ object ArtifactDownloadHelper {
         context: Context,
         artifact: ArtifactSnapshot,
         coroutineScope: CoroutineScope,
-        snackbarHostState: SnackbarHostState? = null
+        snackbarHostState: SnackbarHostState? = null,
+        isBoxChat: Boolean = false
     ) {
         val targetUri = artifact.absoluteUri.ifBlank { artifact.name }
         if (targetUri.isBlank()) {
@@ -41,7 +42,7 @@ object ArtifactDownloadHelper {
 
         coroutineScope.launch {
             val (savedUri, mimeType, fileName) = withContext(Dispatchers.IO) {
-                saveArtifactToDownloads(context, artifact)
+                saveArtifactToDownloads(context, artifact, isBoxChat)
             }
 
             if (savedUri != null) {
@@ -78,11 +79,12 @@ object ArtifactDownloadHelper {
 
     private suspend fun saveArtifactToDownloads(
         context: Context,
-        artifact: ArtifactSnapshot
+        artifact: ArtifactSnapshot,
+        isBoxChat: Boolean
     ): Triple<Uri?, String, String> = withContext(Dispatchers.IO) {
         try {
             val rawSource = artifact.absoluteUri.ifBlank { artifact.name }
-            val bytes = resolveFileBytes(context, rawSource) ?: return@withContext Triple(null, "*/*", artifact.name)
+            val bytes = resolveFileBytes(context, rawSource, isBoxChat) ?: return@withContext Triple(null, "*/*", artifact.name)
             
             // Determine file name
             val uriFileName = rawSource.removePrefix("file://").substringAfterLast("/")
@@ -159,9 +161,10 @@ object ArtifactDownloadHelper {
         }
     }
 
-    private suspend fun resolveFileBytes(context: Context, source: String): ByteArray? {
-        // 1. Media already fetched into the app cache
-        HubMediaResolver.cachedFile(source)?.let { f -> runCatching { f.readBytes() }.getOrNull()?.let { return it } }
+    private suspend fun resolveFileBytes(context: Context, source: String, isBoxChat: Boolean): ByteArray? {
+        // 1. Media already fetched into the app cache (never for a Box path: that cache entry may be a phone file)
+        val boxRemote = isBoxChat && isRemotePath(source)
+        if (!boxRemote) HubMediaResolver.cachedFile(source)?.let { f -> runCatching { f.readBytes() }.getOrNull()?.let { return it } }
 
         // 2. Base64 data URL
         if (source.startsWith("data:")) {
@@ -199,8 +202,8 @@ object ArtifactDownloadHelper {
             }
         }
 
-        // 5. Hub media resolver
-        val resolved = HubMediaResolver.resolveMediaUri(context, source)
+        // 5. Hub media resolver (the cloud box for a Box chat path)
+        val resolved = HubMediaResolver.resolveMediaUri(context, source, isBoxChat = isBoxChat)
         if (resolved.startsWith("data:")) {
             val b64 = resolved.substringAfter("base64,")
             return try {
@@ -221,6 +224,9 @@ object ArtifactDownloadHelper {
 
         return null
     }
+
+    /** A path only the agent's machine/host has (not a content:// or http link). */
+    private fun isRemotePath(source: String): Boolean = source.startsWith("/") || source.startsWith("file:///")
 
     private fun isImageBytes(bytes: ByteArray): Boolean {
         if (bytes.size < 4) return false
