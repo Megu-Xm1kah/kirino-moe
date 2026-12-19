@@ -406,11 +406,15 @@ class BrowserSessionManager private constructor() {
             if (trimmed.isBlank()) return ""
             if (trimmed.startsWith("http://", ignoreCase = true) ||
                 trimmed.startsWith("https://", ignoreCase = true) ||
-                trimmed.startsWith("file://", ignoreCase = true) ||
                 trimmed.startsWith("about:", ignoreCase = true) ||
                 trimmed.startsWith("data:", ignoreCase = true)
             ) {
                 return trimmed
+            }
+            if (trimmed.startsWith("file:", ignoreCase = true)) {
+                // local files are not opened in the general browser: use the Files screen
+                val encoded = try { URLEncoder.encode(trimmed, "UTF-8") } catch (_: Exception) { trimmed }
+                return "https://www.google.com/search?q=$encoded"
             }
             if (trimmed.startsWith("localhost", ignoreCase = true) ||
                 trimmed.startsWith("127.0.0.1") ||
@@ -1030,8 +1034,8 @@ class BrowserSessionManager private constructor() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                allowFileAccess = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                allowFileAccess = false
                 allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
@@ -1261,7 +1265,7 @@ class BrowserSessionManager private constructor() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
                     val scheme = uri.scheme?.lowercase() ?: return false
-                    if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "about" || scheme == "data") {
+                    if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data") {
                         // Detach DevTools sessions (browser MCP) before Google sign-in loads,
                         // so its bot checks never see an attached debugger. GET only: a POST cannot be replayed.
                         val target = uri.toString()

@@ -10,6 +10,7 @@ import sys
 import json,pathlib,os,time,subprocess,tempfile,re,urllib.parse,concurrent.futures,fcntl,http.client,http.server,threading
 h=pathlib.Path.home()
 def jsonc(t):
+ # Like the Go bridge's stripJSONC: drop line/block comments and trailing commas before } or ].
  o=[];i=0;q=False
  while i<len(t):
   c=t[i]
@@ -19,13 +20,34 @@ def jsonc(t):
    if c=='"':q=False
   elif c=='"':q=True;o.append(c)
   elif t.startswith('//',i):
-   j=t.find('\n',i);i=len(t) if j<0 else j;continue
+   j=t.find('\n',i);o.append('\n' if j>=0 else '');i=len(t) if j<0 else j;continue
   elif t.startswith('/*',i):
    j=t.find('*/',i+2);i=len(t) if j<0 else j+2;continue
   else:o.append(c)
   i+=1
- return ''.join(o)
-v=json.loads(jsonc((h/'.config/opencode/opencode.jsonc').read_text()))['providers']
+ s=''.join(o)
+ # drop a comma followed only by whitespace and a closing brace/bracket (outside strings)
+ out=[];q=False;i=0
+ while i<len(s):
+  c=s[i]
+  if q:
+   out.append(c)
+   if c=='\\' and i+1<len(s):out.append(s[i+1]);i+=2;continue
+   if c=='"':q=False
+  elif c=='"':q=True;out.append(c)
+  elif c==',':
+   j=i+1
+   while j<len(s) and s[j] in ' \t\r\n':j+=1
+   if j>=len(s) or s[j] not in '}]':out.append(c)
+  else:out.append(c)
+  i+=1
+ return ''.join(out)
+def load_providers():
+ try:
+  return json.loads(jsonc((h/'.config/opencode/opencode.jsonc').read_text()))['providers']
+ except Exception as e:
+  sys.exit('fx-ds: cannot read '+str(h/'.config/opencode/opencode.jsonc')+': '+str(e))
+v=load_providers()
 # --- upstream quirk proxy -------------------------------------------------
 # Voight's gateway returns 502 for any request whose system messages contain
 # a backticked `&lt;` (isolated 2026-12-19: that substring alone flips a 200
@@ -287,9 +309,11 @@ def secret(v):
 def launch(k):
  n=k.startswith('nano')
  x=v[k];s=x['settings']
- sel=next((x['models'][kk] for kk in x['models'] if '1214' in kk), next(iter(x['models'].values())))
- m=sel.get('modelID') or next(iter(x['models']))
- meta=metadata(x['models'],sel)
+ models={mid:mm for mid,mm in (x.get('models') or {}).items() if isinstance(mm,dict)}
+ if not models:sys.exit('fx-ds: provider '+k+' has no models in the OpenCode config')
+ sel=next((mm for mid,mm in models.items() if '1214' in mid), next(iter(models.values())))
+ m=sel.get('modelID') or next((mid for mid,mm in models.items() if mm is sel), next(iter(models)))
+ meta=metadata(models,sel)
  u=s.get('baseURL') or '';host=urllib.parse.urlparse(u).hostname
  hosts={(urllib.parse.urlparse((p.get('settings') or {}).get('baseURL') or '').hostname) for p in v.values()}
  if host not in hosts or not (u.startswith('https:') or host in ('127.0.0.1','localhost')):sys.exit('Refusing provider URL: '+(u or '<missing>'))

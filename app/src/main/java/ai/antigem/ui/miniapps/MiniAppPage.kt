@@ -313,10 +313,11 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         if (rel.isEmpty()) rel = app.entry
         if (rel.split('/').any { it.startsWith(".") }) return notFound(rawPath)
         var f = File(root, rel).canonicalFile
-        if (f.path != root.path && !f.path.startsWith(root.path + File.separator)) return notFound(rawPath)
+        if (!insideRoot(root, f)) return notFound(rawPath)
         if (f.isDirectory) f = File(f, "index.html")
         // single-page apps: unknown routes without an extension get the entry page
-        if (!f.isFile && !rel.substringAfterLast('/').contains('.')) f = File(root, app.entry)
+        if (!f.isFile && !rel.substringAfterLast('/').contains('.')) f = File(root, app.entry).canonicalFile
+        if (!insideRoot(root, f)) return notFound(rawPath)
         if (!f.isFile) return notFound(rawPath)
         // an installed app only ever runs the files its developer signed
         if (app.signed) {
@@ -332,6 +333,9 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         val charset = if (mime.startsWith("text/") || mime == "application/json") "utf-8" else null
         return WebResourceResponse(mime, charset, 200, "OK", headers(), FileInputStream(f))
     }
+
+    private fun insideRoot(root: File, f: File): Boolean =
+        f.path == root.path || f.path.startsWith(root.path + File.separator)
 
     private fun notFound(path: String): WebResourceResponse {
         // the WebView asks for a favicon on its own: not the app's mistake, so no console noise

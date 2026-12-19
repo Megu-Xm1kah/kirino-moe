@@ -63,6 +63,9 @@ jobs:
           echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
 
       - name: Build arm64 Release APK
+        env:
+          KIRINO_STORE_PASSWORD: ${{ secrets.KIRINO_STORE_PASSWORD }}
+          KIRINO_KEY_PASSWORD: ${{ secrets.KIRINO_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleRelease -Pabi=arm64 --console=plain

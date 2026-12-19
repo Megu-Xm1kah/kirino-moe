@@ -169,9 +169,10 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("release.jks")
-            storePassword = "123456"
+            // Never commit the keystore passwords: CI passes them from repository secrets.
+            storePassword = System.getenv("KIRINO_STORE_PASSWORD") ?: ""
             keyAlias = "antigem"
-            keyPassword = "123456"
+            keyPassword = System.getenv("KIRINO_KEY_PASSWORD") ?: ""
         }
     }
 
