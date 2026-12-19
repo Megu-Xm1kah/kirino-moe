@@ -339,12 +339,12 @@ object ChatFeedCache {
     private fun parseWhole(messageId: String, text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): StreamingParse {
         val reuse = canReuse(text, toolCalls)
         var end = 0
-        var completed: List<MarkdownBlock> = emptyList()
+        val completed = mutableListOf<MarkdownBlock>()
         if (reuse) {
             while (true) {
                 val next = nextSafeBoundary(text, end) ?: break
                 if (!segmentIsSafe(text, end, next)) break
-                completed = completed + parseMarkdownBlocks(text.substring(end, next), toolCalls)
+                completed += parseMarkdownBlocks(text.substring(end, next), toolCalls)
                 end = next
             }
         }
@@ -362,16 +362,20 @@ object ChatFeedCache {
     ): List<MarkdownBlock>? {
         if (!canReuse(text, toolCalls)) return null
         var end = last.completedEnd
-        var completed = last.completedBlocks
+        // the completed blocks are copied at most once per update, then appended in place
+        var completed: MutableList<MarkdownBlock>? = null
         while (true) {
             val next = nextSafeBoundary(text, end) ?: break
             if (!segmentIsSafe(text, end, next)) break
-            completed = completed + parseMarkdownBlocks(text.substring(end, next), toolCalls)
+            val list = completed ?: last.completedBlocks.toMutableList()
+            list += parseMarkdownBlocks(text.substring(end, next), toolCalls)
+            completed = list
             end = next
         }
+        val completedBlocks: List<MarkdownBlock> = completed ?: last.completedBlocks
         val tail = if (end < text.length) parseMarkdownBlocks(text.substring(end), toolCalls) else emptyList()
-        val blocks = if (end == 0) tail else completed + tail
-        lastStreamingParse = StreamingParse(messageId, text, toolCalls, blocks, end, completed)
+        val blocks = if (end == 0) tail else completedBlocks + tail
+        lastStreamingParse = StreamingParse(messageId, text, toolCalls, blocks, end, completedBlocks)
         return blocks
     }
 
@@ -380,32 +384,55 @@ object ChatFeedCache {
      * in the text, and interactive app markers regroup code blocks after the whole parse: both need the whole
      * reply. Tool cards are resolved per parse invocation, so reuse waits until the reply has no tool calls.
      */
-    private fun canReuse(text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): Boolean {
+    internal fun canReuse(text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): Boolean {
         if (toolCalls.isNotEmpty()) return false
         if (FOOTNOTE_DEFINITION.containsMatchIn(text)) return false
         if (text.contains("interactive_ui", ignoreCase = true) ||
             text.contains("render_ui", ignoreCase = true) ||
-            text.contains("interactive_app", ignoreCase = true)
+            text.contains("interactive_app", ignoreCase = true) ||
+            text.contains("create_interactive_app", ignoreCase = true)
         ) return false
+        if (containsAppBlock(text)) return false
         return true
+    }
+
+    /**
+     * App languages of `MarkdownContent.APP_LANGS` (private there; keep the two sets equal). An app block and its
+     * supporting files may be separated by blank lines, so reuse across one of those boundaries would split them.
+     */
+    private val APP_LANGS = setOf("interactive_ui", "interactive_app", "html_app", "canvas_app", "widget", "ui", "mini_app")
+
+    /** True when [text] opens a fenced code block whose language is an app language. */
+    private fun containsAppBlock(text: String): Boolean {
+        for (line in text.lineSequence()) {
+            val trimmed = line.trimStart()
+            val fence = when {
+                trimmed.startsWith("```") -> '`'
+                trimmed.startsWith("~~~") -> '~'
+                else -> continue
+            }
+            val info = trimmed.dropWhile { it == fence }.trim()
+            if (info.isEmpty()) continue
+            val lang = info.substringBefore(':').substringBefore(' ').lowercase()
+            if (lang in APP_LANGS) return true
+        }
+        return false
     }
 
     private val FOOTNOTE_DEFINITION = Regex("(?m)^ {0,3}\\[\\^[^\\]]+\\]:")
 
     /**
      * The start of the first non-blank line after a blank line at or after [from]: the prefix ending there is a
-     * completed block, and the next line starts a fresh one.
+     * completed block, and the next line starts a fresh one. Scanning starts at [from] (always a line start from a
+     * previous boundary), so a streaming update only walks the appended text.
      */
-    private fun nextSafeBoundary(text: String, from: Int): Int? {
-        var lineStart = 0
+    internal fun nextSafeBoundary(text: String, from: Int): Int? {
+        var lineStart = from.coerceIn(0, text.length)
         var sawBlank = false
         while (lineStart <= text.length) {
             val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
             val blank = text.substring(lineStart, lineEnd).isBlank()
-            // lines before the current boundary are already inside the parsed prefix: their blanks do not count
-            if (lineStart >= from) {
-                if (blank) sawBlank = true else if (sawBlank) return lineStart
-            }
+            if (blank) sawBlank = true else if (sawBlank) return lineStart
             if (lineEnd >= text.length) break
             lineStart = lineEnd + 1
         }
@@ -437,13 +464,27 @@ object ChatFeedCache {
     private val LINK_REFERENCE = Regex("^\\[[^\\]]+\\]:")
 
     /** No multiline construct left open at the end of [segment]. */
-    private fun segmentBalanced(segment: String): Boolean {
+    internal fun segmentBalanced(segment: String): Boolean {
         var opener = 0
+        var doubleDollars = 0
+        var bracketOpen = 0
+        var bracketClose = 0
         for (line in segment.lineSequence()) {
             val trimmed = line.trimStart()
             if (opener == 0) {
                 val ticks = trimmed.takeWhile { it == '`' }.length
-                if (ticks >= 3) opener = ticks else if (trimmed.startsWith("~~~")) opener = -1
+                if (ticks >= 3) {
+                    opener = ticks
+                    continue
+                }
+                if (trimmed.startsWith("~~~")) {
+                    opener = -1
+                    continue
+                }
+                // display math spans lines: a blank line inside $$ or \[ ... \] is not a boundary
+                doubleDollars += countOccurrences(line, "$$", false)
+                bracketOpen += countOccurrences(line, "\\[", false)
+                bracketClose += countOccurrences(line, "\\]", false)
             } else if (opener > 0) {
                 val ticks = trimmed.takeWhile { it == '`' }.length
                 if (ticks >= opener && trimmed.substring(ticks).isBlank()) opener = 0
@@ -452,6 +493,8 @@ object ChatFeedCache {
             }
         }
         if (opener != 0) return false
+        if (doubleDollars % 2 != 0) return false
+        if (bracketOpen != bracketClose) return false
         if (countOccurrences(segment, "<details", true) != countOccurrences(segment, "</details>", true)) return false
         if (countOccurrences(segment, "<thought", true) != countOccurrences(segment, "</thought>", true)) return false
         if (countOccurrences(segment, "<error", true) != countOccurrences(segment, "</error>", true)) return false

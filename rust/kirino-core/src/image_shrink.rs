@@ -10,9 +10,20 @@
 /// Largest accepted width or height.
 pub const MAX_SIDE: u32 = 16_384;
 
+/// Largest accepted output buffer.
+pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+
+/// Largest accepted input plus output buffer together.
+pub const MAX_COMBINED: usize = 128 * 1024 * 1024;
+
 /// Filter ids shared with `NativeImageShrink.kt`.
 pub const FILTER_AREA: u8 = 0;
 pub const FILTER_BILINEAR: u8 = 1;
+
+/// Whether `filter` is one of the [`FILTER_AREA`] / [`FILTER_BILINEAR`] ids.
+pub fn is_valid_filter(filter: u8) -> bool {
+    matches!(filter, FILTER_AREA | FILTER_BILINEAR)
+}
 
 /// Byte length of a `width x height` RGBA8888 buffer, or None when a dimension is zero/too large or the
 /// multiplication would overflow.
@@ -21,6 +32,23 @@ pub fn checked_rgba_len(width: u32, height: u32) -> Option<usize> {
         return None;
     }
     (width as usize).checked_mul(height as usize)?.checked_mul(4)
+}
+
+/// Validates a downscale request before any buffer is copied or allocated: dimensions, the filter id, the
+/// output cap and the combined input+output cap. Returns `(source byte length, destination byte length)`.
+pub fn plan(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32, filter: u8) -> Option<(usize, usize)> {
+    if !is_valid_filter(filter) {
+        return None;
+    }
+    let src_len = checked_rgba_len(src_w, src_h)?;
+    let dst_len = checked_rgba_len(dst_w, dst_h)?;
+    if dst_w > src_w || dst_h > src_h {
+        return None;
+    }
+    if dst_len > MAX_OUTPUT || src_len.checked_add(dst_len)? > MAX_COMBINED {
+        return None;
+    }
+    Some((src_len, dst_len))
 }
 
 #[inline]
@@ -39,12 +67,14 @@ fn pixel(src: &[u8], width: u32, x: u32, y: u32) -> [u32; 4] {
 /// None when a dimension is invalid (0, above [`MAX_SIDE`], or larger than the source), the source is shorter
 /// than `src_w * src_h * 4`, or the filter id is unknown. The result is exactly `dst_w * dst_h * 4` bytes.
 pub fn downscale(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32, filter: u8) -> Option<Vec<u8>> {
-    let src_len = checked_rgba_len(src_w, src_h)?;
-    let dst_len = checked_rgba_len(dst_w, dst_h)?;
-    if src.len() < src_len || dst_w > src_w || dst_h > src_h {
+    let (src_len, dst_len) = plan(src_w, src_h, dst_w, dst_h, filter)?;
+    if src.len() < src_len {
         return None;
     }
-    let mut out = vec![0u8; dst_len];
+    // fallible allocation: a hostile size returns None instead of aborting on OOM
+    let mut out = Vec::new();
+    out.try_reserve_exact(dst_len).ok()?;
+    out.resize(dst_len, 0);
     match filter {
         FILTER_AREA => area(src, src_w, src_h, &mut out, dst_w, dst_h),
         FILTER_BILINEAR => bilinear(src, src_w, src_h, &mut out, dst_w, dst_h),
@@ -190,5 +220,21 @@ mod tests {
         assert_eq!(checked_rgba_len(4, 4), Some(64));
         let src = vec![0u8; 4 * 4 * 4];
         assert!(downscale(&src, 4, 4, MAX_SIDE + 1, 1, FILTER_AREA).is_none());
+    }
+
+    #[test]
+    fn plan_rejects_bad_filters_and_oversized_buffers() {
+        assert_eq!(plan(4, 4, 2, 2, FILTER_AREA), Some((64, 16)));
+        // an unknown filter is rejected before any allocation
+        assert!(plan(4, 4, 2, 2, 99).is_none());
+        assert!(downscale(&[0u8; 64], 4, 4, 2, 2, 99).is_none());
+        // upscaling is not a downscale
+        assert!(plan(4, 4, 5, 2, FILTER_AREA).is_none());
+        // 4097 x 4096 x 4 is just over the 64 MiB output cap
+        assert!(plan(4097, 4096, 4097, 4096, FILTER_AREA).is_none());
+        // two 64 MiB buffers exactly fill the 128 MiB combined cap
+        assert!(plan(4096, 4096, 4096, 4096, FILTER_AREA).is_some());
+        // 16384 x 16384 x 4 alone is 1 GiB, over the combined cap
+        assert!(plan(MAX_SIDE, MAX_SIDE, 1, 1, FILTER_AREA).is_none());
     }
 }

@@ -77,17 +77,18 @@ object NativeGit {
     }
 
     /** Decodes `magic, count, then per entry: path, oid, mode, size, mtime seconds, mtime nanos, stage`. */
-    private fun decodeIndex(bytes: ByteArray): List<IndexEntry>? {
+    internal fun decodeIndex(bytes: ByteArray): List<IndexEntry>? {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (buffer.remaining() < 8 || buffer.int != INDEX_MAGIC) return null
         val count = buffer.int
-        // the shortest entry is 41 bytes (empty path, 20-byte oid, four ints, stage)
+        // the shortest entry is 41 bytes (4 path length + empty path + 20-byte oid + four ints + stage)
         if (count < 0 || count > MAX_INDEX_ENTRIES || count > bytes.size / 41) return null
         val entries = ArrayList<IndexEntry>(count)
         repeat(count) {
             if (buffer.remaining() < 4) return null
             val pathLength = buffer.int
-            if (pathLength < 0 || pathLength > buffer.remaining() - 41) return null
+            // after the path length, the fixed part is 37 bytes: oid(20) + mode, size, mtime, nanos (4x4) + stage
+            if (pathLength < 0 || pathLength > buffer.remaining() - 37) return null
             val path = ByteArray(pathLength).also { buffer.get(it) }.toString(Charsets.UTF_8)
             val oid = ByteArray(20).also { buffer.get(it) }.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) }
             entries.add(

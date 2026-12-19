@@ -171,7 +171,8 @@ impl TermGrid {
     }
 
     /// Resizes the screen, keeping the top-left content, clamping the cursor, and resetting the scroll region.
-    /// The saved alternate screen is dropped when the size changes while in it.
+    /// While in the alternate screen the saved main screen is resized too, so leaving it restores the main
+    /// screen at the new size instead of losing it.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let cols = cols.clamp(1, MAX_COLS);
         let rows = rows.clamp(1, MAX_ROWS);
@@ -194,8 +195,20 @@ impl TermGrid {
         self.scroll_top = 0;
         self.scroll_bottom = rows;
         self.wrapped = false;
-        if self.in_alt {
-            self.alt_saved = None;
+        if let Some(saved) = self.alt_saved.as_mut() {
+            let mut saved_cells = vec![Cell::default(); cols * rows];
+            let copy_cols = cols.min(saved.cols);
+            let copy_rows = rows.min(saved.rows);
+            for y in 0..copy_rows {
+                for x in 0..copy_cols {
+                    saved_cells[y * cols + x] = saved.cells[y * saved.cols + x];
+                }
+            }
+            saved.cells = saved_cells;
+            saved.cols = cols;
+            saved.rows = rows;
+            saved.cursor_x = saved.cursor_x.min(cols - 1);
+            saved.cursor_y = saved.cursor_y.min(rows - 1);
         }
     }
 
@@ -796,6 +809,28 @@ mod tests {
         g.feed(b"\x1b[?1049l");
         assert!(!g.in_alt_screen());
         assert_eq!(row_text(&g, 0), "main");
+    }
+
+    #[test]
+    fn resize_in_alternate_screen_keeps_the_main_screen() {
+        let mut g = grid(6, 2);
+        g.feed(b"main");
+        g.feed(b"\x1b[?1049h");
+        g.feed(b"alt");
+        // grow while the fullscreen program runs
+        g.resize(10, 4);
+        assert!(g.in_alt_screen());
+        assert_eq!(row_text(&g, 0), "alt");
+        g.feed(b"\x1b[?1049l");
+        assert!(!g.in_alt_screen());
+        assert_eq!(g.size(), (10, 4));
+        assert_eq!(row_text(&g, 0), "main");
+        // shrink while in the alt screen keeps the top-left of the main screen too
+        g.feed(b"\x1b[?1049h");
+        g.resize(3, 1);
+        g.feed(b"\x1b[?1049l");
+        assert_eq!(g.size(), (3, 1));
+        assert_eq!(row_text(&g, 0), "mai");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! Object ids are kept as lowercase hex strings; the index stores the raw 20-byte ids.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 /// Magic and version of the `HEAD` wire format: "KMG" + version 1.
@@ -20,6 +21,15 @@ pub const INDEX_MAGIC: u32 = 0x4B4D_4901;
 
 /// Hard cap for one parsed index.
 pub const MAX_INDEX_ENTRIES: usize = 100_000;
+
+/// Hard cap for the raw `.git/index` file, enforced while reading so an oversized file is never fully in memory.
+pub const MAX_INDEX_BYTES: usize = 128 * 1024 * 1024;
+
+/// Hard cap for one loose ref file (an object id or a `ref:` line).
+pub const MAX_REF_BYTES: usize = 64 * 1024;
+
+/// Hard cap for `packed-refs`.
+pub const MAX_PACKED_REFS_BYTES: usize = 64 * 1024 * 1024;
 
 /// How deep a symbolic ref (`ref: ...` pointing at another ref) may nest.
 const MAX_REF_DEPTH: usize = 8;
@@ -133,6 +143,24 @@ fn is_hex_oid(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Reads at most `limit` bytes of `path`, or None when it is missing, unreadable, or larger than `limit`.
+/// The read goes through `take(limit + 1)`, so an oversized file is rejected without being loaded whole.
+fn read_limited(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    let mut reader = file.take(limit as u64 + 1);
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).ok()?;
+    if bytes.len() > limit {
+        return None;
+    }
+    Some(bytes)
+}
+
+/// [`read_limited`] as UTF-8 text.
+fn read_to_string_limited(path: &Path, limit: usize) -> Option<String> {
+    String::from_utf8(read_limited(path, limit)?).ok()
+}
+
 /// Resolves a ref through loose files (git dir, then common dir), then `packed-refs`. Returns lowercase hex.
 pub fn resolve_ref(git_dir: &Path, reference: &str) -> Option<String> {
     let common = common_dir(git_dir);
@@ -145,25 +173,32 @@ fn resolve_ref_depth(git_dir: &Path, common: &Path, reference: &str, depth: usiz
     }
     for root in [git_dir, common] {
         let loose = root.join(reference);
-        if let Ok(text) = fs::read_to_string(&loose) {
-            let text = text.trim();
-            if let Some(target) = text.strip_prefix("ref:") {
-                return resolve_ref_depth(git_dir, common, target.trim(), depth + 1);
-            }
-            if is_hex_oid(text) {
-                return Some(text.to_ascii_lowercase());
-            }
-            return None;
+        if !loose.is_file() {
+            continue;
         }
+        // an oversized or unreadable loose ref is rejected, not silently replaced by a stale packed one
+        let text = read_to_string_limited(&loose, MAX_REF_BYTES)?;
+        let text = text.trim();
+        if let Some(target) = text.strip_prefix("ref:") {
+            return resolve_ref_depth(git_dir, common, target.trim(), depth + 1);
+        }
+        if is_hex_oid(text) {
+            return Some(text.to_ascii_lowercase());
+        }
+        return None;
     }
     read_packed_refs(common).into_iter().find(|(name, _)| name == reference).map(|(_, oid)| oid)
 }
 
 /// Every ref in `packed-refs` as `(name, oid)`, in file order. `#` comments and `^` peeled lines are skipped.
 pub fn read_packed_refs(common: &Path) -> Vec<(String, String)> {
-    let text = match fs::read_to_string(common.join("packed-refs")) {
-        Ok(text) => text,
-        Err(_) => return Vec::new(),
+    read_packed_refs_limited(common, MAX_PACKED_REFS_BYTES)
+}
+
+fn read_packed_refs_limited(common: &Path, limit: usize) -> Vec<(String, String)> {
+    let text = match read_to_string_limited(&common.join("packed-refs"), limit) {
+        Some(text) => text,
+        None => return Vec::new(),
     };
     let mut refs = Vec::new();
     for line in text.lines() {
@@ -278,7 +313,11 @@ pub fn parse_index(bytes: &[u8], max_entries: usize) -> Option<Vec<IndexEntry>> 
 
 /// Reads and parses `<git_dir>/index`.
 pub fn read_index(git_dir: &Path, max_entries: usize) -> Option<Vec<IndexEntry>> {
-    let bytes = fs::read(git_dir.join("index")).ok()?;
+    read_index_limited(git_dir, max_entries, MAX_INDEX_BYTES)
+}
+
+fn read_index_limited(git_dir: &Path, max_entries: usize, byte_limit: usize) -> Option<Vec<IndexEntry>> {
+    let bytes = read_limited(&git_dir.join("index"), byte_limit)?;
     parse_index(&bytes, max_entries)
 }
 
@@ -518,6 +557,23 @@ mod tests {
         fs::write(git.join("index"), index_bytes(2, &[entry_bytes("x", 0, 3, 4)])).unwrap();
         let entries = read_index(&git, 10).unwrap();
         assert_eq!(entries[0].path, "x");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_index_and_refs_are_rejected_while_reading() {
+        let (root, git) = repo("oversized");
+        fs::write(git.join("index"), index_bytes(2, &[entry_bytes("a.txt", 0, 1, 1)])).unwrap();
+        // a limit below the file size rejects it instead of reading it all
+        assert!(read_index_limited(&git, 10, 8).is_none());
+        assert!(read_index_limited(&git, 10, MAX_INDEX_BYTES).is_some());
+        // an oversized loose ref is rejected (not resolved through a stale packed-refs entry)
+        fs::write(git.join("packed-refs"), format!("{OID_A} refs/heads/huge\n")).unwrap();
+        fs::write(git.join("refs/heads/huge"), vec![b'a'; MAX_REF_BYTES + 1]).unwrap();
+        assert_eq!(resolve_ref(&git, "refs/heads/huge"), None);
+        // packed-refs itself is bounded too
+        assert!(read_packed_refs_limited(&git, 4).is_empty());
+        assert_eq!(read_packed_refs(&git).len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 

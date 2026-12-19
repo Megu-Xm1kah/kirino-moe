@@ -39,9 +39,7 @@ object TrajectoryParser {
     }
 
     fun findLastUserStepIndex(steps: JSONArray): Int {
-        runCatching { NativeTrajectory.summarizeSteps(steps.toString()) }.getOrNull()
-            ?.let { return it.lastUserStepIndex }
-        var lastIndex = -1
+        // reverse scan: the last user step is found without serializing the whole array or decoding summaries
         for (i in (steps.length() - 1) downTo 0) {
             val step = steps.optJSONObject(i) ?: continue
             val stepType = step.optString("type", "")
@@ -50,7 +48,7 @@ object TrajectoryParser {
                 return stepInfo?.optInt("stepIndex", step.optInt("stepIndex", i)) ?: step.optInt("stepIndex", i)
             }
         }
-        return lastIndex
+        return -1
     }
 
     /**

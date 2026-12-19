@@ -942,10 +942,6 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeImageShrink_nativeD
     filter: jint,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let bytes = match env.convert_byte_array(&input) {
-            Ok(bytes) => bytes,
-            Err(_) => return ptr::null_mut(),
-        };
         let (sw, sh, dw, dh) = match (
             u32::try_from(src_width),
             u32::try_from(src_height),
@@ -955,7 +951,30 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeImageShrink_nativeD
             (Ok(sw), Ok(sh), Ok(dw), Ok(dh)) => (sw, sh, dw, dh),
             _ => return ptr::null_mut(),
         };
-        match image_shrink::downscale(&bytes, sw, sh, dw, dh, filter as u8) {
+        let filter = match u8::try_from(filter) {
+            Ok(filter) if image_shrink::is_valid_filter(filter) => filter,
+            _ => return ptr::null_mut(),
+        };
+        // validate dimensions, the filter and the byte caps before copying the JVM array into Rust
+        let (src_len, dst_len) = match image_shrink::plan(sw, sh, dw, dh, filter) {
+            Some(plan) => plan,
+            None => return ptr::null_mut(),
+        };
+        let input_len = match env.get_array_length(&input) {
+            Ok(length) if length >= 0 => length as usize,
+            _ => return ptr::null_mut(),
+        };
+        if input_len < src_len
+            || dst_len > image_shrink::MAX_OUTPUT
+            || input_len.checked_add(dst_len).map_or(true, |total| total > image_shrink::MAX_COMBINED)
+        {
+            return ptr::null_mut();
+        }
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return ptr::null_mut(),
+        };
+        match image_shrink::downscale(&bytes, sw, sh, dw, dh, filter) {
             Some(scaled) => byte_array_or_null(&env, &scaled),
             None => ptr::null_mut(),
         }

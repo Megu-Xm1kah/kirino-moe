@@ -18,6 +18,9 @@ pub const SAMPLE: usize = 4096;
 /// Hard cap for one listing or walk.
 pub const MAX_ENTRIES: usize = 50_000;
 
+/// Hard cap for how deep a walk descends, so a pathological tree cannot run away.
+pub const MAX_WALK_DEPTH: usize = 64;
+
 /// Folders a walk or listing never descends into (VCS metadata and dependency/build caches).
 pub const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -116,6 +119,8 @@ pub fn walk(root: &Path, max_entries: usize) -> Vec<Entry> {
     let mut entries = Vec::new();
     let walker = walkdir::WalkDir::new(root)
         .follow_links(false)
+        .follow_root_links(false)
+        .max_depth(MAX_WALK_DEPTH)
         .into_iter()
         .filter_entry(|entry| {
             // the root itself is always entered, even when its name looks ignored
@@ -345,6 +350,32 @@ mod tests {
         // capped walks stop early
         assert_eq!(walk(&dir, 2).len(), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn walk_is_bounded_in_depth() {
+        let dir = temp_dir("depth");
+        let mut deep = dir.clone();
+        for i in 0..(MAX_WALK_DEPTH + 5) {
+            deep = deep.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        let entries = walk(&dir, MAX_ENTRIES);
+        let deepest = entries.iter().map(|e| e.name.matches('/').count() + 1).max().unwrap_or(0);
+        assert!(deepest <= MAX_WALK_DEPTH, "walk went {deepest} levels deep");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_does_not_follow_a_root_symlink() {
+        let target = temp_dir("rootlink-target");
+        fs::write(target.join("inside.txt"), b"x").unwrap();
+        let link = temp_dir("rootlink").join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(walk(&link, 100).is_empty());
+        fs::remove_dir_all(link.parent().unwrap()).unwrap();
+        fs::remove_dir_all(target).unwrap();
     }
 
     #[test]

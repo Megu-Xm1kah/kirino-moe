@@ -9,18 +9,18 @@
 //! Pure Rust: `blake3` in its `pure` mode (no C compiler) and `lz4_flex` (no C library).
 
 use std::fs;
-use std::io::Read;
+use std::io::{Error, ErrorKind, Read};
 use std::path::Path;
 
 use walkdir::WalkDir;
 
-use crate::fs_scan::{is_ignored_dir, MAX_ENTRIES};
+use crate::fs_scan::{is_ignored_dir, MAX_ENTRIES, MAX_WALK_DEPTH};
 
 /// Magic and version of the compressed checkpoint format: "KMC" + version 1.
 pub const CHECKPOINT_MAGIC: u32 = 0x4B4D_4301;
 
 /// Absolute ceiling for one decompressed checkpoint, whatever cap the caller passes.
-pub const MAX_DECOMPRESSED: usize = 256 * 1024 * 1024;
+pub const MAX_DECOMPRESSED: usize = 64 * 1024 * 1024;
 
 /// Header: magic + original length.
 pub const HEADER_LEN: usize = 8;
@@ -49,27 +49,33 @@ pub fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
 }
 
 /// BLAKE3 digest of a directory manifest: every regular file below `root` (ignored folders skipped), sorted by
-/// relative path, hashed as `path length, path, size, content hash`. Bounded by `max_entries`.
+/// relative path, hashed as `path length, path, size, content hash`. Bounded by `max_entries`; an unreadable entry,
+/// a walk error or more files than the cap is an error, never a hash of a partial tree.
 pub fn hash_directory(root: &Path, max_entries: usize) -> std::io::Result<[u8; 32]> {
     let cap = max_entries.min(MAX_ENTRIES);
     let mut files: Vec<(String, u64)> = Vec::new();
-    let walker = WalkDir::new(root).follow_links(false).into_iter().filter_entry(|entry| {
-        entry.depth() == 0 || !entry.file_type().is_dir() || !is_ignored_dir(&entry.file_name().to_string_lossy())
-    });
+    let walker = WalkDir::new(root)
+        .follow_links(false)
+        .follow_root_links(false)
+        .max_depth(MAX_WALK_DEPTH)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !entry.file_type().is_dir() || !is_ignored_dir(&entry.file_name().to_string_lossy())
+        });
     for item in walker {
-        if files.len() >= cap {
-            break;
+        let item = item.map_err(|error| Error::new(ErrorKind::Other, format!("walk failed: {error}")))?;
+        // a directory at the depth cap may have children the walk could not see
+        if item.depth() >= MAX_WALK_DEPTH && item.file_type().is_dir() {
+            return Err(Error::new(ErrorKind::Other, "directory depth cap reached"));
         }
-        let item = match item {
-            Ok(item) => item,
-            Err(_) => continue,
-        };
-        let metadata = match item.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
+        let metadata = item
+            .metadata()
+            .map_err(|error| Error::new(ErrorKind::Other, format!("metadata failed: {error}")))?;
         if !metadata.is_file() {
             continue;
+        }
+        if files.len() >= cap {
+            return Err(Error::new(ErrorKind::Other, "directory entry cap reached"));
         }
         let relative = item
             .path()
@@ -106,9 +112,9 @@ pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Decompresses a block written by [`compress`]. None on a bad magic, a truncated block, a corrupt payload, or
-/// a declared size above `max_size` (itself capped at [`MAX_DECOMPRESSED`]): the allocation never exceeds the
-/// checked size, so a forged length header cannot exhaust memory.
+/// Decompresses a block written by [`compress`]. None on a bad magic, an empty payload, a truncated block, a
+/// corrupt payload, or a declared size above `max_size` (itself capped at [`MAX_DECOMPRESSED`]): the allocation
+/// never exceeds the checked size, so a forged length header cannot exhaust memory.
 pub fn decompress(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
     if data.len() < HEADER_LEN {
         return None;
@@ -118,6 +124,11 @@ pub fn decompress(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
         return None;
     }
     let declared = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
+    let payload = &data[HEADER_LEN..];
+    // nothing to decompress: reject before allocating the declared size
+    if payload.is_empty() {
+        return None;
+    }
     let cap = max_size.min(MAX_DECOMPRESSED);
     if declared > cap {
         return None;
@@ -125,8 +136,10 @@ pub fn decompress(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
     if declared == 0 {
         return Some(Vec::new());
     }
-    let mut out = vec![0u8; declared];
-    let written = lz4_flex::block::decompress_into(&data[HEADER_LEN..], &mut out).ok()?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(declared).ok()?;
+    out.resize(declared, 0);
+    let written = lz4_flex::block::decompress_into(payload, &mut out).ok()?;
     if written != declared {
         return None;
     }
@@ -193,8 +206,28 @@ mod tests {
         fs::remove_dir_all(dir.join("node_modules")).unwrap();
         fs::remove_dir_all(dir.join(".git")).unwrap();
         assert_eq!(with_ignored, hash_directory(&dir, 1000).unwrap());
-        // cap of zero files still yields a stable (empty) manifest
-        assert_eq!(hash_directory(&dir, 0).unwrap(), hash_bytes(b""));
+        // a cap that cannot hold every file is an error, not a partial manifest
+        assert!(hash_directory(&dir, 0).is_err());
+        assert!(hash_directory(&dir, 1).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn incomplete_directory_traversal_is_an_error() {
+        let dir = temp_dir("incomplete");
+        fs::write(dir.join("a"), b"a").unwrap();
+        fs::write(dir.join("b"), b"b").unwrap();
+        assert!(hash_directory(&dir, 1).is_err());
+        assert!(hash_directory(&dir, 2).is_ok());
+        // a missing root makes the walk incomplete
+        assert!(hash_directory(&dir.join("missing"), 10).is_err());
+        // so does a tree cut by the depth cap
+        let mut deep = dir.clone();
+        for i in 0..MAX_WALK_DEPTH {
+            deep = deep.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        assert!(hash_directory(&dir, 1000).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -239,5 +272,18 @@ mod tests {
     fn truncated_payload_is_rejected() {
         let packed = compress(&vec![1u8; 4096]).unwrap();
         assert!(decompress(&packed[..HEADER_LEN + 2], MAX_DECOMPRESSED).is_none());
+    }
+
+    #[test]
+    fn empty_payload_is_rejected_before_allocating() {
+        let mut header = Vec::new();
+        header.extend_from_slice(&CHECKPOINT_MAGIC.to_le_bytes());
+        header.extend_from_slice(&(1024u32).to_le_bytes());
+        assert!(decompress(&header, MAX_DECOMPRESSED).is_none());
+    }
+
+    #[test]
+    fn absolute_cap_is_sixty_four_mebibytes() {
+        assert_eq!(MAX_DECOMPRESSED, 64 * 1024 * 1024);
     }
 }

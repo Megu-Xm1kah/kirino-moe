@@ -129,13 +129,13 @@ object NativeTrajectory {
         return attachments
     }
 
-    private fun decodeSummaries(bytes: ByteArray): StepSummaries? {
+    internal fun decodeSummaries(bytes: ByteArray): StepSummaries? {
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (buffer.int != SUMMARIES_MAGIC) return null
         val lastUserStepIndex = buffer.int
         val count = buffer.int
         // every step takes at least two ints, a flag and four string lengths
-        if (count < 0 || count > bytes.size / 29) return null
+        if (count < 0 || count > bytes.size / 25) return null
         val steps = ArrayList<StepSummary>(count)
         repeat(count) {
             val position = buffer.int
