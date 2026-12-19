@@ -32,7 +32,8 @@ class FxAcpClientTest {
     @Test
     fun acpUrl_keepsAValidCustomProvider() {
         val base = "http://127.0.0.1:4196".toHttpUrlOrNull()!!
-        assertEquals("nano", fxAcpUrl(base, "NANO").queryParameter("provider"))
+        // exact case, like the bridge: a configured "NANO" is not the legacy "nano"
+        assertEquals("NANO", fxAcpUrl(base, "NANO").queryParameter("provider"))
         assertEquals("sail", fxAcpUrl(base, " sail ").queryParameter("provider"))
         // a configured custom provider is never coerced back to nano
         assertEquals("coralbricks", fxAcpUrl(base, " coralbricks ").queryParameter("provider"))
@@ -47,7 +48,8 @@ class FxAcpClientTest {
         assertEquals(listOf("nano", "sail"), FxPreferences.PROVIDERS)
         assertEquals("nano", FxPreferences.normalizeProvider(null))
         assertEquals("nano", FxPreferences.normalizeProvider(""))
-        assertEquals("sail", FxPreferences.normalizeProvider("Sail"))
+        // every valid id keeps its exact case, like the bridge's check
+        assertEquals("Sail", FxPreferences.normalizeProvider("Sail"))
         assertEquals("coralbricks", FxPreferences.normalizeProvider(" coralbricks "))
         assertEquals("nanogpt-2-custom", FxPreferences.normalizeProvider("nanogpt-2-custom"))
         // only a blank or unsafe value falls back
@@ -300,6 +302,21 @@ class FxAcpClientTest {
         // another chat, or none, is never taken over
         assertTrue(!fxIsVisibleSession("s2", "s1", "fxl_1"))
         assertTrue(!fxIsVisibleSession(null, "s1", "fxl_1"))
+    }
+
+    @Test
+    fun providerAliases_shareOnePreferenceKeyAndKeepCase() {
+        // the exact legacy names are the only aliases; any other id keeps its case
+        assertEquals("nano", FxPreferences.normalizeProvider("nano"))
+        assertEquals("sail", FxPreferences.normalizeProvider("sail"))
+        assertEquals("NANO", FxPreferences.normalizeProvider("NANO"))
+        assertEquals("Sail", FxPreferences.normalizeProvider("Sail"))
+        assertEquals("Others", FxPreferences.normalizeProvider(" Others "))
+        // nano and nanogpt-custom are one provider for the saved model, effort and options
+        assertEquals("nanogpt-custom", FxPreferences.canonicalProvider("nano"))
+        assertEquals("nanogpt-custom", FxPreferences.canonicalProvider("nanogpt-custom"))
+        assertEquals("sail", FxPreferences.canonicalProvider("sail"))
+        assertEquals("Others", FxPreferences.canonicalProvider("Others"))
     }
 
     @Test

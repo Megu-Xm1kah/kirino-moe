@@ -53,6 +53,10 @@ const (
 	// reading must not hold the connection forever. A write that times out may
 	// leave half an object in the pipe, so the connection ends.
 	stdinWriteWait = 30 * time.Second
+
+	// maxSettingsBytes caps fx's settings file: it is a small config, and the
+	// bridge must never read an unbounded file into memory.
+	maxSettingsBytes = 4 << 20
 )
 
 // terminateGrace is how long the process group gets at each step of a stop:
@@ -188,19 +192,29 @@ func (m *Manager) settingsPath() string {
 	return filepath.Join(dir, "settings.json")
 }
 
-// readSettings reads fx's settings file. A missing or unreadable one is an
-// empty config: the legacy providers still work.
+// readSettings reads fx's settings file, at most maxSettingsBytes of it. A
+// missing, unreadable, oversized or malformed file is an empty config (a
+// partially decoded one is discarded too): the legacy providers still work.
 func (m *Manager) readSettings() fxSettings {
-	settings := fxSettings{}
+	none := fxSettings{}
 	path := m.settingsPath()
 	if path == "" {
-		return settings
+		return none
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return settings
+		return none
 	}
-	_ = json.Unmarshal(raw, &settings)
+	defer func() { _ = f.Close() }()
+	// one byte past the cap tells an oversized file apart from one exactly at it
+	raw, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil || len(raw) > maxSettingsBytes {
+		return none
+	}
+	settings := fxSettings{}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return none
+	}
 	return settings
 }
 
@@ -266,8 +280,9 @@ func (m *Manager) providerList() []fxProviderInfo {
 	return list
 }
 
-// allowedProvider: the legacy names always, any other only when fx's config
-// currently names it and its shape is safe for fx-ds's argv.
+// allowedProvider: the exact legacy names always, any other only when fx's
+// config names it exactly (ids are case-sensitive, so a configured "Others"
+// is never reached as "others") and its shape is safe for fx-ds's argv.
 func (m *Manager) allowedProvider(id string) bool {
 	if id == providerNano || id == providerSail {
 		return true

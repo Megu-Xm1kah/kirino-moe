@@ -110,8 +110,12 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     /** Whether a bridge can be dialed at all (a remote instance needs a configured Box). */
     fun isBridgeConfigured(): Boolean = bridgeUrl().isNotBlank()
 
-    // the old global slots move to the provider that was current before any flow reads them
-    init { migrateLegacyChoices() }
+    // the old global slots move to the provider that was current, and the legacy provider
+    // aliases share one slot, before any flow reads them
+    init {
+        migrateLegacyChoices()
+        migrateProviderAliases()
+    }
 
     private val _provider = MutableStateFlow(normalizeProvider(prefs.getString(KEY_PROVIDER, null)))
     /** The provider new fx processes run with: any provider the bridge lists, [PROVIDER_NANO] by default. */
@@ -135,12 +139,12 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     fun setModel(id: String) {
         val value = id.trim()
-        prefs.edit().putString(KEY_MODEL_PREFIX + currentProvider(), value).apply()
+        prefs.edit().putString(KEY_MODEL_PREFIX + canonicalProvider(currentProvider()), value).apply()
         _model.value = value
     }
 
     /** The model saved for the current provider, read live (a model id belongs to one provider). */
-    fun currentModel(): String = prefs.getString(KEY_MODEL_PREFIX + currentProvider(), "").orEmpty()
+    fun currentModel(): String = prefs.getString(KEY_MODEL_PREFIX + canonicalProvider(currentProvider()), "").orEmpty()
 
     private val _effort = MutableStateFlow(currentEffort())
     /**
@@ -151,12 +155,12 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     fun setEffort(effort: String) {
         val value = normalizeEffort(effort)
-        prefs.edit().putString(KEY_EFFORT_PREFIX + currentProvider(), value).apply()
+        prefs.edit().putString(KEY_EFFORT_PREFIX + canonicalProvider(currentProvider()), value).apply()
         _effort.value = value
     }
 
     /** The effort saved for the current provider, read live (see [currentModel]). */
-    fun currentEffort(): String = normalizeEffort(prefs.getString(KEY_EFFORT_PREFIX + currentProvider(), null))
+    fun currentEffort(): String = normalizeEffort(prefs.getString(KEY_EFFORT_PREFIX + canonicalProvider(currentProvider()), null))
 
     private val _speed = MutableStateFlow(currentSpeed())
     /**
@@ -192,7 +196,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
 
     /** One-time move of the old global model/effort slots to the provider that was current. */
     private fun migrateLegacyChoices() {
-        val provider = normalizeProvider(prefs.getString(KEY_PROVIDER, null))
+        val provider = canonicalProvider(prefs.getString(KEY_PROVIDER, null))
         val legacyModel = prefs.getString(KEY_MODEL, null)
         val legacyEffort = prefs.getString(KEY_EFFORT, null)
         if (legacyModel == null && legacyEffort == null) return
@@ -201,6 +205,26 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         if (legacyEffort != null && !prefs.contains(KEY_EFFORT_PREFIX + provider)) edit.putString(KEY_EFFORT_PREFIX + provider, legacyEffort)
         // the global slots are gone: another provider can never inherit them
         edit.remove(KEY_MODEL).remove(KEY_EFFORT).apply()
+    }
+
+    /**
+     * [PROVIDER_NANO] is the legacy alias of [PROVIDER_NANO_TARGET]: their model, effort and option
+     * list move to the one canonical key, so switching between the two names keeps them.
+     */
+    private fun migrateProviderAliases() {
+        val legacy = PROVIDER_NANO
+        val canonical = canonicalProvider(legacy)
+        if (legacy == canonical) return
+        val edit = prefs.edit()
+        var moved = false
+        for (prefix in listOf(KEY_MODEL_PREFIX, KEY_EFFORT_PREFIX, KEY_CONFIG_PREFIX)) {
+            val value = prefs.getString(prefix + legacy, null) ?: continue
+            // the canonical slot wins when both exist
+            if (!prefs.contains(prefix + canonical)) edit.putString(prefix + canonical, value)
+            edit.remove(prefix + legacy)
+            moved = true
+        }
+        if (moved) edit.apply()
     }
 
     // ---- the last option list a provider advertised (the picker before any session exists)
@@ -213,7 +237,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
      * `session/options`, so this cache is what fills the model picker of a chat before its first message.
      */
     fun cachedConfig(provider: String = currentProvider()): List<FxConfigOption> {
-        val key = normalizeProvider(provider)
+        val key = canonicalProvider(provider)
         synchronized(configLock) {
             cachedConfigs[key]?.let { return it }
             val raw = prefs.getString(KEY_CONFIG_PREFIX + key, null) ?: return emptyList()
@@ -228,7 +252,7 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
     /** Remembers a session's options for the next chat on [provider] (lists are provider-specific). */
     fun saveConfig(provider: String, options: List<FxConfigOption>) {
         if (options.isEmpty()) return
-        val key = normalizeProvider(provider)
+        val key = canonicalProvider(provider)
         synchronized(configLock) { cachedConfigs[key] = options }
         val raw = FxJson.encodeToString(ListSerializer(FxConfigOption.serializer()), options)
         prefs.edit().putString(KEY_CONFIG_PREFIX + key, raw).apply()
@@ -297,18 +321,22 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         }
 
         /**
-         * The provider as fx-ds gets it: trimmed and of the bridge's safe shape, so a valid custom id like
-         * `coralbricks` or `nanogpt-2-custom` stays what it is (never coerced back to nano). Only a blank or
-         * unsafe value falls back to [PROVIDER_NANO]; the legacy names keep their lowercase spelling.
+         * The provider as fx-ds gets it: trimmed and of the bridge's safe shape. Every valid id keeps its
+         * exact case, like the bridge's own check (a configured `Others` or `NANO` is never folded into
+         * `others` / `nano`); only a blank or unsafe value falls back to [PROVIDER_NANO].
          */
         fun normalizeProvider(value: String?): String {
             val v = value?.trim().orEmpty()
-            if (!PROVIDER_ID.matches(v)) return PROVIDER_NANO
-            return when {
-                v.equals(PROVIDER_NANO, ignoreCase = true) -> PROVIDER_NANO
-                v.equals(PROVIDER_SAIL, ignoreCase = true) -> PROVIDER_SAIL
-                else -> v
-            }
+            return if (PROVIDER_ID.matches(v)) v else PROVIDER_NANO
+        }
+
+        /**
+         * The key a provider's saved model, effort and cached options live under: [PROVIDER_NANO] is the
+         * legacy alias of [PROVIDER_NANO_TARGET], so both names read and write the same slot.
+         */
+        fun canonicalProvider(value: String?): String {
+            val id = normalizeProvider(value)
+            return if (id == PROVIDER_NANO) PROVIDER_NANO_TARGET else id
         }
 
         fun normalizeMode(value: String?): String {

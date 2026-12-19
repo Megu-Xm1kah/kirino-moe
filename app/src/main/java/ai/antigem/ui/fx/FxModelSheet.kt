@@ -86,6 +86,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
     val selected by backend.selectedModelId.collectAsState()
     val provider by backend.provider.collectAsState()
     val providers by backend.availableProviders.collectAsState()
+    val showingDefaultModel by backend.isShowingDefaultModel.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
     val busy by backend.isCurrentChatActivelyRunning.collectAsState()
     val saved by backend.prefs.model.collectAsState()
@@ -102,10 +103,18 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()
         ) {
+            val currentProvider = fxCanonicalProvider(provider, providers)
+            // before a session advertises its own options the list holds one synthetic default:
+            // the provider's real count comes from the bridge instead
+            val currentCount = if (showingDefaultModel) {
+                providers.firstOrNull { it.id == currentProvider }?.models?.size ?: 0
+            } else {
+                models.size
+            }
             AgentSheetHeader(
                 AgentKind.FX,
                 title = L.common.selectModel,
-                detail = if (models.isNotEmpty()) L.fx.sheet.modelsCount(models.size) else fxProviderLabel(provider, providers),
+                detail = if (currentCount > 0) L.fx.sheet.modelsCount(currentCount) else fxProviderLabel(provider, providers),
                 refreshing = refreshing,
                 onRefresh = { backend.refreshModels(reload = true) }
             )
@@ -127,13 +136,12 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            val currentProvider = fxCanonicalProvider(provider, providers)
             val chips = fxProviderChoices(providers).map { info ->
                 ProviderChip(
                     key = info.id,
                     label = fxProviderLabel(info.id, providers),
                     // the open process's live list is exact; another provider shows what fx's config names
-                    count = if (info.id == currentProvider && models.isNotEmpty()) models.size else info.models.size,
+                    count = if (info.id == currentProvider) currentCount else info.models.size,
                     hasCurrent = info.id == currentProvider && models.any { it.id == selected }
                 )
             }
@@ -473,7 +481,7 @@ internal fun fxProviderChoices(providers: List<FxProviderInfo>): List<FxProvider
 internal fun fxCanonicalProvider(provider: String, providers: List<FxProviderInfo>): String {
     val id = FxPreferences.normalizeProvider(provider)
     return if (id == FxPreferences.PROVIDER_NANO && providers.any { it.id == FxPreferences.PROVIDER_NANO_TARGET }) {
-        FxPreferences.PROVIDER_NANO_TARGET
+        FxPreferences.canonicalProvider(id)
     } else {
         id
     }

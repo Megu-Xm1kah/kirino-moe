@@ -165,6 +165,50 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
 	}
 }
 
+func TestOversizedSettingsAreIgnored(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FX_HOME", "")
+	dir := filepath.Join(home, ".fx")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// valid JSON, one byte past the cap: only the size check can reject it
+	body := `{"providers":{"coralbricks":{"model_metadata":{}}},"padding":"` +
+		strings.Repeat("a", maxSettingsBytes) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(home, "")
+	srv := testServer(t, m)
+
+	resp, err := http.Get(srv.URL + "/api/fx/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if strings.Contains(string(answer), "coralbricks") {
+		t.Fatalf("the oversized config was parsed: %s", answer)
+	}
+	for _, id := range []string{`"id":"nano"`, `"id":"sail"`} {
+		if !strings.Contains(string(answer), id) {
+			t.Errorf("body %s lacks %s", answer, id)
+		}
+	}
+	// and a provider only that file named cannot run
+	acp, err := http.Get(srv.URL + "/api/fx/acp?provider=coralbricks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = acp.Body.Close()
+	if acp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("acp status = %d, want 400", acp.StatusCode)
+	}
+}
+
 func TestProvidersEndpointWithoutConfigKeepsLegacyNames(t *testing.T) {
 	m := NewManager(t.TempDir(), "")
 	srv := testServer(t, m)
@@ -186,7 +230,7 @@ func TestProvidersEndpointWithoutConfigKeepsLegacyNames(t *testing.T) {
 
 func TestConfiguredProviderRunsOnAcp(t *testing.T) {
 	home := t.TempDir()
-	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{"coral/model-a":{}}},"a.b-c_d":{"model_metadata":{}}}}`)
+	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{"coral/model-a":{}}},"a.b-c_d":{"model_metadata":{}},"Others":{"model_metadata":{}}}}`)
 	argsFile := filepath.Join(t.TempDir(), "args")
 	t.Setenv("FX_TEST_ARGS", argsFile)
 	m := NewManager(home, "")
@@ -194,7 +238,8 @@ func TestConfiguredProviderRunsOnAcp(t *testing.T) {
 while IFS= read -r line; do :; done
 `)
 	srv := testServer(t, m)
-	for _, provider := range []string{"coralbricks", "a.b-c_d"} {
+	// a configured id keeps its exact case all the way to fx-ds's argv
+	for _, provider := range []string{"coralbricks", "a.b-c_d", "Others"} {
 		_ = dial(t, srv, "?provider="+provider, nil).Close()
 		if args := string(waitFile(t, argsFile, 5*time.Second)); args != provider+"\nacp\n--ask\n" {
 			t.Fatalf("%s: launcher args = %q", provider, args)
@@ -205,13 +250,16 @@ while IFS= read -r line; do :; done
 
 func TestProviderIDIsStrict(t *testing.T) {
 	home := t.TempDir()
-	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{}}}}`)
+	writeFxSettings(t, home, `{"providers":{"coralbricks":{"model_metadata":{}},"Others":{"model_metadata":{}}}}`)
 	m := NewManager(home, "")
 	srv := testServer(t, m)
 	for _, query := range []string{
 		"?provider=",
 		"?provider=other",
 		"?provider=NANO",
+		// ids are case-sensitive: "Others" is configured, "others" and "OTHERS" are not
+		"?provider=others",
+		"?provider=OTHERS",
 		"?provider=--flag",
 		"?provider=../etc",
 		"?provider=bad%20id",

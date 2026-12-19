@@ -260,7 +260,8 @@ class FxChatBackend(
      */
     fun setProvider(value: String) {
         val next = FxPreferences.normalizeProvider(value)
-        val changed = prefs.currentProvider() != next
+        // nano and nanogpt-custom are one provider: no reconnect for a different name of it
+        val changed = FxPreferences.canonicalProvider(prefs.currentProvider()) != FxPreferences.canonicalProvider(next)
         prefs.setProvider(next)
         // the picker follows at once (each provider has its own model and effort), even when another
         // instance already saved the switch
@@ -298,6 +299,12 @@ class FxChatBackend(
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    private val _isShowingDefaultModel = MutableStateFlow(false)
+    /**
+     * Whether [availableModels] is only the pinned default model, before a session advertised its own
+     * options: the pickers then show the provider's real count from the bridge, not this one entry.
+     */
+    val isShowingDefaultModel: StateFlow<Boolean> = _isShowingDefaultModel.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
@@ -510,6 +517,7 @@ class FxChatBackend(
                 _modes.value = emptyList()
                 _modeId.value = ""
                 _availableModels.value = emptyList()
+                _isShowingDefaultModel.value = false
                 _efforts.value = emptyList()
                 // a reply already queued but not settled must not wait forever once its collector is replaced
                 client.failUnsettled("The fx connection was replaced")
@@ -1132,6 +1140,7 @@ class FxChatBackend(
         _availableModels.value = model?.options.orEmpty().map {
             AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
         }
+        _isShowingDefaultModel.value = false
         if (model != null && model.currentValue.isNotBlank()) _selectedModelId.value = model.currentValue
         val effort = effortOption(options)
         _efforts.value = effort?.options.orEmpty().map { it.value }
@@ -1157,6 +1166,8 @@ class FxChatBackend(
             // a real model, never a placeholder: the pinned launcher default when nothing was picked
             val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider(), _availableProviders.value) }
             _availableModels.value = listOf(AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model))
+            // one synthetic entry: the sheet shows the provider's real count from the bridge instead
+            _isShowingDefaultModel.value = true
             _selectedModelId.value = model
             _efforts.value = emptyList()
             // each provider keeps its own effort: the pill must follow the provider that was just picked
@@ -1171,6 +1182,7 @@ class FxChatBackend(
         _availableModels.value = model?.options.orEmpty().map {
             AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
         }
+        _isShowingDefaultModel.value = false
         model?.currentValue?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
         val effort = effortOption(options)
         _efforts.value = effort?.options.orEmpty().map { it.value }
