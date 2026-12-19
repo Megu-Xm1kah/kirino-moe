@@ -9,21 +9,32 @@
 //! - `search`: fuzzy and substring ranking on `nucleo-matcher` (Phase 5).
 //! - `scrub`: secret scrubbing and safety command matching (Phase 10).
 //! - `recall`: hybrid BM25 + cosine ranking (Phase 11).
+//! - `fs_scan`: directory listing/walking and text/binary probing (Phase 6).
+//! - `term_grid`: VT100 screen grid with bounded scrollback on `vte` (Phase 7).
+//! - `git`: pure-Rust `.git` HEAD/refs/index reader (Phase 8).
+//! - `checkpoint`: `blake3` hashing and size-checked LZ4 compression (Phase 9).
+//! - `image_shrink`: bounded RGBA8888 downscaling (Phase 12).
 //!
 //! Every JNI entry point catches panics and returns null / 0: native code never unwinds into the JVM, and the
 //! Kotlin bridge falls back to its own implementation.
 
+pub mod checkpoint;
 pub mod diff;
+pub mod fs_scan;
+pub mod git;
 pub mod highlight;
+pub mod image_shrink;
 pub mod inline;
 pub mod markdown;
 pub mod recall;
 pub mod scrub;
 pub mod search;
+pub mod term_grid;
 pub mod tmux;
 pub mod trajectory;
 pub mod wire;
 
+pub use fs_scan::{Entry, Probe};
 pub use markdown::{parse_markdown_blocks, RawBlock};
 pub use wire::{encode_blocks, MAGIC};
 
@@ -32,6 +43,7 @@ use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -512,6 +524,439 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeRecall_nativeRecall
         };
         match recall::parse_and_rank(&json) {
             Some(hits) => byte_array_or_null(&env, &recall::encode_hits(&hits)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// File scanning and probing
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeFsScan.nativeListDir(path: String, maxEntries: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeFsScan_nativeListDir(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    max_entries: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path: String = match env.get_string(&path) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        match fs_scan::list_dir(Path::new(&path), max_entries.max(0) as usize) {
+            Ok(entries) => byte_array_or_null(&env, &fs_scan::encode_entries(fs_scan::LIST_MAGIC, &entries)),
+            Err(_) => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeFsScan.nativeWalk(root: String, maxEntries: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeFsScan_nativeWalk(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    root: JString<'_>,
+    max_entries: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let root: String = match env.get_string(&root) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let entries = fs_scan::walk(Path::new(&root), max_entries.max(0) as usize);
+        byte_array_or_null(&env, &fs_scan::encode_entries(fs_scan::WALK_MAGIC, &entries))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeFsScan.nativeProbeBytes(input: ByteArray, offset: Int, length: Int): Int` (-1 failure, 0 binary, 1 text)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeFsScan_nativeProbeBytes(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input: JByteArray<'_>,
+    offset: jint,
+    length: jint,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return -1,
+        };
+        if offset < 0 || length < 0 {
+            return -1;
+        }
+        let start = offset as usize;
+        let end = match start.checked_add(length as usize) {
+            Some(end) if end <= bytes.len() => end,
+            _ => return -1,
+        };
+        fs_scan::probe_sample(&bytes[start..end]).as_int()
+    }));
+    outcome.unwrap_or(-1)
+}
+
+/// `NativeFsScan.nativeProbeFile(path: String): Int` (-1 failure, 0 binary, 1 text)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeFsScan_nativeProbeFile(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path: String = match env.get_string(&path) {
+            Ok(text) => text.into(),
+            Err(_) => return -1,
+        };
+        match fs_scan::probe_file(Path::new(&path)) {
+            Ok(probe) => probe.as_int(),
+            Err(_) => -1,
+        }
+    }));
+    outcome.unwrap_or(-1)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Terminal grids: one bounded engine per handle, created by Kotlin and destroyed by it
+// ---------------------------------------------------------------------------------------------------------------
+
+/// How many terminal grids may exist at once; the oldest handles must be destroyed by Kotlin.
+const MAX_TERM_HANDLES: usize = 8;
+
+fn term_grids() -> &'static Mutex<HashMap<i64, term_grid::TermGrid>> {
+    static GRIDS: OnceLock<Mutex<HashMap<i64, term_grid::TermGrid>>> = OnceLock::new();
+    GRIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A poisoned lock still holds valid grids: recover the map instead of failing the call.
+fn lock_term_grids() -> MutexGuard<'static, HashMap<i64, term_grid::TermGrid>> {
+    term_grids().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// `NativeTermGrid.nativeCreate(cols: Int, rows: Int, scrollback: Int): Long` (0 when it cannot be created)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTermGrid_nativeCreate(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    cols: jint,
+    rows: jint,
+    scrollback: jint,
+) -> jlong {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        if cols <= 0 || rows <= 0 {
+            return 0;
+        }
+        let mut grids = lock_term_grids();
+        if grids.len() >= MAX_TERM_HANDLES {
+            return 0;
+        }
+        match term_grid::TermGrid::new(cols as usize, rows as usize, scrollback.max(0) as usize) {
+            Some(grid) => {
+                let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+                grids.insert(handle, grid);
+                handle
+            }
+            None => 0,
+        }
+    }));
+    outcome.unwrap_or(0)
+}
+
+/// `NativeTermGrid.nativeFeed(handle: Long, input: ByteArray): Boolean`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTermGrid_nativeFeed(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    input: JByteArray<'_>,
+) -> jboolean {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return 0,
+        };
+        match lock_term_grids().get_mut(&handle) {
+            Some(grid) => {
+                grid.feed(&bytes);
+                1
+            }
+            None => 0,
+        }
+    }));
+    outcome.unwrap_or(0)
+}
+
+/// `NativeTermGrid.nativeResize(handle: Long, cols: Int, rows: Int): Boolean`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTermGrid_nativeResize(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    cols: jint,
+    rows: jint,
+) -> jboolean {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        if cols <= 0 || rows <= 0 {
+            return 0;
+        }
+        match lock_term_grids().get_mut(&handle) {
+            Some(grid) => {
+                grid.resize(cols as usize, rows as usize);
+                1
+            }
+            None => 0,
+        }
+    }));
+    outcome.unwrap_or(0)
+}
+
+/// `NativeTermGrid.nativeSnapshot(handle: Long): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTermGrid_nativeSnapshot(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let snapshot = match lock_term_grids().get(&handle) {
+            Some(grid) => grid.snapshot(),
+            None => return ptr::null_mut(),
+        };
+        byte_array_or_null(&env, &snapshot)
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeTermGrid.nativeDestroy(handle: Long)`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTermGrid_nativeDestroy(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        lock_term_grids().remove(&handle);
+    }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Git
+// ---------------------------------------------------------------------------------------------------------------
+
+fn git_path(env: &mut JNIEnv<'_>, path: &JString<'_>) -> Option<String> {
+    env.get_string(path).ok().map(Into::into)
+}
+
+/// `NativeGit.nativeRepoRoot(path: String): String?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeGit_nativeRepoRoot(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path = match git_path(&mut env, &path) {
+            Some(path) => path,
+            None => return ptr::null_mut(),
+        };
+        match git::find_repo_root(Path::new(&path)) {
+            Some(root) => string_or_null(&env, &root.to_string_lossy()),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeGit.nativeHead(path: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeGit_nativeHead(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path = match git_path(&mut env, &path) {
+            Some(path) => path,
+            None => return ptr::null_mut(),
+        };
+        let git_dir = match git::find_git_dir(Path::new(&path)) {
+            Some(dir) => dir,
+            None => return ptr::null_mut(),
+        };
+        match git::read_head(&git_dir) {
+            Some(head) => byte_array_or_null(&env, &git::encode_head(&head)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeGit.nativeIndex(path: String, maxEntries: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeGit_nativeIndex(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    max_entries: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path = match git_path(&mut env, &path) {
+            Some(path) => path,
+            None => return ptr::null_mut(),
+        };
+        let git_dir = match git::find_git_dir(Path::new(&path)) {
+            Some(dir) => dir,
+            None => return ptr::null_mut(),
+        };
+        match git::read_index(&git_dir, max_entries.max(0) as usize) {
+            Some(entries) => byte_array_or_null(&env, &git::encode_index(&entries)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Checkpoints
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeCheckpoint.nativeHashBytes(input: ByteArray): ByteArray?` (32 raw bytes)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeHashBytes(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input: JByteArray<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return ptr::null_mut(),
+        };
+        byte_array_or_null(&env, &checkpoint::hash_bytes(&bytes))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeCheckpoint.nativeHashFile(path: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeHashFile(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path: String = match env.get_string(&path) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        match checkpoint::hash_file(Path::new(&path)) {
+            Ok(hash) => byte_array_or_null(&env, &hash),
+            Err(_) => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeCheckpoint.nativeHashDirectory(path: String, maxEntries: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeHashDirectory(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    path: JString<'_>,
+    max_entries: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let path: String = match env.get_string(&path) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        match checkpoint::hash_directory(Path::new(&path), max_entries.max(0) as usize) {
+            Ok(hash) => byte_array_or_null(&env, &hash),
+            Err(_) => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeCheckpoint.nativeCompress(input: ByteArray): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeCompress(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input: JByteArray<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return ptr::null_mut(),
+        };
+        match checkpoint::compress(&bytes) {
+            Some(packed) => byte_array_or_null(&env, &packed),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeCheckpoint.nativeDecompress(input: ByteArray, maxSize: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeDecompress(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input: JByteArray<'_>,
+    max_size: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return ptr::null_mut(),
+        };
+        match checkpoint::decompress(&bytes, max_size.max(0) as usize) {
+            Some(data) => byte_array_or_null(&env, &data),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Image downscaling
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeImageShrink.nativeDownscale(input: ByteArray, srcWidth: Int, srcHeight: Int, dstWidth: Int,
+/// dstHeight: Int, filter: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeImageShrink_nativeDownscale(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    input: JByteArray<'_>,
+    src_width: jint,
+    src_height: jint,
+    dst_width: jint,
+    dst_height: jint,
+    filter: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let bytes = match env.convert_byte_array(&input) {
+            Ok(bytes) => bytes,
+            Err(_) => return ptr::null_mut(),
+        };
+        let (sw, sh, dw, dh) = match (
+            u32::try_from(src_width),
+            u32::try_from(src_height),
+            u32::try_from(dst_width),
+            u32::try_from(dst_height),
+        ) {
+            (Ok(sw), Ok(sh), Ok(dw), Ok(dh)) => (sw, sh, dw, dh),
+            _ => return ptr::null_mut(),
+        };
+        match image_shrink::downscale(&bytes, sw, sh, dw, dh, filter as u8) {
+            Some(scaled) => byte_array_or_null(&env, &scaled),
             None => ptr::null_mut(),
         }
     }));

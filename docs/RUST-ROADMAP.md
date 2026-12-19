@@ -10,6 +10,26 @@ Kirino splits cleanly into three layers:
 - **Go (`agy_ide_bridge/`, ~65k lines):** Local and remote HTTP/WebSocket daemon, PTY/terminal plumbing, and child-process harness orchestration. Already compiled native code and mostly I/O bound.
 - **Rust (`rust/kirino-core/`, single `libkirino_core.so`):** Pure-data CPU and allocation hot paths behind the Android UI (parsing, tokenizing, diffing, and search).
 
+## Status
+
+Last updated 2026-12-19. Every phase has a pure-Rust core in `rust/kirino-core`; each JNI bridge falls back to
+Kotlin when `libkirino_core.so` is missing (32-bit phones, host tests).
+
+| Phase | Rust | Status |
+| --- | --- | --- |
+| 1 Markdown blocks | `markdown.rs`, `wire.rs` | Landed; streaming block reuse in progress |
+| 2 Inline + highlighter | `inline.rs`, `highlight.rs` | Landed |
+| 3 Trajectories | `trajectory.rs` | Landed |
+| 4 Terminal bytes + diff | `tmux.rs`, `diff.rs` | Landed |
+| 5 Search ranking | `search.rs` | Landed |
+| 6 File scanner/prober | `fs_scan.rs` | Landed |
+| 7 VT100 grid | `term_grid.rs` | Landed |
+| 8 Git reader | `git.rs` | Landed |
+| 9 Checkpoint hashing | `checkpoint.rs` | Landed (`blake3` + LZ4) |
+| 10 Secret scrubber | `scrub.rs` | Landed |
+| 11 Hybrid recall | `recall.rs` | Landed |
+| 12 Image downscaler | `image_shrink.rs` | Landed |
+
 ## Architectural rules
 
 1. **One `.so`, many modules:** Keep all native engines in `rust/kirino-core` (`crate-type = ["cdylib", "rlib"]`) with `opt-level = "s"`, `lto = true`, `codegen-units = 1`, and `strip = true`. This avoids duplicating the Rust standard library across multiple native libraries and keeps APK growth around 150 to 300 KB.
@@ -29,7 +49,7 @@ These are proposed experiments. No phone timings have been recorded here yet.
 
 ## Prioritized phases
 
-### Phase 1: Block Markdown parser (`src/markdown.rs`, `src/wire.rs`) [In progress]
+### Phase 1: Block Markdown parser (`src/markdown.rs`, `src/wire.rs`) [Landed; streaming reuse in progress]
 
 - **Target:** `parseMarkdownBlocks`, `resolveFootnotes`, `parseDetailsAt`, `groupAppFiles`, and `parseTable` in `app/src/main/java/ai/antigem/ui/components/MarkdownContent.kt` (4,089 lines, 64 `Regex(` definitions).
 - **Current cost:** `ChatFeedCache.parseStreaming` reuses the last result when message ID, text and tool calls match. When text grows it parses the whole reply again. Even when Rust scans borrowed text, `src/lib.rs` converts the input to an owned string and copies the encoded result into an Android byte array.

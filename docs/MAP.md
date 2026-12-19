@@ -292,18 +292,17 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 
 ## Rust core (`rust/kirino-core`)
 
-- `rust/kirino-core/Cargo.toml` — `kirino_core` (`cdylib` + `rlib`), builds `libkirino_core.so` via `buildKirinoCoreRust` in `app/build.gradle.kts`.
-- `rust/kirino-core/src/lib.rs` — panic-safe JNI entry points (`NativeMarkdown`, `NativeHighlight` handles, `NativeTmux`, `NativeDiff`).
-- `rust/kirino-core/src/markdown.rs` — block Markdown parser mirroring `MarkdownContent.kt` (`parseMarkdownBlocks`).
-- `rust/kirino-core/src/wire.rs` — versioned little-endian binary wire encoder (`0x4B4D4401`) and round-trip tests.
-- `rust/kirino-core/src/inline.rs` — inline Markdown tokenizer mirroring `INLINE_MARKDOWN_PATTERN` (`0x4B4D4901`), UTF-16 spans.
-- `rust/kirino-core/src/highlight.rs` — IDE syntax highlighter mirroring `CodeSyntaxHighlighter.kt` (`0x4B4D4801`), incremental line states, UTF-16 spans.
-- `rust/kirino-core/src/tmux.rs` — `TmuxControlParser.kt` byte helpers: octal decode, hex encode, screen-title strip.
-- `rust/kirino-core/src/diff.rs` — Patience/Myers line and Unicode-word diffs on `similar` (`0x4B444601`).
+- `rust/kirino-core/Cargo.toml` — `kirino_core` (`cdylib` + `rlib`), pure-Rust dependencies only (no C `*-sys` crates), builds `libkirino_core.so` via `buildKirinoCoreRust` in `app/build.gradle.kts`.
+- `rust/kirino-core/src/lib.rs` — panic-safe JNI entry points for every `Native*` bridge, plus the bounded terminal-grid handle registry.
+- `rust/kirino-core/src/markdown.rs` / `wire.rs` — block Markdown parser mirroring `MarkdownContent.kt` and its versioned little-endian wire encoder (`0x4B4D4401`).
+- `rust/kirino-core/src/inline.rs` / `highlight.rs` — inline Markdown spans (`0x4B4D4901`) and the incremental IDE highlighter (`0x4B4D4801`), UTF-16 spans.
+- `rust/kirino-core/src/tmux.rs` / `diff.rs` / `trajectory.rs` / `search.rs` / `scrub.rs` / `recall.rs` — terminal byte helpers, line/word diffs (`similar`), trajectory parsing, fuzzy search (`nucleo-matcher`), secret scrubbing and hybrid BM25 + cosine recall.
+- `rust/kirino-core/src/fs_scan.rs` / `term_grid.rs` / `git.rs` / `checkpoint.rs` / `image_shrink.rs` — Wave 3: bounded file walk/probe, VT100 grid on `vte` with capped scrollback, in-process `.git` HEAD/refs/index reader, `blake3` + LZ4 checkpoints and the RGBA downscaler.
 - `app/src/main/java/ai/antigem/data/nativecore/KirinoCoreLib.kt` — one `System.loadLibrary("kirino_core")` for every bridge.
-- `app/src/main/java/ai/antigem/data/nativecore/NativeMarkdown.kt` — block and inline span wire decoders, Kotlin fallback bridge.
-- `app/src/main/java/ai/antigem/data/nativecore/NativeHighlight.kt` / `NativeTmux.kt` / `NativeDiff.kt` — JNI bridges with null-on-failure and Kotlin fallbacks.
-- `docs/RUST-ROADMAP.md` — 12-phase Rust core roadmap, architecture rules, and streaming benchmark checks.
+- `app/src/main/java/ai/antigem/data/nativecore/NativeMarkdown.kt` / `NativeHighlight.kt` / `NativeTmux.kt` / `NativeDiff.kt` / `NativeTrajectory.kt` / `NativeSearch.kt` / `NativeScrub.kt` / `NativeRecall.kt` — wire decoders with null-on-failure and Kotlin fallbacks.
+- `app/src/main/java/ai/antigem/data/nativecore/NativeFsScan.kt` / `NativeTermGrid.kt` / `NativeGit.kt` / `NativeCheckpoint.kt` / `NativeImageShrink.kt` — Wave 3 bridges: bounded decoders, handle-based terminal grid, Kotlin fallback.
+- `app/src/main/java/ai/antigem/data/files/FileProbe.kt` — text/binary probe through `NativeFsScan.probeBytes`, with the Kotlin rule kept as fallback.
+- `docs/RUST-ROADMAP.md` — 12-phase Rust core roadmap, architecture rules, streaming benchmark checks and current status.
 
 ## Flow entry points
 

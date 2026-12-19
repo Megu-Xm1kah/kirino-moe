@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import ai.antigem.i18n.L
+import ai.antigem.data.nativecore.NativeFsScan
 
 /**
  * Works out what a tapped file path is before opening it: a folder, a missing file, text (opens in the editor) or
@@ -62,6 +63,13 @@ object FileProbe {
             }
             n
         }
+        // The native prober applies this exact rule; null (library missing, host tests) falls back to Kotlin.
+        NativeFsScan.probeBytes(buf, 0, read)?.let { return it }
+        return looksLikeText(buf, read)
+    }
+
+    /** The Kotlin fallback, byte for byte the rule of `fs_scan::probe_sample`. */
+    private fun looksLikeText(buf: ByteArray, read: Int): Boolean {
         if (read == 0) return true
         val truncated = read > SAMPLE
         val n = minOf(read, SAMPLE)
