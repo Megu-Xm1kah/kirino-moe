@@ -1749,7 +1749,7 @@ class OpenCodeChatBackend(
             turnStartedAt[sid] = System.nanoTime()
             startWatchdog(sid)
         }
-        if (type == "session.execution.succeeded" || type == "session.execution.failed" || type == "session.execution.interrupted") {
+        if (type == "session.execution.succeeded" || type == "session.execution.failed" || type == "session.execution.interrupted" || type == "session.idle") {
             watchdogJobs.remove(sid)?.cancel()
         }
         val transcript = transcriptOf(sid)
@@ -1768,7 +1768,7 @@ class OpenCodeChatBackend(
             return
         }
         when (type) {
-            "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> {
+            "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.idle" -> {
                 emitNow()
                 if (type == "session.execution.succeeded") titleIfMissing(sid)
                 onTurnFinished()
@@ -1815,7 +1815,10 @@ class OpenCodeChatBackend(
         val id = attachedId ?: return
         val scope = attachedScope
         // a late answer from another box (or an older attachment) never reaches the cache or the UI
-        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) return
+        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) {
+            if (!transcript.isTurnActive) _isStreaming.value = false
+            return
+        }
         val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
         _messages.value = list
         // stale-while-revalidate: a Box chat opened again draws this at once (an empty answer drops it)
