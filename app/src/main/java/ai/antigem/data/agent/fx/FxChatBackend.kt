@@ -10,6 +10,7 @@ import ai.antigem.data.agent.opencode.a
 import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
 import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.remote.HostFileUri
 import ai.antigem.data.remote.SlashCommandItem
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
@@ -49,7 +50,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
@@ -78,6 +81,73 @@ internal fun fxSessionParams(
     put("cwd", cwd)
     put("mcpServers", mcpServers)
     if (supportsSystemPrompt && !persona.isNullOrBlank()) put("systemPrompt", fxSystemPrompt(persona))
+}
+
+/** ACP takes headers/env as a list of {name,value}, never a JSON map. Values are credentials: never logged. */
+private fun fxNameValueList(values: JsonObject): JsonArray = JsonArray(
+    values.entries.mapNotNull { (name, value) ->
+        val text = (value as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        buildJsonObject {
+            put("name", name)
+            put("value", text)
+        }
+    }
+)
+
+/**
+ * The ACP MCP servers of the app's own MCP config (`mcpServers` in mcp_config.json, the list Settings → MCP
+ * shows): a stdio entry keeps its command, args and env; a remote one its URL and headers (http, or sse when
+ * the config says so). A disabled or malformed entry is skipped, never turned into a broken command. The
+ * entries carry credentials, so nothing here is ever logged.
+ */
+internal fun fxMcpServersFromConfig(raw: String?): JsonArray {
+    if (raw.isNullOrBlank()) return JsonArray(emptyList())
+    val servers = runCatching { FxJson.parseToJsonElement(raw).obj()?.o("mcpServers") }.getOrNull()
+        ?: return JsonArray(emptyList())
+    return buildJsonArray {
+        for ((rawName, element) in servers) {
+            val name = rawName.trim()
+            val entry = element.obj() ?: continue
+            if (name.isEmpty()) continue
+            if ((entry["disabled"] as? JsonPrimitive)?.booleanOrNull == true) continue
+            val url = entry.str("serverUrl")?.trim().orEmpty().ifBlank { entry.str("url")?.trim().orEmpty() }
+            if (url.isNotBlank()) {
+                add(buildJsonObject {
+                    put("type", if (entry.str("type")?.trim()?.lowercase() == "sse") "sse" else "http")
+                    put("name", name)
+                    put("url", url)
+                    entry.o("headers")?.takeIf { it.isNotEmpty() }?.let { put("headers", fxNameValueList(it)) }
+                })
+                continue
+            }
+            val command = entry.str("command")?.trim().orEmpty()
+            if (command.isEmpty()) continue
+            add(buildJsonObject {
+                put("type", "stdio")
+                put("name", name)
+                put("command", command)
+                val args = entry.a("args").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                if (args.isNotEmpty()) put("args", JsonArray(args.map { JsonPrimitive(it) }))
+                entry.o("env")?.takeIf { it.isNotEmpty() }?.let { put("env", fxNameValueList(it)) }
+            })
+        }
+    }
+}
+
+/**
+ * The normal-chat servers and a team member's in one ACP list: one entry per server name, the team's entry
+ * winning a clash (it is the session's own scoped server). Unnamed entries are all kept.
+ */
+internal fun fxMergeMcpServers(normal: JsonArray, team: JsonArray): JsonArray {
+    if (normal.isEmpty() && team.isEmpty()) return normal
+    val named = LinkedHashMap<String, JsonObject>()
+    val unnamed = ArrayList<JsonObject>()
+    for (element in normal + team) {
+        val entry = element.obj() ?: continue
+        val name = entry.str("name")?.trim().orEmpty()
+        if (name.isEmpty()) unnamed.add(entry) else named[name] = entry
+    }
+    return JsonArray(named.values.toList() + unnamed)
 }
 
 /** What to do about the permission mode picked in the app before a prompt. */
@@ -1138,12 +1208,26 @@ class FxChatBackend(
         }
     }
 
-    /** session/new or session/load params for [id]: its team servers and persona, plus the bridge's capabilities. */
-    private fun sessionParams(id: String, cwd: String, withSessionId: Boolean): JsonObject {
+    /**
+     * The app's normal-chat MCP servers, read from this phone bridge's own MCP config (the list Settings → MCP
+     * shows). A Box fx gets none: those commands, paths and device headers belong to this phone. A failed read
+     * is no servers (the chat still opens), never an error that blocks the session.
+     */
+    private suspend fun normalChatMcpServers(): JsonArray {
+        if (prefs.remote) return JsonArray(emptyList())
+        // the config belongs to the phone bridge: a PC's or the Box's URL is never read for a phone session
+        val host = runCatching { java.net.URI(IdeApiClient.baseUrl).host }.getOrNull().orEmpty()
+        if (!fxIsPhoneHost(host)) return JsonArray(emptyList())
+        val raw = runCatching { IdeApiClient.getMcpConfig() }.getOrNull()
+        return fxMcpServersFromConfig(raw)
+    }
+
+    /** session/new or session/load params for [id]: its MCP servers and persona, plus the bridge's capabilities. */
+    private suspend fun sessionParams(id: String, cwd: String, withSessionId: Boolean): JsonObject {
         val context = teamContextOf(id)
         return fxSessionParams(
             cwd = cwd,
-            mcpServers = context?.servers ?: JsonArray(emptyList()),
+            mcpServers = fxMergeMcpServers(normalChatMcpServers(), context?.servers ?: JsonArray(emptyList())),
             persona = context?.persona,
             supportsSystemPrompt = supportsSystemPrompt(),
             sessionId = id.takeIf { withSessionId }
