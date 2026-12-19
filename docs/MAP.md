@@ -16,6 +16,11 @@ Kirino is an Android app that runs AI agent CLIs in its own Linux environment, w
 - `app/src/test/java/ai/antigem/data/agent/fx/FxAcpClientTest.kt` checks messages, machine selection and team session setup.
 - `app/src/test/java/ai/antigem/data/agent/fx/FxTranscriptTest.kt` checks transcript rendering data.
 
+## Provider registry and ACP harnesses
+
+- `agy_ide_bridge/pkg/providers/registry.go` is the unified provider registry behind `/api/providers`: it reads and writes `<home>/.antigem/providers.json` and never returns a key or env value.
+- `agy_ide_bridge/pkg/acp/harnesses.go` loads generic ACP CLI harnesses from `<home>/.antigem/harnesses.json` for `/api/acp/harnesses`, resolving commands with `exec.LookPath` and never running a shell.
+
 ## Modules and folders
 
 - `:app` in `app/` contains the Android manifest, Kotlin and Compose code, resources, assets, and protobuf definitions.

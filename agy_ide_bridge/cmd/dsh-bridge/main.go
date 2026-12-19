@@ -37,6 +37,7 @@ import (
 	"syscall"
 	"time"
 
+	"gemini-server/pkg/acp"
 	"gemini-server/pkg/agy"
 	"gemini-server/pkg/cloudmcp"
 	"gemini-server/pkg/codex"
@@ -45,6 +46,7 @@ import (
 	"gemini-server/pkg/fx"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/opencode"
+	"gemini-server/pkg/providers"
 	"gemini-server/pkg/security"
 )
 
@@ -1089,6 +1091,14 @@ func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manage
 	fxAuthed := authMiddleware(cfg.token, fxHandler)
 	mux.Handle("/api/fx", fxAuthed)
 	mux.Handle("/api/fx/", fxAuthed)
+	// unified provider registry and generic ACP harness loader: both read
+	// <home>/.antigem/*.json and never return a key or an env value
+	providerRegistry := providers.NewRegistry(cfg.home)
+	mux.Handle("/api/providers", authMiddleware(cfg.token, providerRegistry))
+	mux.Handle("/api/providers/", authMiddleware(cfg.token, providerRegistry))
+	harnessLoader := acp.NewLoader(cfg.home)
+	mux.Handle("/api/acp/harnesses", authMiddleware(cfg.token, harnessLoader))
+	mux.Handle("/api/acp/harnesses/", authMiddleware(cfg.token, harnessLoader))
 	// file attachments for the chats (the phone bridge's /api/upload shape; DshBridgeClient.upload reads "path")
 	mux.Handle("/api/upload", authMiddleware(cfg.token, uploadHandler(cfg.workspace)))
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))

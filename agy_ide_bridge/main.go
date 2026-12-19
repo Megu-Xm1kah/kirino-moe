@@ -22,6 +22,7 @@ import (
 	// DNS for Android (no /etc/resolv.conf there); a package so `go build main.go` includes it too
 	_ "gemini-server/pkg/androiddns"
 	// Let's Encrypt roots for Android 7.0 (its system store has none); see pkg/androidcerts
+	"gemini-server/pkg/acp"
 	_ "gemini-server/pkg/androidcerts"
 	"gemini-server/pkg/attention"
 	"gemini-server/pkg/checkpoint"
@@ -36,6 +37,7 @@ import (
 	"gemini-server/pkg/nativehost"
 	"gemini-server/pkg/opencode"
 	"gemini-server/pkg/plugins"
+	"gemini-server/pkg/providers"
 	"gemini-server/pkg/relocate"
 	"gemini-server/pkg/runlog"
 	"gemini-server/pkg/security"
@@ -451,6 +453,15 @@ func main() {
 	fxMgr := fx.NewManager(cfg.HomeDir, cfg.WorkspaceDir)
 	mux.Handle("/api/fx", fxMgr)
 	mux.Handle("/api/fx/", fxMgr)
+
+	// unified provider registry and generic ACP harness loader: config-file
+	// driven, and no key or env value ever leaves in a response
+	providerRegistry := providers.NewRegistry(cfg.HomeDir)
+	mux.Handle("/api/providers", providerRegistry)
+	mux.Handle("/api/providers/", providerRegistry)
+	harnessLoader := acp.NewLoader(cfg.HomeDir)
+	mux.Handle("/api/acp/harnesses", harnessLoader)
+	mux.Handle("/api/acp/harnesses/", harnessLoader)
 
 	// What every Claude / OpenCode / Codex chat waits for and how its turns end, sent to the app over /ws as it
 	// changes (its notifications, in-app banner and floating pet), and answers given outside the chat
