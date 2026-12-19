@@ -2,12 +2,14 @@ package providers
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -161,7 +163,7 @@ func TestInvalidURLRejected(t *testing.T) {
 		"not a url",
 	} {
 		p := Provider{ID: "p", BaseURL: u}
-		if err := r.Upsert(p); err == nil {
+		if _, err := r.Upsert(p); err == nil {
 			t.Fatalf("base_url %q was accepted", u)
 		}
 	}
@@ -295,4 +297,127 @@ func TestOtherHarnessConfigsUntouched(t *testing.T) {
 			t.Fatalf("%s changed: %q", path, got)
 		}
 	}
+}
+
+func TestOversizedSerializedRegistryRejected(t *testing.T) {
+	r, home := newTestRegistry(t)
+	path := writeRegistryFile(t, home, `{"providers":[{"id":"keep","base_url":"https://keep.example"}]}`)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	huge := Provider{ID: "big", BaseURL: "https://big.example", Label: strings.Repeat("a", maxRegistryBytes)}
+	if err := r.Save([]Provider{huge}); err == nil {
+		t.Fatal("Save accepted a serialized registry over the cap")
+	}
+
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("a rejected save changed providers.json: %q", after)
+	}
+}
+
+func TestBaseURLQueryFragmentUserinfoRejected(t *testing.T) {
+	r, home := newTestRegistry(t)
+	for _, u := range []string{
+		"https://example.com/v1?key=secret",
+		"https://example.com/v1?",
+		"https://example.com/v1#fragment",
+		"https://user:pass@example.com/v1",
+	} {
+		if _, err := r.Upsert(Provider{ID: "p", BaseURL: u}); err == nil {
+			t.Fatalf("base_url %q was accepted", u)
+		}
+	}
+
+	// the same check runs when an existing file is loaded
+	writeRegistryFile(t, home, `{"providers":[{"id":"p","base_url":"https://example.com/v1?key=secret"}]}`)
+	if _, err := r.Load(); err == nil {
+		t.Fatal("Load accepted a base_url with a query string")
+	}
+}
+
+func TestBaseURLChangeDropsStoredCredentials(t *testing.T) {
+	const seed = `{"providers":[{"id":"p","base_url":"https://old.example/v1","api_key":"sk-old","api_key_env":"OLD_KEY"}]}`
+	for _, tc := range []struct {
+		name         string
+		next         string
+		wantContains []string
+		wantAbsent   []string
+	}{
+		{
+			name:         "unchanged endpoint keeps the key",
+			next:         `{"id":"p","base_url":"https://old.example/v1","label":"edit"}`,
+			wantContains: []string{"sk-old", "OLD_KEY"},
+		},
+		{
+			name:       "new host drops the key",
+			next:       `{"id":"p","base_url":"https://new.example/v1"}`,
+			wantAbsent: []string{"sk-old", "OLD_KEY"},
+		},
+		{
+			name:       "new port drops the key",
+			next:       `{"id":"p","base_url":"https://old.example:8443/v1"}`,
+			wantAbsent: []string{"sk-old", "OLD_KEY"},
+		},
+		{
+			name:       "new path drops the key",
+			next:       `{"id":"p","base_url":"https://old.example/v2"}`,
+			wantAbsent: []string{"sk-old", "OLD_KEY"},
+		},
+		{
+			name:         "replacement credentials are kept",
+			next:         `{"id":"p","base_url":"https://new.example/v1","api_key":"sk-new"}`,
+			wantContains: []string{"sk-new"},
+			wantAbsent:   []string{"sk-old", "OLD_KEY"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, home := newTestRegistry(t)
+			path := writeRegistryFile(t, home, seed)
+			if rec := do(r, http.MethodPost, "/api/providers", strings.NewReader(tc.next)); rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.wantContains {
+				if !strings.Contains(string(raw), want) {
+					t.Fatalf("providers.json lost %q: %s", want, raw)
+				}
+			}
+			for _, absent := range tc.wantAbsent {
+				if strings.Contains(string(raw), absent) {
+					t.Fatalf("providers.json still has %q: %s", absent, raw)
+				}
+			}
+		})
+	}
+}
+
+func TestUpsertReturnsCommittedProvider(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	const workers = 16
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			label := fmt.Sprintf("label-%d", i)
+			got, err := r.Upsert(Provider{ID: "same", BaseURL: "https://same.example", Label: label})
+			if err != nil {
+				t.Errorf("worker %d: %v", i, err)
+				return
+			}
+			if got.ID != "same" || got.Label != label {
+				t.Errorf("worker %d got %+v, want its own entry (label %q)", i, got, label)
+			}
+		}(i)
+	}
+	wg.Wait()
 }

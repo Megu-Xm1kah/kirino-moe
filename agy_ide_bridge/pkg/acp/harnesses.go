@@ -94,7 +94,8 @@ func (h Harness) Validate() error {
 	}
 	for _, key := range h.EnvKeys {
 		if !envNamePattern.MatchString(key) {
-			return fmt.Errorf("invalid env key %q: expected an environment variable name", key)
+			// never echo the entry: a mistaken "KEY=value" would leak the value
+			return errors.New("invalid env key: expected an environment variable name")
 		}
 	}
 	return nil

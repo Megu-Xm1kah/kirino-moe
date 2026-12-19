@@ -150,6 +150,18 @@ func formatHumanCrash(p interface{}, rawStack []byte) (reason string, location s
 	return reason, "Unknown internal code location"
 }
 
+// sensitiveLogPath reports whether a request path carries credentials in its
+// body or query (provider API keys, harness env names and values): those are
+// never read for logging nor echoed, not even on an error or a panic.
+func sensitiveLogPath(path string) bool {
+	for _, prefix := range []string{"/api/providers", "/api/acp/harnesses"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // stdoutIsTerminal: true when the bridge prints to a terminal (a person runs it), false for a pipe or a file.
 func stdoutIsTerminal() bool {
 	fi, err := os.Stdout.Stat()
@@ -700,14 +712,18 @@ func main() {
 			return
 		}
 
+		// provider/harness requests carry secrets in their body and query
+		logSensitive := sensitiveLogPath(r.URL.Path)
+
 		var reqPayload string
 		// JSON and other non-upload bodies: never more than 256 MB in memory (uploads stream to disk and keep no cap)
 		if r.Body != nil && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") &&
 			!strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet-stream") {
 			r.Body = http.MaxBytesReader(w, r.Body, 256<<20)
 		}
-		// raw uploads (Files screen) can be gigabytes: never read them into memory for logging
-		if r.Body != nil && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") &&
+		// raw uploads (Files screen) can be gigabytes: never read them into memory for logging;
+		// a sensitive path is never read for logging at all
+		if !logSensitive && r.Body != nil && !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") &&
 			!strings.HasPrefix(r.Header.Get("Content-Type"), "application/octet-stream") {
 			// only the start is read for the log (this runs before the token check: an anonymous client must not
 			// make the bridge hold a huge body); the handler still gets the whole body, the start put back in front
@@ -740,10 +756,10 @@ func main() {
 
 				log.Printf("\033[1;31m═══════════════════════════════════════════════════════════════\033[0m\n")
 				log.Printf("\033[1;31m[API CRASH RECOVERED SAFELY] %s %s\033[0m\n", r.Method, r.URL.Path)
-				if r.URL.RawQuery != "" {
+				if !logSensitive && r.URL.RawQuery != "" {
 					log.Printf("  \033[1;33m• Query:\033[0m    %s\n", r.URL.RawQuery)
 				}
-				if reqPayload != "" {
+				if !logSensitive && reqPayload != "" {
 					log.Printf("  \033[1;33m• Payload:\033[0m  %s\n", reqPayload)
 				}
 				log.Printf("  \033[1;31m• Reason:\033[0m   %s\n", reason)
@@ -767,10 +783,10 @@ func main() {
 		isErrorResp := rec.statusCode >= 400 || (strings.Contains(respStr, `"error"`) && strings.Contains(respStr, `"success":false`))
 		if isErrorResp {
 			log.Printf("\033[1;33m[API ERROR %d] %s %s\033[0m\n", rec.statusCode, r.Method, r.URL.Path)
-			if r.URL.RawQuery != "" {
+			if !logSensitive && r.URL.RawQuery != "" {
 				log.Printf("  \033[33m• Query:\033[0m   %s\n", r.URL.RawQuery)
 			}
-			if reqPayload != "" {
+			if !logSensitive && reqPayload != "" {
 				log.Printf("  \033[33m• Payload:\033[0m %s\n", reqPayload)
 			}
 			if len(respStr) > 0 {

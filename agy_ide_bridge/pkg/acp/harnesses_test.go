@@ -118,6 +118,30 @@ func TestInvalidEnvKeyRejected(t *testing.T) {
 	}
 }
 
+func TestInvalidEnvKeyNotEchoed(t *testing.T) {
+	const secret = "super-secret-value"
+
+	h := Harness{ID: "h", Name: "H", Command: "my-acp", EnvKeys: []string{"MY_KEY=" + secret}}
+	err := h.Validate()
+	if err == nil {
+		t.Fatal("invalid env key was accepted")
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "MY_KEY") {
+		t.Fatalf("validation error echoed env_keys input: %v", err)
+	}
+
+	// the HTTP error path must not echo it either
+	l, home := newTestLoader(t)
+	writeHarnessesFile(t, home, `{"harnesses":[{"id":"h","name":"H","command":"my-acp","env_keys":["MY_KEY=`+secret+`"]}]}`)
+	rec := getHarnesses(l)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if body := rec.Body.String(); strings.Contains(body, secret) || strings.Contains(body, "MY_KEY") {
+		t.Fatalf("HTTP error echoed env_keys input: %s", body)
+	}
+}
+
 func TestInstalledCheck(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "my-acp")

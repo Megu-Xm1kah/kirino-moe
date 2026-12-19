@@ -122,6 +122,12 @@ func validateBaseURL(raw string) error {
 	if u.User != nil {
 		return errors.New("base_url must not embed credentials")
 	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return errors.New("base_url must not contain a query string")
+	}
+	if u.Fragment != "" || u.RawFragment != "" {
+		return errors.New("base_url must not contain a fragment")
+	}
 	switch {
 	case u.Scheme == "https":
 		return nil
@@ -200,6 +206,9 @@ func (r *Registry) save(list []Provider) error {
 		return err
 	}
 	data = append(data, '\n')
+	if len(data) > maxRegistryBytes {
+		return fmt.Errorf("providers.json would exceed %d bytes", maxRegistryBytes)
+	}
 
 	path := r.Path()
 	dir := filepath.Dir(path)
@@ -226,28 +235,42 @@ func (r *Registry) save(list []Provider) error {
 	return os.Rename(tmpName, path)
 }
 
-// Upsert replaces the provider with the same id, or appends it. A request that
-// carries neither api_key nor api_key_env keeps the stored secret, so editing a
-// label or model list cannot silently erase a key.
-func (r *Registry) Upsert(p Provider) error {
+// sameEndpoint reports whether two base_url values name the same endpoint:
+// the same scheme, host (with port) and path. A key belongs to one endpoint.
+func sameEndpoint(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return strings.TrimSpace(a) == strings.TrimSpace(b)
+	}
+	return ua.Scheme == ub.Scheme && ua.Host == ub.Host && ua.Path == ub.Path
+}
+
+// Upsert replaces the provider with the same id, or appends it, and returns
+// the committed entry in its public shape from inside the lock. A request that
+// carries neither api_key nor api_key_env keeps the stored secret when the
+// endpoint is unchanged, so editing a label or model list cannot silently erase
+// a key; a changed base_url drops it instead, so an old key is never sent to a
+// new host.
+func (r *Registry) Upsert(p Provider) (publicProvider, error) {
 	p.ID = strings.TrimSpace(p.ID)
 	p.BaseURL = strings.TrimSpace(p.BaseURL)
 	if err := validate(p); err != nil {
-		return err
+		return publicProvider{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	list, err := r.load()
 	if err != nil {
-		return err
+		return publicProvider{}, err
 	}
 	replaced := false
 	for i := range list {
 		if list[i].ID != p.ID {
 			continue
 		}
-		if p.APIKey == "" && p.APIKeyEnv == "" {
+		if p.APIKey == "" && p.APIKeyEnv == "" && sameEndpoint(list[i].BaseURL, p.BaseURL) {
 			p.APIKey = list[i].APIKey
 			p.APIKeyEnv = list[i].APIKeyEnv
 		}
@@ -258,7 +281,10 @@ func (r *Registry) Upsert(p Provider) error {
 	if !replaced {
 		list = append(list, p)
 	}
-	return r.save(list)
+	if err := r.save(list); err != nil {
+		return publicProvider{}, err
+	}
+	return public(p), nil
 }
 
 // Delete removes the provider with id. It reports whether one was there.
@@ -357,24 +383,12 @@ func (r *Registry) serveUpsert(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
 		return
 	}
-	if err := r.Upsert(p); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
-		return
-	}
-	// re-read so the reply reflects the stored entry, and so has_key is computed
-	// from what is actually on disk
-	list, err := r.Load()
+	committed, err := r.Upsert(p)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
 		return
 	}
-	for _, stored := range list {
-		if stored.ID == p.ID {
-			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider": public(stored)})
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider": committed})
 }
 
 func (r *Registry) serveDelete(w http.ResponseWriter, req *http.Request) {
