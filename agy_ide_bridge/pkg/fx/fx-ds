@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+# fx-ds: launch fx against a provider from ~/.config/opencode/opencode.jsonc.
+# Canonical copy lives in the Kirino repo (agy_ide_bridge/pkg/fx/fx-ds) and is
+# installed as ~/.local/bin/fx-ds on the phone and on kirino-lab. Everything fx
+# needs to know about a provider or model (endpoint, key, limits, tool/vision
+# support, reasoning effort levels) is derived from the OpenCode config on
+# every launch and written to ~/.fx/settings.json, so editing that one config
+# is enough: no static model or thinking-level lists anywhere in the chain.
+import sys
+import json,pathlib,os,time,subprocess,tempfile,re,urllib.parse,concurrent.futures,fcntl
+h=pathlib.Path.home()
+def jsonc(t):
+ o=[];i=0;q=False
+ while i<len(t):
+  c=t[i]
+  if q:
+   o.append(c)
+   if c=='\\' and i+1<len(t):o.append(t[i+1]);i+=2;continue
+   if c=='"':q=False
+  elif c=='"':q=True;o.append(c)
+  elif t.startswith('//',i):
+   j=t.find('\n',i);i=len(t) if j<0 else j;continue
+  elif t.startswith('/*',i):
+   j=t.find('*/',i+2);i=len(t) if j<0 else j+2;continue
+  else:o.append(c)
+  i+=1
+ return ''.join(o)
+v=json.loads(jsonc((h/'.config/opencode/opencode.jsonc').read_text()))['providers']
+android='ANDROID_ROOT' in os.environ or 'kirino.moe' in str(h)
+if android:
+ import socketserver,socket,select,threading,ipaddress
+ def _allowed_public_443(target):
+  try:
+   host_b,port_b=target.rsplit(b':',1)
+   if port_b!=b'443':return None
+   host=host_b.decode('ascii').strip('[]')
+   if not host or host.lower()=='localhost':return None
+   try:
+    ip=ipaddress.ip_address(host)
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:return None
+   except ValueError:
+    infos=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+    if not infos:return None
+    for info in infos:
+     ip=ipaddress.ip_address(info[4][0])
+     if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:return None
+   return host
+  except Exception:
+   return None
+ allowed={((urllib.parse.urlparse((p.get('settings') or {}).get('baseURL') or '').hostname or '')+':443').encode() for p in v.values()}-{b':443'}
+ class Relay(socketserver.StreamRequestHandler):
+  def handle(self):
+   line=self.rfile.readline().split()
+   if len(line)<2 or line[0]!=b'CONNECT':return
+   target=line[1]
+   host=target.split(b':')[0].decode('ascii',errors='ignore') if target in allowed else _allowed_public_443(target)
+   if not host:return
+   while self.rfile.readline().strip():pass
+   with socket.create_connection((host,443),10) as remote:
+    self.wfile.write(b'HTTP/1.1 200 OK\r\n\r\n')
+    while True:
+     ready=select.select([remote,self.connection],[],[],45)[0]
+     if not ready:return
+     for src in ready:
+      data=src.recv(65536)
+      if not data:return
+      (remote if src==self.connection else self.connection).sendall(data)
+ server=socketserver.ThreadingTCPServer(('127.0.0.1',0),Relay)
+ server.daemon_threads=True
+ threading.Thread(target=server.serve_forever,daemon=True).start()
+ os.environ.update(HTTPS_PROXY='http://127.0.0.1:'+str(server.server_address[1]),SSL_CERT_FILE=os.environ['PREFIX']+'/etc/tls/cert.pem')
+LEVEL_NAME=re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$')
+def _levels(m):
+ # fx reasoning_efforts for one OpenCode model: level name -> request fragment.
+ # Levels come from capabilities.reasoning.effort (when supported) and from
+ # variant settings (reasoningEffort). Order is the config's order; fx caps a
+ # model at 16 levels.
+ out={}
+ cap=(m.get('capabilities') or {}).get('reasoning') or {}
+ if cap.get('supported'):
+  for e in cap.get('effort') or []:
+   if isinstance(e,str):
+    e=e.strip()
+    if e and LEVEL_NAME.match(e) and e not in out and len(out)<16:
+     out[e]={'reasoning_effort':e}
+ for var in m.get('variants') or []:
+  if not isinstance(var,dict):continue
+  st=var.get('settings') or {}
+  lvl=st.get('reasoningEffort')
+  name=str(var.get('id') or '').strip() or (lvl.strip() if isinstance(lvl,str) else '')
+  if not name or name in out or len(out)>=16 or not LEVEL_NAME.match(name):continue
+  frag={}
+  for k,val in st.items():
+   frag['reasoning_effort' if k=='reasoningEffort' else k]=val
+  if frag:out[name]=frag
+ return out
+def _entry(x):
+ lim=x.get('limit') or {}
+ cap=x.get('capabilities') or {}
+ entry=dict(context_window=lim.get('context') or 65536,max_output_tokens=lim.get('output') or 8192,supports_tool_use=cap.get('tools') is not False)
+ if isinstance(cap.get('input'),list) and ('image' in cap['input'] or 'pdf' in cap['input']):
+  entry['supports_vision']=True
+ lv=_levels(x)
+ if lv:entry['reasoning_efforts']=lv
+ return entry
+def _merge(old,new):
+ old['context_window']=max(old['context_window'],new['context_window'])
+ old['max_output_tokens']=min(old['max_output_tokens'],new['max_output_tokens'])
+ if new['supports_tool_use'] is False:old['supports_tool_use']=False
+ if new.get('supports_vision'):old['supports_vision']=True
+ merged=dict(old.get('reasoning_efforts') or {})
+ for name,frag in (new.get('reasoning_efforts') or {}).items():merged.setdefault(name,frag)
+ if merged:old['reasoning_efforts']=dict(list(merged.items())[:16])
+ return old
+LEVEL_ORDER={'none':0,'minimal':1,'low':2,'medium':3,'high':4,'xhigh':5,'max':6}
+def _ordered(efforts):
+ indexed=list(enumerate(efforts.items()))
+ indexed.sort(key=lambda p:(LEVEL_ORDER.get(p[1][0],50),p[0]))
+ return dict([kv for _,kv in indexed])
+def metadata(models,selected):
+ o={}
+ for mid,x in models.items():
+  if not isinstance(x,dict):continue
+  key=x.get('modelID') or mid
+  entry=_entry(x)
+  o[key]=_merge(o[key],entry) if key in o else entry
+ if isinstance(selected,dict):
+  key=selected.get('modelID') or next((k for k,x in models.items() if x is selected),'selected')
+  entry=_entry(selected)
+  o[key]=_merge(o[key],entry) if key in o else entry
+ for entry in o.values():
+  if entry.get('reasoning_efforts'):entry['reasoning_efforts']=_ordered(entry['reasoning_efforts'])
+ return o
+VALUE_OPTS={'--provider','--model','--effort','--permission-mode','--log-file','--timeout','--system','--image','--config','--resume','--resume-id'}
+BOOL_OPTS={'--fast','--no-fast','--ultrafast','--no-ultrafast','--ask','--auto','--full-access','--yolo','--json','--quiet','--no-save','--no-color','--stream-events','--prompt-permissions'}
+def options(args):
+ i=0
+ while i<len(args):
+  a=args[i]
+  if a.startswith('-'):
+   k=a.split('=',1)[0]
+   if k not in VALUE_OPTS|BOOL_OPTS:sys.exit('Unknown option: '+k)
+   if k in VALUE_OPTS and '=' not in a:
+    if i+1>=len(args) or args[i+1].startswith('--'):sys.exit('Missing value for '+k)
+    i+=2;continue
+  i+=1
+def secret(v):
+ v=v or ''
+ if v.startswith('{env:') and v.endswith('}'):return os.environ.get(v[5:-1],'')
+ if v.startswith('{file:') and v.endswith('}'):
+  p=v[6:-1]
+  return (pathlib.Path(p.replace('~',str(h),1)) if p.startswith('~') else pathlib.Path(p)).read_text().strip()
+ return v
+def launch(k):
+ n=k.startswith('nano')
+ x=v[k];s=x['settings']
+ sel=next((x['models'][kk] for kk in x['models'] if '1214' in kk), next(iter(x['models'].values())))
+ m=sel.get('modelID') or next(iter(x['models']))
+ meta=metadata(x['models'],sel)
+ u=s.get('baseURL') or '';host=urllib.parse.urlparse(u).hostname
+ hosts={(urllib.parse.urlparse((p.get('settings') or {}).get('baseURL') or '').hostname) for p in v.values()}
+ if host not in hosts or not (u.startswith('https:') or host in ('127.0.0.1','localhost')):sys.exit('Refusing provider URL: '+(u or '<missing>'))
+ c=dict(protocol='openai-chat-completions',base_url=u,auth=dict(type='bearer',env='PING_KEY'),model_metadata=meta)
+ if n:c['headers']={'X-Provider':{'env':'ROUTE'}}
+
+ p=h/'.fx';p.mkdir(mode=0o700,exist_ok=True)
+ f=p/'settings.json'
+ lock=os.open(p/'.settings.lock',os.O_CREAT|os.O_RDWR,0o600)
+ try:
+  fcntl.flock(lock,fcntl.LOCK_EX)
+  config=json.loads(f.read_text()) if f.exists() else {}
+  before=json.dumps(config,sort_keys=True)
+  old=config.setdefault('providers',{}).setdefault(k,{})
+  old.update(protocol=c['protocol'],base_url=c['base_url'],auth=c['auth'],model_metadata=c['model_metadata'])
+  if n:old['headers']={'X-Provider':{'env':'ROUTE'}}
+  defaults=config.setdefault('models',{})
+  if defaults.get(k) not in meta:defaults[k]=m
+  if json.dumps(config,sort_keys=True)!=before:
+   with tempfile.NamedTemporaryFile(mode='w',dir=p,delete=False) as out:
+    json.dump(config,out,indent=2)
+   os.chmod(out.name,0o600)
+   os.replace(out.name,f)
+ finally:
+  fcntl.flock(lock,fcntl.LOCK_UN);os.close(lock)
+ cmd=[str(h/'.local/bin/fx')]
+ args=sys.argv[2:]
+ sub=args[0] if args else ''
+ if sub in ('ask','acp'):cmd.append(args.pop(0))
+ options(args)
+ env=dict(os.environ,PING_KEY=secret(s['apiKey']),ROUTE='relace')
+ has_model=any(a=='--model' or a.startswith('--model=') for a in args)
+ if not sub or sub in ('ask','acp') or sub.startswith('-') or not sub.isalpha():
+  # a session run (interactive, ask, acp, or a bare prompt): agent-run flags
+  # belong after the subcommand, before its arguments (fx rejects them before)
+  base=['--provider',k] if not any(a=='--provider' or a.startswith('--provider=') for a in args) else []
+  if not has_model:base+=['--model',m]
+  call=[cmd[0],*cmd[1:],*base,*args]
+ else:
+  # models/status/etc reject agent-run flags; select through the environment
+  env['FX_PROVIDER']=k
+  if not has_model:env['FX_MODEL']=m
+  call=[cmd[0],*cmd[1:],*args]
+ if not android:return subprocess.call(call,env=env)
+ # Android lacks a passwd entry for the app UID. Redirect only this process's lookup.
+ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as work:
+  account=pathlib.Path(work)/'account'
+  account.write_text(f"kirino:x:{os.getuid()}:{os.getgid()}::{h}:{os.environ['PREFIX']}/bin/bash\n")
+  with account.open('rb') as source:
+   fd=fcntl.fcntl(source,fcntl.F_DUPFD_CLOEXEC,100)
+  try:
+   data=pathlib.Path(cmd[0]).read_bytes()
+   if fd>999 or data.count(b'/etc/passwd')!=1:sys.exit('Cannot apply Android shell fix')
+   exe=pathlib.Path(work)/'fx'
+   exe.write_bytes(data.replace(b'/etc/passwd',f'/dev/fd/{fd}'.encode()))
+   exe.chmod(0o700)
+   call[0]=str(exe)
+   return subprocess.call(call,env=env,pass_fds=(fd,))
+  finally:os.close(fd)
+alias={'nano':'nanogpt-custom','sail':'sail'}
+if len(sys.argv)<2 or (sys.argv[1] not in alias and sys.argv[1] not in v):sys.exit('Usage: fx-ds <provider> | providers: '+', '.join(list(alias)+list(v)))
+sys.exit(launch(alias.get(sys.argv[1],sys.argv[1])))

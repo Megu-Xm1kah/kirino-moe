@@ -44,6 +44,45 @@ class FxAcpClientTest {
     }
 
     @Test
+    fun acpUrl_carriesModelAndAnyConfiguredEffortLevel() {
+        val base = "http://127.0.0.1:4196".toHttpUrlOrNull()!!
+        // the saved model and a level only the model's own config offers (none, a custom name)
+        val url = fxAcpUrl(base, "voight", effort = "none", model = "qwen/qwen3.8-27b")
+        assertEquals("qwen/qwen3.8-27b", url.queryParameter("model"))
+        assertEquals("none", url.queryParameter("effort"))
+        assertEquals("deep", fxAcpUrl(base, "voight", effort = "deep").queryParameter("effort"))
+        // canonical ladder names fold to lowercase, auto and blank send no flag
+        assertEquals("xhigh", fxAcpUrl(base, "voight", effort = "XHIGH").queryParameter("effort"))
+        assertNull(fxAcpUrl(base, "voight", effort = "auto").queryParameter("effort"))
+        assertNull(fxAcpUrl(base, "voight", effort = "").queryParameter("effort"))
+        // unsafe values never travel: the bridge would reject them anyway
+        assertNull(fxAcpUrl(base, "voight", effort = "a/b").queryParameter("effort"))
+        assertNull(fxAcpUrl(base, "voight", effort = "--flag").queryParameter("effort"))
+        assertNull(fxAcpUrl(base, "voight", model = "bad model").queryParameter("model"))
+        assertNull(fxAcpUrl(base, "voight", model = "--flag").queryParameter("model"))
+        assertEquals("", FxPreferences.launchEffort(null))
+        assertEquals("", FxPreferences.launchEffort("AUTO"))
+    }
+
+    @Test
+    fun providerInfo_carriesPerModelLevels() {
+        val raw = """{"id":"voight","label":"Voight","models":["qwen/qwen3.8-27b","qwen/plain"],""" +
+            """"model_efforts":{"qwen/qwen3.8-27b":["low","medium","xhigh"],"qwen/plain":[]}}"""
+        val info = fxProviderInfoOf(FxJson.parseToJsonElement(raw) as JsonObject)!!
+        assertEquals("voight", info.id)
+        assertEquals(listOf("low", "medium", "xhigh"), info.modelEfforts["qwen/qwen3.8-27b"])
+        // a known model with no levels stays known-empty, distinct from not answered yet
+        assertEquals(emptyList<String>(), info.modelEfforts["qwen/plain"])
+        assertNull(fxProviderInfoOf(JsonObject(emptyMap())))
+        // an old bridge without model_efforts parses fine and knows nothing
+        val legacy = fxProviderInfoOf(
+            FxJson.parseToJsonElement("""{"id":"sail","models":["m1"]}""") as JsonObject
+        )!!
+        assertEquals("m1", legacy.models.single())
+        assertTrue(legacy.modelEfforts.isEmpty())
+    }
+
+    @Test
     fun providerNames_keepTheLegacyDefaultsButAcceptCustomIds() {
         assertEquals(listOf("nano", "sail"), FxPreferences.PROVIDERS)
         assertEquals("nano", FxPreferences.normalizeProvider(null))

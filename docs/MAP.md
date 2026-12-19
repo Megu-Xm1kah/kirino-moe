@@ -4,7 +4,8 @@ Kirino is an Android app that runs AI agent CLIs in its own Linux environment, w
 
 ## fx chat
 
-- `agy_ide_bridge/pkg/fx/bridge.go` relays chat messages between the app and fx on the selected machine.
+- `agy_ide_bridge/pkg/fx/bridge.go` relays chat messages between the app and fx on the selected machine, lists providers with per-model reasoning levels (`model_efforts`), and validates the optional model/effort launch params per model.
+- `agy_ide_bridge/pkg/fx/fx-ds` is the canonical launcher installed as `~/.local/bin/fx-ds` (phone and kirino-lab): it derives each provider's endpoint, model limits, tool/vision support and `reasoning_efforts` from `~/.config/opencode/opencode.jsonc` into `~/.fx/settings.json` on every launch.
 - `agy_ide_bridge/pkg/fx/bridge_test.go` tests connection checks, message handling and process cleanup.
 - `agy_ide_bridge/cmd/dsh-bridge/fx_route_test.go` checks access to the cloud route.
 - `data/agent/fx/FxAcpClient.kt` carries requests and replies over a WebSocket.

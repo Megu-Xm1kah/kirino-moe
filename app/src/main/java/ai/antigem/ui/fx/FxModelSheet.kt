@@ -262,12 +262,15 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
     val permission = fxNextPermission(permissionPref, acpMode)
     val efforts by fx.efforts.collectAsState()
     val effort by fx.effort.collectAsState()
-    // fx 0.0.20 advertises no effort option (it is a launch flag): the bridge's levels are still offered
-    val effortChoices = efforts.ifEmpty { FxPreferences.EFFORT_FALLBACK }
-    // a remembered effort the current model does not offer is not shown as if it applied
-    val shownEffort = fxComposerEffort(effortChoices, effort)
     val provider by fx.provider.collectAsState()
     val providers by fx.availableProviders.collectAsState()
+    val selectedModel by fx.selectedModelId.collectAsState()
+    // levels for this exact model: the ACP session's advertised option when fx sends one, else the
+    // bridge's configured levels for the model (empty = only Auto), else the generic ladder while the
+    // bridge has not answered
+    val effortChoices = fxEffortChoices(efforts, fx.effortsFor(provider, selectedModel))
+    // a remembered effort the current model does not offer is not shown as if it applied
+    val shownEffort = fxComposerEffort(effortChoices, effort)
     val currentProvider = fxCanonicalProvider(provider, providers)
     val speed by fx.prefs.speed.collectAsState()
     val busy by fx.isCurrentChatActivelyRunning.collectAsState()
@@ -468,6 +471,17 @@ internal fun fxComposerEffort(efforts: List<String>, effort: String): String =
     effort.trim().takeIf { it.isNotEmpty() && it in efforts }.orEmpty()
 
 /**
+ * The effort choices for one model, most specific first: what the live ACP session advertises, then the
+ * bridge's configured levels for the model (null = not answered yet, an empty list = the model offers
+ * none, so only Auto remains), then the generic ladder. No static list ever outranks a configured one.
+ */
+internal fun fxEffortChoices(acpEfforts: List<String>, configured: List<String>?): List<String> = when {
+    acpEfforts.isNotEmpty() -> acpEfforts
+    configured != null -> configured
+    else -> FxPreferences.EFFORT_FALLBACK
+}
+
+/**
  * The providers the pickers show: one entry per provider. The legacy `nano` alias is folded into
  * `nanogpt-custom` when fx's config has it, so the same provider never gets two chips.
  */
@@ -530,6 +544,8 @@ private fun providerIcon(provider: String): ImageVector = when (FxPreferences.no
 
 /** The effort's display label: the id stays lowercase for fx, the sheet shows it capitalized. */
 private fun effortLabel(id: String): String = when (id) {
+    "none" -> "None"
+    "minimal" -> "Minimal"
     "low" -> "Low"
     "medium" -> "Medium"
     "high" -> "High"
@@ -540,6 +556,8 @@ private fun effortLabel(id: String): String = when (id) {
 
 /** The effort's one-line meaning. */
 private fun effortDetail(id: String): String = when (id) {
+    "none" -> "No thinking"
+    "minimal" -> "Barely thinking"
     "low" -> "Faster, lighter thinking"
     "medium" -> "Balanced thinking"
     "high" -> "Deeper thinking"
@@ -549,6 +567,8 @@ private fun effortDetail(id: String): String = when (id) {
 }
 
 private fun effortIcon(id: String): ImageVector = when (id) {
+    "none" -> Icons.Outlined.Bolt
+    "minimal" -> Icons.Outlined.Lightbulb
     "low" -> Icons.Outlined.Lightbulb
     "medium" -> Icons.Outlined.Tune
     "high" -> Icons.Outlined.Psychology

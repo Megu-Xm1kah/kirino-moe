@@ -405,6 +405,7 @@ class FxChatBackend(
         client.providers().onSuccess { list ->
             if (list.isNotEmpty()) {
                 _availableProviders.value = list
+                sanitizeEffortForCurrentModel()
                 // a provider list that arrived late fills the picker in at once (no one-model flash)
                 syncModelsFromProviders()
             }
@@ -415,6 +416,30 @@ class FxChatBackend(
     private fun providerInfoOf(provider: String): FxProviderInfo? {
         val canonical = FxPreferences.canonicalProvider(provider)
         return _availableProviders.value.firstOrNull { FxPreferences.canonicalProvider(it.id) == canonical }
+    }
+
+    /**
+     * The reasoning levels the bridge declares for one provider's model, or null while the bridge has not
+     * answered for that model (an old bridge, or a model it does not name). An empty list is a real
+     * answer: the model offers no levels, only the default. Mirrors the DSH/Codex `effortsOf` pattern.
+     */
+    fun effortsFor(provider: String, model: String): List<String>? =
+        providerInfoOf(provider)?.modelEfforts?.get(model.trim())
+
+    /**
+     * Drops the saved effort when the current provider's current model does not offer it (the bridge
+     * would 400 the launch, and the pill must never show a level that will not run). Unknown levels
+     * (no bridge answer yet) are left alone.
+     */
+    private fun sanitizeEffortForCurrentModel() {
+        val levels = effortsFor(prefs.currentProvider(), prefs.currentModel()) ?: return
+        val current = prefs.currentEffort()
+        if (current.isNotBlank() && !current.equals("auto", ignoreCase = true) &&
+            levels.none { it.equals(current, ignoreCase = true) }
+        ) {
+            prefs.setEffort("")
+            _effort.value = ""
+        }
     }
 
     /** The picker's list for the current provider: ACP's options merged with the bridge's models. */
@@ -455,6 +480,7 @@ class FxChatBackend(
         // nano and nanogpt-custom are one provider: no reconnect for a different name of it
         val changed = FxPreferences.canonicalProvider(prefs.currentProvider()) != FxPreferences.canonicalProvider(next)
         prefs.setProvider(next)
+        sanitizeEffortForCurrentModel()
         // the picker follows at once (each provider has its own model and effort), even when another
         // instance already saved the switch
         publishCachedOptions()
@@ -688,6 +714,8 @@ class FxChatBackend(
             if (client.isOpen && synchronized(lock) { running.isNotEmpty() }) return
             val before = client.connectionId
             _state.value = FxState.CHECKING
+            // a stale saved effort must never reach the bridge with the saved model (it would 400)
+            sanitizeEffortForCurrentModel()
             client.connect(prefs.currentProvider()).onFailure { e ->
                 _state.value = when {
                     e is FxUnavailableException && e.disabled -> FxState.DISABLED
@@ -1652,6 +1680,7 @@ class FxChatBackend(
         if (id.isEmpty()) return
         _selectedModelId.value = id
         prefs.setModel(id)
+        sanitizeEffortForCurrentModel()
         syncEfforts()
         store.currentConversation.value?.takeIf { it.agent == AgentKind.FX }?.let {
             store.currentConversation.value = it.copy(modelId = id)
@@ -1744,6 +1773,7 @@ class FxChatBackend(
             prefs.setEffort(normalized)
             _effort.value = normalized
         }
+        sanitizeEffortForCurrentModel()
         syncEfforts()
         if (attachedId == id && client.isOpen && !isLocalId(id)) {
             if (model.isNotEmpty()) applyConfigOption(id, "model", model)

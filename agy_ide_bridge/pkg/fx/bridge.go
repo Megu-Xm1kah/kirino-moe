@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,29 +66,93 @@ const terminateGrace = 4 * time.Second
 
 var errFrameTooLarge = errors.New("ACP line is too large")
 
-// effortLevels are the values --effort accepts. "auto" is the agent's own
-// default, so it adds no flag.
-var effortLevels = map[string]bool{
-	"auto": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
+// legacyEffortLevels are the values --effort accepts when no config on this
+// machine declares any level for the provider (an old fx settings file and no
+// OpenCode config). Once a provider's models declare their own levels (fx
+// settings reasoning_efforts, or the OpenCode config fx-ds translates), those
+// levels alone are accepted: the list is per model, never static. "auto" is
+// the agent's own default, so it adds no flag.
+var legacyEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// effortTokenPattern is the shape of one reasoning level name (the query
+// value and every configured level must match it to reach fx).
+var effortTokenPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+
+// modelIDPattern is the shape of a model id in the optional model parameter:
+// plugin ids carry slashes, dots and a :thinking suffix, never spaces or a
+// leading dash. Membership in the provider's configured models is checked
+// separately; anything else is ignored, never passed through unchecked.
+var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$`)
+
+// effortRank orders the known level names for display; a level outside the
+// table keeps its config position after them.
+var effortRank = map[string]int{
+	"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6,
+}
+
+// orderLevels returns the levels deduped (first wins), capped at fx's 16, in
+// canonical rank order with config order breaking ties.
+func orderLevels(levels []string) []string {
+	seen := make(map[string]bool, len(levels))
+	out := make([]string, 0, len(levels))
+	for _, level := range levels {
+		level = strings.TrimSpace(level)
+		if level == "" || seen[level] || !effortTokenPattern.MatchString(level) {
+			continue
+		}
+		seen[level] = true
+		out = append(out, level)
+	}
+	// stable rank sort (insertion order kept inside one rank)
+	rank := func(level string) int {
+		if r, ok := effortRank[strings.ToLower(level)]; ok {
+			return r
+		}
+		return 50
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && rank(out[j-1]) > rank(out[j]); j-- {
+			out[j-1], out[j] = out[j], out[j-1]
+		}
+	}
+	if len(out) > 16 {
+		out = out[:16]
+	}
+	return out
 }
 
 // providerIDPattern is the only shape a provider may have: it becomes one argv
 // word of fx-ds, so a slash, a space or a leading dash can never get through.
 var providerIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
-// launchFlags are the optional launch flags of one connection, already
-// validated. A nil bool means the query did not give it: no flag.
+// launchFlags are the optional launch flags of one connection. effort holds
+// the level in the casing the provider's config declares (resolved by
+// resolveLaunchFlags); effortRaw is the query value before that resolution.
+// model is the resolved model to launch ("" = fx's own default). A nil bool
+// means the query did not give it: no flag.
 type launchFlags struct {
+	model     string
 	effort    string
+	effortRaw string
 	fast      *bool
 	ultrafast *bool
 }
 
-// parseLaunchFlags reads effort/fast/ultrafast from the query. Each is
-// optional, but a value outside its allowlist (or a repeated one) is an
-// error: nothing from a query reaches fx unchecked.
+// parseLaunchFlags reads model/effort/fast/ultrafast from the query and checks
+// shapes only (given once, safe tokens). Whether the effort level exists for
+// the chosen model is decided against the provider's configured levels in
+// resolveLaunchFlags, because the answer is per model, not static.
 func parseLaunchFlags(q url.Values) (launchFlags, error) {
 	var flags launchFlags
+	if values, ok := q["model"]; ok {
+		if len(values) != 1 {
+			return flags, errors.New("model must be given once")
+		}
+		if values[0] != "" && !modelIDPattern.MatchString(values[0]) {
+			return flags, errors.New("model is not a valid model id")
+		}
+		flags.model = values[0]
+	}
 	if values, ok := q["effort"]; ok {
 		if len(values) != 1 {
 			return flags, errors.New("effort must be given once")
@@ -96,10 +161,10 @@ func parseLaunchFlags(q url.Values) (launchFlags, error) {
 		switch {
 		case level == "" || level == "auto":
 			// the agent's default: no flag
-		case effortLevels[level]:
-			flags.effort = level
+		case effortTokenPattern.MatchString(level):
+			flags.effortRaw = level
 		default:
-			return flags, errors.New(`effort must be one of "auto", "low", "medium", "high", "xhigh" or "max"`)
+			return flags, errors.New("effort must be a level name such as \"low\" or \"auto\"")
 		}
 	}
 	for _, name := range []string{"fast", "ultrafast"} {
@@ -126,6 +191,102 @@ func parseLaunchFlags(q url.Values) (launchFlags, error) {
 		}
 	}
 	return flags, nil
+}
+
+// providerInfoFor finds a provider entry by launch id: nano is the legacy
+// alias of nanogpt-custom, so both names find that one entry.
+func providerInfoFor(providers map[string]fxProviderInfo, id string) (fxProviderInfo, bool) {
+	if info, ok := providers[id]; ok {
+		return info, true
+	}
+	if id == providerNano {
+		info, ok := providers[providerNanoTarget]
+		return info, ok
+	}
+	return fxProviderInfo{}, false
+}
+
+// resolveLaunchFlags settles the model and effort of one connection against
+// the provider's configured models and levels (fx settings merged with the
+// OpenCode config). A model the provider does not name is ignored (a saved
+// choice from the other machine must never fail the connection); the effort
+// is then checked against the model that will actually run: the resolved
+// model, else the provider's saved default, else any level the provider
+// declares. Only a provider no config names falls back to the legacy list.
+func resolveLaunchFlags(flags launchFlags, providers map[string]fxProviderInfo, provider string) (launchFlags, error) {
+	info, known := providerInfoFor(providers, provider)
+	model := ""
+	if flags.model != "" {
+		switch {
+		case !known || len(info.Models) == 0:
+			model = flags.model // no configured list to check against: the shape check is the gate
+		default:
+			for _, candidate := range info.Models {
+				if candidate == flags.model {
+					model = flags.model
+					break
+				}
+			}
+		}
+	}
+	flags.model = model
+	if flags.effortRaw == "" {
+		return flags, nil
+	}
+	// the levels the model that will run offers
+	effective := model
+	if effective == "" && known && len(info.Models) > 0 {
+		effective = info.Models[0]
+	}
+	var levels []string
+	configured := false
+	if known {
+		if lv, ok := info.ModelEfforts[effective]; ok && effective != "" {
+			levels, configured = lv, true
+		} else {
+			seen := map[string]bool{}
+			for _, modelID := range info.Models {
+				for _, level := range info.ModelEfforts[modelID] {
+					if !seen[level] {
+						seen[level] = true
+						levels = append(levels, level)
+					}
+				}
+			}
+			configured = len(levels) > 0
+		}
+	}
+	if !configured {
+		// no config declares levels for this provider (or none at all)
+		if known && len(info.Models) > 0 {
+			return flags, fmt.Errorf("effort %q is not offered by provider %s: its models declare no reasoning levels (use auto)", flags.effortRaw, provider)
+		}
+		for _, level := range legacyEffortLevels {
+			if flags.effortRaw == level {
+				flags.effort = level
+				return flags, nil
+			}
+		}
+		return flags, fmt.Errorf("effort must be one of \"auto\", %s", strings.Join(quotedLevels(legacyEffortLevels), ", "))
+	}
+	for _, level := range levels {
+		if strings.EqualFold(level, flags.effortRaw) {
+			flags.effort = level
+			return flags, nil
+		}
+	}
+	if len(levels) == 0 {
+		return flags, fmt.Errorf("effort %q is not offered by model %s: it declares no reasoning levels (use auto)", flags.effortRaw, effective)
+	}
+	return flags, fmt.Errorf("effort %q is not offered by model %s: use one of \"auto\", %s", flags.effortRaw, effective, strings.Join(quotedLevels(levels), ", "))
+}
+
+func quotedLevels(levels []string) []string {
+	out := make([]string, len(levels))
+	for i, level := range levels {
+		out[i] = strconv.Quote(level)
+	}
+	return out
 }
 
 var upgrader = websocket.Upgrader{
@@ -163,20 +324,56 @@ func NewManager(homeDir, workspaceDir string) *Manager {
 }
 
 // fxProviderInfo is one provider as /api/fx/providers lists it. Nothing else
-// from the settings file (a base URL, an auth env, a key) is ever included.
+// from the settings file (a base URL, an auth env, a key, an effort request
+// fragment) is ever included: ModelEfforts carries level names only, one
+// entry per model (an empty list when the model offers no levels).
 type fxProviderInfo struct {
-	ID     string   `json:"id"`
-	Label  string   `json:"label"`
-	Models []string `json:"models"`
+	ID           string              `json:"id"`
+	Label        string              `json:"label"`
+	Models       []string            `json:"models"`
+	ModelEfforts map[string][]string `json:"model_efforts,omitempty"`
 }
 
 // fxSettings is the part of ~/.fx/settings.json the bridge reads. Every other
 // field (auth, headers, keys) is dropped by encoding/json.
 type fxSettings struct {
 	Providers map[string]struct {
-		ModelMetadata map[string]json.RawMessage `json:"model_metadata"`
+		ModelMetadata map[string]struct {
+			ReasoningEfforts json.RawMessage `json:"reasoning_efforts"`
+		} `json:"model_metadata"`
 	} `json:"providers"`
 	Models map[string]string `json:"models"`
+}
+
+// orderedLevelNames reads the keys of one reasoning_efforts object in file
+// order (the levels fx offers for a model, each mapped to a request fragment
+// the bridge never forwards). Anything malformed reads as no levels.
+func orderedLevelNames(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil
+	}
+	var names []string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		key, _ := keyTok.(string)
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return nil
+		}
+		names = append(names, key)
+	}
+	return orderLevels(names)
 }
 
 // settingsPath is fx's own settings file: $FX_HOME/settings.json when set, else
@@ -218,36 +415,206 @@ func (m *Manager) readSettings() fxSettings {
 	return settings
 }
 
-// configuredProviders maps every provider fx's config names to its models. An
-// id /api/fx/acp would refuse (it could never run) is left out.
+// openCodeConfig is the part of ~/.config/opencode/opencode.jsonc the bridge
+// reads as a gap filler. fx-ds translates this same file into fx's settings
+// on every launch (providers, model ids, limits, reasoning levels), but only
+// for the provider being launched: before a provider's first launch its fx
+// entry is missing or stale, so the bridge unions this config underneath the
+// fx settings. No key, base URL or header is ever read out of it here.
+type openCodeConfig struct {
+	Providers map[string]struct {
+		// only presence matters: a filler provider without an endpoint can
+		// never run, so it is not listed. The value itself never leaves here.
+		Settings struct {
+			BaseURL string `json:"baseURL"`
+		} `json:"settings"`
+		Models map[string]struct {
+			ModelID      string `json:"modelID"`
+			Capabilities struct {
+				Reasoning struct {
+					Supported bool     `json:"supported"`
+					Effort    []string `json:"effort"`
+				} `json:"reasoning"`
+			} `json:"capabilities"`
+			Variants []struct {
+				Settings struct {
+					ReasoningEffort string `json:"reasoningEffort"`
+				} `json:"settings"`
+			} `json:"variants"`
+		} `json:"models"`
+	} `json:"providers"`
+}
+
+// readOpenCodeConfig reads the OpenCode config under the same size cap as fx
+// settings. A missing or malformed file is an empty config.
+func (m *Manager) readOpenCodeConfig() openCodeConfig {
+	none := openCodeConfig{}
+	if m.HomeDir == "" {
+		return none
+	}
+	f, err := os.Open(filepath.Join(m.HomeDir, ".config", "opencode", "opencode.jsonc"))
+	if err != nil {
+		return none
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil || len(raw) > maxSettingsBytes {
+		return none
+	}
+	cfg := openCodeConfig{}
+	if err := json.Unmarshal(stripJSONC(raw), &cfg); err != nil {
+		return none
+	}
+	return cfg
+}
+
+// stripJSONC removes // and /* */ comments and trailing commas outside
+// strings, so plain encoding/json can read a .jsonc config.
+func stripJSONC(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	pendingComma := false
+	emit := func(b byte) {
+		if pendingComma {
+			out = append(out, ',')
+			pendingComma = false
+		}
+		out = append(out, b)
+	}
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inString {
+			emit(c)
+			if c == '\\' && i+1 < len(raw) {
+				i++
+				emit(raw[i])
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch {
+		case c == '"':
+			emit(c)
+			inString = true
+		case c == ',':
+			pendingComma = true
+		case c == '}' || c == ']':
+			pendingComma = false // a trailing comma before the closer is dropped
+			out = append(out, c)
+		case c == '/' && i+1 < len(raw) && raw[i+1] == '/':
+			for i < len(raw) && raw[i] != '\n' {
+				i++
+			}
+			i-- // the loop's i++ lands on (not past) the newline check below
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				// keep the newline as whitespace; handled next iteration
+			}
+		case c == '/' && i+1 < len(raw) && raw[i+1] == '*':
+			i += 2
+			for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
+				i++
+			}
+			i++ // consume the closing slash together with the loop increment
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			out = append(out, c)
+		default:
+			emit(c)
+		}
+	}
+	return out
+}
+
+// configuredProviders maps every provider either config names to its models
+// and per-model reasoning levels: fx's settings first (they are what fx
+// runs), then the OpenCode config underneath for providers and models fx-ds
+// has not translated yet. An id /api/fx/acp would refuse (it could never run)
+// is left out.
 func (m *Manager) configuredProviders() map[string]fxProviderInfo {
 	settings := m.readSettings()
 	providers := make(map[string]fxProviderInfo, len(settings.Providers))
+	add := func(info *fxProviderInfo, seen map[string]bool, model string) {
+		model = strings.TrimSpace(model)
+		if model == "" || seen[model] {
+			return
+		}
+		seen[model] = true
+		info.Models = append(info.Models, model)
+		if info.ModelEfforts == nil {
+			info.ModelEfforts = map[string][]string{}
+		}
+		if _, ok := info.ModelEfforts[model]; !ok {
+			info.ModelEfforts[model] = []string{}
+		}
+	}
 	for id, p := range settings.Providers {
 		if !providerIDPattern.MatchString(id) {
 			continue
 		}
-		models := make([]string, 0, len(p.ModelMetadata)+1)
-		seen := make(map[string]bool, len(p.ModelMetadata)+1)
-		add := func(model string) {
-			model = strings.TrimSpace(model)
-			if model == "" || seen[model] {
-				return
-			}
-			seen[model] = true
-			models = append(models, model)
-		}
+		info := fxProviderInfo{ID: id, Label: id, Models: []string{}, ModelEfforts: map[string][]string{}}
+		seen := map[string]bool{}
 		// the saved default first (what fx runs when no model is picked), then the rest
-		add(settings.Models[id])
+		add(&info, seen, settings.Models[id])
 		names := make([]string, 0, len(p.ModelMetadata))
 		for model := range p.ModelMetadata {
 			names = append(names, model)
 		}
 		sort.Strings(names)
 		for _, model := range names {
-			add(model)
+			add(&info, seen, model)
+			info.ModelEfforts[model] = orderedLevelNames(p.ModelMetadata[model].ReasoningEfforts)
 		}
-		providers[id] = fxProviderInfo{ID: id, Label: id, Models: models}
+		providers[id] = info
+	}
+	// the OpenCode config fills every gap fx-ds has not translated yet
+	for id, ocp := range m.readOpenCodeConfig().Providers {
+		if !providerIDPattern.MatchString(id) {
+			continue
+		}
+		info, ok := providers[id]
+		if !ok {
+			info = fxProviderInfo{ID: id, Label: id, Models: []string{}, ModelEfforts: map[string][]string{}}
+		}
+		seen := make(map[string]bool, len(info.Models))
+		for _, model := range info.Models {
+			seen[model] = true
+		}
+		// resolved ids, sorted: a config read must not depend on map order
+		type ocModel struct {
+			id     string
+			levels []string
+		}
+		var models []ocModel
+		for key, model := range ocp.Models {
+			modelID := strings.TrimSpace(model.ModelID)
+			if modelID == "" {
+				modelID = key
+			}
+			modelID = strings.TrimSpace(modelID)
+			if modelID == "" {
+				continue
+			}
+			var levels []string
+			if model.Capabilities.Reasoning.Supported {
+				levels = append(levels, model.Capabilities.Reasoning.Effort...)
+			}
+			for _, variant := range model.Variants {
+				if variant.Settings.ReasoningEffort != "" {
+					levels = append(levels, variant.Settings.ReasoningEffort)
+				}
+			}
+			models = append(models, ocModel{id: modelID, levels: orderLevels(levels)})
+		}
+		sort.Slice(models, func(i, j int) bool { return models[i].id < models[j].id })
+		if _, already := providers[id]; !already && (len(models) == 0 || strings.TrimSpace(ocp.Settings.BaseURL) == "") {
+			continue // a filler-only provider fx could never run (no model or no endpoint)
+		}
+		for _, model := range models {
+			add(&info, seen, model.id)
+			merged := append(append([]string{}, info.ModelEfforts[model.id]...), model.levels...)
+			info.ModelEfforts[model.id] = orderLevels(merged)
+		}
+		providers[id] = info
 	}
 	return providers
 }
@@ -260,10 +627,12 @@ func (m *Manager) providerList() []fxProviderInfo {
 	providers := m.configuredProviders()
 	if _, ok := providers[providerNano]; !ok {
 		models := []string{}
+		var efforts map[string][]string
 		if target, ok := providers[providerNanoTarget]; ok {
 			models = append(models, target.Models...)
+			efforts = target.ModelEfforts
 		}
-		providers[providerNano] = fxProviderInfo{ID: providerNano, Label: providerNano, Models: models}
+		providers[providerNano] = fxProviderInfo{ID: providerNano, Label: providerNano, Models: models, ModelEfforts: efforts}
 	}
 	if _, ok := providers[providerSail]; !ok {
 		providers[providerSail] = fxProviderInfo{ID: providerSail, Label: providerSail, Models: []string{}}
@@ -284,13 +653,17 @@ func (m *Manager) providerList() []fxProviderInfo {
 // config names it exactly (ids are case-sensitive, so a configured "Others"
 // is never reached as "others") and its shape is safe for fx-ds's argv.
 func (m *Manager) allowedProvider(id string) bool {
+	return allowedProviderIn(m.configuredProviders(), id)
+}
+
+func allowedProviderIn(providers map[string]fxProviderInfo, id string) bool {
 	if id == providerNano || id == providerSail {
 		return true
 	}
 	if !providerIDPattern.MatchString(id) {
 		return false
 	}
-	_, ok := m.configuredProviders()[id]
+	_, ok := providers[id]
 	return ok
 }
 
@@ -315,10 +688,14 @@ func (m *Manager) ResolveBinary() string {
 
 // ServeHTTP routes /api/fx/.
 //
-//	GET /api/fx/acp?provider=<id>[&effort=<level>][&fast=true|false][&ultrafast=true|false]
-//	    WebSocket: one ACP process per connection
+//	GET /api/fx/acp?provider=<id>[&model=<id>][&effort=<level>][&fast=true|false][&ultrafast=true|false]
+//	    WebSocket: one ACP process per connection. model and effort are
+//	    optional launch choices, validated against the provider's configured
+//	    models and per-model levels (an unknown model is ignored; an effort
+//	    the running model does not offer is a 400 naming its levels).
 //	GET /api/fx/providers
-//	    The providers fx's config names, with their models (never a key)
+//	    The providers fx's config names, with their models and per-model
+//	    reasoning levels (never a key, a fragment or a base URL)
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/fx"), "/")
 	switch path {
@@ -331,8 +708,9 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveProviders lists fx's providers for the app's pickers. Only ids, labels
-// and model names leave the bridge: keys, base URLs and headers stay on disk.
+// serveProviders lists fx's providers for the app's pickers. Only ids, labels,
+// model names and reasoning level names leave the bridge: keys, base URLs,
+// headers and effort request fragments stay on disk.
 //
 //	GET /api/fx/providers
 func (m *Manager) serveProviders(w http.ResponseWriter, r *http.Request) {
@@ -384,9 +762,11 @@ func (m *Manager) serveACP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Strict: a safe id that is the legacy names or one fx's config names now,
-	// never an arbitrary string passed to fx-ds.
+	// never an arbitrary string passed to fx-ds. One config read serves the
+	// provider check, the model resolution and the effort validation.
+	configured := m.configuredProviders()
 	providers := r.URL.Query()["provider"]
-	if len(providers) != 1 || !m.allowedProvider(providers[0]) {
+	if len(providers) != 1 || !allowedProviderIn(configured, providers[0]) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
 			"success": false, "error": `provider must be "nano", "sail" or a provider in fx's config`,
 		})
@@ -394,8 +774,12 @@ func (m *Manager) serveACP(w http.ResponseWriter, r *http.Request) {
 	}
 	provider := providers[0]
 
-	// Optional launch flags: strict allowlists, never a pass-through.
+	// Optional launch flags: strict shapes, then model/effort resolution
+	// against this provider's configured models and levels, never a pass-through.
 	flags, err := parseLaunchFlags(r.URL.Query())
+	if err == nil {
+		flags, err = resolveLaunchFlags(flags, configured, provider)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": err.Error()})
 		return
@@ -439,6 +823,9 @@ func (m *Manager) command(provider string, flags launchFlags) (*exec.Cmd, error)
 		return nil, errors.New("fx-ds not found (put it in ~/.local/bin, set FX_DS_BIN, or install it)")
 	}
 	args := []string{provider, "acp", "--ask"}
+	if flags.model != "" {
+		args = append(args, "--model", flags.model)
+	}
 	if flags.effort != "" {
 		args = append(args, "--effort", flags.effort)
 	}

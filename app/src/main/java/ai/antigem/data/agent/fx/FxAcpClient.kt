@@ -65,19 +65,26 @@ sealed class FxIncoming {
 /** The ACP JSON dialect: unknown fields are kept out of the way, absent values stay absent. */
 internal val FxJson = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; isLenient = true }
 
+/** A model id as a launch parameter may carry it (the bridge re-checks membership per provider). */
+internal val FX_MODEL_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
+
 /**
  * `GET /api/fx/acp` on the bridge, as the WebSocket URL: the provider plus the launch flags the fx process
- * takes ([effort], [speed] as fast/ultrafast). The bridge allowlists every value; an effort it does not know
- * (an ACP-only level) is left out rather than rejected.
+ * takes ([model] when the saved choice is well-shaped, [effort], [speed] as fast/ultrafast). The bridge
+ * resolves model and effort against the provider's configured models and per-model levels; a stale saved
+ * model is ignored there, an effort the running model does not offer is answered 400 before any process
+ * starts, so nothing unchecked ever reaches fx-ds's argv.
  */
 internal fun fxAcpUrl(
     base: HttpUrl,
     provider: String,
     effort: String = "",
-    speed: String = FxPreferences.SPEED_STANDARD
+    speed: String = FxPreferences.SPEED_STANDARD,
+    model: String = ""
 ): HttpUrl {
     val query = ArrayList<Pair<String, String>>()
     query.add("provider" to FxPreferences.normalizeProvider(provider))
+    model.trim().takeIf { FX_MODEL_ID.matches(it) }?.let { query.add("model" to it) }
     FxPreferences.launchEffort(effort).takeIf { it.isNotEmpty() }?.let { query.add("effort" to it) }
     when (FxPreferences.normalizeSpeed(speed)) {
         FxPreferences.SPEED_FAST -> {
@@ -114,6 +121,22 @@ internal fun fxIncomingOf(o: JsonObject): FxIncoming? {
 
 internal fun parseFxFrame(text: String): FxIncoming? =
     runCatching { FxJson.parseToJsonElement(text).obj() }.getOrNull()?.let { fxIncomingOf(it) }
+
+/**
+ * One entry of `GET /api/fx/providers` as [FxProviderInfo], or null without a usable id. `model_efforts`
+ * (model id -> level names) is read when the bridge sends it; an old bridge that omits it leaves every
+ * model unknown, and the pickers fall back to the generic ladder.
+ */
+internal fun fxProviderInfoOf(provider: JsonObject): FxProviderInfo? {
+    val id = provider.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val models = (provider["models"] as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { model -> model.isNotEmpty() } }
+    val efforts = (provider["model_efforts"] as? JsonObject).orEmpty().mapValues { (_, levels) ->
+        (levels as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { level -> level.isNotEmpty() } }
+    }
+    return FxProviderInfo(id, provider.str("label").orEmpty().trim().ifBlank { id }, models, efforts)
+}
 
 /**
  * Requests waiting for an answer, and answers already received but not yet settled by the ordered collector.
@@ -218,7 +241,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
             val (bridgeUrl, bridgeToken) = prefs.bridgeTarget()
             val url = bridgeUrl.toHttpUrlOrNull()
                 ?: throw FxUnavailableException("The fx bridge is not configured: set the server URL and token in Settings.", disabled = true)
-            val wsUrl = fxAcpUrl(url, provider, prefs.currentEffort(), prefs.currentSpeed())
+            val wsUrl = fxAcpUrl(url, provider, prefs.currentEffort(), prefs.currentSpeed(), prefs.currentModel())
                 .toString().replaceFirst("http", "ws")
             Triple(url, bridgeToken, wsUrl)
         } catch (e: FxUnavailableException) {
@@ -321,12 +344,7 @@ class FxAcpClient(private val prefs: FxPreferences) {
             if ((answer["success"] as? JsonPrimitive)?.booleanOrNull != true) {
                 throw FxUnavailableException(answer.str("error")?.takeIf { it.isNotBlank() } ?: "The fx bridge sent no provider list")
             }
-            (answer["providers"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { provider ->
-                val id = provider.str("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                val models = (provider["models"] as? JsonArray).orEmpty()
-                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { model -> model.isNotEmpty() } }
-                FxProviderInfo(id, provider.str("label").orEmpty().trim().ifBlank { id }, models)
-            }
+            (answer["providers"] as? JsonArray).orEmpty().mapNotNull { it.obj() }.mapNotNull { fxProviderInfoOf(it) }
         }
     }
 

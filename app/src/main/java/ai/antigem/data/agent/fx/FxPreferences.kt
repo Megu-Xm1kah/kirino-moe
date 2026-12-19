@@ -12,10 +12,17 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
 /**
- * One provider the bridge's `GET /api/fx/providers` lists: its id (what a launch asks for), a display label
- * and the models fx's own config names for it. It never carries a key, a base URL or a header.
+ * One provider the bridge's `GET /api/fx/providers` lists: its id (what a launch asks for), a display label,
+ * the models fx's own config names for it, and the reasoning levels each model offers (an entry per model,
+ * empty when a model offers none; no entry while the bridge has not answered yet). It never carries a key,
+ * a base URL, a header or an effort request fragment.
  */
-data class FxProviderInfo(val id: String, val label: String, val models: List<String> = emptyList())
+data class FxProviderInfo(
+    val id: String,
+    val label: String,
+    val models: List<String> = emptyList(),
+    val modelEfforts: Map<String, List<String>> = emptyMap()
+)
 
 /**
  * Loopback only (`127.0.0.1`, `localhost`, `::1`): the address of this phone's own bridge, never a LAN host, a
@@ -279,9 +286,16 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
         const val SPEED_ULTRAFAST = "ultrafast"
         val SPEEDS = listOf(SPEED_STANDARD, SPEED_FAST, SPEED_ULTRAFAST)
 
-        /** The levels the bridge's `--effort` accepts; "auto" is fx's own default (no flag). */
-        val EFFORT_FALLBACK = listOf("low", "medium", "high", "xhigh", "max")
+        /**
+         * The levels offered only while no bridge answer names any: the generic ladder. As soon as the
+         * bridge lists a provider, that provider's per-model levels replace this list wholesale (a model
+         * that offers none shows only Auto). "auto" is fx's own default (no flag).
+         */
+        val EFFORT_FALLBACK = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
         val LAUNCH_EFFORTS = listOf("auto") + EFFORT_FALLBACK
+
+        /** One reasoning level name as a launch flag may carry it (declared levels keep their casing). */
+        private val EFFORT_TOKEN = Regex("^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 
         private const val PREFS = "fx_prefs"
         private const val KEY_PROVIDER = "provider"
@@ -353,9 +367,18 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
             return LAUNCH_EFFORTS.firstOrNull { it.equals(v, ignoreCase = true) } ?: v
         }
 
-        /** [effort] as the bridge's `--effort` takes it, or "" for fx's default (blank or "auto"). */
-        fun launchEffort(effort: String?): String =
-            normalizeEffort(effort).lowercase().takeIf { it in EFFORT_FALLBACK }.orEmpty()
+        /**
+         * [effort] as the bridge's `--effort` takes it, or "" for fx's default (blank or "auto"). Any
+         * level-shaped name passes: the bridge checks it against the running model's configured levels
+         * (the static ladder would reject levels a model legitimately offers, like "none" or a custom
+         * name, and accept ones it does not). Canonical ladder names go out lowercase (normalizeEffort
+         * already folds them); a custom level keeps its declared casing.
+         */
+        fun launchEffort(effort: String?): String {
+            val value = normalizeEffort(effort)
+            if (value.isEmpty() || value.equals("auto", ignoreCase = true)) return ""
+            return value.takeIf { EFFORT_TOKEN.matches(it) }.orEmpty()
+        }
 
         fun normalizeSpeed(value: String?): String {
             val v = value?.trim()?.lowercase().orEmpty()

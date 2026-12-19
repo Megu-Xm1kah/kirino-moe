@@ -99,7 +99,10 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
     "coralbricks": {
       "base_url": "https://coral.example/v1",
       "api_key": "sk-coral-secret",
-      "model_metadata": {"coral/model-a": {}, "coral/model-b": {}}
+      "model_metadata": {
+        "coral/model-a": {"reasoning_efforts": {"low": {"reasoning_effort": "low", "fragment_secret": "sk-fragment-secret"}, "high": {"reasoning_effort": "high"}}},
+        "coral/model-b": {}
+      }
     }
   },
   "models": {
@@ -122,9 +125,10 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
 	var answer struct {
 		Success   bool `json:"success"`
 		Providers []struct {
-			ID     string   `json:"id"`
-			Label  string   `json:"label"`
-			Models []string `json:"models"`
+			ID           string              `json:"id"`
+			Label        string              `json:"label"`
+			Models       []string            `json:"models"`
+			ModelEfforts map[string][]string `json:"model_efforts"`
 		} `json:"providers"`
 	}
 	if err := json.Unmarshal(body, &answer); err != nil {
@@ -134,6 +138,7 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
 		t.Fatalf("success = false: %s", body)
 	}
 	byID := map[string][]string{}
+	effortsByID := map[string]map[string][]string{}
 	ids := make([]string, 0, len(answer.Providers))
 	for _, p := range answer.Providers {
 		ids = append(ids, p.ID)
@@ -141,6 +146,14 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
 			t.Errorf("%s: label = %q, want its id", p.ID, p.Label)
 		}
 		byID[p.ID] = p.Models
+		effortsByID[p.ID] = p.ModelEfforts
+	}
+	// per-model levels in config order; a model without levels knows it ([]), never a guess
+	if got := strings.Join(effortsByID["coralbricks"]["coral/model-a"], ","); got != "low,high" {
+		t.Errorf("coralbricks model-a efforts = %q", got)
+	}
+	if lv, ok := effortsByID["coralbricks"]["coral/model-b"]; !ok || len(lv) != 0 {
+		t.Errorf("coralbricks model-b efforts = %v (present %v), want known-empty", lv, ok)
 	}
 	// the configured providers, the legacy names, one entry each, stable order
 	wantIDs := []string{"coralbricks", "nano", "nanogpt-custom", "sail"}
@@ -158,7 +171,7 @@ func TestProvidersEndpointListsConfigWithoutSecrets(t *testing.T) {
 		t.Errorf("sail models = %v, want 1", byID["sail"])
 	}
 	// a key, a base URL or a header name must never reach the app
-	for _, secret := range []string{"sk-sail-secret", "sk-nano-secret", "sk-coral-secret", "api_key", "apiKey", "base_url", "coral.example", "PING_KEY", "X-Provider"} {
+	for _, secret := range []string{"sk-sail-secret", "sk-nano-secret", "sk-coral-secret", "sk-fragment-secret", "fragment_secret", "api_key", "apiKey", "base_url", "coral.example", "PING_KEY", "X-Provider"} {
 		if strings.Contains(string(body), secret) {
 			t.Errorf("the answer leaks %q: %s", secret, body)
 		}
@@ -225,6 +238,124 @@ func TestProvidersEndpointWithoutConfigKeepsLegacyNames(t *testing.T) {
 		if !strings.Contains(string(body), id) {
 			t.Errorf("body %s lacks %s", body, id)
 		}
+	}
+}
+
+// writeOpenCodeConfig puts an OpenCode config (with comments and a trailing
+// comma, like the real one) in a test home.
+func writeOpenCodeConfig(t *testing.T, home, body string) {
+	t.Helper()
+	dir := filepath.Join(home, ".config", "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenCodeConfigFillsProvidersAndLevels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FX_HOME", "")
+	// no ~/.fx/settings.json at all: the provider exists only in the OpenCode
+	// config fx-ds translates, and must still list with its levels
+	writeOpenCodeConfig(t, home, `{
+  // a comment the reader must survive
+  "providers": {
+    "voight": {
+      "name": "Voight",
+      "settings": {"baseURL": "https://gateway.voight.xyz/v1", "apiKey": "{file:~/.secrets/voight.key}"},
+      "models": {
+        "qwen3.8-27b": {
+          "modelID": "qwen/qwen3.8-27b",
+          "capabilities": {"tools": true, "input": ["text"], "reasoning": {"supported": true, "effort": ["low", "medium", "xhigh"]}},
+        },
+      },
+    },
+    "emptyprov": {
+      "settings": {"baseURL": "https://empty.example/v1"},
+      "models": {}
+    },
+    "nobase": {
+      "models": {"m1": {"capabilities": {"reasoning": {"supported": true, "effort": ["low"]}}}}
+    }
+  },
+}`)
+	m := NewManager(home, "")
+	srv := testServer(t, m)
+
+	resp, err := http.Get(srv.URL + "/api/fx/providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(body), `"id":"voight"`) || !strings.Contains(string(body), `"qwen/qwen3.8-27b":["low","medium","xhigh"]`) {
+		t.Fatalf("providers = %s, want voight with its model levels", body)
+	}
+	for _, secret := range []string{"voight.key", "gateway.voight.xyz", "baseURL"} {
+		if strings.Contains(string(body), secret) {
+			t.Errorf("the answer leaks %q: %s", secret, body)
+		}
+	}
+	// filler-only providers fx could never run are not listed at all
+	for _, junk := range []string{`"emptyprov"`, `"nobase"`} {
+		if strings.Contains(string(body), junk) {
+			t.Errorf("the answer lists the unusable provider %s: %s", junk, body)
+		}
+	}
+
+	// launch resolution against those levels
+	argsFile := filepath.Join(t.TempDir(), "args")
+	t.Setenv("FX_TEST_ARGS", argsFile)
+	m.BinPath = fakeFxDs(t, `printf '%s\n' "$@" > "$FX_TEST_ARGS"
+while IFS= read -r line; do :; done
+`)
+	cases := []struct {
+		name   string
+		query  string
+		status int
+		want   string
+	}{
+		{"model and level", "?provider=voight&model=qwen/qwen3.8-27b&effort=low", http.StatusOK, "voight\nacp\n--ask\n--model\nqwen/qwen3.8-27b\n--effort\nlow\n"},
+		{"level casing canonicalized", "?provider=voight&effort=XHIGH", http.StatusOK, "voight\nacp\n--ask\n--effort\nxhigh\n"},
+		{"level the model rejects", "?provider=voight&model=qwen/qwen3.8-27b&effort=high", http.StatusBadRequest, ""},
+		{"unknown model ignored", "?provider=voight&model=some/stale-model&effort=medium", http.StatusOK, "voight\nacp\n--ask\n--effort\nmedium\n"},
+		{"duplicate model", "?provider=voight&model=a&model=b", http.StatusBadRequest, ""},
+		{"bad model shape", "?provider=voight&model=bad%20id", http.StatusBadRequest, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.status == http.StatusOK {
+				_ = dial(t, srv, tc.query, nil).Close()
+				if args := string(waitFile(t, argsFile, 5*time.Second)); args != tc.want {
+					t.Fatalf("launcher args = %q, want %q", args, tc.want)
+				}
+				_ = os.Remove(argsFile)
+				return
+			}
+			resp, err := http.Get(srv.URL + "/api/fx/acp" + tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.status {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.status)
+			}
+		})
+	}
+}
+
+func TestStripJSONC(t *testing.T) {
+	var got struct {
+		A string `json:"a"`
+		B []int  `json:"b"`
+	}
+	if err := json.Unmarshal(stripJSONC([]byte(`{"a": "x,//not comment", /* gone */ "b": [1, 2,],}`)), &got); err != nil {
+		t.Fatalf("stripJSONC output is not JSON: %v", err)
+	}
+	if got.A != "x,//not comment" || len(got.B) != 2 || got.B[1] != 2 {
+		t.Fatalf("stripJSONC decoded = %+v", got)
 	}
 }
 

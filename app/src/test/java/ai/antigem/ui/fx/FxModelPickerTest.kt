@@ -48,6 +48,16 @@ class FxModelPickerTest {
         assertEquals(FxPreferences.MODE_ASK, fxNextPermission("bogus", FxPreferences.MODE_FULL_ACCESS))
     }
 
+    @Test fun effortChoicesComeFromTheModelNotAStaticList() {
+        // the live ACP session wins, then the bridge's configured levels for this model
+        assertEquals(listOf("low"), fxEffortChoices(listOf("low"), listOf("low", "medium", "xhigh")))
+        assertEquals(listOf("low", "medium", "xhigh"), fxEffortChoices(emptyList(), listOf("low", "medium", "xhigh")))
+        // a model the bridge knows offers no levels: only Auto remains, never the generic ladder
+        assertEquals(emptyList<String>(), fxEffortChoices(emptyList(), emptyList()))
+        // not answered yet: the generic ladder is the offline fallback
+        assertEquals(FxPreferences.EFFORT_FALLBACK, fxEffortChoices(emptyList(), null))
+    }
+
     @Test fun aStaleEffortIsNotShown() {
         assertEquals("high", fxComposerEffort(listOf("low", "high"), "high"))
         assertEquals("", fxComposerEffort(listOf("low", "high"), "max"))
