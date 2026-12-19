@@ -243,7 +243,7 @@ func sameEndpoint(a, b string) bool {
 	if errA != nil || errB != nil {
 		return strings.TrimSpace(a) == strings.TrimSpace(b)
 	}
-	return ua.Scheme == ub.Scheme && ua.Host == ub.Host && ua.Path == ub.Path
+	return ua.Scheme == ub.Scheme && ua.Host == ub.Host && ua.EscapedPath() == ub.EscapedPath()
 }
 
 // Upsert replaces the provider with the same id, or appends it, and returns

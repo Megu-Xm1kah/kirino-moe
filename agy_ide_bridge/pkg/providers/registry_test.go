@@ -421,3 +421,12 @@ func TestUpsertReturnsCommittedProvider(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSameEndpointDistinguishesEscapedPath(t *testing.T) {
+	if sameEndpoint("https://api.example.com/a%2Fb", "https://api.example.com/a/b") {
+		t.Fatalf("expected encoded slash path to differ from decoded slash path")
+	}
+	if !sameEndpoint("https://api.example.com/v1", "https://api.example.com/v1") {
+		t.Fatalf("expected identical endpoints to match")
+	}
+}
