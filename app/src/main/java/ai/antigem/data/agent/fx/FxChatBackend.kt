@@ -327,7 +327,9 @@ class FxChatBackend(
         val active = if (rawAcpModels.isEmpty()) fallbackDefault else _selectedModelId.value
         val merged = fxMergedModels(rawAcpModels, bridgeModels, saved, active)
         _availableModels.value = merged
-        if (rawAcpModels.isEmpty() && _selectedModelId.value.isBlank() && merged.isNotEmpty()) {
+        if (rawAcpModels.isEmpty() && saved.isBlank() && merged.isNotEmpty() &&
+            merged.none { it.id == _selectedModelId.value }
+        ) {
             _selectedModelId.value = merged.first().id
         }
         _isShowingDefaultModel.value = _isShowingDefaultModel.value && merged.size <= 1
