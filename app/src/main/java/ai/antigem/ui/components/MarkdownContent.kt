@@ -1795,13 +1795,14 @@ fun MarkdownImageView(
 ) {
     val context = LocalContext.current
     var showFullDialog by remember { mutableStateOf(false) }
-    var resolvedUrl by remember(image.url) {
-        mutableStateOf(HubMediaResolver.getResolvedUriSync(context, image.url))
+    val isBoxChat = LocalChatIsBox.current
+    var resolvedUrl by remember(image.url, isBoxChat) {
+        mutableStateOf(HubMediaResolver.getResolvedUriSync(context, image.url, isBoxChat = isBoxChat))
     }
 
-    LaunchedEffect(image.url) {
-        if (!HubMediaResolver.isLocalOrCached(context, image.url)) {
-            val res = HubMediaResolver.resolveMediaUri(context, image.url)
+    LaunchedEffect(image.url, isBoxChat) {
+        if (!HubMediaResolver.isLocalOrCached(context, image.url, isBoxChat = isBoxChat)) {
+            val res = HubMediaResolver.resolveMediaUri(context, image.url, isBoxChat = isBoxChat)
             if (res.isNotBlank()) resolvedUrl = res
         }
     }

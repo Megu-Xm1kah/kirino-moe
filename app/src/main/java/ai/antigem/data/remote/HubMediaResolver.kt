@@ -280,7 +280,7 @@ object HubMediaResolver {
      * True when [uriOrPath] can be drawn right away: a link or data uri, a file on this phone, or a source already
      * resolved to a cached file.
      */
-    fun isLocalOrCached(context: Context, uriOrPath: String): Boolean {
+    fun isLocalOrCached(context: Context, uriOrPath: String, isBoxChat: Boolean = false): Boolean {
         if (uriOrPath.isBlank()) return false
         if (isBridgeFileUrl(uriOrPath)) {
             val key = normalizeKey(uriOrPath)
@@ -289,9 +289,10 @@ object HubMediaResolver {
         if (uriOrPath.startsWith("data:image/") || uriOrPath.startsWith("http://") || uriOrPath.startsWith("https://") || uriOrPath.startsWith("content://")) {
             return true
         }
-        val key = normalizeKey(uriOrPath)
-        if (liveUri(key) != null) return true
-        val directFile = File(key)
+        val path = normalizeKey(uriOrPath)
+        if (isBoxChat && path.startsWith("/")) return liveUri(boxCacheKey(path)) != null
+        if (liveUri(path) != null) return true
+        val directFile = File(path)
         return directFile.exists() && directFile.canRead()
     }
 
@@ -299,7 +300,7 @@ object HubMediaResolver {
      * What to draw for [uriOrPath] right now, without fetching: its cached file, the phone file it is, or the source
      * itself ("" for a bridge file not fetched yet, which Coil could not load without the bridge's header).
      */
-    fun getResolvedUriSync(context: Context, uriOrPath: String): String {
+    fun getResolvedUriSync(context: Context, uriOrPath: String, isBoxChat: Boolean = false): String {
         if (uriOrPath.isBlank()) return ""
         if (isBridgeFileUrl(uriOrPath)) {
             val key = normalizeKey(uriOrPath)
@@ -308,13 +309,14 @@ object HubMediaResolver {
         if (uriOrPath.startsWith("data:image/") || uriOrPath.startsWith("http://") || uriOrPath.startsWith("https://") || uriOrPath.startsWith("content://")) {
             return uriOrPath
         }
-        val key = normalizeKey(uriOrPath)
-        liveUri(key)?.let { return it }
+        val path = normalizeKey(uriOrPath)
+        if (isBoxChat && path.startsWith("/")) return liveUri(boxCacheKey(path)) ?: ""
+        liveUri(path)?.let { return it }
 
-        val directFile = File(key)
+        val directFile = File(path)
         if (directFile.exists() && directFile.canRead()) {
             val res = "file://${directFile.absolutePath}"
-            resolvedFiles[key] = res
+            resolvedFiles[path] = res
             return res
         }
 
@@ -330,7 +332,8 @@ object HubMediaResolver {
         context: Context,
         rawUri: String,
         agyHubClient: AgyHubClient = AgyHubClient(),
-        hubUrl: String = ai.antigem.data.preferences.AuthPreferences.currentHubUrl
+        hubUrl: String = ai.antigem.data.preferences.AuthPreferences.currentHubUrl,
+        isBoxChat: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         if (rawUri.isBlank()) return@withContext ""
         if (isBridgeFileUrl(rawUri)) {
@@ -346,6 +349,15 @@ object HubMediaResolver {
         }
 
         val key = normalizeKey(rawUri)
+        if (isBoxChat && key.startsWith("/")) {
+            val bKey = boxCacheKey(key)
+            liveUri(bKey)?.let { touch(it); return@withContext it }
+            downloadMutex.withLock {
+                liveUri(bKey)?.let { return@withContext it }
+                viaBoxBridge(context, key, bKey)?.let { return@withContext it }
+            }
+            return@withContext ""
+        }
         liveUri(key)?.let { touch(it); return@withContext it }
 
         val directFile = File(key)
@@ -398,6 +410,49 @@ object HubMediaResolver {
     private fun touch(uri: String) {
         val file = File(uri.removePrefix("file://"))
         if (file.parentFile?.name == HUB_MEDIA_DIR) ai.antigem.data.files.CacheJanitor.touch(file)
+    }
+
+    private const val MAX_BOX_IMAGE_BYTES = 24L * 1024L * 1024L
+
+    private fun boxCacheKey(path: String): String {
+        val raw = ai.antigem.data.files.CloudFileExplorerApi.rawUrl(path)
+        return "box:${raw.ifEmpty { path }}"
+    }
+
+    /** Reads an image from the remote cloud box (`/api/fs/raw`) into the cache; its `file://` uri, or null. */
+    private suspend fun viaBoxBridge(context: Context, path: String, cacheKey: String): String? {
+        val url = ai.antigem.data.files.CloudFileExplorerApi.rawUrl(path).ifBlank { return null }
+        val reqBuilder = okhttp3.Request.Builder().url(url).get()
+        ai.antigem.data.files.CloudFileExplorerApi.authHeaders().forEach { (k, v) -> reqBuilder.header(k, v) }
+        val client = ai.antigem.data.agent.CloudHttpPool.client(15, 30, 15).newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        val bytes = runCatching {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body ?: return@use null
+                if (body.contentLength() > MAX_BOX_IMAGE_BYTES) return@use null
+                val stream = body.byteStream()
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_BOX_IMAGE_BYTES) return@use null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        val ext = path.substringAfterLast('.', "").lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (ext == "svg") "image/svg+xml" else "image/png"
+        return storeBytes(context, cacheKey, bytes, mime)?.also {
+            Log.d("ANTI_MEDIA", "HubMediaResolver: read $path from cloud box (${bytes.size} bytes)")
+        }
     }
 
     /** Reads a file from the bridge's machine (`/api/fs/raw`) into the cache; its `file://` uri, or null when it cannot. */
