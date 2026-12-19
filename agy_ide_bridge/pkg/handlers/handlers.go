@@ -1802,6 +1802,10 @@ func (h *Handler) FileDeleteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Path = expandHome(req.Path)
+	if fsProtected(h, req.Path) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "protected location cannot be deleted"})
+		return
+	}
 
 	if err := os.RemoveAll(req.Path); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})

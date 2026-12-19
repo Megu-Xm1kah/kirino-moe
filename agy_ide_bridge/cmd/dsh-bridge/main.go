@@ -1259,19 +1259,19 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 // harnesses on this host call over loopback to orchestrate each other. The
 // adapters wrap the managers the daemon already runs; nothing here starts a
 // harness.
-func newCloudMCPHandler(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
-	return newCloudMCPHandlerWithAgy(mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""))
+func newCloudMCPHandler(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
+	return newCloudMCPHandlerWithAgy(token, mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""))
 }
 
 // newCloudMCPHandlerWithAgy is newCloudMCPHandler with the agy manager explicit.
-func newCloudMCPHandlerWithAgy(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager) http.Handler {
+func newCloudMCPHandlerWithAgy(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp/cloud", cloudmcp.NewServer(
+	mux.Handle("/mcp/cloud", authMiddleware(token, cloudmcp.NewServer(
 		opencode.NewCloud(openCodeMgr),
 		codex.NewCloud(codexMgr),
 		dsh.NewCloud(mgr),
 		agy.NewCloud(agyMgr),
-	))
+	)))
 	return mux
 }
 
@@ -1370,7 +1370,7 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	if cfg.cloudMCPPort > 0 {
 		cloudBaseCtx, cancel := context.WithCancel(context.Background())
 		cloudCancel = cancel
-		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandlerWithAgy(mgr, openCodeMgr, codexMgr, agyMgr), cloudBaseCtx)
+		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandlerWithAgy(cfg.token, mgr, openCodeMgr, codexMgr, agyMgr), cloudBaseCtx)
 		cloudLn, err = net.Listen("tcp", cloudSrv.Addr)
 		if err != nil {
 			cancel()

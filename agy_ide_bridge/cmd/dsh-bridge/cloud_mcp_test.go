@@ -26,6 +26,7 @@ func cloudMCPTestHandler(t *testing.T) http.Handler {
 	t.Setenv("CODEX_BIN", "")
 	home := t.TempDir()
 	return newCloudMCPHandler(
+		testToken,
 		dsh.NewManager(home, home, ""),
 		opencode.NewManager(home, home, ""),
 		codex.NewManager(home, home, ""),
@@ -37,6 +38,7 @@ func postMCP(t *testing.T, h http.Handler, body string) map[string]interface{} {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/mcp/cloud", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

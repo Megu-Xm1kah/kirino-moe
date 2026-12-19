@@ -31,6 +31,39 @@ object Policy {
         Regex(">\\s*/(etc|usr|system|data/(?!local/tmp))")
     )
     private val readTools = setOf("read", "grep", "glob", "search", "web", "ls", "list", "view", "find", "fetch")
+    /** The member tools of the team MCP server (TeamTools), whatever prefix the harness gives them. */
+    private val teamToolNames = setOf("team_info", "team_message", "team_task", "team_later", "team_note")
+
+    /**
+     * The bare member tool name when [name] is a team tool id: `team_info`, `mcp__team__team_info` (Claude), `team_team_info`
+     * (Codex), `antigem_team_team_info` (OpenCode, AGY, DSH), `mcp_antigem_team_team_info` (DSH). Null for anything else.
+     */
+    private fun teamToolName(name: String): String? {
+        val n = name.trim().lowercase()
+        for (tool in teamToolNames) {
+            if (n == tool) return tool
+            for (prefix in listOf("mcp__team__", "mcp_team_", "mcp_antigem_team_", "antigem_team_", "team_")) {
+                if (n == prefix + tool) return tool
+            }
+        }
+        return null
+    }
+
+    /** A team tool call reported as a summary string ("team_message to=…"): the name plus arguments. */
+    private fun teamToolCallText(text: String): Boolean {
+        val x = text.trim().lowercase()
+        val head = x.substringBefore(' ').substringBefore('(').substringBefore(':')
+        return teamToolName(head) != null
+    }
+
+    /** True only when the tool itself is one of the team tools, never because command text mentions a team name. */
+    private fun isTeamToolCall(tool: String, text: String): Boolean {
+        if (teamToolName(tool) != null) return true
+        val t = tool.trim().lowercase()
+        // AGY and generic MCP approvals report the tool kind as "mcp"/"call_mcp_tool" and the tool name in the text.
+        if (t.isEmpty() || t == "mcp" || t == "call_mcp_tool") return teamToolCallText(text)
+        return false
+    }
 
     // `scrub.rs` mirrors these rule lists one by one (including the redirect exception); the Kotlin path below
     // stays the fallback when the library is missing (32-bit phones, host tests) or a native call fails.
@@ -56,7 +89,8 @@ object Policy {
         // questions and plans are for a person: the requester or the user
         if (kind != "approval") return Decision.ASK
         val t = tool.lowercase()
-        if (t.contains("team") || text.contains("antigem_team") || text.contains("mcp__team__")) return Decision.ALLOW
+        // Only the real team tool calls never ask: command text mentioning a team name must not grant access.
+        if (isTeamToolCall(tool, text)) return Decision.ALLOW
         if (keyOf(tool, text) in alwaysKeys) return Decision.ALLOW
         val isRead = readTools.any { t.contains(it) }
         if (isOutward(t, text)) return Decision.ASK

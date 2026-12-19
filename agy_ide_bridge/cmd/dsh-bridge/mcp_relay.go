@@ -456,6 +456,12 @@ func writeRelayError(w http.ResponseWriter, status int, code string) {
 // ServeHTTP is the loopback relay listener: it forwards allowlisted requests
 // to the phone and returns the phone's response verbatim (status/headers/body).
 func (r *mcpRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// Browser-originated requests (Origin or Fetch Metadata present) are refused:
+	// a web page must never reach the phone through the loopback relay.
+	if req.Header.Get("Origin") != "" || req.Header.Get("Sec-Fetch-Site") != "" {
+		writeRelayError(w, http.StatusForbidden, "phone_mcp_relay_cross_origin_forbidden")
+		return
+	}
 	p := req.URL.Path
 	if !relayPathAllowed(p) || !relayPathAllowed(path.Clean(p)) {
 		writeRelayError(w, http.StatusForbidden, "phone_mcp_relay_path_forbidden")
