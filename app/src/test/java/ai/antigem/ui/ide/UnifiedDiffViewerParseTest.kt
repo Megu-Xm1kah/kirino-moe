@@ -33,6 +33,32 @@ class UnifiedDiffViewerParseTest {
     }
 
     @Test
+    fun aPlainMultiFileDiffWithoutGitHeadersStartsTheNextFileCleanly() {
+        val diff = """
+            --- a/first
+            +++ b/first
+            @@ -1 +1 @@
+            -old
+            +new
+            --- a/second
+            +++ b/second
+            @@ -1 +1 @@
+            -left
+            +right
+        """.trimIndent()
+        val lines = parseUnifiedDiff(diff)
+        assertEquals(
+            listOf(
+                DiffLineType.Meta, DiffLineType.Meta, DiffLineType.HunkHeader, DiffLineType.Deletion, DiffLineType.Addition,
+                DiffLineType.Meta, DiffLineType.Meta, DiffLineType.HunkHeader, DiffLineType.Deletion, DiffLineType.Addition
+            ),
+            lines.map { it.type }
+        )
+        assertEquals("--- a/second", lines[5].text)
+        assertEquals("+++ b/second", lines[6].text)
+    }
+
+    @Test
     fun aSecondFilesHeadersAreStillMeta() {
         val diff = """
             diff --git a/x b/x

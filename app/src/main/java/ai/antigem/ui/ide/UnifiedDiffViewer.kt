@@ -24,6 +24,7 @@ import ai.antigem.theme.ClaudeTerracotta
 import java.io.File
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.DiffLineKind
+import ai.antigem.ui.components.parseHunkHeader
 import ai.antigem.ui.components.wordBackground
 import ai.antigem.ui.components.wordHighlightedText
 import ai.antigem.ui.components.wordHighlights
@@ -336,10 +337,12 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
 
     var oldLineTracker = 0
     var newLineTracker = 0
-    // "--- " / "+++ " are file headers only outside a hunk: inside one they are a removed / added line
+    // "--- " / "+++ " are file headers only outside a hunk: inside one they are a removed / added line.
+    // The header's line counts say when a hunk ends, so the next file's headers are recognised even
+    // in a plain multi-file diff without a "diff --git" line.
     var inHunk = false
-
-    val hunkRegex = Regex("""^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)""")
+    var oldRemaining = 0
+    var newRemaining = 0
 
     for (raw in lines) {
         // Ignore git special escape markers like "\ No newline at end of file"
@@ -347,7 +350,11 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
             continue
         }
 
-        if (raw.startsWith("diff --git")) inHunk = false
+        if (raw.startsWith("diff --git")) {
+            inHunk = false
+            oldRemaining = 0
+            newRemaining = 0
+        }
         if (raw.startsWith("diff --git") || raw.startsWith("index ") ||
             (!inHunk && (raw.startsWith("---") || raw.startsWith("+++"))) ||
             raw.startsWith("new file mode") || raw.startsWith("deleted file mode")) {
@@ -355,11 +362,13 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
             continue
         }
 
-        val hunkMatch = hunkRegex.find(raw)
-        if (hunkMatch != null) {
-            inHunk = true
-            oldLineTracker = hunkMatch.groupValues[1].toIntOrNull() ?: 1
-            newLineTracker = hunkMatch.groupValues[2].toIntOrNull() ?: 1
+        val hunk = parseHunkHeader(raw)
+        if (hunk != null) {
+            oldLineTracker = hunk.oldStart
+            newLineTracker = hunk.newStart
+            oldRemaining = hunk.oldCount
+            newRemaining = hunk.newCount
+            inHunk = oldRemaining > 0 || newRemaining > 0
             result.add(ParsedDiffLine(type = DiffLineType.HunkHeader, text = raw))
             continue
         }
@@ -375,6 +384,10 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
                 )
             )
             newLineTracker++
+            if (inHunk) {
+                newRemaining = (newRemaining - 1).coerceAtLeast(0)
+                if (oldRemaining == 0 && newRemaining == 0) inHunk = false
+            }
         } else if (raw.startsWith("-")) {
             val content = raw.removePrefix("-")
             result.add(
@@ -386,6 +399,10 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
                 )
             )
             oldLineTracker++
+            if (inHunk) {
+                oldRemaining = (oldRemaining - 1).coerceAtLeast(0)
+                if (oldRemaining == 0 && newRemaining == 0) inHunk = false
+            }
         } else {
             val content = if (raw.startsWith(" ")) raw.removePrefix(" ") else raw
             result.add(
@@ -398,6 +415,11 @@ internal fun parseUnifiedDiff(diffText: String): List<ParsedDiffLine> {
             )
             if (oldLineTracker > 0) oldLineTracker++
             if (newLineTracker > 0) newLineTracker++
+            if (inHunk) {
+                oldRemaining = (oldRemaining - 1).coerceAtLeast(0)
+                newRemaining = (newRemaining - 1).coerceAtLeast(0)
+                if (oldRemaining == 0 && newRemaining == 0) inHunk = false
+            }
         }
     }
 

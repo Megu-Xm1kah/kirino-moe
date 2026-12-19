@@ -68,18 +68,64 @@ internal fun isDiffFileHeader(line: String): Boolean =
     line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("+++ ") || line.startsWith("--- ") ||
         line.startsWith("new file mode") || line.startsWith("deleted file mode")
 
+/** A hunk header's line ranges: `@@ -[oldStart],[oldCount] +[newStart],[newCount] @@`. */
+internal data class HunkHeader(val oldStart: Int, val oldCount: Int, val newStart: Int, val newCount: Int)
+
+private val HUNK_HEADER = Regex("^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@")
+
+/** The hunk header of [line], with an omitted line count read as 1, or null when it is not one. */
+internal fun parseHunkHeader(line: String): HunkHeader? {
+    val h = HUNK_HEADER.find(line) ?: return null
+    return HunkHeader(
+        oldStart = h.groupValues[1].toIntOrNull() ?: return null,
+        oldCount = h.groupValues[2].toIntOrNull() ?: 1,
+        newStart = h.groupValues[3].toIntOrNull() ?: return null,
+        newCount = h.groupValues[4].toIntOrNull() ?: 1
+    )
+}
+
 /**
- * The kind of each of a diff's lines. "--- " / "+++ " count as file headers only outside a hunk (before its first
- * "@@" and until the next "diff --git"): inside a hunk they are ordinary removed / added lines.
+ * The kind of each of a diff's lines. "--- " / "+++ " count as file headers only outside a hunk: inside one they are
+ * ordinary removed / added lines. A hunk ends when its header's old and new line counts are used up (or at the next
+ * "diff --git"), so a plain multi-file diff without "diff --git" still classifies the next file's headers right.
  */
 internal fun diffLineKinds(lines: List<String>): List<DiffLineKind> {
     var inHunk = false
+    var oldRemaining = 0
+    var newRemaining = 0
     return lines.map { line ->
-        when {
-            line.startsWith("diff --git ") -> inHunk = false
-            line.startsWith("@@") -> inHunk = true
+        // "\ No newline at end of file" belongs to the line before it and uses no count
+        if (line.startsWith("\\")) return@map DiffLineKind.OTHER
+
+        if (line.startsWith("diff --git ")) {
+            inHunk = false
+            oldRemaining = 0
+            newRemaining = 0
         }
-        if (!inHunk && isDiffFileHeader(line)) DiffLineKind.OTHER else diffLineKind(line)
+        val hunk = parseHunkHeader(line)
+        if (hunk != null) {
+            oldRemaining = hunk.oldCount
+            newRemaining = hunk.newCount
+            inHunk = oldRemaining > 0 || newRemaining > 0
+            return@map DiffLineKind.HUNK
+        }
+        if (!inHunk && isDiffFileHeader(line)) return@map DiffLineKind.OTHER
+
+        val kind = diffLineKind(line)
+        if (inHunk) {
+            when {
+                kind == DiffLineKind.REMOVED -> oldRemaining--
+                kind == DiffLineKind.ADDED -> newRemaining--
+                line.isEmpty() || line.startsWith(" ") -> {
+                    oldRemaining--
+                    newRemaining--
+                }
+            }
+            oldRemaining = oldRemaining.coerceAtLeast(0)
+            newRemaining = newRemaining.coerceAtLeast(0)
+            if (oldRemaining == 0 && newRemaining == 0) inHunk = false
+        }
+        kind
     }
 }
 
@@ -256,8 +302,6 @@ internal fun highlightDiff(text: String, colors: DiffColors, fileHeaders: Boolea
 
 // ---------------------------------------------------------------- the edit card's diff view (GitHub style)
 
-private val HUNK_HEADER = Regex("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@")
-
 /**
  * A diff as the edit card draws it: [text] has one line per row, each starting with a [gutterLength]-character gutter
  * (old and new line numbers); [kinds] tells each row's colour (a [DiffLineKind.FOLD] row stands for unchanged lines
@@ -277,11 +321,11 @@ internal fun diffView(diff: String, context: Int = 3, foldLabel: (Int) -> String
     var old = 1
     var new = 1
     for (line in lines) {
-        val h = HUNK_HEADER.find(line)
+        val h = parseHunkHeader(line)
         when {
             h != null -> {
-                old = h.groupValues[1].toInt()
-                new = h.groupValues[2].toInt()
+                old = h.oldStart
+                new = h.newStart
                 rows += Row(DiffLineKind.HUNK, null, null, line)
             }
             line.startsWith("+") -> rows += Row(DiffLineKind.ADDED, null, new++, line)

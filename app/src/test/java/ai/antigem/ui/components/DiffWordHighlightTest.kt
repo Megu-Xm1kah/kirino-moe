@@ -112,6 +112,24 @@ class DiffWordHighlightTest {
     }
 
     @Test
+    fun aPlainMultiFileDiffWithoutGitHeadersResetsAtTheHunkCounts() {
+        val lines = listOf(
+            "--- a/first", "+++ b/first", "@@ -1 +1 @@", "-old", "+new",
+            "--- a/second", "+++ b/second", "@@ -1 +1 @@", "-left", "+right"
+        )
+        val kinds = diffLineKinds(lines)
+        assertEquals(
+            listOf(
+                DiffLineKind.OTHER, DiffLineKind.OTHER, DiffLineKind.HUNK, DiffLineKind.REMOVED, DiffLineKind.ADDED,
+                DiffLineKind.OTHER, DiffLineKind.OTHER, DiffLineKind.HUNK, DiffLineKind.REMOVED, DiffLineKind.ADDED
+            ),
+            kinds
+        )
+        // without the hunk counts, the second file's "---" / "+++" would pair with the first file's changes
+        assertEquals(listOf(DiffLinePair(3, 4), DiffLinePair(8, 9)), pairChangedLines(kinds))
+    }
+
+    @Test
     fun wordDiffStopsAtThePairBudget() {
         var calls = 0
         val lines = (1..MAX_WORD_DIFF_PAIRS + 20).flatMap { listOf("-a$it", "+b$it") }
