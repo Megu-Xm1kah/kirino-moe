@@ -40,10 +40,9 @@ modifier = Modifier.searchableSetting(SettingsSection.TERMINAL, L.a.b.title)
 ```
 
 - Arguments must be plain: `SettingsSection.X` (the page that shows the row), `L.a.b.c` texts (no L functions with
-  `{placeholders}`, no templates, no variables), string literals for `keywords` / `page` / `jarvis`.
+  `{placeholders}`, no templates, no variables), string literals for `keywords` / `page`.
 - Claude Code / OpenCode / Codex / DeepSeek Harness sub-pages: section `CLAUDE_PAGE` (`OPENCODE_PAGE`, `CODEX_PAGE`,
-  `DSH_PAGE`) plus `page = "ENUM_NAME"`. `jarvis = "key"` only for a key of JarvisMcp's `settings` list (search then
-  shows its value, a switch for true/false ones).
+  `DSH_PAGE`) plus `page = "ENUM_NAME"`.
 - No separate search file and no extra en.json text: the `generateSettingsIndex` build task writes the index from these
   tags and stops the build on a wrong argument (it names the file and line).
 - Don't tag rows of user data (each server, theme, plugin) or rows that only open another page. Full notes:

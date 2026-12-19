@@ -1,6 +1,6 @@
 # Kirino code map
 
-Kirino is an Android app that runs AI agent CLIs in its own Linux environment, with a chat UI, MCP servers, a WebView browser with DevTools automation, a Termux:X11 desktop, and a second virtual screen.
+Kirino is an Android app that runs AI agent CLIs in its own Linux environment, with a chat UI, MCP servers, a WebView browser with DevTools automation, and a Termux:X11 desktop.
 
 ## fx chat
 
@@ -29,12 +29,8 @@ Kirino is an Android app that runs AI agent CLIs in its own Linux environment, w
 - `:termux-am` uses `termux-am-build/build.gradle.kts` to package the Android activity manager helper.
 - `termux-am/` is the TermuxAm Git submodule and holds the helper source.
 - `agy_ide_bridge/` holds the Linux Go daemon for agent bridges, terminals, files, Git, and project tooling. Start at `main.go`.
-- `netcap/` holds the Go network capture engine, CLI, and test app. Start at `cmd/netcap/main.go`.
 - `proto_generator/` holds scripts and schema dumps for extracting language server protobuf definitions.
-- `extensions/` holds bundled browser extension sources, including Google Flow.
-- `extension_docs/` documents the browser extension APIs and developer MCP tools.
 - `mini_app_docs/` documents mini app packaging, permissions, runtime APIs, and developer MCP tools.
-- `user_docs/` contains feature guides for app users.
 - `docs/` holds the project map, web docs, and feature and protocol notes.
 - `scripts/` holds packaging, backup, restore, and translation scripts.
 - `gradle/` holds the wrapper and dependency catalog.
@@ -135,7 +131,6 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/adb` · `DeviceAccess.kt` Selects device access through ADB, root, or Shizuku.
 - `data/admin` · `AntiGemDeviceAdminReceiver.kt` Receives Android device admin callbacks.
 - `data/androiddev` · `AndroidDevManager.kt` Manages the Android development tool environment.
-- `data/automation` · `AndroidAutomation.kt` Handles Android automation via the accessibility service; `AutomationMcp.kt` serves automation_mcp (scheduled prompts and commands, routine trigger, attention posts); `AutomationScheduler.kt` stores those jobs and fires them with one alarm.
 - `data/file` · `FileToolExecutor.kt` Executes file operations requested by tools.
 - `data/files` · `AntiGemDocumentsProvider.kt` Exposes app files through Android's Storage Access Framework; `FilesMcp.kt` serves files_mcp (project checkpoints: list, restore, file diff).
 - `data/checkpoint` · `ProjectCheckpoints.kt` Creates and restores project checkpoints.
@@ -144,30 +139,23 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `data/github` · `GitHubManager.kt` Manages GitHub integration.
 - `data/ssh` · `SshSessionManager.kt` Owns SSH session connections.
 - `data/pc` · `PcConnect.kt` Manages paired PC connections.
-- `data/egm` · `EgmManager.kt` Manages the EGM runtime.
-- `data/rea` · `ReaManager.kt` Manages Rea runtime setup and sessions.
 - `data/x11` · `X11DesktopManager.kt` Installs and starts the Termux:X11 desktop.
-- `data/vscreen` · `VScreen.kt` Coordinates second screen state and service access.
 - `ui/ide` · `IdeScreen.kt` Hosts the editor, project tree, and source control.
 - `ui/files` · `FileExplorer.kt` Presents workspace and device file browsing.
 - `ui/checkpoint` · `ProjectCheckpointsScreen.kt` Lists project checkpoints and restore options.
 - `ui/settings/chroot` · `ChrootSetupScreen.kt` Presents Ubuntu chroot setup.
 - `ui/pc` · `ConnectPcScreen.kt` Presents PC pairing and connection controls.
 - `ui/run` · `RunScreen.kt` Presents project run configurations and output.
-- `ui/vscreen` · `VScreenScreen.kt` Presents second screen controls.
 
 ### Browser, network, and mini apps
 - `data/web` · `WebSearchManager.kt` Runs web search requests.
 - `ui/browser` · `BrowserScreen.kt` Hosts WebView tabs and browser menus.
 - `ui/browser/mcp` · `BrowserMcp.kt` Exposes browser tools through MCP and uses CDP for page control.
-- `data/netcap` · `NetcapManager.kt` Manages the capture engine and Android capture interfaces.
-- `ui/netcap` · `NetworkScreen.kt` Hosts network capture, traffic, and API tooling.
 - `data/miniapps` · `MiniAppRuntime.kt` Provides runtime capabilities for installed mini apps.
 - `ui/miniapps` · `MiniAppHost.kt` Hosts mini apps and connects them to runtime APIs.
 
 ### Jarvis, teams, and personal tools
 - `data/jarvis` · `JarvisController.kt` Drives Jarvis voice interactions and tool calls.
-- `ui/jarvis` · `JarvisSettingsScreen.kt` Presents Jarvis configuration.
 - `data/teams` · `TeamCore.kt` Coordinates team state and shared operations.
 - `data/teams/attention` · `TeamNotifier.kt` Publishes team notifications.
 - `data/teams/chats` · `ChatEngine.kt` Runs team chat turns.
@@ -190,8 +178,6 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `ui/notes` · `NotesScreen.kt` Presents notes and editing.
 - `data/privatespace` · `PrivateSpace.kt` Manages encrypted private space data.
 - `ui/privatespace` · `PrivateSpaceScreen.kt` Presents the private space and unlock flow.
-- `ui/components/pet` · `PetSim.kt` Drives pet behavior and animation state.
-- `ui/components/pet/pack` · `PetPacks.kt` Loads and manages custom pet packs.
 
 ## Files to open first
 
@@ -214,82 +200,89 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 Paths are relative to the repository. Counts cover source, build scripts, and checked-in schema or API definitions. They count newline characters in the working tree.
 
 - `proto_generator/protos/LanguageServerService.proto` (20,547)
-- `docs/chrome_extension_api/chrome/index.d.ts` (15,509)
 - `app/src/main/proto/LanguageServerService.proto` (12,728)
+- `app/src/main/assets/i18n/en.json` (11,770)
 - `proto_generator/complete_local_grpc_definitions.proto` (11,393)
-- `app/src/main/java/ai/antigem/ui/settings/SettingsDialog.kt` (10,194)
-- `app/src/main/java/ai/antigem/ui/chat/ChatScreen.kt` (4,926)
-- `app/src/main/java/ai/antigem/ui/components/MarkdownContent.kt` (3,953)
-- `app/src/main/java/ai/antigem/data/agent/agy/AgyChatBackend.kt` (3,249)
-- `app/src/main/java/ai/antigem/data/local/LocalEnvironmentManager.kt` (2,877)
-- `app/src/main/java/ai/antigem/ui/drawer/ChatHistoryDrawer.kt` (2,809)
-- `app/src/main/java/ai/antigem/data/jarvis/JarvisController.kt` (2,612)
-- `app/src/main/java/ai/antigem/ui/browser/BrowserScreen.kt` (2,459)
-- `app/src/main/java/ai/antigem/ui/chat/ChatViewModel.kt` (2,396)
-- `app/src/main/java/ai/antigem/domain/chat/TrajectoryEngine.kt` (2,332)
+- `app/src/main/java/ai/antigem/ui/settings/SettingsDialog.kt` (10,224)
+- `app/src/main/java/ai/antigem/ui/chat/ChatScreen.kt` (6,131)
+- `app/src/main/java/ai/antigem/ui/components/MarkdownContent.kt` (4,173)
+- `app/src/main/java/ai/antigem/ui/drawer/ChatHistoryDrawer.kt` (3,729)
+- `app/src/main/java/ai/antigem/data/agent/agy/AgyChatBackend.kt` (3,564)
+- `app/src/main/java/ai/antigem/ui/chat/ChatViewModel.kt` (3,443)
+- `app/src/main/assets/cloud/core/rfb.js` (3,411)
+- `app/src/main/java/ai/antigem/data/chat/ChatMcp.kt` (2,960)
+- `app/src/main/java/ai/antigem/data/local/LocalEnvironmentManager.kt` (2,890)
 - `termux-am/app/src/main/java/com/termux/termuxam/Am.java` (2,810)
-- `agy_ide_bridge/pkg/handlers/handlers.go` (2,298)
-- `app/src/main/java/ai/antigem/ui/ide/IdeScreen.kt` (2,255)
-- `app/src/main/java/ai/antigem/ui/browser/BrowserSessionManager.kt` (2,211)
-- `app/src/main/java/ai/antigem/data/agent/codex/CodexChatBackend.kt` (2,028)
-- `app/src/main/java/ai/antigem/data/agent/claude/ClaudeChatBackend.kt` (1,941)
-- `app/src/main/java/ai/antigem/data/jarvis/JarvisMcp.kt` (1,866)
+- `app/src/main/java/ai/antigem/data/jarvis/JarvisController.kt` (2,684)
+- `app/src/main/java/ai/antigem/ui/agents/AgentStatusUi.kt` (2,614)
+- `app/src/main/java/ai/antigem/ui/browser/BrowserScreen.kt` (2,459)
+- `rust/kirino-core/src/markdown.rs` (2,412)
+- `app/src/main/java/ai/antigem/data/agent/codex/CodexChatBackend.kt` (2,403)
+- `agy_ide_bridge/pkg/handlers/handlers.go` (2,382)
+- `app/src/main/java/ai/antigem/domain/chat/TrajectoryEngine.kt` (2,332)
+- `app/src/main/java/ai/antigem/data/agent/fx/FxChatBackend.kt` (2,276)
+- `app/src/main/java/ai/antigem/ui/ide/IdeScreen.kt` (2,253)
+- `app/src/main/java/ai/antigem/ui/browser/BrowserSessionManager.kt` (2,215)
+- `app/src/main/java/ai/antigem/ui/files/FileExplorer.kt` (2,072)
+- `app/src/main/java/ai/antigem/data/agent/claude/ClaudeChatBackend.kt` (1,964)
+- `app/src/main/java/ai/antigem/data/agent/opencode/OpenCodeChatBackend.kt` (1,929)
+- `app/src/main/java/ai/antigem/ui/cloud/CloudDesktopSetup.kt` (1,896)
+- `app/src/main/assets/cloud/vendor/pako/lib/zlib/deflate.js` (1,846)
 - `app/src/main/java/ai/antigem/ui/ide/GitSourceControlView.kt` (1,771)
+- `app/src/main/java/ai/antigem/data/agent/dsh/DshChatBackend.kt` (1,769)
 - `app/src/main/java/com/termux/view/TerminalView.java` (1,753)
 - `app/src/main/java/ai/antigem/data/local/LocalTerminalManager.kt` (1,752)
-- `app/src/main/java/ai/antigem/ui/settings/LanguageScreen.kt` (1,675)
+- `app/src/main/java/ai/antigem/ui/components/ChatInputBar.kt` (1,694)
+- `app/src/main/java/ai/antigem/ui/settings/LanguageScreen.kt` (1,674)
+- `app/src/main/java/ai/antigem/ui/components/MessageBubble.kt` (1,657)
 - `agy_ide_bridge/pkg/codex/providers.go` (1,621)
-- `app/src/main/java/ai/antigem/data/preferences/AuthPreferences.kt` (1,621)
-- `app/src/main/java/ai/antigem/ui/files/FileExplorer.kt` (1,610)
-- `app/src/main/java/ai/antigem/data/agent/dsh/DshChatBackend.kt` (1,594)
-- `app/src/main/java/ai/antigem/ui/settings/ServersSettingsScreen.kt` (1,588)
-- `app/src/main/java/ai/antigem/data/remote/AgyBridgeService.kt` (1,579)
-- `app/src/main/java/ai/antigem/ui/components/ChatInputBar.kt` (1,553)
-- `app/src/main/java/ai/antigem/ui/components/MessageBubble.kt` (1,539)
-- `app/src/main/java/ai/antigem/MainActivity.kt` (1,527)
+- `app/src/main/java/ai/antigem/data/preferences/AuthPreferences.kt` (1,617)
+- `app/src/main/java/ai/antigem/ui/settings/ServersSettingsScreen.kt` (1,586)
+- `app/src/main/java/ai/antigem/data/remote/AgyBridgeService.kt` (1,581)
+- `app/src/main/assets/cloud/vendor/pako/lib/zlib/inflate.js` (1,527)
+- `agy_ide_bridge/cmd/dsh-bridge/main.go` (1,513)
 - `app/src/main/java/ai/antigem/ui/dsh/DshProvidersPage.kt` (1,479)
 - `app/src/main/java/ai/antigem/ui/components/LocalTerminalDialog.kt` (1,478)
-- `app/src/main/java/ai/antigem/data/agent/opencode/OpenCodeChatBackend.kt` (1,464)
-- `agy_ide_bridge/pkg/plugins/agentskills.go` (1,449)
+- `agy_ide_bridge/pkg/plugins/agentskills.go` (1,454)
 - `app/src/main/java/ai/antigem/data/agent/claude/ClaudeTranscript.kt` (1,439)
-- `app/src/main/java/ai/antigem/ui/claude/ClaudeSettingsScreen.kt` (1,404)
-- `app/src/main/java/ai/antigem/ui/browser/mcp/BrowserMcp.kt` (1,375)
+- `app/src/main/java/ai/antigem/data/remote/AndroidLocalBridgeServer.kt` (1,438)
+- `app/src/main/java/ai/antigem/MainActivity.kt` (1,429)
+- `app/src/main/java/ai/antigem/ui/claude/ClaudeSettingsScreen.kt` (1,397)
+- `app/src/main/java/ai/antigem/ui/browser/mcp/BrowserMcp.kt` (1,359)
 - `app/src/main/java/ai/antigem/data/agent/opencode/OpenCodeTranscript.kt` (1,329)
-- `app/build.gradle.kts` (1,310)
-- `extensions/google-flow/page-helpers.js` (1,301)
-- `app/src/main/java/ai/antigem/ui/settings/PetsSettingsScreen.kt` (1,286)
-- `agy_ide_bridge/pkg/dsh/dsh_test.go` (1,274)
-- `app/src/main/java/ai/antigem/ui/jarvis/JarvisSettingsScreen.kt` (1,269)
+- `agy_ide_bridge/pkg/dsh/dsh_test.go` (1,278)
 - `app/src/main/java/ai/antigem/ui/dsh/DshPluginsPage.kt` (1,248)
-- `netcap/internal/service/ui_body.go` (1,235)
-- `app/src/main/java/ai/antigem/ui/components/pet/PetSim.kt` (1,225)
+- `app/build.gradle.kts` (1,224)
 - `app/src/main/java/ai/antigem/ui/claude/ClaudeProvidersPage.kt` (1,204)
 - `app/src/main/assets/browser-mcp/page-agent.js` (1,202)
+- `app/src/main/java/ai/antigem/data/agent/agy/RemoteAgyBackend.kt` (1,199)
+- `agy_ide_bridge/pkg/cloudmcp/server_test.go` (1,196)
+- `app/src/main/assets/cloud/vendor/pako/lib/zlib/trees.js` (1,195)
+- `agy_ide_bridge/pkg/codex/cloud_test.go` (1,190)
 - `agy_ide_bridge/pkg/handlers/fs_explorer.go` (1,170)
-- `docs/chrome_extension_api/chrome/chrome-cast/index.d.ts` (1,158)
+- `agy_ide_bridge/pkg/dsh/manager.go` (1,163)
 - `app/src/main/java/ai/antigem/ui/settings/LocalToolsInstallDialog.kt` (1,154)
-- `netcap/internal/privacy/privacy.go` (1,150)
-- `app/src/main/java/ai/antigem/data/remote/AndroidLocalBridgeServer.kt` (1,147)
+- `agy_ide_bridge/pkg/hub/manager.go` (1,154)
+- `app/src/main/java/ai/antigem/ui/cloud/CloudDesktopServer.kt` (1,152)
+- `app/src/main/java/ai/antigem/data/agent/dsh/DshTranscript.kt` (1,142)
+- `agy_ide_bridge/pkg/fx/bridge.go` (1,141)
 - `app/src/main/java/ai/antigem/data/files/AntiGemDocumentsProvider.kt` (1,138)
-- `netcap/internal/apis/store.go` (1,138)
-- `app/src/main/java/ai/antigem/data/agent/dsh/DshTranscript.kt` (1,129)
-- `agy_ide_bridge/pkg/hub/manager.go` (1,119)
 - `app/src/main/java/ai/antigem/ui/settings/SkillsAndPluginsSubScreen.kt` (1,113)
-- `docs/style.css` (1,097)
-- `app/src/main/java/ai/antigem/ui/components/PageOverview.kt` (1,074)
+- `app/src/main/java/ai/antigem/data/agent/dsh/DshBridgeClient.kt` (1,106)
+- `app/src/main/java/ai/antigem/data/agent/codex/CodexTranscript.kt` (1,098)
+- `app/src/main/java/ai/antigem/data/debug/Troubleshoot.kt` (1,087)
+- `agy_ide_bridge/pkg/agy/acp.go` (1,087)
+- `app/src/main/java/ai/antigem/ui/components/PageOverview.kt` (1,072)
 - `app/src/main/assets/chroot/chrootctl.sh` (1,071)
-- `app/src/main/java/ai/antigem/data/rea/ReaManager.kt` (1,066)
-- `app/src/main/java/ai/antigem/data/debug/Troubleshoot.kt` (1,065)
-- `app/src/main/java/ai/antigem/data/privatespace/PrivateSpace.kt` (1,064)
 - `app/src/main/java/ai/antigem/ui/voice/AgyVoiceCallUi.kt` (1,064)
+- `app/src/main/java/ai/antigem/data/privatespace/PrivateSpace.kt` (1,064)
 - `scripts/i18n/extract_strings.py` (1,060)
+- `app/src/main/java/ai/antigem/ui/opencode/OpenCodeSettingsScreen.kt` (1,059)
+- `app/src/main/java/ai/antigem/ui/core/tabs/RunTab.kt` (1,058)
 - `app/src/main/java/ai/antigem/data/voice/AgyVoiceCall.kt` (1,058)
-- `agy_ide_bridge/pkg/dsh/manager.go` (1,053)
-- `app/src/main/java/ai/antigem/data/automation/AndroidAutomation.kt` (1,048)
+- `docs/remote-server.md` (1,051)
 - `app/src/main/java/ai/antigem/ui/ide/ProjectSidebar.kt` (1,046)
-- `app/src/main/java/ai/antigem/ui/onboarding/LinuxSetup.kt` (1,033)
-- `netcap/internal/service/modify.go` (1,029)
-- `app/src/main/java/ai/antigem/data/remote/RemoteServerManager.kt` (1,009)
+- `app/src/main/java/ai/antigem/data/remote/McpManagerMcp.kt` (1,005)
 
 ## Generated code
 
@@ -321,8 +314,6 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 - Browser DevTools: `ui/browser/BrowserScreen.kt` → `ui/browser/BrowserSessionManager.kt` → `ui/browser/mcp/WebViewCdp.kt`. MCP enters via `BrowserMcp.kt`; external CDP enters via `CdpEndpoint.kt` and `CdpBrowserMux.kt`.
 - X11: `ui/settings/X11DesktopScreen.kt` → `data/x11/X11DesktopManager.kt` → Termux:X11 companion and Linux desktop session.
 - Cloud Desktop: `ui/settings/X11DesktopScreen.kt` → `ui/cloud/CloudDesktopActivity.kt` → `CloudDesktopServer.kt` → InstaBox. The local X11 installation is optional.
-- Second screen: `ui/vscreen/VScreenActivity.kt` and `VScreenScreen.kt` → `data/vscreen/VScreen.kt` → `VScreenService.kt`.
-- Network interception: `ui/netcap/NetworkScreen.kt` → `data/netcap/NetcapManager.kt` with `NetcapVpnService.kt` or `NetcapRootCapture.kt` → `netcap/cmd/netcap/main.go`.
 
 ## Rough edges
 

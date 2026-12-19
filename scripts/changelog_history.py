@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes CHANGELOG.md: every change of every AntiGem version, stable releases and betas, newest first.
+"""Writes CHANGELOG.md: every change of every Kirino version, stable releases and betas, newest first.
 
 version.json only holds the current release (and the current beta), so the history comes from git: every commit of
 version.json, with the same rules as the app's "What's new" page (app/build.gradle.kts, GenerateChangelogTask): the
@@ -76,14 +76,13 @@ def main(argv):
     entries.sort(key=lambda e: e[0], reverse=True)
 
     lines = [
-        "# AntiGem changelog",
+        "# Kirino changelog",
         "",
-        "Every change in every AntiGem release, newest first: the stable releases and the betas before them (marked *beta*).",
+        "Every change in every Kirino release, newest first: the stable releases and the betas before them (marked *beta*).",
         "This file is made from the history of `version.json` by `scripts/changelog_history.py` after each release: don't",
         "edit it by hand.",
         "",
-        "For what the app can do today, see the [README](README.md) and the [docs](https://antigem.github.io/docs/). The whole",
-        "documentation as one text file, for AI tools: [llms-full.txt](https://antigem.github.io/llms-full.txt).",
+        "For what the app can do today, see the [README](README.md).",
         "",
     ]
     for code, name, date, changes, is_beta in entries:

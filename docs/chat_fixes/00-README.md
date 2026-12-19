@@ -1,7 +1,7 @@
 # Chat open speed and memory (all agents)
 
-**Status:** plan only, nothing built yet. The code was studied at commit `f6f82e52` (2026-12-07); every line number in
-these files refers to that commit and will drift as code changes. Progress lives in [PROGRESS.md](PROGRESS.md).
+**Status:** phases 1-5 are built in code; see [PROGRESS.md](PROGRESS.md) for what landed. The code was studied at commit `f6f82e52` (2026-12-07); every line number in
+these files refers to that commit and will drift as code changes.
 
 ## The problem
 
