@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.codex
 
 import ai.antigem.ui.chat.ChatPerf
+import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.data.agent.opencode.bool
 import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
@@ -130,15 +131,12 @@ class CodexBridgeClient(
 
     /** A cold app-server start can take a while on a phone (the bridge waits up to 45 s). */
     private val client by lazy {
-        if (remote) OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(150, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+        if (remote) CloudHttpPool.client(connectTimeoutSec = 15, readTimeoutSec = 150, writeTimeoutSec = 60)
         else bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build()
     }
 
     /** The remote event socket's client (the local bridge's is only for the phone bridge). */
-    private val remoteWsClient by lazy {
-        OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
-    }
+    private val remoteWsClient by lazy { CloudHttpPool.webSocketClient() }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         // remote calls always carry the bridge token (and the InstaBox gate token when the URL has one):

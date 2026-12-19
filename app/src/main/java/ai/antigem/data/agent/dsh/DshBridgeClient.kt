@@ -37,10 +37,10 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.i18n.L
 
 /**
@@ -686,16 +686,11 @@ class DshBridgeClient(private val prefs: DshPreferences) {
     private val jsonType = "application/json".toMediaType()
 
     /** A cold dsh start can take a while (11–16 s, the bridge waits up to a few minutes). */
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(300, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = CloudHttpPool.client(
+        connectTimeoutSec = 15, readTimeoutSec = 300, writeTimeoutSec = 60
+    )
 
-    private val wsClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .build()
+    private val wsClient: OkHttpClient = CloudHttpPool.webSocketClient()
 
     private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
         ?: throw DshUnavailableException(

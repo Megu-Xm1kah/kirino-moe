@@ -1,6 +1,7 @@
 package ai.antigem.data.agent.opencode
 
 import ai.antigem.ui.chat.ChatPerf
+import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
@@ -140,15 +141,13 @@ class OpenCodeBridgeClient(
 
     /** Cold starts of `opencode serve` can take a while on a phone. */
     private val client by lazy {
-        if (remote) OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
+        if (remote) CloudHttpPool.client(connectTimeoutSec = 15, readTimeoutSec = 75, writeTimeoutSec = 60)
         else bridge.client.newBuilder().readTimeout(75, TimeUnit.SECONDS).build()
     }
 
     /** The event stream: OpenCode sends a heartbeat every 15 s, so a minute of silence means the connection is dead. */
     private val streamClient by lazy {
-        if (remote) OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
+        if (remote) CloudHttpPool.client(connectTimeoutSec = 15, readTimeoutSec = 60, writeTimeoutSec = 60)
         else bridge.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
     }
 

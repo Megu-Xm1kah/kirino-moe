@@ -75,6 +75,8 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 
 ### Agents, chat, and remote connections
 - `data/agent` · `AgentChatBackend.kt` Defines the chat adapter contract.
+- `data/agent` · `CloudHttpPool.kt` Shares one OkHttp connection pool and dispatcher across the Cloud clients.
+- `data/agent` · `CloudSnapshotCache.kt` Keeps recent Cloud chat messages so an opened chat draws them at once (LRU).
 - `data/agent/agy` · `AgyChatBackend.kt` Runs AGY chat and handles local, hub, and cloud state.
 - `data/agent/claude` · `ClaudeChatBackend.kt` Runs Claude Code conversations and approval handling.
 - `data/agent/codex` · `CodexChatBackend.kt` Runs Codex conversations through its bridge client.

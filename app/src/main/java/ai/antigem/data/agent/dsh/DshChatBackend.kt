@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.claude.isBridgeUnreachable
 import ai.antigem.data.agent.opencode.a
 import ai.antigem.data.agent.opencode.bool
@@ -758,6 +759,10 @@ class DshChatBackend(
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
     }
 
+    /** The snapshot cache key of a DSH chat: its box (host) and the DSH harness, never another's. */
+    private fun snapshotKey(id: String): String =
+        CloudSnapshotCache.key(CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value), "dsh", id)
+
     override fun selectConversation(id: String) {
         // the user explicitly opened a DSH chat
         allowExplicitRequest()
@@ -774,7 +779,8 @@ class DshChatBackend(
         _isLoadingConversation.value = true
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
-        _messages.value = emptyList()
+        // a chat opened again shows its last snapshot at once; the network refresh updates it in place
+        _messages.value = CloudSnapshotCache.get(snapshotKey(id))?.messages.orEmpty()
         backendScope.launch(worker) {
             if (wantedId != id) return@launch
             switchTo(id)
@@ -1652,7 +1658,10 @@ class DshChatBackend(
         val question = mine.firstOrNull { it.isQuestion && !it.isPlanReview }?.let { q ->
             DshTranscript.Question(q.key, q.params.a("questions").orEmpty().mapNotNull { it.obj() })
         }
-        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
+        val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
+        _messages.value = list
+        // stale-while-revalidate: the next open of this chat draws this at once
+        CloudSnapshotCache.put(snapshotKey(id), list)
         _pendingApprovals.value = approvals
         _isStreaming.value = transcript.isTurnActive
         publishQueue()

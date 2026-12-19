@@ -4,7 +4,10 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.claude.isBridgeUnreachable
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
+import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.opencode.a
 import ai.antigem.data.agent.opencode.bool
 import ai.antigem.data.agent.opencode.dbl
@@ -427,6 +430,11 @@ class CodexChatBackend(
             _messages.value = emptyList()
         }
     }
+
+    /** The snapshot cache key of a Box (remote) chat; null on this phone's own chats. */
+    private fun snapshotKey(id: String): String? = if (!client.remote) null else CloudSnapshotCache.key(
+        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first), "codex", id
+    )
 
     override fun retryConnections() {
         backendScope.launch {
@@ -944,7 +952,7 @@ class CodexChatBackend(
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
-        _messages.value = emptyList()
+        _messages.value = snapshotKey(id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
         backendScope.launch(worker) {
             // another chat was opened meanwhile: this one's load is no longer wanted
             if (wantedId != id) return@launch
@@ -2279,7 +2287,10 @@ class CodexChatBackend(
         val question = mine.firstOrNull { it.isQuestion }?.let { q ->
             CodexTranscript.Question(q.key, q.turnId, q.params.a("questions").orEmpty().mapNotNull { it.obj() })
         }
-        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
+        val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
+        _messages.value = list
+        // stale-while-revalidate: a Box chat opened again draws this at once
+        snapshotKey(id)?.let { CloudSnapshotCache.put(it, list) }
         _pendingApprovals.value = mine.filter { !it.isQuestion }
         _isStreaming.value = transcript.isTurnActive
         _lastPlan.value = if (transcript.isTurnActive) null else transcript.lastPlan

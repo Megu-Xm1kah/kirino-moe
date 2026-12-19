@@ -3016,6 +3016,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (fxLaunchSelected()) fxBackend.start()
             if (dshPrefs.isRemoteConfigured()) remoteFxBackend.start()
         }
+        // Cloud auto-detect on launch: shortly after the app opens, start the Box backends in the background
+        // exactly as Agents → Cloud does, so a running box's chats fill the sidebar without opening that tab.
+        // Never loud: an offline or suspended box only shows in each backend's own status, and with
+        // Auto-connect Cloud off (or a known cooldown) nothing is dialed at all. Each backend's start() is
+        // idempotent, so opening Agents → Cloud later shares this same status instead of probing again.
+        viewModelScope.launch {
+            delay(2_000)
+            if (!cloudAutoDetectStarted.compareAndSet(false, true)) return@launch
+            if (!dshPrefs.isRemoteConfigured() || !dshPrefs.autoConnectCloud.value) return@launch
+            val hostKey = ai.antigem.data.agent.dsh.CloudCooldownTracker.canonicalKeyFor(dshPrefs.remoteUrl.value)
+            if (ai.antigem.data.agent.dsh.CloudCooldownTracker.remainingMs(hostKey) > 0L) return@launch
+            for (agent in listOf(AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) {
+                ensureRemoteBackendStarted(agent)
+            }
+        }
         // the first chat follows the new-chat agent (Antigravity's own start-up chat only fills in when it is AGY)
         if ((isClaudeEnabled || isOpenCodeEnabled || isCodexEnabled || isLocalEnabled || isDshEnabled || isFxEnabled) && (newChatAgent.value != AgentKind.AGY || AgentKind.AGY !in enabledAgents.value)) startNewChat()
         claudeAccount.onAccountChanged = {
@@ -3405,6 +3420,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         /** An image picked in Files on a remote bridge is downloaded to be shrunk only up to this size (else: path only). */
         const val MAX_IMAGE_DOWNLOAD_BYTES = 50L * 1024 * 1024
+
+        /** The launch Cloud auto-detect runs at most once per process (the floating window has its own view model). */
+        val cloudAutoDetectStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 }
 

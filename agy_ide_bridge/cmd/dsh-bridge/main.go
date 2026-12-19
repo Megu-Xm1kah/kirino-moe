@@ -12,7 +12,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -322,6 +324,136 @@ func authMiddleware(token string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// gzipMiddleware compresses JSON and text responses when the client accepts gzip.
+//
+// WebSocket upgrades (an Upgrade header) and server-sent event streams are passed
+// through untouched: they need the raw connection (http.Hijacker) and a flush per
+// event. For everything else the wrapper below keeps http.Hijacker and http.Flusher
+// working, and only decides to compress once the handler's Content-Type is known.
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !acceptsGzip(r) || r.Header.Get("Upgrade") != "" ||
+			strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		gw := &gzipResponseWriter{ResponseWriter: w}
+		defer gw.Close()
+		next.ServeHTTP(gw, r)
+	})
+}
+
+// acceptsGzip parses Accept-Encoding (a "gzip;q=0" entry means no gzip).
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		fields := strings.Split(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "gzip") {
+			continue
+		}
+		for _, p := range fields[1:] {
+			if strings.TrimSpace(p) == "q=0" || strings.TrimSpace(p) == "q=0.0" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// compressibleContentType: JSON, XML, JavaScript and text (SSE excluded: it is streamed).
+func compressibleContentType(ct string) bool {
+	mt := strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	switch {
+	case mt == "application/json", strings.HasSuffix(mt, "+json"),
+		mt == "application/xml", strings.HasSuffix(mt, "+xml"),
+		mt == "application/javascript", mt == "application/xhtml+xml":
+		return true
+	case strings.HasPrefix(mt, "text/"):
+		return mt != "text/event-stream"
+	}
+	return false
+}
+
+// gzipResponseWriter compresses a response body only when its Content-Type is
+// compressible, and always forwards Flush and Hijack to the wrapped writer.
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz          *gzip.Writer
+	compress    bool
+	wroteHeader bool
+}
+
+func (w *gzipResponseWriter) WriteHeader(code int) {
+	// informational responses (103 Early Hints) go through and keep the final one open
+	if code >= 100 && code < 200 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	// a body-bearing response with a compressible type: set the headers before they are sent
+	if code >= 200 && code != http.StatusNoContent && code != http.StatusNotModified &&
+		compressibleContentType(w.Header().Get("Content-Type")) {
+		w.compress = true
+		w.Header().Del("Content-Length")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		// nothing set the type: let net/http's sniffing see the real body first, so a
+		// picture or an event stream is never compressed as text
+		if w.Header().Get("Content-Type") == "" && len(p) > 0 {
+			w.Header().Set("Content-Type", http.DetectContentType(p))
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.compress {
+		return w.ResponseWriter.Write(p)
+	}
+	if w.gz == nil {
+		w.gz = gzip.NewWriter(w.ResponseWriter)
+	}
+	return w.gz.Write(p)
+}
+
+// Flush empties the gzip buffer (when compressing) then the underlying writer.
+func (w *gzipResponseWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.gz != nil {
+		_ = w.gz.Flush()
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Hijack keeps WebSocket upgrades (and any raw connection use) working.
+func (w *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return hj.Hijack()
+}
+
+// Close finishes the gzip stream (the middleware defers it); a plain response is untouched.
+func (w *gzipResponseWriter) Close() error {
+	if w.gz == nil {
+		return nil
+	}
+	err := w.gz.Close()
+	w.gz = nil
+	return err
 }
 
 // --- wiring -----------------------------------------------------------------
@@ -918,7 +1050,7 @@ func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manage
 	} {
 		mux.Handle(pattern, authMiddleware(cfg.token, handler))
 	}
-	return mux
+	return gzipMiddleware(mux)
 }
 
 // workspacesHandler is GET /api/workspaces (authenticated): the workspace root first, then its immediate

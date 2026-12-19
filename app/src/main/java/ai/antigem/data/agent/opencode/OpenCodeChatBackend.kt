@@ -6,6 +6,9 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudSnapshotCache
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
+import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
@@ -453,6 +456,11 @@ class OpenCodeChatBackend(
         }
     }
 
+    /** The snapshot cache key of a Box (remote) chat; null on this phone's own chats. */
+    private fun snapshotKey(id: String): String? = if (!client.remote) null else CloudSnapshotCache.key(
+        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first), "opencode", id
+    )
+
     override fun retryConnections() {
         backendScope.launch {
             refreshStatus(showProgress = true)
@@ -818,7 +826,7 @@ class OpenCodeChatBackend(
         _isLoadingConversation.value = true
         _pendingPermissions.value = emptyList()
         _notice.value = null
-        _messages.value = emptyList()
+        _messages.value = snapshotKey(id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
         _contextUsage.value = null
         // opened again: its newest messages only, as on a first open
         charsWanted.remove(id)
@@ -1788,7 +1796,10 @@ class OpenCodeChatBackend(
 
     private fun emitNow() {
         val id = attachedId ?: return
-        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
+        val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
+        _messages.value = list
+        // stale-while-revalidate: a Box chat opened again draws this at once
+        snapshotKey(id)?.let { CloudSnapshotCache.put(it, list) }
         _pendingPermissions.value = transcript.pendingPermissions.values.toList()
         _isStreaming.value = transcript.isTurnActive
         _isCompacting.value = transcript.compacting

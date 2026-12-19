@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudHttpPool
+import ai.antigem.data.agent.CloudSnapshotCache
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshJson
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
@@ -41,11 +44,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 /** AGY on the Cloud host is turned off there, or the bridge has no AGY support yet. */
 class RemoteAgyUnavailableException(message: String, val disabled: Boolean = false, val outdated: Boolean = false) : Exception(message)
@@ -180,11 +181,9 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
     private val jsonType = "application/json".toMediaType()
 
     /** A cold agy start plus one ACP call can take a couple of minutes (the bridge bounds it at 2). */
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(300, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val client = CloudHttpPool.client(
+        connectTimeoutSec = 15, readTimeoutSec = 300, writeTimeoutSec = 60
+    )
 
     private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
         ?: throw RemoteAgyUnavailableException("Remote AGY is not configured: set the Cloud host in Settings → DeepSeek Harness.", disabled = true)
@@ -747,6 +746,16 @@ class RemoteAgyBackend(
         store.currentConversation.value = conv.copy(workspaceUri = uri)
     }
 
+    /** The snapshot cache key of a Cloud AGY chat: its box (host) and the AGY harness, never another's. */
+    private fun snapshotKey(id: String): String =
+        CloudSnapshotCache.key(CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value), "agy", id)
+
+    /** Shows [list] for [id] and keeps it for the next open of that chat (stale-while-revalidate). */
+    private fun publishMessages(id: String, list: List<ChatMessage>) {
+        _messages.value = list
+        CloudSnapshotCache.put(snapshotKey(id), list)
+    }
+
     override fun selectConversation(id: String) {
         if (attachedId != id) {
             pollJob?.cancel(); pollJob = null
@@ -761,7 +770,8 @@ class RemoteAgyBackend(
         _conversationError.value = null
         _pendingApprovals.value = emptyList()
         _permissions.value = emptyList()
-        _messages.value = emptyList()
+        // a chat opened again shows its last snapshot at once; the network refresh updates it in place
+        _messages.value = CloudSnapshotCache.get(snapshotKey(id))?.messages.orEmpty()
         pendingIds.clear()
         attachedId = id
         pollJob?.cancel(); pollJob = null
@@ -774,7 +784,7 @@ class RemoteAgyBackend(
             if (attachedId != id) return@launch
             if (_availableModels.value.isEmpty()) refreshModels()
             client.messages(id)
-                .onSuccess { msgs -> if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = false) }
+                .onSuccess { msgs -> if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = false)) }
                 .onFailure { if (attachedId == id) _conversationError.value = it.message }
             if (attachedId == id) _isLoadingConversation.value = false
             startPolling(id)
@@ -885,7 +895,7 @@ class RemoteAgyBackend(
                         if (attachedId != id) return@onSuccess
                         applyStatus(id, st, perms)
                         client.messages(id).onSuccess { msgs ->
-                            if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = _isStreaming.value)
+                            if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = _isStreaming.value))
                         }
                         if (_permissions.value.isNotEmpty()) {
                             if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
@@ -1103,7 +1113,7 @@ class RemoteAgyBackend(
             applyStatus(id, st, perms)
         }
         client.messages(id).onSuccess { msgs ->
-            if (attachedId == id) _messages.value = incomingMessages(id, msgs, streaming = _isStreaming.value)
+            if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = _isStreaming.value))
         }
     }
 
