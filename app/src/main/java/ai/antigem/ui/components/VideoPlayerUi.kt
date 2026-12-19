@@ -203,8 +203,10 @@ fun ChatVideoPlayer(source: String, caption: String, modifier: Modifier = Modifi
         c.retain()
         onDispose { c.releaseRef() }
     }
-    val preview by produceState(VideoThumbnailCache.peek(c.previewCacheKey), c.previewCacheKey) {
-        value = VideoThumbnailCache.load(context.applicationContext, c.previewCacheKey, c.previewStream)
+    val preview by androidx.compose.runtime.key(c.previewCacheKey) {
+        produceState(VideoThumbnailCache.peek(c.previewCacheKey), c.previewCacheKey) {
+            value = VideoThumbnailCache.load(context.applicationContext, c.previewCacheKey, c.previewStream)
+        }
     }
     val ratio = (c.aspect ?: preview?.aspect ?: (16f / 9f)).coerceIn(0.4f, 3f)
     val title = caption.ifBlank { c.name }
