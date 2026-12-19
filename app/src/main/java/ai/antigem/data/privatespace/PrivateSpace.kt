@@ -283,7 +283,7 @@ object PrivateSpace {
     suspend fun unlockWithPassword(password: CharArray): Boolean = withContext(Dispatchers.Default) {
         val h = header ?: return@withContext false
         val key = keyFromPassword(h, password) ?: return@withContext false
-        if (!openWith(key)) return@withContext false
+        if (!openWith(key)) { key.fill(0); return@withContext false }
         synchronized(lock) {
             device.put("lastMaster", System.currentTimeMillis())
             // "unlock with the master password" notices are done now; warnings about tampering stay until dismissed

@@ -2255,8 +2255,21 @@ object LocalEnvironmentManager {
                             .removePrefix("usr/")
                             .removePrefix("./")
 
+                        val canonicalPrefix = prefixDir.canonicalFile
                         if (normalized.isNotBlank() && normalized != "/") {
-                            val targetFile = File(prefixDir, normalized)
+                            val targetFile = File(prefixDir, normalized).canonicalFile
+                            // never write or link outside the environment (../ segments, absolute paths, symlinked parents)
+                            if (targetFile != canonicalPrefix && !targetFile.path.startsWith(canonicalPrefix.path + File.separator)) {
+                                throw java.io.IOException("Package entry escapes the environment: $rawTarName")
+                            }
+                            if (tarEntry.isSymbolicLink) {
+                                // refuse links whose target resolves outside the environment (absolute or too many ..)
+                                val linkTarget = File(targetFile.parentFile, tarEntry.linkName).canonicalFile
+                                if (linkTarget != canonicalPrefix && !linkTarget.path.startsWith(canonicalPrefix.path + File.separator)) {
+                                    tarEntry = tarIn.nextEntry
+                                    continue
+                                }
+                            }
                             if (tarEntry.isDirectory) {
                                 targetFile.mkdirs()
                             } else if (tarEntry.isSymbolicLink) {

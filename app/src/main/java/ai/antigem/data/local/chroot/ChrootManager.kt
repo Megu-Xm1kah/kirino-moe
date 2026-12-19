@@ -849,7 +849,8 @@ object ChrootManager {
             }
         }
         if (!r.ok || read == 0L) {
-            runCatching { android.provider.DocumentsContract.deleteDocument(resolver, dest) }
+            // never delete the document the user picked (it may be an existing file): clear only what was partial
+            runCatching { resolver.openOutputStream(dest, "wt")?.use { } }
             return@withContext if (r.ok) SuResult(1, emptyList(), L.local.chrootManager.nothingWasReadFromTheRootfs) else r
         }
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
