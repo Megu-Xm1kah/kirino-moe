@@ -184,7 +184,13 @@ object ChatEngine {
     @Synchronized
     fun onMemberSpoke(chatId: String, m: Member, text: String?, digest: String?, letters: List<Letter>, error: String?,
                       items: List<ChatItem> = emptyList(), durationMs: Long? = null) {
-        val chat = c.db.chat(chatId) ?: return
+        val chat = c.db.chat(chatId)
+        if (chat == null) {
+            // the chat was deleted mid-turn: still clear the speaking member so the round does not leak
+            next(chatId, finished = m.id)
+            c.bump()
+            return
+        }
         val round = rounds[chatId]
         val pass = text != null && ChatRouter.isPass(text)
         if (text != null && text.isNotBlank() && !pass) {

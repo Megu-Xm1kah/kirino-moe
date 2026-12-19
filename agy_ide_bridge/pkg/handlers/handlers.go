@@ -1665,19 +1665,30 @@ func (h *Handler) FileSaveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Path = expandHome(req.Path)
 
-	// Hash Conflict Check
+	// Hash Conflict Check: stream the file instead of reading it whole (a multi-GB file would OOM the bridge)
 	if req.ExpectedHash != "" && !req.Force {
-		if existingData, err := os.ReadFile(req.Path); err == nil {
-			diskHash := fmt.Sprintf("%x", sha256.Sum256(existingData))
-			if !strings.EqualFold(diskHash, req.ExpectedHash) {
-				writeJSON(w, http.StatusConflict, map[string]interface{}{
-					"status":      "conflict",
-					"error":       "CONFLICT",
-					"message":     "File on disk has been modified externally",
-					"diskHash":    diskHash,
-					"diskContent": string(existingData),
-				})
-				return
+		if f, err := os.Open(req.Path); err == nil {
+			h := sha256.New()
+			_, copyErr := io.Copy(h, f)
+			_ = f.Close()
+			if copyErr == nil {
+				diskHash := fmt.Sprintf("%x", h.Sum(nil))
+				if !strings.EqualFold(diskHash, req.ExpectedHash) {
+					diskContent := ""
+					if st, err := os.Stat(req.Path); err == nil && st.Size() <= 1<<20 {
+						if b, err := os.ReadFile(req.Path); err == nil {
+							diskContent = string(b)
+						}
+					}
+					writeJSON(w, http.StatusConflict, map[string]interface{}{
+						"status":      "conflict",
+						"error":       "CONFLICT",
+						"message":     "File on disk has been modified externally",
+						"diskHash":    diskHash,
+						"diskContent": diskContent,
+					})
+					return
+				}
 			}
 		}
 	}
@@ -1873,11 +1884,21 @@ func copyRecursive(src, dst string) error {
 	}
 
 	_ = os.MkdirAll(filepath.Dir(dst), 0755)
-	data, err := os.ReadFile(src)
+	// stream instead of reading the whole file into memory (a multi-GB file would OOM the bridge)
+	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0644)
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // rgText is ripgrep's JSON text: {"text": …}, or {"bytes": base64} when it is not valid UTF-8.

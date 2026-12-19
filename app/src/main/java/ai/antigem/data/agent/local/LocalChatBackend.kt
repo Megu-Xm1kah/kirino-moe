@@ -232,6 +232,11 @@ class LocalChatBackend(
     }
 
     override fun deleteConversation(id: String) {
+        // never delete a chat while its answer streams: the turn would save the file again at the end and resurrect it
+        if (streamingId == id) {
+            _conversationError.value = L.agent.localChatBackend.waitForTheAnswerToFinish
+            return
+        }
         backendScope.launch(Dispatchers.IO) {
             chats.delete(id)
             LocalLlmEngine.forget(id)
@@ -260,6 +265,7 @@ class LocalChatBackend(
 
     private fun edit(id: String, change: (LocalChat) -> LocalChat) {
         backendScope.launch(Dispatchers.IO) {
+            // read the open chat on the IO thread from the field at call time; use a local snapshot for the write
             val c = (if (chat?.id == id) chat else chats.load(id)) ?: return@launch
             val changed = change(c)
             chats.save(changed)
@@ -279,9 +285,11 @@ class LocalChatBackend(
         prefs.setModel(modelId)
         val c = chat
         if (c != null) {
-            chat = c.copy(modelId = modelId)
-            backendScope.launch(Dispatchers.IO) { chats.save(chat!!); reloadList() }
-            store.currentConversation.value = chat!!.toConversation()
+            val updated = c.copy(modelId = modelId)
+            chat = updated
+            // capture the snapshot: `chat` can become null (chat switched/detached) before the IO coroutine runs
+            backendScope.launch(Dispatchers.IO) { chats.save(updated); reloadList() }
+            store.currentConversation.value = updated.toConversation()
         } else {
             store.currentConversation.value?.takeIf { it.agent == AgentKind.LOCAL }?.let { store.currentConversation.value = it.copy(modelId = modelId) }
         }

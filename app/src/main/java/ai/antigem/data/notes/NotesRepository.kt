@@ -56,6 +56,7 @@ object NotesRepository {
     private const val SAVE_DELAY_MS = 400L
 
     private val lock = Any()
+    private val saveLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _notes = MutableStateFlow<List<Note>>(emptyList())
     val notes: StateFlow<List<Note>> = _notes.asStateFlow()
@@ -70,9 +71,17 @@ object NotesRepository {
             if (file != null) return
             val dir = File(context.applicationContext.filesDir, "notes").apply { mkdirs() }
             val f = File(dir, "notes.json")
-            _notes.value = runCatching { if (f.exists()) parse(f.readText()) else emptyList() }
-                .onFailure { Log.w(TAG, "Could not read notes, starting empty", it) }
-                .getOrDefault(emptyList())
+            if (f.exists()) {
+                try {
+                    _notes.value = parse(f.readText())
+                } catch (t: Throwable) {
+                    // keep the unreadable file: a silent empty start followed by a save would replace it
+                    val aside = File(dir, "notes.corrupt-${System.currentTimeMillis()}.json")
+                    runCatching { f.copyTo(aside, overwrite = true) }
+                    Log.w(TAG, "Could not read notes; kept a copy at ${aside.name}, starting empty", t)
+                    _notes.value = emptyList()
+                }
+            }
             file = f
         }
     }
@@ -177,15 +186,18 @@ object NotesRepository {
 
     private fun saveNow() {
         val f = file ?: return
-        val json = synchronized(lock) { serialize(_notes.value) }
-        runCatching {
-            val tmp = File(f.parentFile, "notes.json.tmp")
-            tmp.writeText(json)
-            if (!tmp.renameTo(f)) {
-                f.writeText(json)
-                tmp.delete()
-            }
-        }.onFailure { Log.w(TAG, "Could not save notes", it) }
+        // one save at a time, and a unique temp file: an older snapshot can never overwrite a newer one
+        synchronized(saveLock) {
+            val json = synchronized(lock) { serialize(_notes.value) }
+            runCatching {
+                val tmp = File(f.parentFile, "notes.json.${System.nanoTime()}.tmp")
+                tmp.writeText(json)
+                if (!tmp.renameTo(f)) {
+                    f.writeText(json)
+                    tmp.delete()
+                }
+            }.onFailure { Log.w(TAG, "Could not save notes", it) }
+        }
     }
 
     fun toJson(note: Note, includeBody: Boolean = true): JSONObject = JSONObject().apply {

@@ -55,6 +55,8 @@ data class LocalChat(
 class LocalChatStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, "local_chats").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    /** Serializes saves of one chat: callers write the same chat from independent IO coroutines. */
+    private val saveLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     private fun file(id: String) = File(dir, id.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".json")
 
@@ -68,9 +70,15 @@ class LocalChatStore(context: Context) {
 
     fun save(chat: LocalChat) {
         val f = file(chat.id)
-        val tmp = File(f.path + ".tmp")
-        tmp.writeText(json.encodeToString(LocalChat.serializer(), chat))
-        tmp.renameTo(f)
+        val lock = saveLocks.getOrPut(chat.id) { Any() }
+        synchronized(lock) {
+            val tmp = File(f.parentFile, f.name + "." + System.nanoTime() + ".tmp")
+            tmp.writeText(json.encodeToString(LocalChat.serializer(), chat))
+            if (!tmp.renameTo(f)) {
+                f.writeText(json.encodeToString(LocalChat.serializer(), chat))
+                tmp.delete()
+            }
+        }
     }
 
     fun delete(id: String) {

@@ -678,8 +678,8 @@ func (h *Handler) FsCompressHandler(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			defer f.Close()
 			_, err = io.Copy(wr, f)
+			_ = f.Close() // close per file, not deferred to the end of the walk
 			count++
 			return err
 		})

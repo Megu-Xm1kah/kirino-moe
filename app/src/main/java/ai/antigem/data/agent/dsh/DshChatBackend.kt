@@ -1489,11 +1489,27 @@ class DshChatBackend(
         publishQueue()
         val conv = store.currentConversation.value?.takeIf { it.id == sid }
             ?: _conversations.value.find { it.id == sid } ?: return
-        if (sid == attachedId) send(conv, q.text, q.attachments, null)
-        else client.rpc("session/query", buildJsonObject {
-            put("sessionId", sid)
-            put("contentBlocks", JsonArray(listOf(buildJsonObject { put("type", "text"); put("text", q.text) })))
-        })
+        if (sid == attachedId) {
+            send(conv, q.text, q.attachments, null)
+        } else {
+            // background chat: the same attachment upload/notes as send(), without touching the attached transcript
+            val notes = mutableListOf<String>()
+            val media = mutableListOf<JsonObject>()
+            for (a in q.attachments) attachmentBlock(a, workspacePath(conv).orEmpty(), media, notes)
+            val prompt = (listOf(q.text) + notes).filter { it.isNotBlank() }.joinToString("\n\n").ifBlank { "See the attached file." } // i18n: keep (the model reads it)
+            val blocks = mutableListOf(buildJsonObject { put("type", "text"); put("text", prompt) })
+            blocks.addAll(media)
+            running.add(sid)
+            publishConversations()
+            client.rpc("session/query", buildJsonObject {
+                put("sessionId", sid)
+                put("contentBlocks", JsonArray(blocks))
+            }).onFailure { e ->
+                running.remove(sid)
+                publishConversations()
+                _toasts.tryEmit(L.agent.dshChatBackend.couldNotStartIt(e.message))
+            }
+        }
     }
 
     // ------------------------------------------------------------------ events

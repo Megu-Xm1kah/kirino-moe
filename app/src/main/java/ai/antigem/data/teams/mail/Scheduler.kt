@@ -154,7 +154,9 @@ object Scheduler {
                 continue
             }
             first.chatId?.let { runningChat[m.id] = it }
-            running[m.id] = c.scope.launch {
+            // LAZY + start() after the map assignment: a turn that finishes at once can't have its finally
+            // remove the id before it was put in, leaving a dead Job in `running` forever.
+            val job = c.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 try {
                     // a DM answer takes the member's lock itself (TeamTurns.answerInDm)
                     val dmAnswer = first.taskId == null && first.chatId == null && c.db.session(first.replyToSession.orEmpty())?.chatId == null
@@ -167,11 +169,13 @@ object Scheduler {
                     Log.w(TAG, "turn of ${m.name}: ${t.message}")
                 } finally {
                     c.db.markDelivered(batch.map { it.id })
-                    running.remove(m.id)
+                    running.remove(m.id, job)
                     runningChat.remove(m.id)
                     kick()
                 }
             }
+            running[m.id] = job
+            job.start()
         }
     }
 }

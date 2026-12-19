@@ -1141,7 +1141,14 @@ class CodexChatBackend(
                 }).onSuccess {
                     if (!transcript.isTurnActive) client.rpc("thread/queue/start", buildJsonObject { put("threadId", conv.id) })
                     refreshQueue(conv.id)
-                }.onFailure { _toasts.tryEmit("Could not queue the message: ${it.message}") }
+                }.onFailure { err ->
+                    // the composer already cleared the text: show the prompt locally with an error card so it is not lost
+                    transcript.addLocalPrompt(clientId, text, atts.filter { it.isReference.not() && !(it.isImage && !it.base64.isNullOrBlank()) }.map { it.name }, startsTurn = true,
+                        images = atts.filter { it.isImage && !it.base64.isNullOrBlank() })
+                    transcript.addError(L.agent.codexChatBackend.couldNotStartTheCodexChat, err.message.orEmpty())
+                    _toasts.tryEmit("Could not queue the message: ${err.message}")
+                    emitNow()
+                }
                 return@launch
             }
             // images show as previews, other files sent by the app by name; files by path come from the text's list

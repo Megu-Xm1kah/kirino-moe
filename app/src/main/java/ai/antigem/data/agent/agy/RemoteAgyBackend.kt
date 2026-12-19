@@ -747,6 +747,8 @@ class RemoteAgyBackend(
     override fun startNewChat() {
         pollJob?.cancel(); pollJob = null
         cancelPendingPermissions()
+        // drop the previous unsent draft: only the new chat is pinned and listed
+        localConversations.keys.filter { isDraft(it) }.forEach { unpin(it); localConversations.remove(it) }
         val id = DRAFT_PREFIX + UUID.randomUUID()
         val conv = Conversation(
             id = id,
@@ -769,6 +771,8 @@ class RemoteAgyBackend(
         backendScope.launch(worker) {
             pendingIds.clear()
             _messages.value = emptyList()
+            // another draft may have been added by a racing startNewChat: keep only the newest
+            localConversations.keys.filter { it != id && isDraft(it) }.forEach { unpin(it); localConversations.remove(it) }
             localConversations[id] = conv
             publishConversations()
         }

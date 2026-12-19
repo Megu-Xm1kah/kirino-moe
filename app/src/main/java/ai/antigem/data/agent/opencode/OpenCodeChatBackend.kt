@@ -1455,13 +1455,19 @@ class OpenCodeChatBackend(
     }
 
     fun selectAgent(agentId: String) {
+        val previous = _agent.value
         _agent.value = agentId
         if (rememberChoices) prefs.setAgent(agentId)
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
         if (conv.id !in createdSnapshot()) return
         backendScope.launch {
-            client.post("/session/${conv.id}/agent", buildJsonObject { put("agent", agentId) })
-                .onFailure { _toasts.tryEmit("Could not switch to $agentId: ${it.message}") }
+            val switched = client.post("/session/${conv.id}/agent", buildJsonObject { put("agent", agentId) })
+                .onFailure {
+                    _toasts.tryEmit("Could not switch to $agentId: ${it.message}")
+                    // the switch never took: keep the shown agent and its permission rules as they were
+                    _agent.value = previous
+                }
+            if (switched.isFailure) return@launch
             client.api("PATCH", "/session/${conv.id}", buildJsonObject { put("permissions", sessionRules(prefs.permissionMode.value, agentId) ?: JsonArray(emptyList())) })
         }
     }
