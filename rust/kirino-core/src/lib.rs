@@ -5,6 +5,10 @@
 //! - `highlight`: the IDE syntax highlighter with incremental line states (Phase 2).
 //! - `tmux`: terminal byte-stream decoding (Phase 4).
 //! - `diff`: line and word diffs on the `similar` crate (Phase 4).
+//! - `trajectory`: trajectory/transcript scanning for `TrajectoryParser.kt` (Phase 3).
+//! - `search`: fuzzy and substring ranking on `nucleo-matcher` (Phase 5).
+//! - `scrub`: secret scrubbing and safety command matching (Phase 10).
+//! - `recall`: hybrid BM25 + cosine ranking (Phase 11).
 //!
 //! Every JNI entry point catches panics and returns null / 0: native code never unwinds into the JVM, and the
 //! Kotlin bridge falls back to its own implementation.
@@ -13,13 +17,17 @@ pub mod diff;
 pub mod highlight;
 pub mod inline;
 pub mod markdown;
+pub mod recall;
+pub mod scrub;
+pub mod search;
 pub mod tmux;
+pub mod trajectory;
 pub mod wire;
 
 pub use markdown::{parse_markdown_blocks, RawBlock};
 pub use wire::{encode_blocks, MAGIC};
 
-use jni::objects::{JByteArray, JClass, JString};
+use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::collections::HashMap;
@@ -266,6 +274,256 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeDiff_nativeDiffWord
         byte_array_or_null(&env, &diff::encode_word_ops(&ops))
     }));
     outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Trajectories
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeTrajectory.nativeNormalizeToolName(name: String): String?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTrajectory_nativeNormalizeToolName(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    name: JString<'_>,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let name: String = match env.get_string(&name) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        string_or_null(&env, &trajectory::normalize_tool_name(&name))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeTrajectory.nativeSummarizeSteps(stepsJson: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTrajectory_nativeSummarizeSteps(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    steps_json: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let json: String = match env.get_string(&steps_json) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let steps: serde_json::Value = match serde_json::from_str(&json) {
+            Ok(value) => value,
+            Err(_) => return ptr::null_mut(),
+        };
+        match trajectory::summarize_steps(&steps) {
+            Some(summaries) => byte_array_or_null(&env, &trajectory::encode_summaries(&summaries)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeTrajectory.nativeExtractAttachments(userText: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTrajectory_nativeExtractAttachments(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    user_text: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let text: String = match env.get_string(&user_text) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let attachments = trajectory::extract_attachments(&text);
+        byte_array_or_null(&env, &trajectory::encode_attachments(&attachments))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeTrajectory.nativeExtractStepError(stepJson: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeTrajectory_nativeExtractStepError(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    step_json: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let json: String = match env.get_string(&step_json) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        match trajectory::extract_step_error_json(&json) {
+            Some(error) => byte_array_or_null(&env, &trajectory::encode_step_error(&error)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------------------------------------------
+
+fn read_string_array(env: &mut JNIEnv<'_>, array: &JObjectArray<'_>) -> Option<Vec<String>> {
+    let length = env.get_array_length(array).ok()?;
+    let mut values = Vec::with_capacity(length.max(0) as usize);
+    for index in 0..length {
+        let element = env.get_object_array_element(array, index).ok()?;
+        if element.is_null() {
+            values.push(String::new());
+            continue;
+        }
+        let text = JString::from(element);
+        let value: Option<String> = env.get_string(&text).ok().map(Into::into);
+        // a native frame's local references are only released on return; delete each candidate now
+        let _ = env.delete_local_ref(text);
+        values.push(value?);
+    }
+    Some(values)
+}
+
+/// `NativeSearch.nativeFuzzyRank(pattern: String, candidates: Array<String>, topK: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeSearch_nativeFuzzyRank(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    pattern: JString<'_>,
+    candidates: JObjectArray<'_>,
+    top_k: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let pattern: String = match env.get_string(&pattern) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let candidates = match read_string_array(&mut env, &candidates) {
+            Some(values) => values,
+            None => return ptr::null_mut(),
+        };
+        let hits = search::fuzzy_rank(&pattern, &candidates, top_k.max(0) as usize);
+        byte_array_or_null(&env, &search::encode_hits(&hits))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeSearch.nativeSubstringRank(pattern: String, candidates: Array<String>, topK: Int): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeSearch_nativeSubstringRank(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    pattern: JString<'_>,
+    candidates: JObjectArray<'_>,
+    top_k: jint,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let pattern: String = match env.get_string(&pattern) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let candidates = match read_string_array(&mut env, &candidates) {
+            Some(values) => values,
+            None => return ptr::null_mut(),
+        };
+        let hits = search::substring_rank(&pattern, &candidates, top_k.max(0) as usize);
+        byte_array_or_null(&env, &search::encode_hits(&hits))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Scrubbing and safety
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeScrub.nativeScrub(report: String, packageName: String): String?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeScrub_nativeScrub(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    report: JString<'_>,
+    package_name: JString<'_>,
+) -> jstring {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let report: String = match env.get_string(&report) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        let package: String = match env.get_string(&package_name) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        string_or_null(&env, &scrub::scrub(&report, &package))
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// `NativeScrub.nativeIsOutward(tool: String, text: String): Int` (-1 on failure, else 0/1)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeScrub_nativeIsOutward(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    tool: JString<'_>,
+    text: JString<'_>,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let tool: String = match env.get_string(&tool) {
+            Ok(text) => text.into(),
+            Err(_) => return -1,
+        };
+        let text: String = match env.get_string(&text) {
+            Ok(text) => text.into(),
+            Err(_) => return -1,
+        };
+        i32::from(scrub::is_outward(&tool, &text))
+    }));
+    outcome.unwrap_or(-1)
+}
+
+/// `NativeScrub.nativeIsRisky(text: String): Int` (-1 on failure, else 0/1)
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeScrub_nativeIsRisky(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    text: JString<'_>,
+) -> jint {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let text: String = match env.get_string(&text) {
+            Ok(text) => text.into(),
+            Err(_) => return -1,
+        };
+        i32::from(scrub::is_risky(&text))
+    }));
+    outcome.unwrap_or(-1)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Local recall
+// ---------------------------------------------------------------------------------------------------------------
+
+/// `NativeRecall.nativeRecall(requestJson: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_ai_antigem_data_nativecore_NativeRecall_nativeRecall(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    request_json: JString<'_>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let json: String = match env.get_string(&request_json) {
+            Ok(text) => text.into(),
+            Err(_) => return ptr::null_mut(),
+        };
+        match recall::parse_and_rank(&json) {
+            Some(hits) => byte_array_or_null(&env, &recall::encode_hits(&hits)),
+            None => ptr::null_mut(),
+        }
+    }));
+    outcome.unwrap_or(ptr::null_mut())
+}
+
+/// Copies a Rust string into a JVM string; null when the JVM refuses it.
+fn string_or_null(env: &JNIEnv<'_>, text: &str) -> jstring {
+    match env.new_string(text) {
+        Ok(text) => text.into_raw(),
+        Err(_) => ptr::null_mut(),
+    }
 }
 
 /// Copies [bytes] into an Android byte array; null when the JVM refuses the allocation.

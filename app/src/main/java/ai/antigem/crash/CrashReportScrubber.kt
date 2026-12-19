@@ -1,11 +1,15 @@
 package ai.antigem.crash
 
+import ai.antigem.data.nativecore.NativeScrub
 import android.content.Context
 
 /**
  * Takes private details out of a crash report before it is shown and can leave the phone (a public GitHub issue, a
  * copy, a share): the app's folders, IP addresses, the hosts in URLs, e-mail and user@host names, and anything that
  * looks like a token or key. The stack trace (classes, methods, lines) stays as it is.
+ *
+ * The Rust core does the same replacements on its linear-time regex engine when `libkirino_core.so` is available;
+ * otherwise (32-bit phones, host tests) the Kotlin regexes below run. Neither path logs the report.
  */
 object CrashReportScrubber {
     private val ipv4 = Regex("""\b(?:\d{1,3}\.){3}\d{1,3}\b""")
@@ -19,6 +23,7 @@ object CrashReportScrubber {
     private val secretHeader = Regex("""x-ag[a-z0-9 ]{12}_9qx""", RegexOption.IGNORE_CASE)
 
     fun scrub(context: Context, report: String): String {
+        NativeScrub.scrub(report, context.packageName)?.let { return it }
         var s = report
         val pkg = Regex.escape(context.packageName)
         // the app's home first (the common case), then the rest of its data folder

@@ -1,6 +1,7 @@
 package ai.antigem.domain.chat
 
 import android.util.Log
+import ai.antigem.data.nativecore.NativeTrajectory
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
@@ -17,20 +18,29 @@ import ai.antigem.i18n.L
 object TrajectoryParser {
     private const val TAG = "TrajectoryParser"
 
-    fun normalizeToolName(name: String): String = when (name.lowercase().trim()) {
-        "web_search", "search_web", "search" -> "web_search"
-        "read_url", "read_url_content", "web_reader" -> "read_url"
-        "run_command", "terminal", "bash" -> "bash"
-        "view_file", "viewfile" -> "view_file"
-        "edit_file", "modifyfile", "write_to_file", "replace_file_content", "codeaction", "filechange" -> "edit_file"
-        "list_dir", "listdirectory" -> "list_dir"
-        "find", "find_by_name" -> "find"
-        "grep_search", "code_search" -> "grep_search"
-        "generate_image", "generateimage" -> "generate_image"
-        else -> name.lowercase().trim()
+    // compiled once: these used to be built inside the step loop
+    private val imageRegex = Regex("""\[Attached Image:\s*([^\]]+)\]\(([^)]+)\)""", RegexOption.IGNORE_CASE)
+    private val fileRegex = Regex("""\[Attached File:\s*([^\]]+)\]\(([^)]+)\)""", RegexOption.IGNORE_CASE)
+
+    fun normalizeToolName(name: String): String {
+        NativeTrajectory.normalizeToolName(name)?.let { return it }
+        return when (name.lowercase().trim()) {
+            "web_search", "search_web", "search" -> "web_search"
+            "read_url", "read_url_content", "web_reader" -> "read_url"
+            "run_command", "terminal", "bash" -> "bash"
+            "view_file", "viewfile" -> "view_file"
+            "edit_file", "modifyfile", "write_to_file", "replace_file_content", "codeaction", "filechange" -> "edit_file"
+            "list_dir", "listdirectory" -> "list_dir"
+            "find", "find_by_name" -> "find"
+            "grep_search", "code_search" -> "grep_search"
+            "generate_image", "generateimage" -> "generate_image"
+            else -> name.lowercase().trim()
+        }
     }
 
     fun findLastUserStepIndex(steps: JSONArray): Int {
+        runCatching { NativeTrajectory.summarizeSteps(steps.toString()) }.getOrNull()
+            ?.let { return it.lastUserStepIndex }
         var lastIndex = -1
         for (i in (steps.length() - 1) downTo 0) {
             val step = steps.optJSONObject(i) ?: continue
@@ -42,6 +52,34 @@ object TrajectoryParser {
         }
         return lastIndex
     }
+
+    /**
+     * The text attachment markers of a user message (images first, then files), from Rust when available.
+     * Paths already have their `file://` scheme stripped, exactly like the Kotlin regexes did.
+     */
+    private fun textAttachments(userText: String): List<NativeTrajectory.TextAttachment> =
+        NativeTrajectory.extractAttachments(userText) ?: run {
+            val fallback = mutableListOf<NativeTrajectory.TextAttachment>()
+            imageRegex.findAll(userText).forEach { match ->
+                fallback.add(
+                    NativeTrajectory.TextAttachment(
+                        NativeTrajectory.ATTACHMENT_IMAGE,
+                        match.groupValues[1].trim(),
+                        match.groupValues[2].trim().removePrefix("file://")
+                    )
+                )
+            }
+            fileRegex.findAll(userText).forEach { match ->
+                fallback.add(
+                    NativeTrajectory.TextAttachment(
+                        NativeTrajectory.ATTACHMENT_FILE,
+                        match.groupValues[1].trim(),
+                        match.groupValues[2].trim().removePrefix("file://")
+                    )
+                )
+            }
+            fallback
+        }
 
     /**
      * Parses steps JSON payload into chronological ChatMessages.
@@ -149,34 +187,17 @@ object TrajectoryParser {
                             }
                         }
 
-                        val imageRegex = Regex("""\[Attached Image:\s*([^\]]+)\]\(([^)]+)\)""", RegexOption.IGNORE_CASE)
-                        val fileRegex = Regex("""\[Attached File:\s*([^\]]+)\]\(([^)]+)\)""", RegexOption.IGNORE_CASE)
-
-                        imageRegex.findAll(userText).forEachIndexed { idx, match ->
-                            val attName = match.groupValues[1].trim()
-                            val rawPath = match.groupValues[2].trim()
-                            val cleanPath = if (rawPath.startsWith("file://")) rawPath.removePrefix("file://") else rawPath
+                        var imageIndex = 0
+                        var fileIndex = 0
+                        for (attachment in textAttachments(userText)) {
+                            val isImage = attachment.kind == NativeTrajectory.ATTACHMENT_IMAGE
+                            val suffix = if (isImage) "img_${imageIndex++}" else "file_${fileIndex++}"
                             userAttachments.add(
                                 ChatAttachment(
-                                    id = "att_${conversationId}_${stepIndex}_img_$idx",
-                                    name = attName,
-                                    path = cleanPath,
-                                    isImage = true,
-                                    isAudio = false
-                                )
-                            )
-                        }
-
-                        fileRegex.findAll(userText).forEachIndexed { idx, match ->
-                            val attName = match.groupValues[1].trim()
-                            val rawPath = match.groupValues[2].trim()
-                            val cleanPath = if (rawPath.startsWith("file://")) rawPath.removePrefix("file://") else rawPath
-                            userAttachments.add(
-                                ChatAttachment(
-                                    id = "att_${conversationId}_${stepIndex}_file_$idx",
-                                    name = attName,
-                                    path = cleanPath,
-                                    isImage = false,
+                                    id = "att_${conversationId}_${stepIndex}_$suffix",
+                                    name = attachment.name,
+                                    path = attachment.path,
+                                    isImage = isImage,
                                     isAudio = false
                                 )
                             )
@@ -815,6 +836,37 @@ object TrajectoryParser {
      * Extracts structured error JSON payload from a trajectory step if present.
      */
     fun extractStepErrorJson(step: JSONObject, stepIndex: Int): String? {
+        if (stepMayHaveError(step)) {
+            runCatching { step.toString() }.getOrNull()
+                ?.let { NativeTrajectory.extractStepError(it) }
+                ?.let { return it.toTrajectoryJson() }
+        }
+        return extractStepErrorJsonKotlin(step, stepIndex)
+    }
+
+    private fun stepMayHaveError(step: JSONObject): Boolean =
+        step.has("errorMessage") || step.has("error") ||
+            step.optJSONObject("plannerResponse")?.has("error") == true ||
+            step.optString("type", "").contains("ERROR", ignoreCase = true)
+
+    /** The native fields as the JSON object the error card reads, with the same localized titles. */
+    private fun NativeTrajectory.StepError.toTrajectoryJson(): String = JSONObject().apply {
+        put("title", when (title) {
+            NativeTrajectory.TITLE_AUTHENTICATION -> L.chat.trajectoryParser.authenticationRequired
+            NativeTrajectory.TITLE_QUOTA -> L.chat.trajectoryParser.quotaUsageLimitExceeded
+            NativeTrajectory.TITLE_MODEL_CONFIGURATION -> L.chat.trajectoryParser.modelConfigurationError
+            NativeTrajectory.TITLE_NETWORK -> L.chat.trajectoryParser.networkServerConnectionError
+            else -> L.chat.trajectoryParser.agentExecutionError
+        })
+        put("userMessage", userMessage)
+        put("shortError", shortError)
+        put("fullError", fullError)
+        errorCode?.let { put("errorCode", it) }
+        if (errorId.isNotBlank()) put("errorId", errorId)
+        rawJson?.let { put("rawJson", it) }
+    }.toString()
+
+    private fun extractStepErrorJsonKotlin(step: JSONObject, stepIndex: Int): String? {
         // an error object only counts when it says something (cloud chats send empty ones with every step)
         fun JSONObject.says() = optString("userErrorMessage").isNotBlank() || optString("shortError").isNotBlank() ||
             optString("fullError").isNotBlank() || optString("modelErrorMessage").isNotBlank() || optString("message").isNotBlank() ||
