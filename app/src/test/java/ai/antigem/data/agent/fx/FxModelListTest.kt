@@ -46,12 +46,35 @@ class FxModelListTest {
     }
 
     @Test
-    fun aCompleteAcpListIsNotReplacedByAShorterBridgeList() {
+    fun aShorterBridgeListKeepsTheAcpOnlyModelsAfterTheBridgeOrder() {
+        // bridge order first, then every ACP entry the bridge does not name: nothing is skipped by length
         val merged = fxMergedModels(
             acpModels = listOf(model("one"), model("two")),
             providerModels = listOf("other")
         )
-        assertEquals(listOf("one", "two"), merged.map { it.id })
+        assertEquals(listOf("other", "one", "two"), merged.map { it.id })
+    }
+
+    @Test
+    fun aLongerAcpListNeverDropsABridgeModel() {
+        // the reported HIGH bug: ACP advertises more models than the bridge, its bridge-only models vanished
+        val merged = fxMergedModels(
+            acpModels = listOf(model("one"), model("two"), model("three")),
+            providerModels = listOf("bridgeOnly", "one")
+        )
+        assertEquals(listOf("bridgeOnly", "one", "two", "three"), merged.map { it.id })
+        assertEquals("one", merged.first { it.id == "one" }.displayName)
+    }
+
+    @Test
+    fun savedAndActiveModelsAreKeptIndependently() {
+        val merged = fxMergedModels(
+            acpModels = listOf(model("active")),
+            providerModels = listOf("active"),
+            saved = "savedModel",
+            active = "activeModel"
+        )
+        assertEquals(listOf("active", "savedModel", "activeModel"), merged.map { it.id })
     }
 
     @Test

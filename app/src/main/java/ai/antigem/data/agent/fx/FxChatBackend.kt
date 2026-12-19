@@ -129,31 +129,33 @@ internal fun fxPinnedDefaultModel(provider: String, providers: List<FxProviderIn
 }
 
 /**
- * The model list a picker shows: every model the provider's bridge entry names, in its order, with the
- * richer ACP entry (name, description…) kept where the ids overlap. The live ACP options win while they
- * are at least as complete as the bridge; an ACP list that advertised only one model (or none) is filled
- * in from the bridge. The saved model stays listed when the bridge does not name it, and no id repeats.
+ * The model list a picker shows: every model the provider's bridge entry names, in its order, then every
+ * ACP entry the bridge does not name. Where the ids overlap the richer ACP entry (name, description…) is
+ * kept. The bridge and ACP lists are always merged, whatever their lengths, so a bridge-only model is
+ * never discarded just because ACP advertised more entries. The saved and the active model stay listed
+ * independently when neither list names them, and no id repeats.
  */
 internal fun fxMergedModels(
     acpModels: List<AiModel>,
     providerModels: List<String>,
-    saved: String = ""
+    saved: String = "",
+    active: String = ""
 ): List<AiModel> {
     val bridge = providerModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val acp = acpModels.filter { it.id.isNotBlank() }.distinctBy { it.id }
     val byId = acp.associateBy { it.id }
     val merged = LinkedHashMap<String, AiModel>()
-    if (bridge.size > acp.size) {
-        bridge.forEach { id ->
-            merged[id] = byId[id] ?: AiModel(id = id, displayName = id, family = ModelFamily.OTHER, key = id)
-        }
+    bridge.forEach { id ->
+        merged[id] = byId[id] ?: AiModel(id = id, displayName = id, family = ModelFamily.OTHER, key = id)
     }
     // a genuine ACP entry the bridge no longer names is never dropped from the picker
     acp.forEach { merged.putIfAbsent(it.id, it) }
-    val savedId = saved.trim()
-    if (savedId.isNotEmpty() && savedId !in merged) {
-        merged[savedId] = byId[savedId]
-            ?: AiModel(id = savedId, displayName = savedId, family = ModelFamily.OTHER, key = savedId)
+    // saved and active are separate on purpose: the active model must not hide the saved preference
+    listOf(saved, active).map { it.trim() }.filter { it.isNotEmpty() }.forEach { id ->
+        merged.putIfAbsent(
+            id,
+            byId[id] ?: AiModel(id = id, displayName = id, family = ModelFamily.OTHER, key = id)
+        )
     }
     return merged.values.toList()
 }
@@ -306,17 +308,16 @@ class FxChatBackend(
     }
 
     /** The picker's list for the current provider: ACP's options merged with the bridge's models. */
-    private fun mergedModelsFor(acpModels: List<AiModel>, saved: String = ""): List<AiModel> =
-        fxMergedModels(acpModels, providerInfoOf(prefs.currentProvider())?.models.orEmpty(), saved)
+    private fun mergedModelsFor(acpModels: List<AiModel>, saved: String = "", active: String = ""): List<AiModel> =
+        fxMergedModels(acpModels, providerInfoOf(prefs.currentProvider())?.models.orEmpty(), saved, active)
 
     /**
-     * Keeps [availableModels] in step with a refreshed provider list while it is only a synthetic or
-     * incomplete entry: a real ACP list is already exact and is left alone.
+     * Rebuilds [availableModels] from the raw ACP list and the current provider list. The two inputs are
+     * kept apart on purpose: a later provider answer still reaches the picker when the merged list already
+     * holds several models.
      */
     private fun syncModelsFromProviders() {
-        if (!_isShowingDefaultModel.value && _availableModels.value.size != 1) return
-        val saved = _selectedModelId.value.ifBlank { prefs.currentModel() }
-        val merged = mergedModelsFor(_availableModels.value, saved)
+        val merged = mergedModelsFor(rawAcpModels, prefs.currentModel(), _selectedModelId.value)
         _availableModels.value = merged
         _isShowingDefaultModel.value = _isShowingDefaultModel.value && merged.size <= 1
     }
@@ -367,6 +368,8 @@ class FxChatBackend(
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    /** The ACP model list as last advertised, before the provider's bridge models are merged in. */
+    @Volatile private var rawAcpModels: List<AiModel> = emptyList()
     private val _isShowingDefaultModel = MutableStateFlow(false)
     /**
      * Whether [availableModels] is only the pinned default model, before a session advertised its own
@@ -585,6 +588,7 @@ class FxChatBackend(
                 _modes.value = emptyList()
                 _modeId.value = ""
                 _availableModels.value = emptyList()
+                rawAcpModels = emptyList()
                 _isShowingDefaultModel.value = false
                 _efforts.value = emptyList()
                 // a reply already queued but not settled must not wait forever once its collector is replaced
@@ -1206,12 +1210,12 @@ class FxChatBackend(
         if (modeId.isNotBlank()) _modeId.value = modeId
         val model = options.firstOrNull { it.id == "model" || it.category == "model" }
         // ACP may advertise only one model of a provider the bridge lists many for: merge instead
-        _availableModels.value = mergedModelsFor(
-            model?.options.orEmpty().map {
-                AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
-            },
-            model?.currentValue.orEmpty()
-        )
+        val acpModels = model?.options.orEmpty().map {
+            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+        }
+        rawAcpModels = acpModels
+        // the saved preference and the session's model are passed separately: neither may hide the other
+        _availableModels.value = mergedModelsFor(acpModels, prefs.currentModel(), model?.currentValue.orEmpty())
         _isShowingDefaultModel.value = false
         if (model != null && model.currentValue.isNotBlank()) _selectedModelId.value = model.currentValue
         val effort = effortOption(options)
@@ -1238,8 +1242,9 @@ class FxChatBackend(
             // a real model, never a placeholder: the pinned launcher default when nothing was picked
             val model = savedModel.ifBlank { fxPinnedDefaultModel(prefs.currentProvider(), _availableProviders.value) }
             val synthetic = AiModel(id = model, displayName = model, family = ModelFamily.OTHER, key = model)
+            rawAcpModels = listOf(synthetic)
             // the bridge's whole list for the provider, not just the one model ACP has not advertised yet
-            _availableModels.value = mergedModelsFor(listOf(synthetic), model)
+            _availableModels.value = mergedModelsFor(listOf(synthetic), savedModel, model)
             _isShowingDefaultModel.value = _availableModels.value.size <= 1
             _selectedModelId.value = model
             _efforts.value = emptyList()
@@ -1253,12 +1258,12 @@ class FxChatBackend(
         _modeId.value = options.firstOrNull { it.id == "mode" }?.currentValue.orEmpty()
         val model = options.firstOrNull { it.id == "model" || it.category == "model" }
         // the cached ACP list may be one model while the bridge knows the provider's whole list
-        _availableModels.value = mergedModelsFor(
-            model?.options.orEmpty().map {
-                AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
-            },
-            model?.currentValue?.takeIf { it.isNotBlank() } ?: prefs.currentModel()
-        )
+        val acpModels = model?.options.orEmpty().map {
+            AiModel(id = it.value, displayName = it.name.ifBlank { it.value }, family = ModelFamily.OTHER, key = it.value)
+        }
+        rawAcpModels = acpModels
+        // saved and active are independent: a saved model the cached list dropped must stay listed
+        _availableModels.value = mergedModelsFor(acpModels, prefs.currentModel(), model?.currentValue.orEmpty())
         _isShowingDefaultModel.value = false
         model?.currentValue?.takeIf { it.isNotBlank() }?.let { _selectedModelId.value = it }
         val effort = effortOption(options)
@@ -1318,13 +1323,14 @@ class FxChatBackend(
         val model = choice?.first ?: _selectedModelId.value
         val modelOption = configOf(sessionId).firstOrNull { it.id == "model" || it.category == "model" }
         if (model.isNotBlank() && modelOption != null && model != modelOption.currentValue) {
-            if (modelOption.options.any { it.value == model }) {
-                runCatching { applyConfigOption(sessionId, "model", model) }
-                    .onFailure { _toasts.tryEmit("Could not switch to model $model: ${it.message}") }
-            } else {
-                // a model of another provider is never dispatched here
-                _selectedModelId.value = modelOption.currentValue
-                _toasts.tryEmit("The model $model is not offered here; using ${modelOption.currentValue}.")
+            // the bridge may name a model ACP has not advertised yet: the choice is passed through
+            // as-is and ACP decides. A rejection is reported, never swapped for another model.
+            try {
+                applyConfigOption(sessionId, "model", model)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw FxRpcException("Could not switch to model $model: ${e.message ?: "fx rejected it"}")
             }
         }
         val effort = choice?.second ?: _effort.value

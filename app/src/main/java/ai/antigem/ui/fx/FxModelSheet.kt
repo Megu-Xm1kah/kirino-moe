@@ -103,6 +103,8 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()
         ) {
             val currentProvider = fxCanonicalProvider(provider, providers)
+            // a search typed for one provider must not hide another provider's models
+            LaunchedEffect(currentProvider) { query = "" }
             // the list already holds every model the bridge names for the provider: its size is the
             // real count, so the badge can never disagree with what the sheet shows
             val currentCount = models.size
@@ -154,7 +156,8 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
             )
-            val shown = fxFilterModels(models, query)
+            // filtering only applies while the search bar is shown: a hidden bar never hides models
+            val shown = if (models.size > 8) fxFilterModels(models, query) else models
             if (models.isEmpty()) {
                 val savedName = fxComposerModelName(models, saved)
                 Surface(
