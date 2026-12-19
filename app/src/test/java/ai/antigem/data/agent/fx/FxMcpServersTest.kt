@@ -33,7 +33,7 @@ class FxMcpServersTest {
         assertEquals(setOf("local"), servers.names())
 
         val local = servers.entry("local")
-        assertEquals("stdio", (local["type"] as JsonPrimitive).content)
+        assertNull(local["type"])
         assertEquals("/usr/bin/tool", (local["command"] as JsonPrimitive).content)
         assertEquals(2, (local["args"] as JsonArray).size)
         val env = (local["env"] as JsonArray).single() as JsonObject
@@ -48,10 +48,10 @@ class FxMcpServersTest {
         val servers = fxMcpServersFromConfig(
             """
             {"mcpServers":{
-              "off":{"command":"tool","disabled":true},
+              "off":{"command":"/usr/bin/tool","disabled":true},
               "empty":{},
               "noCommand":{"args":["x"]},
-              "ok":{"command":"tool"}
+              "ok":{"command":"/usr/bin/tool"}
             }}
             """.trimIndent()
         )
@@ -92,12 +92,12 @@ class FxMcpServersTest {
         val servers = fxMcpServersFromConfig(
             """
             {"mcpServers":{
-              "mixed":{"command":"tool","args":["ok", 1, true]},
-              "object":{"command":"tool","args":{"x":1}},
-              "nullArg":{"command":"tool","args":["ok", null]},
-              "stringArgs":{"command":"tool","args":"--flag"},
-              "nullArgs":{"command":"tool","args":null},
-              "okArgs":{"command":"tool","args":["mcp","--flag"]}
+              "mixed":{"command":"/usr/bin/tool","args":["ok", 1, true]},
+              "object":{"command":"/usr/bin/tool","args":{"x":1}},
+              "nullArg":{"command":"/usr/bin/tool","args":["ok", null]},
+              "stringArgs":{"command":"/usr/bin/tool","args":"--flag"},
+              "nullArgs":{"command":"/usr/bin/tool","args":null},
+              "okArgs":{"command":"/usr/bin/tool","args":["mcp","--flag"]}
             }}
             """.trimIndent()
         )
@@ -105,40 +105,41 @@ class FxMcpServersTest {
         assertEquals(setOf("nullArgs", "okArgs"), servers.names())
         val args = servers.entry("okArgs")["args"] as JsonArray
         assertEquals(listOf("mcp", "--flag"), args.map { (it as JsonPrimitive).content })
-        assertNull(servers.entry("nullArgs")["args"])
+        assertEquals(0, (servers.entry("nullArgs")["args"] as JsonArray).size)
     }
 
     @Test
     fun merge_teamEntryWinsByName() {
-        val normal = fxMcpServersFromConfig("""{"mcpServers":{"team":{"command":"normal-team"},"web":{"command":"web"}}}""")
+        val normal = fxMcpServersFromConfig("""{"mcpServers":{"team":{"command":"/usr/bin/normal-team"},"web":{"command":"/usr/bin/web"}}}""")
         val team = JsonArray(listOf(buildJsonObject {
             put("type", "stdio")
             put("name", "team")
-            put("command", "scoped-team")
+            put("command", "/usr/bin/scoped-team")
         }))
         val merged = fxMergeMcpServers(normal, team)
         assertEquals(2, merged.size)
-        assertEquals("scoped-team", (merged.entry("team")["command"] as JsonPrimitive).content)
-        assertEquals("web", (merged.entry("web")["command"] as JsonPrimitive).content)
+        assertEquals("/usr/bin/scoped-team", (merged.entry("team")["command"] as JsonPrimitive).content)
+        assertNull(merged.entry("team")["type"])
+        assertEquals("/usr/bin/web", (merged.entry("web")["command"] as JsonPrimitive).content)
     }
 
     @Test
     fun merge_emptySidesAndUnnamedEntries() {
-        val team = JsonArray(listOf(buildJsonObject { put("name", "team"); put("command", "u") }))
+        val team = JsonArray(listOf(buildJsonObject { put("name", "team"); put("command", "/bin/u"); put("args", JsonArray(emptyList())); put("env", JsonArray(emptyList())) }))
         assertEquals(team, fxMergeMcpServers(JsonArray(emptyList()), team))
-        val normal = JsonArray(listOf(buildJsonObject { put("name", "web"); put("command", "w") }))
+        val normal = JsonArray(listOf(buildJsonObject { put("name", "web"); put("command", "/bin/w"); put("args", JsonArray(emptyList())); put("env", JsonArray(emptyList())) }))
         assertEquals(normal, fxMergeMcpServers(normal, JsonArray(emptyList())))
 
-        val unnamed = JsonArray(listOf(buildJsonObject { put("command", "a") }, buildJsonObject { put("command", "b") }))
+        val unnamed = JsonArray(listOf(buildJsonObject { put("command", "/bin/a") }, buildJsonObject { put("command", "/bin/b") }))
         // two unnamed entries plus the team's named one
         assertEquals(3, fxMergeMcpServers(unnamed, team).size)
         // duplicates by name collapse to the last entry
         val twice = JsonArray(listOf(
-            buildJsonObject { put("name", "x"); put("command", "first") },
-            buildJsonObject { put("name", "x"); put("command", "second") }
+            buildJsonObject { put("name", "x"); put("command", "/bin/first") },
+            buildJsonObject { put("name", "x"); put("command", "/bin/second") }
         ))
         assertEquals(1, fxMergeMcpServers(twice, JsonArray(emptyList())).size)
-        assertEquals("second", (fxMergeMcpServers(twice, JsonArray(emptyList())).entry("x")["command"] as JsonPrimitive).content)
+        assertEquals("/bin/second", (fxMergeMcpServers(twice, JsonArray(emptyList())).entry("x")["command"] as JsonPrimitive).content)
     }
 
     @Test

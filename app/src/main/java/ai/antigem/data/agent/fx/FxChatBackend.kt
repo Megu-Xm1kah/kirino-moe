@@ -135,15 +135,15 @@ internal fun fxMcpServersFromConfig(raw: String?): JsonArray {
                 continue
             }
             val command = entry.str("command")?.trim().orEmpty()
-            if (command.isEmpty()) continue
+            // fx ACP requires an absolute executable path, no "type" field, and explicit args/env arrays
+            if (!command.startsWith("/")) continue
             // a malformed args list rejects the entry: never keep the command with only the args that parsed
             val args = fxStringArgs(entry["args"]) ?: continue
             add(buildJsonObject {
-                put("type", "stdio")
                 put("name", name)
                 put("command", command)
-                if (args.isNotEmpty()) put("args", JsonArray(args.map { JsonPrimitive(it) }))
-                entry.o("env")?.takeIf { it.isNotEmpty() }?.let { put("env", fxNameValueList(it)) }
+                put("args", JsonArray(args.map { JsonPrimitive(it) }))
+                put("env", entry.o("env")?.let(::fxNameValueList) ?: JsonArray(emptyList()))
             })
         }
     }
@@ -161,10 +161,16 @@ internal fun fxMergeMcpServers(normal: JsonArray, team: JsonArray): JsonArray {
         val entry = element.obj() ?: continue
         val type = entry.str("type")?.trim()?.lowercase().orEmpty()
         val hasUrl = !entry.str("url").isNullOrBlank() || !entry.str("serverUrl").isNullOrBlank()
-        // fx ACP rejects http/sse transports with "Unsupported MCP server transport"; keep stdio entries only
-        if (hasUrl || (type.isNotEmpty() && type != "stdio")) continue
+        val command = entry.str("command")?.trim().orEmpty()
+        // fx ACP rejects http/sse transports and even "type":"stdio", requires absolute command, and requires env/args arrays
+        if (hasUrl || (type.isNotEmpty() && type != "stdio") || !command.startsWith("/")) continue
+        val normalized = buildJsonObject {
+            entry.forEach { (k, v) -> if (k != "type") put(k, v) }
+            if (entry["args"] == null) put("args", JsonArray(emptyList()))
+            if (entry["env"] == null) put("env", JsonArray(emptyList()))
+        }
         val name = entry.str("name")?.trim().orEmpty()
-        if (name.isEmpty()) unnamed.add(entry) else named[name] = entry
+        if (name.isEmpty()) unnamed.add(normalized) else named[name] = normalized
     }
     return JsonArray(named.values.toList() + unnamed)
 }
