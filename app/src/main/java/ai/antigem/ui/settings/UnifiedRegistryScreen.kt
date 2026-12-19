@@ -59,7 +59,10 @@ import ai.antigem.data.agent.providers.UnifiedProvider
 import ai.antigem.data.agent.providers.UnifiedProviderDraft
 import ai.antigem.data.agent.providers.UnifiedRegistryClient
 import ai.antigem.data.agent.providers.unifiedProviderError
+import ai.antigem.data.agent.providers.unifiedSameEndpoint
 import ai.antigem.theme.AppColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -74,21 +77,27 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
     var providers by remember { mutableStateOf<List<UnifiedProvider>>(emptyList()) }
     var harnesses by remember { mutableStateOf<List<UnifiedHarness>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // a load error and a save/delete error are separate: a refresh never erases what an action reported
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<UnifiedProvider?>(null) }
     var deleting by remember { mutableStateOf<UnifiedProvider?>(null) }
 
     fun load() {
-        scope.launch {
+        // a newer load supersedes the older one: its results must never land afterwards
+        loadJob?.cancel()
+        loadJob = scope.launch {
             loading = true
-            error = null
+            loadError = null
             val providersResult = client.listProviders()
             val harnessesResult = client.listHarnesses()
+            if (!isActive) return@launch
             providersResult.onSuccess { providers = it }
             harnessesResult.onSuccess { harnesses = it }
-            error = providersResult.exceptionOrNull()?.message ?: harnessesResult.exceptionOrNull()?.message
+            loadError = providersResult.exceptionOrNull()?.message ?: harnessesResult.exceptionOrNull()?.message
             loading = false
         }
     }
@@ -115,10 +124,16 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                 Text("Reading the bridge…", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         }
-        error?.let { message ->
+        loadError?.let { message ->
             RegistryCard(border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)) {
                 Text(message, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = { load() }) { Text("Retry") }
+            }
+        }
+        actionError?.let { message ->
+            RegistryCard(border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)) {
+                Text(message, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { actionError = null }) { Text("Dismiss") }
             }
         }
         notice?.let { message ->
@@ -136,7 +151,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                 Text("Add")
             }
         }
-        if (!loading && providers.isEmpty() && error == null) {
+        if (!loading && providers.isEmpty() && loadError == null) {
             RegistryCard {
                 Text("No providers yet.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -159,7 +174,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                 Icon(Icons.Outlined.Refresh, "Refresh", Modifier.size(18.dp))
             }
         }
-        if (!loading && harnesses.isEmpty() && error == null) {
+        if (!loading && harnesses.isEmpty() && loadError == null) {
             RegistryCard {
                 Text("No ACP harnesses configured.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -207,8 +222,8 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                     deleting = null
                     scope.launch {
                         client.deleteProvider(provider.id)
-                            .onSuccess { notice = "Deleted."; load() }
-                            .onFailure { error = it.message ?: "Could not delete the provider." }
+                            .onSuccess { actionError = null; notice = "Deleted."; load() }
+                            .onFailure { actionError = it.message ?: "Could not delete the provider." }
                     }
                 }) { Text("Delete") }
             },
@@ -325,6 +340,8 @@ private fun ProviderEditorSheet(
     var apiKey by remember(provider) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+    // Go's registry drops a saved key when the endpoint changes: warn before the save, not after
+    val endpointChanged = provider != null && !unifiedSameEndpoint(baseUrl, provider.baseUrl)
 
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -376,11 +393,25 @@ private fun ProviderEditorSheet(
             OutlinedTextField(
                 value = apiKey, onValueChange = { apiKey = it },
                 label = { Text("API key") }, singleLine = true,
-                placeholder = { Text(if (provider == null) "Optional" else "Leave blank to keep the saved key") },
+                placeholder = {
+                    Text(
+                        when {
+                            provider == null -> "Optional"
+                            endpointChanged -> "Required: the base URL changed"
+                            else -> "Leave blank to keep the saved key"
+                        }
+                    )
+                },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth()
             )
+            if (endpointChanged) {
+                Text(
+                    "Changing the base URL clears the saved API key unless you enter a replacement here.",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.error
+                )
+            }
             Text(
                 "Sent once to the bridge; it is never shown again.",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -401,12 +432,12 @@ private fun ProviderEditorSheet(
                             apiKey = apiKey
                         )
                         unifiedProviderError(draft)?.let { formError = it; return@Button }
+                        // sent once: cleared on every submission, so a failed save never keeps the key around
+                        apiKey = ""
                         scope.launch {
                             saving = true
                             client.upsertProvider(draft)
                                 .onSuccess {
-                                    // the key is gone from this screen before the sheet closes
-                                    apiKey = ""
                                     saving = false
                                     onSaved()
                                 }

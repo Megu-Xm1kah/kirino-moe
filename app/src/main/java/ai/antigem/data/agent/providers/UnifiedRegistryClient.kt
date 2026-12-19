@@ -5,7 +5,10 @@ import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteUrl
 import ai.antigem.data.agent.fx.FxPreferences
 import ai.antigem.data.agent.fx.fxIsPhoneHost
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -15,11 +18,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 
 /** The bridge refused or could not answer a registry call; [message] is safe to show and never holds a key. */
 class UnifiedRegistryException(message: String) : Exception(message)
@@ -139,6 +145,18 @@ internal fun parseUnifiedAction(body: String) {
 internal val UNIFIED_PROVIDER_ID = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
 /**
+ * Whether two base URLs name the same endpoint, mirroring `sameEndpoint` in `registry.go`: the same scheme,
+ * host (with port) and escaped path. The registry keeps a saved key only for the same endpoint, so a changed
+ * URL means the key is dropped unless a new one is sent.
+ */
+internal fun unifiedSameEndpoint(a: String, b: String): Boolean {
+    val ua = runCatching { java.net.URI(a.trim()) }.getOrNull()
+    val ub = runCatching { java.net.URI(b.trim()) }.getOrNull()
+    if (ua == null || ub == null) return a.trim() == b.trim()
+    return ua.scheme == ub.scheme && ua.authority == ub.authority && ua.rawPath == ub.rawPath
+}
+
+/**
  * Light client-side check mirroring `registry.go`: the id shape, and a base URL that is https anywhere or
  * plain http only on loopback, with no credentials, query or fragment. Null when the draft is fine.
  */
@@ -206,11 +224,18 @@ class UnifiedRegistryClient(private val prefs: FxPreferences) {
         parseUnifiedHarnesses(request("GET", "/api/acp/harnesses"))
     }
 
-    private suspend fun <T> call(block: () -> T): Result<T> = withContext(Dispatchers.IO) {
-        runCatching { block() }
+    private suspend fun <T> call(block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            Result.success(block())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // a cancelled load is not an error to show: let the caller's job die
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
-    private fun request(
+    private suspend fun request(
         method: String,
         path: String,
         query: List<Pair<String, String>> = emptyList(),
@@ -230,12 +255,33 @@ class UnifiedRegistryClient(private val prefs: FxPreferences) {
         } else if (framed.isNotBlank()) {
             builder.header(framed, "true")
         }
-        http.newCall(builder.build()).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw UnifiedRegistryException(unifiedBridgeError(text) ?: "The bridge answered HTTP ${response.code}")
+        val call = http.newCall(builder.build())
+        return suspendCancellableCoroutine { continuation ->
+            // cancelling the screen's job also aborts the request instead of letting it finish unobserved
+            continuation.invokeOnCancellation { call.cancel() }
+            if (!continuation.isActive) {
+                call.cancel()
+                return@suspendCancellableCoroutine
             }
-            return text
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: java.io.IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        if (!continuation.isActive) return
+                        val text = it.body?.string().orEmpty()
+                        if (!it.isSuccessful) {
+                            continuation.resumeWithException(
+                                UnifiedRegistryException(unifiedBridgeError(text) ?: "The bridge answered HTTP ${it.code}")
+                            )
+                        } else {
+                            continuation.resume(text)
+                        }
+                    }
+                }
+            })
         }
     }
 

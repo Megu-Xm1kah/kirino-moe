@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -94,10 +95,28 @@ private fun fxNameValueList(values: JsonObject): JsonArray = JsonArray(
     }
 )
 
+/** A remote MCP URL ACP can dial: an absolute http(s) URL with a host. Null for anything else. */
+private fun fxRemoteMcpUrl(raw: String): String? {
+    val url = raw.trim()
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    if (uri.host.isNullOrBlank()) return null
+    return url
+}
+
+/** A stdio entry's args: every one a string. Null when the list is malformed, so the whole entry is dropped. */
+private fun fxStringArgs(element: JsonElement?): List<String>? {
+    if (element == null || element is JsonNull) return emptyList()
+    val array = element as? JsonArray ?: return null
+    return array.map { (it as? JsonPrimitive)?.takeIf { arg -> arg.isString }?.content ?: return null }
+}
+
 /**
  * The ACP MCP servers of the app's own MCP config (`mcpServers` in mcp_config.json, the list Settings → MCP
  * shows): a stdio entry keeps its command, args and env; a remote one its URL and headers (http, or sse when
- * the config says so). A disabled or malformed entry is skipped, never turned into a broken command. The
+ * the config says so). A disabled or malformed entry is skipped, never turned into a broken command: a URL
+ * must be http(s) with a host, and a stdio entry with a mixed-type args list is dropped as a whole. The
  * entries carry credentials, so nothing here is ever logged.
  */
 internal fun fxMcpServersFromConfig(raw: String?): JsonArray {
@@ -112,21 +131,23 @@ internal fun fxMcpServersFromConfig(raw: String?): JsonArray {
             if ((entry["disabled"] as? JsonPrimitive)?.booleanOrNull == true) continue
             val url = entry.str("serverUrl")?.trim().orEmpty().ifBlank { entry.str("url")?.trim().orEmpty() }
             if (url.isNotBlank()) {
+                val checked = fxRemoteMcpUrl(url) ?: continue
                 add(buildJsonObject {
                     put("type", if (entry.str("type")?.trim()?.lowercase() == "sse") "sse" else "http")
                     put("name", name)
-                    put("url", url)
+                    put("url", checked)
                     entry.o("headers")?.takeIf { it.isNotEmpty() }?.let { put("headers", fxNameValueList(it)) }
                 })
                 continue
             }
             val command = entry.str("command")?.trim().orEmpty()
             if (command.isEmpty()) continue
+            // a malformed args list rejects the entry: never keep the command with only the args that parsed
+            val args = fxStringArgs(entry["args"]) ?: continue
             add(buildJsonObject {
                 put("type", "stdio")
                 put("name", name)
                 put("command", command)
-                val args = entry.a("args").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 if (args.isNotEmpty()) put("args", JsonArray(args.map { JsonPrimitive(it) }))
                 entry.o("env")?.takeIf { it.isNotEmpty() }?.let { put("env", fxNameValueList(it)) }
             })
@@ -1209,17 +1230,51 @@ class FxChatBackend(
     }
 
     /**
+     * This app's MCP config from one already-validated phone bridge address. The caller pins the address,
+     * so a machine switch mid-read can never hand a phone session another machine's commands, and
+     * redirects are not followed for the same reason. A failed read is null (no servers).
+     */
+    private suspend fun phoneMcpConfig(baseUrl: String): String? = withContext(Dispatchers.IO) {
+        val http = IdeApiClient.okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        fun get(url: String): String? = runCatching {
+            http.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        }.getOrNull()
+
+        val body = get("$baseUrl/api/mcp/config")
+        if (body != null) {
+            if (body.trim().startsWith("{")) {
+                val content = runCatching { FxJson.parseToJsonElement(body).obj()?.str("content") }.getOrNull()
+                if (content != null) return@withContext content
+            }
+            return@withContext body
+        }
+        // an older bridge has no /api/mcp/config: read the file fallback from the same pinned address
+        for (path in listOf("~/.gemini/config/mcp_config.json", "~/.gemini/antigravity/mcp_config.json")) {
+            val url = "$baseUrl/api/file/read?path=${java.net.URLEncoder.encode(path, "UTF-8")}" +
+                "&max=${IdeApiClient.READ_SAFETY_CAP_BYTES}"
+            val content = get(url)
+            if (!content.isNullOrBlank()) return@withContext content
+        }
+        null
+    }
+
+    /**
      * The app's normal-chat MCP servers, read from this phone bridge's own MCP config (the list Settings → MCP
      * shows). A Box fx gets none: those commands, paths and device headers belong to this phone. A failed read
      * is no servers (the chat still opens), never an error that blocks the session.
      */
     private suspend fun normalChatMcpServers(): JsonArray {
         if (prefs.remote) return JsonArray(emptyList())
-        // the config belongs to the phone bridge: a PC's or the Box's URL is never read for a phone session
-        val host = runCatching { java.net.URI(IdeApiClient.baseUrl).host }.getOrNull().orEmpty()
+        // one snapshot: the address that is validated is the one read, never a re-read that may be another machine
+        val baseUrl = IdeApiClient.baseUrl
+        val host = runCatching { java.net.URI(baseUrl).host }.getOrNull().orEmpty()
         if (!fxIsPhoneHost(host)) return JsonArray(emptyList())
-        val raw = runCatching { IdeApiClient.getMcpConfig() }.getOrNull()
-        return fxMcpServersFromConfig(raw)
+        return fxMcpServersFromConfig(phoneMcpConfig(baseUrl))
     }
 
     /** session/new or session/load params for [id]: its MCP servers and persona, plus the bridge's capabilities. */

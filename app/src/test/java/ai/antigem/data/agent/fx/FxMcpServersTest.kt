@@ -16,6 +16,9 @@ class FxMcpServersTest {
     private fun JsonArray.entry(name: String): JsonObject =
         mapNotNull { it as? JsonObject }.first { (it["name"] as? JsonPrimitive)?.content == name }
 
+    private fun JsonArray.names(): Set<String> =
+        mapNotNull { it as? JsonObject }.mapNotNull { (it["name"] as? JsonPrimitive)?.content }.toSet()
+
     @Test
     fun config_buildsStdioHttpAndSseEntries() {
         val servers = fxMcpServersFromConfig(
@@ -72,6 +75,45 @@ class FxMcpServersTest {
         assertTrue(fxMcpServersFromConfig("""{"other":{}}""").isEmpty())
         // a server list that is not an object is ignored, not crashed on
         assertTrue(fxMcpServersFromConfig("""{"mcpServers":[]}""").isEmpty())
+    }
+
+    @Test
+    fun config_rejectsInvalidRemoteUrls() {
+        val servers = fxMcpServersFromConfig(
+            """
+            {"mcpServers":{
+              "noScheme":{"url":"mcp.example.com/mcp"},
+              "wrongScheme":{"url":"ftp://mcp.example.com/mcp"},
+              "noHost":{"url":"https:///mcp"},
+              "emptyHost":{"url":"http://"},
+              "blank":{"url":"   "},
+              "ok":{"url":"https://mcp.example.com/mcp"}
+            }}
+            """.trimIndent()
+        )
+        assertEquals(setOf("ok"), servers.names())
+        assertEquals("https://mcp.example.com/mcp", (servers.entry("ok")["url"] as JsonPrimitive).content)
+    }
+
+    @Test
+    fun config_dropsEntriesWithMalformedArgs() {
+        val servers = fxMcpServersFromConfig(
+            """
+            {"mcpServers":{
+              "mixed":{"command":"tool","args":["ok", 1, true]},
+              "object":{"command":"tool","args":{"x":1}},
+              "nullArg":{"command":"tool","args":["ok", null]},
+              "stringArgs":{"command":"tool","args":"--flag"},
+              "nullArgs":{"command":"tool","args":null},
+              "okArgs":{"command":"tool","args":["mcp","--flag"]}
+            }}
+            """.trimIndent()
+        )
+        // one bad argument rejects the whole entry: never the command with only the parsed args
+        assertEquals(setOf("nullArgs", "okArgs"), servers.names())
+        val args = servers.entry("okArgs")["args"] as JsonArray
+        assertEquals(listOf("mcp", "--flag"), args.map { (it as JsonPrimitive).content })
+        assertNull(servers.entry("nullArgs")["args"])
     }
 
     @Test

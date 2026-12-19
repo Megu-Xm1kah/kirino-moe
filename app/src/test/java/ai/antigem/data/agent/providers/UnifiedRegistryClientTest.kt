@@ -82,6 +82,21 @@ class UnifiedRegistryClientTest {
     }
 
     @Test
+    fun sameEndpoint_matchesTheRegistry() {
+        assertTrue(unifiedSameEndpoint("https://api.example.com/v1", " https://api.example.com/v1 "))
+        // scheme, host (with port) and escaped path all count, as in registry.go
+        assertFalse(unifiedSameEndpoint("https://api.example.com/v1", "http://api.example.com/v1"))
+        assertFalse(unifiedSameEndpoint("https://api.example.com/v1", "https://api.example.com/v2"))
+        assertFalse(unifiedSameEndpoint("https://api.example.com/v1", "https://api.example.com:8443/v1"))
+        assertFalse(unifiedSameEndpoint("https://api.example.com/a%2Fb", "https://api.example.com/a/b"))
+        // a trailing slash is a different escaped path to the registry, so it is one here too
+        assertFalse(unifiedSameEndpoint("https://api.example.com", "https://api.example.com/"))
+        // unparseable values fall back to the trimmed text
+        assertTrue(unifiedSameEndpoint(" not a url ", "not a url"))
+        assertFalse(unifiedSameEndpoint("not a url", "still not a url"))
+    }
+
+    @Test
     fun draft_acceptsHttpsAndLoopbackHttp() {
         assertNull(unifiedProviderError(UnifiedProviderDraft(id = "p1", baseUrl = "https://api.example.com/v1")))
         assertNull(unifiedProviderError(UnifiedProviderDraft(id = "P-1.a_b", baseUrl = "http://127.0.0.1:8000")))
