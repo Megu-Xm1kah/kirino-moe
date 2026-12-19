@@ -855,8 +855,9 @@ class DshChatBackend(
         _loadingOlder.value = true
         backendScope.launch(worker) {
             try {
+                val scope = attachedScope
                 val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrNull() ?: return@launch
-                if (attachedId != id || transcript.isTurnActive) return@launch
+                if (attachedId != id || transcript.isTurnActive || !boxScope.isCurrent(scope)) return@launch
                 // a fresh transcript with the newest page only (made on this thread: no update sees it half made)
                 transcript = DshTranscript(id).also { it.loadHistory(page, active = id in running) }
                 if (page.has_more) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
@@ -875,12 +876,13 @@ class DshChatBackend(
         backendScope.launch(worker) {
             try {
                 val id = attachedId ?: return@launch
+                val scope = attachedScope
                 if (!transcript.hasOlder || transcript.firstSeq < 0) {
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch
                 }
                 val page = client.transcript(id, tail = TAIL_TURNS, beforeSeq = transcript.firstSeq, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrNull()
-                if (page == null || attachedId != id) {
+                if (page == null || attachedId != id || !boxScope.isCurrent(scope)) {
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch
                 }
@@ -899,8 +901,9 @@ class DshChatBackend(
     private suspend fun catchUp(id: String) {
         val after = transcript.lastSeq
         if (after < 0) { load(id); return }
+        val scope = attachedScope
         val page = client.transcript(id, afterSeq = after).getOrNull() ?: return
-        if (attachedId != id) return
+        if (attachedId != id || !boxScope.isCurrent(scope)) return
         transcript.loadHistory(page, active = id in running)
         refreshFacts()
         emitNow()

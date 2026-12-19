@@ -864,6 +864,8 @@ class OpenCodeChatBackend(
      */
     private suspend fun reload(id: String, latestOnly: Boolean = false) {
         val reloadStartedAt = System.nanoTime()
+        // the box and attachment this request belongs to: checked again before the transcript changes
+        val scope = attachedScope
         // what the messages don't depend on is asked at the same time as them, not one call after another (a chat that
         // is left meanwhile just drops the answers)
         val sessionInfoQ = backendScope.async(worker) { client.get("/session/$id").getOrNull().obj().o("data") }
@@ -917,7 +919,7 @@ class OpenCodeChatBackend(
         val sessionInfo = sessionInfoQ.await()
         val perms = permsQ.await()
         val forms = formsQ.await()
-        if (attachedId != id) return
+        if (attachedId != id || (client.remote && !boxScope.isCurrent(scope))) return
         // a turn started while this was loading (a message sent right after the last reply): the snapshot is older than
         // what is on screen, and the turn's end loads it again
         if (!active && transcript.isTurnActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return

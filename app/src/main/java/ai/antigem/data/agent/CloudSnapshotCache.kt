@@ -106,6 +106,8 @@ object CloudSnapshotCache {
     @Synchronized
     fun putAuthoritative(key: String, messages: List<ChatMessage>): Boolean {
         if (messages.isEmpty()) return invalidate(key)
+        // too big to keep: never leave the older snapshot behind as if it were this answer
+        if (estimatedBytes(messages) > MAX_SNAPSHOT_BYTES) return invalidate(key)
         return put(key, messages)
     }
 

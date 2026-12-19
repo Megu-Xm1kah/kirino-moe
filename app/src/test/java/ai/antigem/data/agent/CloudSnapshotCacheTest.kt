@@ -99,6 +99,17 @@ class CloudSnapshotCacheTest {
     }
 
     @Test
+    fun `an authoritative answer over the cap drops the old snapshot`() {
+        CloudSnapshotCache.clear()
+        val key = CloudSnapshotCache.key("box", "dsh", "big")
+        assertTrue(CloudSnapshotCache.put(key, listOf(message("big", "small"))))
+        assertNotNull(CloudSnapshotCache.get(key))
+        // the server's answer is too big to keep: the old snapshot must not survive as if it were it
+        assertTrue(CloudSnapshotCache.putAuthoritative(key, listOf(bigMessage("big", 600_000))))
+        assertNull(CloudSnapshotCache.get(key))
+    }
+
+    @Test
     fun `the byte budget evicts the least recently used snapshots`() {
         CloudSnapshotCache.clear()
         // ten ~1 MB snapshots: the 8 MiB budget keeps only the newest eight

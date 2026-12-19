@@ -824,7 +824,12 @@ class RemoteAgyBackend(
             if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
             if (_availableModels.value.isEmpty()) refreshModels()
             client.messages(id)
-                .onSuccess { msgs -> publishMessages(id, scope, incomingMessages(id, msgs, streaming = false)) }
+                .onSuccess { msgs ->
+                    // checked before incomingMessages() folds the answer into the pending ids
+                    if (attachedId == id && boxScope.isCurrent(scope)) {
+                        publishMessages(id, scope, incomingMessages(id, msgs, streaming = false))
+                    }
+                }
                 .onFailure { if (attachedId == id) _conversationError.value = it.message }
             if (attachedId == id) _isLoadingConversation.value = false
             startPolling(id)
@@ -936,7 +941,10 @@ class RemoteAgyBackend(
                         if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
                         applyStatus(id, st, perms)
                         client.messages(id).onSuccess { msgs ->
-                            publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
+                            // checked before incomingMessages() folds the answer into the pending ids
+                            if (attachedId == id && boxScope.isCurrent(scope)) {
+                                publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
+                            }
                         }
                         if (_permissions.value.isNotEmpty()) {
                             if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
@@ -1159,7 +1167,10 @@ class RemoteAgyBackend(
             applyStatus(id, st, perms)
         }
         client.messages(id).onSuccess { msgs ->
-            publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
+            // checked before incomingMessages() folds the answer into the pending ids
+            if (attachedId == id && boxScope.isCurrent(scope)) {
+                publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
+            }
         }
     }
 

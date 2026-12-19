@@ -80,6 +80,10 @@ func TestGzipPlainWithoutAcceptEncoding(t *testing.T) {
 	if got := resp.Header.Get("Content-Encoding"); got != "" {
 		t.Fatalf("Content-Encoding = %q, want none", got)
 	}
+	// a client that does not accept gzip still gets Vary, so caches keep the two answers apart
+	if got := resp.Header.Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding even without gzip", got)
+	}
 	b, _ := io.ReadAll(resp.Body)
 	if string(b) != body {
 		t.Errorf("body = %q, want %q", b, body)

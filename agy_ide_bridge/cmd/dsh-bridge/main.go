@@ -330,18 +330,19 @@ func authMiddleware(token string, next http.Handler) http.Handler {
 //
 // WebSocket upgrades (an Upgrade header) and server-sent event streams are passed
 // through untouched: they need the raw connection (http.Hijacker) and a flush per
-// event. For everything else the wrapper below keeps http.Hijacker and http.Flusher
-// working, adds Vary: Accept-Encoding to every compressible response, and only
-// commits to gzip on the first non-empty body write (an empty answer never
-// advertises an encoding it does not carry).
+// event. Every other request goes through the wrapper below (which keeps
+// http.Hijacker and http.Flusher working) so a compressible response always carries
+// Vary: Accept-Encoding, whether or not this client accepts gzip; the compression
+// itself is gated on Accept-Encoding and only committed on the first non-empty body
+// write (an empty answer never advertises an encoding it does not carry).
 func gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !acceptsGzip(r) || r.Header.Get("Upgrade") != "" ||
+		if r.Header.Get("Upgrade") != "" ||
 			strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		gw := &gzipResponseWriter{ResponseWriter: w, method: r.Method}
+		gw := &gzipResponseWriter{ResponseWriter: w, method: r.Method, acceptGzip: acceptsGzip(r)}
 		defer gw.Close()
 		next.ServeHTTP(gw, r)
 	})
@@ -392,13 +393,14 @@ func compressibleContentType(ct string) bool {
 // so Content-Encoding: gzip is never advertised for an empty body.
 type gzipResponseWriter struct {
 	http.ResponseWriter
-	method   string
-	gz       *gzip.Writer
-	status   int
-	decided  bool // the handler called WriteHeader
-	sent     bool // the wrapped writer got the header
-	varyDone bool
-	compress bool
+	method     string
+	acceptGzip bool
+	gz         *gzip.Writer
+	status     int
+	decided    bool // the handler called WriteHeader
+	sent       bool // the wrapped writer got the header
+	varyDone   bool
+	compress   bool
 }
 
 func (w *gzipResponseWriter) WriteHeader(code int) {
@@ -429,7 +431,7 @@ func (w *gzipResponseWriter) addVary() {
 // canCompress: a body-bearing response we may gzip. HEAD, 204, 304, 206 and a body
 // the handler already encoded are never compressed.
 func (w *gzipResponseWriter) canCompress() bool {
-	if w.method == http.MethodHead || w.Header().Get("Content-Encoding") != "" {
+	if !w.acceptGzip || w.method == http.MethodHead || w.Header().Get("Content-Encoding") != "" {
 		return false
 	}
 	if !compressibleContentType(w.Header().Get("Content-Type")) {

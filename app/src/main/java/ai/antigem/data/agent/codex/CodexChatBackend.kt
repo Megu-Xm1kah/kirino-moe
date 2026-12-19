@@ -1003,6 +1003,8 @@ class CodexChatBackend(
      */
     private suspend fun reload(id: String, restoreChoices: Boolean = false, latestOnly: Boolean = false) {
         val reloadStartedAt = System.nanoTime()
+        // the box and attachment this request belongs to: checked again before the transcript changes
+        val scope = attachedScope
         val read = client.rpc("thread/read", buildJsonObject { put("threadId", id) }).getOrElse { e ->
             if (attachedId == id) _conversationError.value = L.agent.codexChatBackend.couldNotLoadThisChatMessage(e.message)
             return
@@ -1045,7 +1047,7 @@ class CodexChatBackend(
         if (!active && transcript.isTurnActive && (turnStartedAt[id] ?: 0L) > reloadStartedAt) return
         // each turn's model and token use: Codex's record on disk (history has neither)
         val meta = client.turnsMeta(id).getOrNull()
-        if (attachedId != id || wantedId != id) return
+        if (attachedId != id || wantedId != id || (client.remote && !boxScope.isCurrent(scope))) return
         transcript.model = read.str("model")
         if (merge) transcript.mergeHistory(turns.asReversed(), active) else {
             transcript.loadHistory(turns.asReversed(), active)
