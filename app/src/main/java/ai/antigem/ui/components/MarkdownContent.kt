@@ -1903,7 +1903,8 @@ fun MarkdownImageView(
 
     if (showFullDialog) {
         FullScreenImageDialog(
-            imageUrl = resolvedUrl,
+            // Box chats pass the original remote path so FullScreenImageDialog hits the box cache key instead of re-fetching a phone cache path
+            imageUrl = if (isBoxChat) image.url else resolvedUrl,
             title = image.alt,
             onDismiss = { showFullDialog = false }
         )

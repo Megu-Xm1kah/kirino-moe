@@ -815,7 +815,8 @@ fun AgentToolCallCard(
     }
 
     if (showFullScreenViewer) {
-        val displayUri = resolvedImageUri.ifBlank { toolCall.output }
+        // Box chats pass the original remote path so FullScreenImageDialog hits the box cache key instead of re-fetching a phone cache path
+        val displayUri = if (isBoxChat) toolCall.output else resolvedImageUri.ifBlank { toolCall.output }
         FullScreenImageDialog(
             imageUrl = displayUri,
             title = toolCall.command,
