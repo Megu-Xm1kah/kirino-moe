@@ -271,7 +271,12 @@ class UnifiedRegistryClient(private val prefs: FxPreferences) {
                 override fun onResponse(call: Call, response: Response) {
                     response.use {
                         if (!continuation.isActive) return
-                        val text = it.body?.string().orEmpty()
+                        val text = try {
+                            it.body?.string().orEmpty()
+                        } catch (e: Throwable) {
+                            if (continuation.isActive) continuation.resumeWithException(e)
+                            return
+                        }
                         if (!it.isSuccessful) {
                             continuation.resumeWithException(
                                 UnifiedRegistryException(unifiedBridgeError(text) ?: "The bridge answered HTTP ${it.code}")
