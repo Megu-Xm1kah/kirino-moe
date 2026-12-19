@@ -135,8 +135,12 @@ pub fn decompress(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
         return None;
     }
     if declared == 0 {
-        // only the canonical empty block: a zero length with LZ4 bytes would decode to nothing
-        return if payload.is_empty() { Some(Vec::new()) } else { None };
+        // accept header-only empty blocks and legacy LZ4 empty blocks ([0x00]); reject anything else
+        return if payload.is_empty() || payload == [0x00] {
+            Some(Vec::new())
+        } else {
+            None
+        };
     }
     // a non-zero declared size with nothing to decompress: reject before allocating
     if payload.is_empty() {
@@ -308,6 +312,14 @@ mod tests {
         let empty = compress(&[]).unwrap();
         assert_eq!(empty.len(), HEADER_LEN);
         assert_eq!(decompress(&empty, MAX_DECOMPRESSED), Some(Vec::new()));
+        // backward compatibility: legacy LZ4 empty block ([0x00]) is accepted, longer payloads are rejected
+        let mut legacy = Vec::new();
+        legacy.extend_from_slice(&CHECKPOINT_MAGIC.to_le_bytes());
+        legacy.extend_from_slice(&0u32.to_le_bytes());
+        legacy.push(0x00);
+        assert_eq!(decompress(&legacy, MAX_DECOMPRESSED), Some(Vec::new()));
+        legacy.push(0x00);
+        assert!(decompress(&legacy, MAX_DECOMPRESSED).is_none());
     }
 
     #[test]
