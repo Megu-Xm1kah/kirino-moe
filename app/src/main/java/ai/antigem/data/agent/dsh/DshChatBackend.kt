@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudBoxScope
+import ai.antigem.data.agent.CloudBoxScopeTracker
 import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.claude.isBridgeUnreachable
 import ai.antigem.data.agent.opencode.a
@@ -201,6 +203,9 @@ class DshChatBackend(
     /** The chat's history is loading: nothing half loaded goes on screen meanwhile. */
     private var loadingHistory = false
     private var attachedId: String? = null
+    /** The box and attachment generation the open chat belongs to: a late answer from another box is dropped. */
+    private val boxScope = CloudBoxScopeTracker { CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value) }
+    @Volatile private var attachedScope: CloudBoxScope? = null
     /** The chat the screen asked for last (set at once on the caller's thread; the worker catches up). */
     @Volatile private var wantedId: String? = null
     /** Chats that exist in dsh (a new chat exists only in the app until its first message or command). */
@@ -375,6 +380,8 @@ class DshChatBackend(
     override fun retryConnections() {
         // one-shot retry/refresh (user tap, or the network coming back): allowed even when
         // autoConnectCloud is off, but it does not start the background polling loops again
+        // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
+        attachedId?.let { attachedScope = boxScope.attach() }
         backendScope.launch {
             refreshStatus(showProgress = true)
             settings.load()
@@ -759,9 +766,11 @@ class DshChatBackend(
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
     }
 
+    /** The box this backend talks to now. */
+    private fun hostKey(): String = CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value)
+
     /** The snapshot cache key of a DSH chat: its box (host) and the DSH harness, never another's. */
-    private fun snapshotKey(id: String): String =
-        CloudSnapshotCache.key(CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value), "dsh", id)
+    private fun snapshotKey(boxKey: String, id: String): String = CloudSnapshotCache.key(boxKey, "dsh", id)
 
     override fun selectConversation(id: String) {
         // the user explicitly opened a DSH chat
@@ -780,7 +789,7 @@ class DshChatBackend(
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         // a chat opened again shows its last snapshot at once; the network refresh updates it in place
-        _messages.value = CloudSnapshotCache.get(snapshotKey(id))?.messages.orEmpty()
+        _messages.value = CloudSnapshotCache.get(snapshotKey(hostKey(), id))?.messages.orEmpty()
         backendScope.launch(worker) {
             if (wantedId != id) return@launch
             switchTo(id)
@@ -800,12 +809,13 @@ class DshChatBackend(
 
     /** Reads the newest turns of the chat on screen (on [worker]). */
     private suspend fun load(id: String) {
+        val scope = attachedScope
         val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrElse { e ->
             // a chat that was never written in (opened from a link right after it was made) has no log yet
             if (attachedId == id && e.message?.contains("does not exist") != true) _conversationError.value = L.agent.dshChatBackend.couldNotLoadThisChatMessage(e.message)
             return
         }
-        if (attachedId != id || wantedId != id) return
+        if (attachedId != id || wantedId != id || !boxScope.isCurrent(scope)) return
         synchronized(known) { known.add(id) }
         transcript.loadHistory(page, active = id in running)
         ai.antigem.ui.chat.ChatPerf.mark("history applied", "has_more=${page.has_more}", id)
@@ -901,6 +911,13 @@ class DshChatBackend(
         if (attachedId == id && id != null) return
         transcript = DshTranscript(id.orEmpty())
         attachedId = id
+        // the attachment's box is fixed here: a late answer carrying another scope is dropped
+        attachedScope = if (id == null) {
+            boxScope.detach()
+            null
+        } else {
+            boxScope.attach()
+        }
         _hasOlder.value = false
     }
 
@@ -1146,6 +1163,7 @@ class DshChatBackend(
                 lastServerList = lastServerList.filter { it.id != id && it.parentConversationId != id }
                 synchronized(known) { known.remove(id) }
                 queues.remove(id)
+                CloudSnapshotCache.invalidate(snapshotKey(hostKey(), id))
                 publishConversations()
             }
             if (store.currentConversation.value?.id == id) startNewChat()
@@ -1646,6 +1664,9 @@ class DshChatBackend(
 
     private fun emitNow() {
         val id = attachedId ?: return
+        val scope = attachedScope ?: return
+        // a late answer from another box (or an older attachment) never reaches the cache or the UI
+        if (!boxScope.isCurrent(scope)) return
         // a chat opened before the one now wanted: nothing of it goes on screen
         if (wantedId != null && wantedId != id) return
         if (loadingHistory) return
@@ -1660,8 +1681,8 @@ class DshChatBackend(
         }
         val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
         _messages.value = list
-        // stale-while-revalidate: the next open of this chat draws this at once
-        CloudSnapshotCache.put(snapshotKey(id), list)
+        // stale-while-revalidate: the next open of this chat draws this at once (an empty answer drops it)
+        CloudSnapshotCache.putAuthoritative(snapshotKey(scope.boxKey, id), list)
         _pendingApprovals.value = approvals
         _isStreaming.value = transcript.isTurnActive
         publishQueue()

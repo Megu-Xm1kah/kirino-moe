@@ -191,3 +191,111 @@ func TestGzipWebSocketUpgradePreserved(t *testing.T) {
 		t.Fatal("the upgrade handler did not finish")
 	}
 }
+
+func TestAcceptsGzipQValues(t *testing.T) {
+	cases := map[string]bool{
+		"gzip":         true,
+		"GZIP":         true,
+		"gzip;q=0.5":   true,
+		"gzip; q=1":    true,
+		"br, gzip":     true,
+		"gzip;q=0":     false,
+		"gzip;q=0.0":   false,
+		"gzip;q=0.00":  false,
+		"gzip;q=0.000": false,
+		"br":           false,
+	}
+	for enc, want := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		if enc != "" {
+			r.Header.Set("Accept-Encoding", enc)
+		}
+		if got := acceptsGzip(r); got != want {
+			t.Errorf("acceptsGzip(%q) = %v, want %v", enc, got, want)
+		}
+	}
+}
+
+// A response with a compressible type but no body must stay plain (and still Vary).
+func TestGzipEmptyResponseIsPlain(t *testing.T) {
+	srv := gzipTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+	}))
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp := getRaw(t, req)
+
+	if got := resp.Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding = %q, want none for an empty body", got)
+	}
+	if got := resp.Header.Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding", got)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	if len(b) != 0 {
+		t.Errorf("body = %q, want empty", b)
+	}
+}
+
+func TestGzipSkipsHeadAndBodylessStatuses(t *testing.T) {
+	t.Run("HEAD", func(t *testing.T) {
+		srv := gzipTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		req, _ := http.NewRequest(http.MethodHead, srv.URL, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		resp := getRaw(t, req)
+		if got := resp.Header.Get("Content-Encoding"); got != "" {
+			t.Fatalf("HEAD Content-Encoding = %q, want none", got)
+		}
+		if got := resp.Header.Get("Vary"); !strings.Contains(got, "Accept-Encoding") {
+			t.Errorf("HEAD Vary = %q, want Accept-Encoding", got)
+		}
+	})
+
+	for _, code := range []int{http.StatusNoContent, http.StatusNotModified, http.StatusPartialContent} {
+		t.Run(fmt.Sprintf("status %d", code), func(t *testing.T) {
+			srv := gzipTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(code)
+				if code == http.StatusPartialContent {
+					_, _ = io.WriteString(w, `{"part":true}`)
+				}
+			}))
+			req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			resp := getRaw(t, req)
+			if got := resp.Header.Get("Content-Encoding"); got != "" {
+				t.Fatalf("status %d Content-Encoding = %q, want none", code, got)
+			}
+			if code == http.StatusPartialContent {
+				b, _ := io.ReadAll(resp.Body)
+				if string(b) != `{"part":true}` {
+					t.Errorf("body = %q, want the plain partial body", b)
+				}
+			}
+		})
+	}
+}
+
+func TestGzipSkipsAnAlreadyEncodedBody(t *testing.T) {
+	const body = "already encoded"
+	srv := gzipTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Encoding", "br")
+		_, _ = io.WriteString(w, body)
+	}))
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp := getRaw(t, req)
+
+	if got := resp.Header.Get("Content-Encoding"); got != "br" {
+		t.Fatalf("Content-Encoding = %q, want the handler's br", got)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	if string(b) != body {
+		t.Errorf("body = %q, want %q", b, body)
+	}
+}

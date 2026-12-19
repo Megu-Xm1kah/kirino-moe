@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudBoxScope
+import ai.antigem.data.agent.CloudBoxScopeTracker
 import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.claude.isBridgeUnreachable
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
@@ -257,6 +259,11 @@ class CodexChatBackend(
     /** The chat's history is loading: nothing half loaded goes on screen meanwhile. */
     private var loadingHistory = false
     private var attachedId: String? = null
+    /** The box and attachment generation the open Box chat belongs to: a late answer from another box is dropped. */
+    private val boxScope = CloudBoxScopeTracker {
+        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
+    }
+    @Volatile private var attachedScope: CloudBoxScope? = null
     /** Chats whose last full load stopped at its page limit: their older turns are not in the chat (the prompt list says so). */
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -432,11 +439,15 @@ class CodexChatBackend(
     }
 
     /** The snapshot cache key of a Box (remote) chat; null on this phone's own chats. */
-    private fun snapshotKey(id: String): String? = if (!client.remote) null else CloudSnapshotCache.key(
-        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first), "codex", id
-    )
+    private fun snapshotKey(boxKey: String, id: String): String? =
+        if (!client.remote) null else CloudSnapshotCache.key(boxKey, "codex", id)
+
+    /** The box this backend's remote client talks to now. */
+    private fun hostKey(): String = CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
 
     override fun retryConnections() {
+        // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
+        backendScope.launch(worker) { if (client.remote) attachedId?.let { attachedScope = boxScope.attach() } }
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshProviders()
@@ -952,7 +963,7 @@ class CodexChatBackend(
         _pendingApprovals.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
-        _messages.value = snapshotKey(id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
+        _messages.value = snapshotKey(hostKey(), id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
         backendScope.launch(worker) {
             // another chat was opened meanwhile: this one's load is no longer wanted
             if (wantedId != id) return@launch
@@ -1227,6 +1238,13 @@ class CodexChatBackend(
         transcript.threadId = id.orEmpty()
         if (id != null) questionStates.remove(id)?.let { transcript.restoreQuestionState(it) }
         attachedId = id
+        // the attachment's box is fixed here: a late answer carrying another scope is dropped
+        attachedScope = if (id == null) {
+            boxScope.detach()
+            null
+        } else if (client.remote) {
+            boxScope.attach()
+        } else null
     }
 
     /** Keeps [state] for chat [threadId], bounded (the oldest chat's state goes first). */
@@ -1378,6 +1396,7 @@ class CodexChatBackend(
                 localConversations.remove(id)
                 lastServerList = lastServerList.filter { it.id != id }
                 synchronized(created) { created.remove(id) }
+                snapshotKey(hostKey(), id)?.let { CloudSnapshotCache.invalidate(it) }
                 for (parent in subagentChats.keys.toList()) {
                     subagentChats[parent] = subagentChats[parent].orEmpty().filter { it.id != id }
                 }
@@ -2279,6 +2298,9 @@ class CodexChatBackend(
 
     private fun emitNow() {
         val id = attachedId ?: return
+        val scope = attachedScope
+        // a late answer from another box (or an older attachment) never reaches the cache or the UI
+        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) return
         // a chat opened before the one now wanted: nothing of it goes on screen
         if (wantedId != null && wantedId != id) return
         if (loadingHistory) return
@@ -2289,8 +2311,8 @@ class CodexChatBackend(
         }
         val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
         _messages.value = list
-        // stale-while-revalidate: a Box chat opened again draws this at once
-        snapshotKey(id)?.let { CloudSnapshotCache.put(it, list) }
+        // stale-while-revalidate: a Box chat opened again draws this at once (an empty answer drops it)
+        scope?.let { CloudSnapshotCache.putAuthoritative(CloudSnapshotCache.key(it.boxKey, "codex", id), list) }
         _pendingApprovals.value = mine.filter { !it.isQuestion }
         _isStreaming.value = transcript.isTurnActive
         _lastPlan.value = if (transcript.isTurnActive) null else transcript.lastPlan

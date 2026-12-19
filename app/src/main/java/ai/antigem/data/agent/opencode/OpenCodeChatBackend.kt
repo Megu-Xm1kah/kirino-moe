@@ -6,6 +6,8 @@ import android.app.Application
 import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudBoxScope
+import ai.antigem.data.agent.CloudBoxScopeTracker
 import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshPreferences
@@ -192,6 +194,11 @@ class OpenCodeChatBackend(
     /** How many chats keep their live transcript after they are left (the least recent ones go first). */
     private val maxTranscripts = 8
     private var attachedId: String? = null
+    /** The box and attachment generation the open Box chat belongs to: a late answer from another box is dropped. */
+    private val boxScope = CloudBoxScopeTracker {
+        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
+    }
+    @Volatile private var attachedScope: CloudBoxScope? = null
     /** Chats whose last full load stopped at its page limit: their older messages are not in the chat (the prompt list says so). */
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -452,16 +459,22 @@ class OpenCodeChatBackend(
         backendScope.launch(worker) {
             // the transcript is kept: the chat goes on streaming (and its live view is there when it is opened again)
             attachedId = null
+            attachedScope = null
+            boxScope.detach()
             _messages.value = emptyList()
         }
     }
 
     /** The snapshot cache key of a Box (remote) chat; null on this phone's own chats. */
-    private fun snapshotKey(id: String): String? = if (!client.remote) null else CloudSnapshotCache.key(
-        CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first), "opencode", id
-    )
+    private fun snapshotKey(boxKey: String, id: String): String? =
+        if (!client.remote) null else CloudSnapshotCache.key(boxKey, "opencode", id)
+
+    /** The box this backend's remote client talks to now. */
+    private fun hostKey(): String = CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
 
     override fun retryConnections() {
+        // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
+        backendScope.launch(worker) { if (client.remote) attachedId?.let { attachedScope = boxScope.attach() } }
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshModels()
@@ -826,13 +839,14 @@ class OpenCodeChatBackend(
         _isLoadingConversation.value = true
         _pendingPermissions.value = emptyList()
         _notice.value = null
-        _messages.value = snapshotKey(id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
+        _messages.value = snapshotKey(hostKey(), id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
         _contextUsage.value = null
         // opened again: its newest messages only, as on a first open
         charsWanted.remove(id)
         charsLoaded.remove(id)
         backendScope.launch(worker) {
             attachedId = id
+            attachedScope = if (client.remote) boxScope.attach() else null
             transcriptOf(id).reset(id)
             synchronized(created) { created.add(id) }
             reload(id)
@@ -1215,6 +1229,7 @@ class OpenCodeChatBackend(
                 localConversations.remove(id)
                 lastServerList = lastServerList.filter { it.id != id }
                 synchronized(created) { created.remove(id) }
+                snapshotKey(hostKey(), id)?.let { CloudSnapshotCache.invalidate(it) }
                 publishConversations()
             }
             if (store.currentConversation.value?.id == id) startNewChat()
@@ -1796,10 +1811,13 @@ class OpenCodeChatBackend(
 
     private fun emitNow() {
         val id = attachedId ?: return
+        val scope = attachedScope
+        // a late answer from another box (or an older attachment) never reaches the cache or the UI
+        if (client.remote && (scope == null || !boxScope.isCurrent(scope))) return
         val list = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
         _messages.value = list
-        // stale-while-revalidate: a Box chat opened again draws this at once
-        snapshotKey(id)?.let { CloudSnapshotCache.put(it, list) }
+        // stale-while-revalidate: a Box chat opened again draws this at once (an empty answer drops it)
+        scope?.let { CloudSnapshotCache.putAuthoritative(CloudSnapshotCache.key(it.boxKey, "opencode", id), list) }
         _pendingPermissions.value = transcript.pendingPermissions.values.toList()
         _isStreaming.value = transcript.isTurnActive
         _isCompacting.value = transcript.compacting

@@ -1,6 +1,47 @@
 package ai.antigem.data.agent
 
 import ai.antigem.domain.model.ChatMessage
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * The box a Cloud request belongs to, and the attachment generation it was started in.
+ *
+ * A backend captures one when it attaches to a chat (or starts a request) and checks it again
+ * before applying an answer: a late answer from Box A never fills Box B's cache or UI.
+ */
+data class CloudBoxScope(val boxKey: String, val generation: Long)
+
+/**
+ * Follows the box a Cloud backend is attached to. [attach] opens a new generation, [detach] ends it,
+ * and [isCurrent] accepts only the scope captured for the attachment that is still live on the box
+ * that is still configured.
+ */
+class CloudBoxScopeTracker(private val boxKey: () -> String) {
+    private val generation = AtomicLong(0)
+    @Volatile private var current: CloudBoxScope? = null
+
+    /** Starts a generation for the box configured now and returns its scope. */
+    @Synchronized
+    fun attach(): CloudBoxScope {
+        val scope = CloudBoxScope(boxKey(), generation.incrementAndGet())
+        current = scope
+        return scope
+    }
+
+    /** Ends the attachment: every in-flight answer is stale from now on. */
+    @Synchronized
+    fun detach() {
+        generation.incrementAndGet()
+        current = null
+    }
+
+    /** True while [scope] is the live attachment on the box that is still configured. */
+    @Synchronized
+    fun isCurrent(scope: CloudBoxScope?): Boolean {
+        val c = current ?: return false
+        return scope != null && scope.generation == c.generation && scope.boxKey == boxKey()
+    }
+}
 
 /**
  * A small in-memory cache of the messages of Cloud chats (stale-while-revalidate): opening a chat
@@ -10,8 +51,9 @@ import ai.antigem.domain.model.ChatMessage
  * Entries are keyed by (boxKey, harness, conversationId), so two boxes or two harnesses never read
  * each other's snapshot, and hold only what the chat screen already shows: no tokens, URLs or
  * request bodies are stored. The least recently used conversations are dropped past
- * [MAX_CONVERSATIONS], and past [MAX_MESSAGES] messages in total, so a long session cannot grow it
- * without bound.
+ * [MAX_CONVERSATIONS], past [MAX_MESSAGES] messages or past [MAX_BYTES] estimated UTF-16 bytes in
+ * total, so a long session cannot grow it without bound; one snapshot larger than
+ * [MAX_SNAPSHOT_BYTES] is never kept.
  */
 object CloudSnapshotCache {
     /** Conversations kept at most. */
@@ -20,8 +62,14 @@ object CloudSnapshotCache {
     /** Messages kept at most across every conversation. */
     const val MAX_MESSAGES = 4_000
 
-    /** One chat's saved messages and when they were saved. */
-    data class Snapshot(val messages: List<ChatMessage>, val savedAtMs: Long)
+    /** Estimated UTF-16 bytes kept at most across every conversation. */
+    const val MAX_BYTES = 8 * 1024 * 1024
+
+    /** Largest single snapshot kept: a chat bigger than this is not cached. */
+    const val MAX_SNAPSHOT_BYTES = 1 * 1024 * 1024
+
+    /** One chat's saved messages, when they were saved and their estimated size. */
+    data class Snapshot(val messages: List<ChatMessage>, val savedAtMs: Long, val bytes: Int)
 
     // accessOrder = true: a read or a write moves the entry to the end, so the eldest is the LRU one
     private val entries = object : LinkedHashMap<String, Snapshot>(16, 0.75f, true) {}
@@ -36,18 +84,34 @@ object CloudSnapshotCache {
 
     /**
      * Saves [messages] for [key] and returns true when that replaced a different snapshot. An empty
-     * list (nothing to show) or an identical one is a no-op, so a refresh never replaces a snapshot
-     * with the same content.
+     * list (nothing to show), an identical one, or one over [MAX_SNAPSHOT_BYTES] is a no-op, so a
+     * refresh never replaces a snapshot with the same content and one huge chat is never kept.
      */
     @Synchronized
     fun put(key: String, messages: List<ChatMessage>): Boolean {
         if (key.isBlank() || messages.isEmpty()) return false
+        val bytes = estimatedBytes(messages)
+        if (bytes > MAX_SNAPSHOT_BYTES) return false
         val old = entries[key]
         if (old != null && old.messages == messages) return false
-        entries[key] = Snapshot(messages, System.currentTimeMillis())
+        entries[key] = Snapshot(messages, System.currentTimeMillis(), bytes)
         trim()
         return true
     }
+
+    /**
+     * Saves a server's authoritative list for [key]: like [put], but an empty list drops the
+     * snapshot instead of leaving a stale one (the chat was cleared, rolled back or deleted).
+     */
+    @Synchronized
+    fun putAuthoritative(key: String, messages: List<ChatMessage>): Boolean {
+        if (messages.isEmpty()) return invalidate(key)
+        return put(key, messages)
+    }
+
+    /** Drops one conversation's snapshot (deleted, or the server says it is empty). */
+    @Synchronized
+    fun invalidate(key: String): Boolean = entries.remove(key) != null
 
     /** Drops every snapshot of [boxKey] (its chats changed host), leaving other boxes' alone. */
     @Synchronized
@@ -63,14 +127,34 @@ object CloudSnapshotCache {
     @Synchronized
     fun size(): Int = entries.size
 
-    /** Drops the least recently used entries until both caps hold. */
+    /** The estimated bytes cached in total (diagnostics and tests). */
+    @Synchronized
+    fun totalBytes(): Int = entries.values.sumOf { it.bytes }
+
+    /** Drops the least recently used entries until every cap holds. */
     private fun trim() {
         val it = entries.entries.iterator()
-        while (it.hasNext() && (entries.size > MAX_CONVERSATIONS || totalMessages() > MAX_MESSAGES)) {
+        while (it.hasNext() && (entries.size > MAX_CONVERSATIONS || totalMessages() > MAX_MESSAGES || totalBytes() > MAX_BYTES)) {
             it.next()
             it.remove()
         }
     }
 
     private fun totalMessages(): Int = entries.values.sumOf { it.messages.size }
+
+    /** UTF-16 estimate (2 bytes per char) of the text one snapshot retains. */
+    internal fun estimatedBytes(messages: List<ChatMessage>): Int {
+        var chars = 0L
+        for (m in messages) {
+            chars += m.content.length + (m.thoughtText?.length ?: 0) + (m.rawContent?.length ?: 0) +
+                (m.rawPayload?.length ?: 0) + (m.contextSummary?.length ?: 0)
+            for (t in m.toolCalls) {
+                chars += t.name.length + t.command.length + t.output.length
+                t.questionnaire?.let { chars += it.toString().length }
+                for (img in t.images) chars += img.name.length + (img.base64?.length ?: 0)
+            }
+            for (a in m.attachments) chars += a.name.length + (a.base64?.length ?: 0)
+        }
+        return (chars * 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
 }

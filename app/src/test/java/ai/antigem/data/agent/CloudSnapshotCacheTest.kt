@@ -64,4 +64,77 @@ class CloudSnapshotCacheTest {
         assertNotNull(CloudSnapshotCache.get(CloudSnapshotCache.key("boxB", "dsh", "b")))
         CloudSnapshotCache.clear()
     }
+
+    @Test
+    fun `an authoritative empty answer drops the snapshot`() {
+        CloudSnapshotCache.clear()
+        val key = CloudSnapshotCache.key("box", "dsh", "c")
+        assertTrue(CloudSnapshotCache.put(key, listOf(message("c", "one"))))
+        // the server says the chat is empty now: the stale snapshot must not survive
+        assertTrue(CloudSnapshotCache.putAuthoritative(key, emptyList()))
+        assertNull(CloudSnapshotCache.get(key))
+        assertFalse(CloudSnapshotCache.putAuthoritative(key, emptyList()))
+        assertTrue(CloudSnapshotCache.putAuthoritative(key, listOf(message("c", "two"))))
+        assertEquals("two", CloudSnapshotCache.get(key)?.messages?.single()?.content)
+        // an explicit invalidation (a deleted chat) drops it too, once
+        assertTrue(CloudSnapshotCache.invalidate(key))
+        assertFalse(CloudSnapshotCache.invalidate(key))
+        assertNull(CloudSnapshotCache.get(key))
+    }
+
+    private fun bigMessage(conv: String, chars: Int) =
+        ChatMessage(id = conv, conversationId = conv, role = MessageRole.USER, content = "x".repeat(chars), createdAt = 0L)
+
+    @Test
+    fun `a single snapshot over the per-snapshot cap is rejected`() {
+        CloudSnapshotCache.clear()
+        val key = CloudSnapshotCache.key("box", "codex", "big")
+        // 600k chars = ~1.2 MiB in UTF-16, over the 1 MiB per-snapshot cap
+        assertFalse(CloudSnapshotCache.put(key, listOf(bigMessage("big", 600_000))))
+        assertNull(CloudSnapshotCache.get(key))
+        // just under the cap is kept
+        assertTrue(CloudSnapshotCache.put(key, listOf(bigMessage("big", 500_000))))
+        assertNotNull(CloudSnapshotCache.get(key))
+        CloudSnapshotCache.clear()
+    }
+
+    @Test
+    fun `the byte budget evicts the least recently used snapshots`() {
+        CloudSnapshotCache.clear()
+        // ten ~1 MB snapshots: the 8 MiB budget keeps only the newest eight
+        for (i in 0 until 10) {
+            assertTrue(
+                CloudSnapshotCache.put(
+                    CloudSnapshotCache.key("box", "dsh", "c$i"),
+                    listOf(bigMessage("c$i", 500_000))
+                )
+            )
+        }
+        assertEquals(8, CloudSnapshotCache.size())
+        assertTrue(CloudSnapshotCache.totalBytes() <= CloudSnapshotCache.MAX_BYTES)
+        assertNull(CloudSnapshotCache.get(CloudSnapshotCache.key("box", "dsh", "c0")))
+        assertNull(CloudSnapshotCache.get(CloudSnapshotCache.key("box", "dsh", "c1")))
+        assertNotNull(CloudSnapshotCache.get(CloudSnapshotCache.key("box", "dsh", "c9")))
+        CloudSnapshotCache.clear()
+    }
+
+    @Test
+    fun `a scope is current only on its box and generation`() {
+        var box = "boxA"
+        val tracker = CloudBoxScopeTracker { box }
+        val first = tracker.attach()
+        assertTrue(tracker.isCurrent(first))
+        // a re-attach (another chat or a redial) makes the previous scope stale
+        val second = tracker.attach()
+        assertFalse(tracker.isCurrent(first))
+        assertTrue(tracker.isCurrent(second))
+        // a box switch without re-attaching: the captured box no longer matches
+        box = "boxB"
+        assertFalse(tracker.isCurrent(second))
+        tracker.detach()
+        assertFalse(tracker.isCurrent(null))
+        val third = tracker.attach()
+        assertTrue(tracker.isCurrent(third))
+        assertEquals("boxB", third.boxKey)
+    }
 }

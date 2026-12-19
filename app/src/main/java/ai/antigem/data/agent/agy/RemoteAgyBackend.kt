@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.CloudBoxScope
+import ai.antigem.data.agent.CloudBoxScopeTracker
 import ai.antigem.data.agent.CloudHttpPool
 import ai.antigem.data.agent.CloudSnapshotCache
 import ai.antigem.data.agent.dsh.CloudCooldownTracker
@@ -459,6 +461,10 @@ class RemoteAgyBackend(
     @Volatile private var attachedId: String? = null
     private var pollJob: Job? = null
     private var loopJob: Job? = null
+    private var autoConnectJob: Job? = null
+    /** The box and attachment generation the open chat belongs to: a late answer from another box is dropped. */
+    private val boxScope = CloudBoxScopeTracker { CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value) }
+    @Volatile private var attachedScope: CloudBoxScope? = null
     private val localConversations = LinkedHashMap<String, Conversation>()
     private var lastServerList: List<Conversation> = emptyList()
     /** Optimistic messages the bridge's transcript does not have yet. */
@@ -468,15 +474,34 @@ class RemoteAgyBackend(
 
     /** AGY is enabled on the Cloud tab: check the host and keep its chat list fresh. */
     fun start() {
-        if (loopJob?.isActive == true) return
+        // Auto-connect Cloud off: never dial the box in the background (it is also what keeps a
+        // suspended box asleep); turning it back on restarts the loop, turning it off stops it.
+        if (autoConnectJob?.isActive != true) {
+            autoConnectJob = backendScope.launch {
+                prefs.autoConnectCloud.collect { on ->
+                    if (on) startLoop() else { loopJob?.cancel(); loopJob = null }
+                }
+            }
+        }
+        startLoop()
+    }
+
+    /** The status/session poller, only while Auto-connect Cloud is on (idempotent). */
+    private fun startLoop() {
+        if (!prefs.autoConnectCloud.value || loopJob?.isActive == true) return
         loopJob = backendScope.launch {
-            refreshStatus()
-            if (_state.value == RemoteAgyState.READY) {
-                refreshModels()
-                refreshSessions()
+            if (CloudCooldownTracker.remainingMs(hostKey()) <= 0L) {
+                refreshStatus()
+                if (_state.value == RemoteAgyState.READY) {
+                    refreshModels()
+                    refreshSessions()
+                }
             }
             while (isActive) {
                 delay(if (_state.value == RemoteAgyState.READY) 60_000L else 15_000L)
+                if (!prefs.autoConnectCloud.value) break
+                // a box cooling down asked to be left alone: skip this probe, never hammer it
+                if (CloudCooldownTracker.remainingMs(hostKey()) > 0L) continue
                 if (_state.value != RemoteAgyState.READY) refreshStatus() else refreshSessions()
             }
         }
@@ -484,6 +509,7 @@ class RemoteAgyBackend(
 
     /** Stops this backend's loops and forgets the listed chats (the pinned ids stay for routing). */
     fun stop() {
+        autoConnectJob?.cancel(); autoConnectJob = null
         loopJob?.cancel(); loopJob = null
         detach()
         _conversations.value = emptyList()
@@ -497,6 +523,8 @@ class RemoteAgyBackend(
     fun detach() {
         pollJob?.cancel(); pollJob = null
         cancelPendingPermissions()
+        boxScope.detach()
+        attachedScope = null
         attachedId = null
         _isStreaming.value = false
         _isLoadingConversation.value = false
@@ -506,12 +534,18 @@ class RemoteAgyBackend(
     }
 
     override fun retryConnections() {
+        // a redial (or a box switch) opens a new generation: answers of the old requests are dropped
+        val id = attachedId?.takeIf { !isDraft(it) }
+        if (id != null) attachedScope = boxScope.attach()
         backendScope.launch {
             refreshStatus(showProgress = true)
             refreshModels()
             refreshUsage(force = true)
             refreshSessions()
-            attachedId?.takeIf { !isDraft(it) }?.let { refreshSessionNow(it) }
+            if (id != null) {
+                refreshSessionNow(id)
+                startPolling(id)
+            }
         }
     }
 
@@ -730,6 +764,7 @@ class RemoteAgyBackend(
         _pendingApprovals.value = emptyList()
         _permissions.value = emptyList()
         attachedId = id
+        attachedScope = boxScope.attach()
         pollJob?.cancel(); pollJob = null
         backendScope.launch(worker) {
             pendingIds.clear()
@@ -746,14 +781,17 @@ class RemoteAgyBackend(
         store.currentConversation.value = conv.copy(workspaceUri = uri)
     }
 
-    /** The snapshot cache key of a Cloud AGY chat: its box (host) and the AGY harness, never another's. */
-    private fun snapshotKey(id: String): String =
-        CloudSnapshotCache.key(CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value), "agy", id)
+    /** The box this backend talks to now. */
+    private fun hostKey(): String = CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value)
 
-    /** Shows [list] for [id] and keeps it for the next open of that chat (stale-while-revalidate). */
-    private fun publishMessages(id: String, list: List<ChatMessage>) {
+    /** The snapshot cache key of a Cloud AGY chat: its box (host) and the AGY harness, never another's. */
+    private fun snapshotKey(boxKey: String, id: String): String = CloudSnapshotCache.key(boxKey, "agy", id)
+
+    /** Shows [list] for [id] while [scope] is still live, and keeps it for the next open (stale-while-revalidate). */
+    private fun publishMessages(id: String, scope: CloudBoxScope, list: List<ChatMessage>) {
+        if (attachedId != id || !boxScope.isCurrent(scope)) return
         _messages.value = list
-        CloudSnapshotCache.put(snapshotKey(id), list)
+        CloudSnapshotCache.putAuthoritative(snapshotKey(scope.boxKey, id), list)
     }
 
     override fun selectConversation(id: String) {
@@ -771,7 +809,9 @@ class RemoteAgyBackend(
         _pendingApprovals.value = emptyList()
         _permissions.value = emptyList()
         // a chat opened again shows its last snapshot at once; the network refresh updates it in place
-        _messages.value = CloudSnapshotCache.get(snapshotKey(id))?.messages.orEmpty()
+        val scope = boxScope.attach()
+        attachedScope = scope
+        _messages.value = CloudSnapshotCache.get(snapshotKey(scope.boxKey, id))?.messages.orEmpty()
         pendingIds.clear()
         attachedId = id
         pollJob?.cancel(); pollJob = null
@@ -781,10 +821,10 @@ class RemoteAgyBackend(
         }
         _isLoadingConversation.value = true
         backendScope.launch(worker) {
-            if (attachedId != id) return@launch
+            if (attachedId != id || !boxScope.isCurrent(scope)) return@launch
             if (_availableModels.value.isEmpty()) refreshModels()
             client.messages(id)
-                .onSuccess { msgs -> if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = false)) }
+                .onSuccess { msgs -> publishMessages(id, scope, incomingMessages(id, msgs, streaming = false)) }
                 .onFailure { if (attachedId == id) _conversationError.value = it.message }
             if (attachedId == id) _isLoadingConversation.value = false
             startPolling(id)
@@ -884,18 +924,19 @@ class RemoteAgyBackend(
 
     private fun startPolling(id: String) {
         if (isDraft(id) || attachedId != id) return
+        val scope = attachedScope ?: return
         pollJob?.cancel()
         pollJob = backendScope.launch {
             var permissionSince = 0L
             var failures = 0
-            while (isActive && attachedId == id) {
+            while (isActive && attachedId == id && boxScope.isCurrent(scope)) {
                 client.session(id)
                     .onSuccess { (st, perms) ->
                         failures = 0
-                        if (attachedId != id) return@onSuccess
+                        if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
                         applyStatus(id, st, perms)
                         client.messages(id).onSuccess { msgs ->
-                            if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = _isStreaming.value))
+                            publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
                         }
                         if (_permissions.value.isNotEmpty()) {
                             if (permissionSince == 0L) permissionSince = System.currentTimeMillis()
@@ -997,10 +1038,13 @@ class RemoteAgyBackend(
                 )
             )
         }
-        // keep the tail the bridge has not caught up with: its older messages (a restarted process
-        // reloads them) and the optimistic messages just sent
+        // keep only the optimistic tail the bridge has not caught up with (a just-sent message):
+        // a shorter authoritative answer means the rest was rolled back or deleted, never resurrect it
         if (incoming.size < localList.size) {
-            for (i in incoming.size until localList.size) out.add(localList[i])
+            for (i in incoming.size until localList.size) {
+                val m = localList[i]
+                if (m.id in pendingIds) out.add(m)
+            }
         }
         val tailIds = localList.drop(incoming.size).mapTo(HashSet()) { it.id }
         pendingIds.retainAll(tailIds)
@@ -1024,6 +1068,7 @@ class RemoteAgyBackend(
         if (!isDraft(id)) backendScope.launch { client.close(id) }
         hide(id)
         unpin(id)
+        CloudSnapshotCache.invalidate(snapshotKey(hostKey(), id))
         backendScope.launch(worker) {
             localConversations.remove(id)
             lastServerList = lastServerList.filterNot { it.id == id }
@@ -1108,12 +1153,13 @@ class RemoteAgyBackend(
 
     /** One read of a session's state and transcript (Refresh / re-open). */
     private suspend fun refreshSessionNow(id: String) {
+        val scope = attachedScope ?: return
         client.session(id).onSuccess { (st, perms) ->
-            if (attachedId != id) return@onSuccess
+            if (attachedId != id || !boxScope.isCurrent(scope)) return@onSuccess
             applyStatus(id, st, perms)
         }
         client.messages(id).onSuccess { msgs ->
-            if (attachedId == id) publishMessages(id, incomingMessages(id, msgs, streaming = _isStreaming.value))
+            publishMessages(id, scope, incomingMessages(id, msgs, streaming = _isStreaming.value))
         }
     }
 
