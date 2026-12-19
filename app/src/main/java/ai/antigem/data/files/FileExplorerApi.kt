@@ -430,6 +430,14 @@ object CloudFileExplorerApi {
             return dshRemoteUrl(base, "/api/fs/raw", listOf("path" to path)).toString()
         }
 
+        /** One-snapshot cache key + authenticated GET request for a cloud file so URL, headers, and key never split across box switches. */
+        fun rawRequest(path: String): Pair<String, Request>? {
+            val (base, token) = remoteAuth() ?: return null
+            val url = dshRemoteUrl(base, "/api/fs/raw", listOf("path" to path))
+            val req = dshApplyAuth(Request.Builder().url(url).get(), base, token).build()
+            return "box:$url" to req
+        }
+
         /** The exact bridge auth headers for cloud URLs (Coil image loads), from the same logic requests use. */
         fun authHeaders(): Map<String, String> {
             val (base, token) = remoteAuth() ?: return emptyMap()

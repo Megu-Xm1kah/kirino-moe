@@ -350,11 +350,12 @@ object HubMediaResolver {
 
         val key = normalizeKey(rawUri)
         if (isBoxChat && key.startsWith("/")) {
-            val bKey = boxCacheKey(key)
+            val reqPair = ai.antigem.data.files.CloudFileExplorerApi.rawRequest(key) ?: return@withContext ""
+            val bKey = reqPair.first
             liveUri(bKey)?.let { touch(it); return@withContext it }
             downloadMutex.withLock {
                 liveUri(bKey)?.let { return@withContext it }
-                viaBoxBridge(context, key, bKey)?.let { return@withContext it }
+                viaBoxBridge(context, key, bKey, reqPair.second)?.let { return@withContext it }
             }
             return@withContext ""
         }
@@ -420,16 +421,13 @@ object HubMediaResolver {
     }
 
     /** Reads an image from the remote cloud box (`/api/fs/raw`) into the cache; its `file://` uri, or null. */
-    private suspend fun viaBoxBridge(context: Context, path: String, cacheKey: String): String? {
-        val url = ai.antigem.data.files.CloudFileExplorerApi.rawUrl(path).ifBlank { return null }
-        val reqBuilder = okhttp3.Request.Builder().url(url).get()
-        ai.antigem.data.files.CloudFileExplorerApi.authHeaders().forEach { (k, v) -> reqBuilder.header(k, v) }
+    private suspend fun viaBoxBridge(context: Context, path: String, cacheKey: String, request: okhttp3.Request): String? {
         val client = ai.antigem.data.agent.CloudHttpPool.client(15, 30, 15).newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
         val bytes = runCatching {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+            client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body ?: return@use null
                 if (body.contentLength() > MAX_BOX_IMAGE_BYTES) return@use null
