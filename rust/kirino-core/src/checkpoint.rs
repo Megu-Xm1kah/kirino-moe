@@ -101,10 +101,15 @@ pub fn hash_directory(root: &Path, max_entries: usize) -> std::io::Result<[u8; 3
     Ok(*hasher.finalize().as_bytes())
 }
 
-/// Compresses `data`: `magic, original length, LZ4 block`. None when the input does not fit the header.
+/// Compresses `data`: `magic, original length, LZ4 block`. None when the input is above the
+/// [`MAX_DECOMPRESSED`] ceiling (it could never be decompressed) or does not fit the header.
 pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() > MAX_DECOMPRESSED {
+        return None;
+    }
     let length = u32::try_from(data.len()).ok()?;
-    let compressed = lz4_flex::block::compress(data);
+    // the canonical empty block is the header alone: the LZ4 payload of no bytes is empty
+    let compressed = if data.is_empty() { Vec::new() } else { lz4_flex::block::compress(data) };
     let mut out = Vec::with_capacity(HEADER_LEN + compressed.len());
     out.extend_from_slice(&CHECKPOINT_MAGIC.to_le_bytes());
     out.extend_from_slice(&length.to_le_bytes());
@@ -125,16 +130,17 @@ pub fn decompress(data: &[u8], max_size: usize) -> Option<Vec<u8>> {
     }
     let declared = u32::from_le_bytes(data[4..8].try_into().ok()?) as usize;
     let payload = &data[HEADER_LEN..];
-    // nothing to decompress: reject before allocating the declared size
-    if payload.is_empty() {
-        return None;
-    }
     let cap = max_size.min(MAX_DECOMPRESSED);
     if declared > cap {
         return None;
     }
     if declared == 0 {
-        return Some(Vec::new());
+        // only the canonical empty block: a zero length with LZ4 bytes would decode to nothing
+        return if payload.is_empty() { Some(Vec::new()) } else { None };
+    }
+    // a non-zero declared size with nothing to decompress: reject before allocating
+    if payload.is_empty() {
+        return None;
     }
     let mut out = Vec::new();
     out.try_reserve_exact(declared).ok()?;
@@ -280,6 +286,28 @@ mod tests {
         header.extend_from_slice(&CHECKPOINT_MAGIC.to_le_bytes());
         header.extend_from_slice(&(1024u32).to_le_bytes());
         assert!(decompress(&header, MAX_DECOMPRESSED).is_none());
+    }
+
+    #[test]
+    fn compression_rejects_inputs_above_the_decompression_ceiling() {
+        assert!(compress(&vec![0u8; MAX_DECOMPRESSED + 1]).is_none());
+        assert!(compress(b"small").is_some());
+    }
+
+    #[test]
+    fn zero_length_declaration_rejects_a_nonempty_payload() {
+        // the exact bytes from the review: a zero length prefix and a bogus LZ4 byte
+        assert!(decompress(&[0, 0, 0, 0, 0xFF], MAX_DECOMPRESSED).is_none());
+        // in this format: magic, a zero declared length, one bogus payload byte
+        let mut forged = Vec::new();
+        forged.extend_from_slice(&CHECKPOINT_MAGIC.to_le_bytes());
+        forged.extend_from_slice(&0u32.to_le_bytes());
+        forged.push(0xFF);
+        assert!(decompress(&forged, MAX_DECOMPRESSED).is_none());
+        // the canonical empty block is the header alone and still round-trips
+        let empty = compress(&[]).unwrap();
+        assert_eq!(empty.len(), HEADER_LEN);
+        assert_eq!(decompress(&empty, MAX_DECOMPRESSED), Some(Vec::new()));
     }
 
     #[test]

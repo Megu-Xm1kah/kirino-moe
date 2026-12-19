@@ -25,7 +25,7 @@ pub const MAX_INDEX_ENTRIES: usize = 100_000;
 /// Hard cap for the raw `.git/index` file, enforced while reading so an oversized file is never fully in memory.
 pub const MAX_INDEX_BYTES: usize = 128 * 1024 * 1024;
 
-/// Hard cap for one loose ref file (an object id or a `ref:` line).
+/// Hard cap for one loose ref or other small git metadata file (HEAD, a `.git` file, `commondir`).
 pub const MAX_REF_BYTES: usize = 64 * 1024;
 
 /// Hard cap for `packed-refs`.
@@ -107,7 +107,7 @@ fn is_bare_git_dir(path: &Path) -> bool {
 
 /// Reads a worktree `.git` file (`gitdir: ../somewhere`) into the real git dir.
 fn read_gitdir_file(file: &Path, base: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(file).ok()?;
+    let text = read_to_string_limited(file, MAX_REF_BYTES)?;
     let target = text.trim().strip_prefix("gitdir:")?.trim();
     if target.is_empty() {
         return None;
@@ -118,8 +118,8 @@ fn read_gitdir_file(file: &Path, base: &Path) -> Option<PathBuf> {
 
 /// The common git dir: for a linked worktree, `commondir` points at the main repository where refs live.
 fn common_dir(git_dir: &Path) -> PathBuf {
-    match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(text) if !text.trim().is_empty() => {
+    match read_to_string_limited(&git_dir.join("commondir"), MAX_REF_BYTES) {
+        Some(text) if !text.trim().is_empty() => {
             let path = Path::new(text.trim());
             if path.is_absolute() {
                 path.to_path_buf()
@@ -218,7 +218,7 @@ fn read_packed_refs_limited(common: &Path, limit: usize) -> Vec<(String, String)
 
 /// Reads and resolves `HEAD` in `git_dir`.
 pub fn read_head(git_dir: &Path) -> Option<Head> {
-    let text = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let text = read_to_string_limited(&git_dir.join("HEAD"), MAX_REF_BYTES)?;
     let text = text.trim();
     if let Some(reference) = text.strip_prefix("ref:") {
         let reference = reference.trim().to_string();
@@ -575,6 +575,24 @@ mod tests {
         assert!(read_packed_refs_limited(&git, 4).is_empty());
         assert_eq!(read_packed_refs(&git).len(), 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_git_metadata_is_rejected() {
+        let (root, git) = repo("bigmeta");
+        // HEAD is read through the same byte limit as a ref
+        fs::write(git.join("HEAD"), vec![b'a'; MAX_REF_BYTES + 1]).unwrap();
+        assert_eq!(read_head(&git), None);
+        // a .git file is not followed past the limit
+        let worktree = temp_dir("biggitfile");
+        let dot_git = worktree.join(".git");
+        fs::write(&dot_git, format!("gitdir: {}", "x".repeat(MAX_REF_BYTES))).unwrap();
+        assert_eq!(read_gitdir_file(&dot_git, &worktree), None);
+        // an oversized commondir falls back to the git dir instead of being read whole
+        fs::write(git.join("commondir"), vec![b'x'; MAX_REF_BYTES + 1]).unwrap();
+        assert_eq!(common_dir(&git), git);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(worktree).unwrap();
     }
 
     #[test]

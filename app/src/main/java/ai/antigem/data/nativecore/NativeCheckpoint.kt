@@ -9,7 +9,7 @@ package ai.antigem.data.nativecore
  */
 object NativeCheckpoint {
     /** Absolute ceiling of one decompressed checkpoint; mirrors `checkpoint::MAX_DECOMPRESSED`. */
-    const val MAX_DECOMPRESSED = 256 * 1024 * 1024
+    const val MAX_DECOMPRESSED = 64 * 1024 * 1024
 
     @JvmStatic
     private external fun nativeHashBytes(input: ByteArray): ByteArray?
@@ -47,9 +47,9 @@ object NativeCheckpoint {
         return runCatching { nativeHashDirectory(path, maxEntries) }.getOrNull()
     }
 
-    /** Compresses [input] into the checkpoint format. */
+    /** Compresses [input] into the checkpoint format; null above [MAX_DECOMPRESSED], which could never be read back. */
     fun compress(input: ByteArray): ByteArray? {
-        if (!KirinoCoreLib.isAvailable) return null
+        if (!KirinoCoreLib.isAvailable || input.size > MAX_DECOMPRESSED) return null
         return runCatching { nativeCompress(input) }.getOrNull()
     }
 
