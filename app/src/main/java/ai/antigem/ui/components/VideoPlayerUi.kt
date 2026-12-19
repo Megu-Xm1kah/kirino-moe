@@ -197,7 +197,8 @@ private fun FullscreenVideoDialog(c: VideoPlayerController, title: String, onClo
 fun ChatVideoPlayer(source: String, caption: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val isBoxChat = LocalChatIsBox.current
-    val c = remember(source, isBoxChat) { VideoPlayerController(context, source, isBoxChat) }
+    val boxKey = if (isBoxChat) ai.antigem.data.files.CloudFileExplorerApi.hostKey() else ""
+    val c = remember(source, isBoxChat, boxKey) { VideoPlayerController(context, source, isBoxChat) }
     DisposableEffect(c) {
         c.retain()
         onDispose { c.releaseRef() }
