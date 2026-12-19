@@ -164,10 +164,25 @@ internal fun fxMergeMcpServers(normal: JsonArray, team: JsonArray): JsonArray {
         val command = entry.str("command")?.trim().orEmpty()
         // fx ACP rejects http/sse transports and even "type":"stdio", requires absolute command, and requires env/args arrays
         if (hasUrl || (type.isNotEmpty() && type != "stdio") || !command.startsWith("/")) continue
+        val rawArgs = entry["args"]
+        val argsEl = when (rawArgs) {
+            null -> JsonArray(emptyList())
+            is JsonArray -> rawArgs
+            else -> continue
+        }
+        val rawEnv = entry["env"]
+        val envEl = when (rawEnv) {
+            null -> JsonArray(emptyList())
+            is JsonArray -> rawEnv
+            else -> continue
+        }
         val normalized = buildJsonObject {
-            entry.forEach { (k, v) -> if (k != "type") put(k, v) }
-            if (entry["args"] == null) put("args", JsonArray(emptyList()))
-            if (entry["env"] == null) put("env", JsonArray(emptyList()))
+            entry.forEach { (k, v) ->
+                if (k != "type" && k != "command" && k != "args" && k != "env") put(k, v)
+            }
+            put("command", command)
+            put("args", argsEl)
+            put("env", envEl)
         }
         val name = entry.str("name")?.trim().orEmpty()
         if (name.isEmpty()) unnamed.add(normalized) else named[name] = normalized

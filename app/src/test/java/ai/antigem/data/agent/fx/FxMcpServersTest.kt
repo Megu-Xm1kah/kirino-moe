@@ -169,4 +169,30 @@ class FxMcpServersTest {
         val merged = fxMergeMcpServers(normal, team)
         assertEquals(setOf("local", "team-stdio"), merged.names())
     }
+
+    @Test
+    fun merge_trimsCommandAndRejectsMalformedArgsOrEnv() {
+        val team = JsonArray(listOf(
+            buildJsonObject {
+                put("name", "trimmed")
+                put("command", "  /usr/bin/ok  ")
+            },
+            buildJsonObject {
+                put("name", "nullArgs")
+                put("command", "/usr/bin/bad")
+                put("args", kotlinx.serialization.json.JsonNull)
+            },
+            buildJsonObject {
+                put("name", "strEnv")
+                put("command", "/usr/bin/bad")
+                put("env", "A=B")
+            }
+        ))
+        val merged = fxMergeMcpServers(JsonArray(emptyList()), team)
+        assertEquals(setOf("trimmed"), merged.names())
+        val ok = merged.entry("trimmed")
+        assertEquals("/usr/bin/ok", (ok["command"] as JsonPrimitive).content)
+        assertEquals(0, (ok["args"] as JsonArray).size)
+        assertEquals(0, (ok["env"] as JsonArray).size)
+    }
 }
