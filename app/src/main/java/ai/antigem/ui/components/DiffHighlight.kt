@@ -1,6 +1,8 @@
 package ai.antigem.ui.components
 
+import ai.antigem.data.nativecore.NativeDiff
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -17,7 +19,10 @@ internal class DiffColors(
     val removedBg: Color,
     val hunk: Color,
     /** The line-number gutter and folded stretches. */
-    val gutter: Color = Color.Gray
+    val gutter: Color = Color.Gray,
+    /** Inline emphasis of the changed words inside an added / removed line. */
+    val addedWordBg: Color = wordBackground(addedBg, addedText),
+    val removedWordBg: Color = wordBackground(removedBg, removedText)
 )
 
 /**
@@ -63,22 +68,160 @@ internal fun isDiffFileHeader(line: String): Boolean =
     line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("+++ ") || line.startsWith("--- ") ||
         line.startsWith("new file mode") || line.startsWith("deleted file mode")
 
+// ---------------------------------------------------------------- inline word highlights
+
+/** Lines longer than this (UTF-16 units) skip the word diff: the whole line stays highlighted. */
+internal const val WORD_DIFF_MAX_LINE = 2000
+
+/** The changed UTF-16 ranges of a paired removed / added line. */
+internal data class WordRanges(val old: List<IntRange>, val new: List<IntRange>)
+
+/** A removed line paired with the added line that replaced it (indices into the diff's lines). */
+internal data class DiffLinePair(val removed: Int, val added: Int)
+
+/** A line's background tinted towards its text colour: the inline emphasis of changed words. */
+internal fun wordBackground(background: Color, text: Color): Color =
+    text.copy(alpha = 0.22f).compositeOver(background)
+
+/** A diff line without its leading "+", "-" or " " marker. */
+internal fun stripDiffMarker(line: String): String =
+    if (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) line.drop(1) else line
+
+/**
+ * Pairs the removed and added lines of each run of changed lines (a hunk's "-…" block with the "+…" block that
+ * follows it), 1:1 up to min(removed, added). Any other line ends a run, so nothing is paired across context lines
+ * or hunks.
+ */
+internal fun pairChangedLines(kinds: List<DiffLineKind>): List<DiffLinePair> {
+    val pairs = ArrayList<DiffLinePair>()
+    var i = 0
+    while (i < kinds.size) {
+        if (kinds[i] != DiffLineKind.REMOVED && kinds[i] != DiffLineKind.ADDED) {
+            i++
+            continue
+        }
+        val removed = ArrayList<Int>()
+        val added = ArrayList<Int>()
+        while (i < kinds.size && (kinds[i] == DiffLineKind.REMOVED || kinds[i] == DiffLineKind.ADDED)) {
+            if (kinds[i] == DiffLineKind.REMOVED) removed.add(i) else added.add(i)
+            i++
+        }
+        for (k in 0 until minOf(removed.size, added.size)) pairs.add(DiffLinePair(removed[k], added[k]))
+    }
+    return pairs
+}
+
+/**
+ * The changed word ranges of two line contents, from [diffWords] (the native engine by default), or null when the
+ * diff is unavailable, empty, all equal, or a line is longer than [WORD_DIFF_MAX_LINE]. Ranges the engine reports
+ * outside a line are dropped.
+ */
+internal fun wordDiffRanges(
+    oldLine: String,
+    newLine: String,
+    diffWords: (String, String) -> List<NativeDiff.WordOp>? = NativeDiff::diffWords
+): WordRanges? {
+    if (oldLine.length > WORD_DIFF_MAX_LINE || newLine.length > WORD_DIFF_MAX_LINE) return null
+    val ops = runCatching { diffWords(oldLine, newLine) }.getOrNull() ?: return null
+    if (ops.isEmpty()) return null
+    val old = ArrayList<IntRange>()
+    val new = ArrayList<IntRange>()
+    for (op in ops) {
+        when (op.tag) {
+            NativeDiff.DELETE -> validRange(op.oldStart, op.oldEnd, oldLine.length)?.let(old::add)
+            NativeDiff.INSERT -> validRange(op.newStart, op.newEnd, newLine.length)?.let(new::add)
+            NativeDiff.REPLACE -> {
+                validRange(op.oldStart, op.oldEnd, oldLine.length)?.let(old::add)
+                validRange(op.newStart, op.newEnd, newLine.length)?.let(new::add)
+            }
+        }
+    }
+    if (old.isEmpty() && new.isEmpty()) return null
+    return WordRanges(old, new)
+}
+
+/** [start] until [end] when it is a non-empty range inside a line of [length], else null. */
+private fun validRange(start: Int, end: Int, length: Int): IntRange? =
+    if (start in 0..end && end <= length && start < end) start until end else null
+
+/**
+ * The inline word ranges of a diff's lines by line index, from its paired removed / added lines. [content] strips a
+ * line's gutter and marker before the word diff.
+ */
+internal fun wordHighlights(
+    lines: List<String>,
+    kinds: List<DiffLineKind>,
+    diffWords: (String, String) -> List<NativeDiff.WordOp>? = NativeDiff::diffWords,
+    content: (String) -> String = { stripDiffMarker(it) }
+): Map<Int, List<IntRange>> {
+    val highlights = HashMap<Int, List<IntRange>>()
+    for (pair in pairChangedLines(kinds)) {
+        val oldLine = lines.getOrNull(pair.removed) ?: continue
+        val newLine = lines.getOrNull(pair.added) ?: continue
+        val ranges = wordDiffRanges(content(oldLine), content(newLine), diffWords) ?: continue
+        if (ranges.old.isNotEmpty()) highlights[pair.removed] = ranges.old
+        if (ranges.new.isNotEmpty()) highlights[pair.added] = ranges.new
+    }
+    return highlights
+}
+
+/**
+ * Tints [ranges] (UTF-16 ranges in a line's content, which starts at [contentStart]) with [background], on the line
+ * that starts at [lineStart] and is [lineLength] long. Out-of-bounds ranges are dropped, so a bad native offset can
+ * never reach Compose's [AnnotatedString.Builder.addStyle].
+ */
+internal fun AnnotatedString.Builder.addWordBackground(
+    lineStart: Int,
+    lineLength: Int,
+    contentStart: Int,
+    ranges: List<IntRange>,
+    background: Color
+) {
+    val contentLength = lineLength - contentStart
+    if (ranges.isEmpty() || lineStart < 0 || contentLength <= 0) return
+    val style = SpanStyle(background = background)
+    for (range in ranges) {
+        if (range.first < 0 || range.last < range.first || range.last >= contentLength) continue
+        addStyle(style, lineStart + contentStart + range.first, lineStart + contentStart + range.last + 1)
+    }
+}
+
+/** [text] with [ranges] tinted as their background; out-of-bounds ranges are dropped. */
+internal fun wordHighlightedText(text: String, ranges: List<IntRange>, background: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        addWordBackground(lineStart = 0, lineLength = text.length, contentStart = 0, ranges = ranges, background = background)
+    }
+
 /**
  * [text] (a diff) with each added / removed / hunk line coloured. [fileHeaders]: the text is a whole diff (a ```diff
  * block) whose file header lines stay plain (bold).
  */
-internal fun highlightDiff(text: String, colors: DiffColors, fileHeaders: Boolean = false): AnnotatedString = buildAnnotatedString {
-    text.split('\n').forEachIndexed { i, line ->
-        if (i > 0) append('\n')
-        if (fileHeaders && isDiffFileHeader(line)) {
-            withStyle(SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) { append(line) }
-            return@forEachIndexed
-        }
-        when (diffLineKind(line)) {
-            DiffLineKind.ADDED -> withStyle(SpanStyle(color = colors.addedText, background = colors.addedBg)) { append(line) }
-            DiffLineKind.REMOVED -> withStyle(SpanStyle(color = colors.removedText, background = colors.removedBg)) { append(line) }
-            DiffLineKind.HUNK -> withStyle(SpanStyle(color = colors.hunk)) { append(line) }
-            DiffLineKind.OTHER, DiffLineKind.FOLD -> append(line)
+internal fun highlightDiff(text: String, colors: DiffColors, fileHeaders: Boolean = false): AnnotatedString {
+    val lines = text.split('\n')
+    // file headers ("--- a/x", "+++ b/x") are not a removed / added pair
+    val kinds = lines.map { if (isDiffFileHeader(it)) DiffLineKind.OTHER else diffLineKind(it) }
+    val words = wordHighlights(lines, kinds)
+    return buildAnnotatedString {
+        lines.forEachIndexed { i, line ->
+            if (i > 0) append('\n')
+            val lineStart = length
+            if (fileHeaders && isDiffFileHeader(line)) {
+                withStyle(SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) { append(line) }
+                return@forEachIndexed
+            }
+            when (diffLineKind(line)) {
+                DiffLineKind.ADDED -> {
+                    withStyle(SpanStyle(color = colors.addedText, background = colors.addedBg)) { append(line) }
+                    addWordBackground(lineStart, line.length, 1, words[i].orEmpty(), colors.addedWordBg)
+                }
+                DiffLineKind.REMOVED -> {
+                    withStyle(SpanStyle(color = colors.removedText, background = colors.removedBg)) { append(line) }
+                    addWordBackground(lineStart, line.length, 1, words[i].orEmpty(), colors.removedWordBg)
+                }
+                DiffLineKind.HUNK -> withStyle(SpanStyle(color = colors.hunk)) { append(line) }
+                DiffLineKind.OTHER, DiffLineKind.FOLD -> append(line)
+            }
         }
     }
 }
@@ -145,18 +288,32 @@ internal fun diffView(diff: String, context: Int = 3, foldLabel: (Int) -> String
 }
 
 /** The rows of [view] (or the start of them, [shownText]: the card's preview) with their gutter and colours. */
-internal fun highlightDiffView(shownText: String, view: DiffView, colors: DiffColors): AnnotatedString = buildAnnotatedString {
-    shownText.split('\n').forEachIndexed { i, line ->
-        if (i > 0) append('\n')
-        val cut = minOf(view.gutterLength, line.length)
-        withStyle(SpanStyle(color = colors.gutter)) { append(line, 0, cut) }
-        val rest = line.substring(cut)
-        when (view.kinds.getOrNull(i) ?: DiffLineKind.OTHER) {
-            DiffLineKind.ADDED -> withStyle(SpanStyle(color = colors.addedText, background = colors.addedBg)) { append(rest) }
-            DiffLineKind.REMOVED -> withStyle(SpanStyle(color = colors.removedText, background = colors.removedBg)) { append(rest) }
-            DiffLineKind.HUNK -> withStyle(SpanStyle(color = colors.hunk)) { append(rest) }
-            DiffLineKind.FOLD -> withStyle(SpanStyle(color = colors.gutter, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(rest) }
-            DiffLineKind.OTHER -> append(rest)
+internal fun highlightDiffView(shownText: String, view: DiffView, colors: DiffColors): AnnotatedString {
+    val lines = shownText.split('\n')
+    val kinds = lines.indices.map { view.kinds.getOrNull(it) ?: DiffLineKind.OTHER }
+    val words = wordHighlights(lines, kinds) { line ->
+        stripDiffMarker(line.substring(minOf(view.gutterLength, line.length)))
+    }
+    return buildAnnotatedString {
+        lines.forEachIndexed { i, line ->
+            if (i > 0) append('\n')
+            val lineStart = length
+            val cut = minOf(view.gutterLength, line.length)
+            withStyle(SpanStyle(color = colors.gutter)) { append(line, 0, cut) }
+            val rest = line.substring(cut)
+            when (kinds[i]) {
+                DiffLineKind.ADDED -> {
+                    withStyle(SpanStyle(color = colors.addedText, background = colors.addedBg)) { append(rest) }
+                    addWordBackground(lineStart, line.length, cut + 1, words[i].orEmpty(), colors.addedWordBg)
+                }
+                DiffLineKind.REMOVED -> {
+                    withStyle(SpanStyle(color = colors.removedText, background = colors.removedBg)) { append(rest) }
+                    addWordBackground(lineStart, line.length, cut + 1, words[i].orEmpty(), colors.removedWordBg)
+                }
+                DiffLineKind.HUNK -> withStyle(SpanStyle(color = colors.hunk)) { append(rest) }
+                DiffLineKind.FOLD -> withStyle(SpanStyle(color = colors.gutter, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(rest) }
+                DiffLineKind.OTHER -> append(rest)
+            }
         }
     }
 }

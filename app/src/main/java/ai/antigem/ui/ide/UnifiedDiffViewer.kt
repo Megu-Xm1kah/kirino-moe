@@ -23,6 +23,10 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.theme.ClaudeTerracotta
 import java.io.File
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.DiffLineKind
+import ai.antigem.ui.components.wordBackground
+import ai.antigem.ui.components.wordHighlightedText
+import ai.antigem.ui.components.wordHighlights
 
 sealed class DiffLineType {
     object HunkHeader : DiffLineType()
@@ -61,6 +65,21 @@ fun UnifiedDiffViewer(
     }
     val deletionsCount = remember(parsedLines) {
         parsedLines.count { it.type == DiffLineType.Deletion }
+    }
+
+    // word-level highlights for paired removed / added lines, by index; empty when the native diff is unavailable
+    val wordRanges = remember(parsedLines) {
+        wordHighlights(
+            lines = parsedLines.map { it.text },
+            kinds = parsedLines.map {
+                when (it.type) {
+                    DiffLineType.Addition -> DiffLineKind.ADDED
+                    DiffLineType.Deletion -> DiffLineKind.REMOVED
+                    else -> DiffLineKind.OTHER
+                }
+            },
+            content = { it }
+        )
     }
 
     Column(
@@ -220,8 +239,8 @@ fun UnifiedDiffViewer(
                 LazyColumn(
                     modifier = Modifier.fillMaxHeight()
                 ) {
-                    itemsIndexed(parsedLines) { _, line ->
-                        DiffLineRow(line)
+                    itemsIndexed(parsedLines) { index, line ->
+                        DiffLineRow(line, wordRanges[index].orEmpty())
                     }
                 }
             }
@@ -230,13 +249,23 @@ fun UnifiedDiffViewer(
 }
 
 @Composable
-private fun DiffLineRow(line: ParsedDiffLine) {
+private fun DiffLineRow(line: ParsedDiffLine, wordRanges: List<IntRange>) {
     val (bgColor, textColor, gutterSign) = when (line.type) {
         DiffLineType.Addition -> Triple(ai.antigem.theme.AppColors.editorAddedBg, ai.antigem.theme.AppColors.editorAddedText, "+")
         DiffLineType.Deletion -> Triple(ai.antigem.theme.AppColors.editorRemovedBg, ai.antigem.theme.AppColors.editorRemovedText, "-")
         DiffLineType.HunkHeader -> Triple(ai.antigem.theme.AppColors.editorInfoBg, ai.antigem.theme.AppColors.editorInfoText, "@")
         DiffLineType.Meta -> Triple(ai.antigem.theme.AppColors.editorPanel, ai.antigem.theme.AppColors.editorMuted, " ")
         DiffLineType.Context -> Triple(Color.Transparent, ai.antigem.theme.AppColors.editorText, " ")
+    }
+
+    // a stronger tint of the line's own colour over the changed words; the line colour stays when nothing pairs
+    val wordBg = when (line.type) {
+        DiffLineType.Addition -> wordBackground(ai.antigem.theme.AppColors.editorAddedBg, ai.antigem.theme.AppColors.editorAddedText)
+        DiffLineType.Deletion -> wordBackground(ai.antigem.theme.AppColors.editorRemovedBg, ai.antigem.theme.AppColors.editorRemovedText)
+        else -> Color.Transparent
+    }
+    val codeText = remember(line.text, wordRanges, wordBg) {
+        wordHighlightedText(line.text, wordRanges, wordBg)
     }
 
     Row(
@@ -282,7 +311,7 @@ private fun DiffLineRow(line: ParsedDiffLine) {
 
         // Code line text
         Text(
-            text = line.text,
+            text = codeText,
             fontFamily = FontFamily.Monospace,
             fontSize = 12.sp,
             color = textColor,
