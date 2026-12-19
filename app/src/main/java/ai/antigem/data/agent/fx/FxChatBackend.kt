@@ -324,7 +324,7 @@ class FxChatBackend(
         } else {
             ""
         }
-        val active = if (rawAcpModels.isEmpty()) fallbackDefault else _selectedModelId.value
+        val active = if (_isShowingDefaultModel.value) fallbackDefault else _selectedModelId.value
         val merged = fxMergedModels(rawAcpModels, bridgeModels, saved, active)
         _availableModels.value = merged
         if (_isShowingDefaultModel.value && saved.isBlank() && merged.isNotEmpty() &&
