@@ -5437,11 +5437,16 @@ fun ChatScreen(
                 )
             }
         ) {
-            ArtifactsDrawerContent(
-                artifacts = artifacts,
-                onClose = { showArtifactsDrawer = false },
-                modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
-            )
+            // the drawer is outside the chat's provider: give it the same Box flag, so a Box artifact downloads from the Box
+            CompositionLocalProvider(
+                ai.antigem.ui.components.LocalChatIsBox provides (currentConv?.let { viewModel.isBoxChatId(it.id, it.agent) } == true)
+            ) {
+                ArtifactsDrawerContent(
+                    artifacts = artifacts,
+                    onClose = { showArtifactsDrawer = false },
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
+                )
+            }
         }
     }
 

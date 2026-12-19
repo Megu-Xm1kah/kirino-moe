@@ -335,7 +335,8 @@ class VideoPlayerController(context: Context, val source: String, val isBoxChat:
 
     private fun downloadThenPlay() {
         val primary = stream.uri.toString()
-        val legacy = listOfNotNull(HubMediaResolver.bridgeUrlFor(source, isBoxChat))
+        // a Box stream's URL and headers are one captured snapshot: no alternative URL is read from the settings again
+        val legacy = if (isBoxChat) emptyList() else listOfNotNull(HubMediaResolver.bridgeUrlFor(source))
         phase = Phase.PREPARING
         runTask(L.components.videoPlayerController.loadingVideo) { progress ->
             val file = HubMediaResolver.downloadBridgeMedia(appContext, primary, legacy, progress, headers = stream.headers, isBoxChat = isBoxChat)
@@ -394,8 +395,10 @@ class VideoPlayerController(context: Context, val source: String, val isBoxChat:
     /** A `content://` uri other apps can read: files on the phone go through FileProvider, bridge videos are fetched once. */
     private suspend fun shareableUri(onProgress: (Float?) -> Unit): Uri? {
         val s = previewStream
+        // a Box stream's URL and headers are one captured snapshot: no alternative URL is read from the settings again
+        val legacy = if (isBoxChat) emptyList() else listOfNotNull(HubMediaResolver.bridgeUrlFor(source))
         return when {
-            s.viaBridge -> HubMediaResolver.downloadBridgeMedia(appContext, s.uri.toString(), listOfNotNull(HubMediaResolver.bridgeUrlFor(source, isBoxChat)), onProgress, headers = s.headers, isBoxChat = isBoxChat)
+            s.viaBridge -> HubMediaResolver.downloadBridgeMedia(appContext, s.uri.toString(), legacy, onProgress, headers = s.headers, isBoxChat = isBoxChat)
                 ?.let { runCatching { FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", it) }.getOrNull() }
             s.uri.scheme == "file" -> s.uri.path?.let { p ->
                 runCatching { FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", File(p)) }.getOrNull()

@@ -234,7 +234,8 @@ object ImageDownloadHelper {
 
         val clean = source.removePrefix("file://")
         val localFile = File(clean)
-        if (localFile.exists() && localFile.canRead() && localFile.length() > 0) {
+        // a Box path must come from the Box, even when the phone happens to have a file at the same path
+        if (!boxRemote && localFile.exists() && localFile.canRead() && localFile.length() > 0) {
             return try {
                 localFile.readBytes()
             } catch (_: Exception) {

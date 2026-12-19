@@ -71,6 +71,10 @@ import ai.antigem.i18n.L
 private val PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 private const val SKIP_MS = 10_000
 
+/** The thumbnail cache key: a Box video by its captured Box URL, so equal bare paths on two machines never share a preview. */
+private val VideoPlayerController.previewCacheKey: String
+    get() = if (isBoxChat) previewStream.uri.toString() else source
+
 // ---------------- full screen ----------------
 
 /** The full-screen player, drawn once by [FullscreenVideoHost] above everything else. */
@@ -165,13 +169,13 @@ private fun FullscreenVideoDialog(c: VideoPlayerController, title: String, onClo
             onDispose {}
         }
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-            val ratio = c.aspect ?: VideoThumbnailCache.peek(c.source)?.aspect ?: (16f / 9f)
+            val ratio = c.aspect ?: VideoThumbnailCache.peek(c.previewCacheKey)?.aspect ?: (16f / 9f)
             // fit the whole picture on screen
             val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
             val (w, h) = if (boxRatio > ratio) (maxHeight * ratio) to maxHeight else maxWidth to (maxWidth / ratio)
             Box(Modifier.size(w, h)) {
                 VideoSurface(c, VideoSlot.FULLSCREEN, Modifier.fillMaxSize())
-                if (!c.hasFrame) PreviewImage(VideoThumbnailCache.peek(c.source)?.bitmap, Modifier.fillMaxSize())
+                if (!c.hasFrame) PreviewImage(VideoThumbnailCache.peek(c.previewCacheKey)?.bitmap, Modifier.fillMaxSize())
             }
             VideoOverlay(
                 c = c,
@@ -198,8 +202,8 @@ fun ChatVideoPlayer(source: String, caption: String, modifier: Modifier = Modifi
         c.retain()
         onDispose { c.releaseRef() }
     }
-    val preview by produceState(VideoThumbnailCache.peek(source), source) {
-        value = VideoThumbnailCache.load(context.applicationContext, source, c.previewStream)
+    val preview by produceState(VideoThumbnailCache.peek(c.previewCacheKey), c.previewCacheKey) {
+        value = VideoThumbnailCache.load(context.applicationContext, c.previewCacheKey, c.previewStream)
     }
     val ratio = (c.aspect ?: preview?.aspect ?: (16f / 9f)).coerceIn(0.4f, 3f)
     val title = caption.ifBlank { c.name }

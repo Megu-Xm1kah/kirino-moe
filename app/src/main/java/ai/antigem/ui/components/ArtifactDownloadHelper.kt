@@ -176,10 +176,10 @@ object ArtifactDownloadHelper {
             }
         }
 
-        // 3. Local filesystem
+        // 3. Local filesystem (never for a Box path: the phone may have a different file at the same path)
         val clean = source.removePrefix("file://")
         val localFile = File(clean)
-        if (localFile.exists() && localFile.canRead() && localFile.length() > 0) {
+        if (!boxRemote && localFile.exists() && localFile.canRead() && localFile.length() > 0) {
             return try {
                 localFile.readBytes()
             } catch (_: Exception) {
