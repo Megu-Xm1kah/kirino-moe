@@ -107,6 +107,8 @@ data class SettingsDeps(
     val onSetChatHeaderItems: (List<String>) -> Unit = {},
     val chatHeaderHidden: Boolean = false,
     val onSetChatHeaderHidden: (Boolean) -> Unit = {},
+    val chatHeaderLabels: Map<String, String> = emptyMap(),
+    val onSetChatHeaderLabels: (Map<String, String>) -> Unit = {},
     val commandAutoExecutionPolicy: String = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
     val commandSandboxEnabled: Boolean = false,
     val requireApprovalForFileEdits: Boolean = false,

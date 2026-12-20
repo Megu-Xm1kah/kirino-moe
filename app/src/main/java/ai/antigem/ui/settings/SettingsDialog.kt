@@ -601,6 +601,8 @@ internal fun SettingsDialog(
                         onSetChatHeaderItems = deps.onSetChatHeaderItems,
                         chatHeaderHidden = deps.chatHeaderHidden,
                         onSetChatHeaderHidden = deps.onSetChatHeaderHidden,
+                        chatHeaderLabels = deps.chatHeaderLabels,
+                        onSetChatHeaderLabels = deps.onSetChatHeaderLabels,
                         groupAgentSteps = deps.groupAgentSteps,
                         onToggleGroupAgentSteps = deps.onToggleGroupAgentSteps,
                         groupStepsMin = deps.groupStepsMin,
@@ -1912,6 +1914,8 @@ private fun AppearanceSubScreen(
     onSetChatHeaderItems: (List<String>) -> Unit,
     chatHeaderHidden: Boolean,
     onSetChatHeaderHidden: (Boolean) -> Unit,
+    chatHeaderLabels: Map<String, String>,
+    onSetChatHeaderLabels: (Map<String, String>) -> Unit,
     groupAgentSteps: Boolean,
     onToggleGroupAgentSteps: (Boolean) -> Unit,
     groupStepsMin: Int,
@@ -2343,10 +2347,12 @@ private fun AppearanceSubScreen(
         ChatHeaderIconsCard(
             items = chatHeaderItems,
             hidden = chatHeaderHidden,
+            labels = chatHeaderLabels,
             cardBg = cardBg,
             cardBorder = cardBorder,
             onSetItems = onSetChatHeaderItems,
-            onSetHidden = onSetChatHeaderHidden
+            onSetHidden = onSetChatHeaderHidden,
+            onSetLabels = onSetChatHeaderLabels
         )
 
         // Floating App Switcher Card
@@ -2582,7 +2588,599 @@ private fun AppearanceSubScreen(
                 val currentItems = if ("settings" in visibleItems) visibleItems else visibleItems + "settings"
                 val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
 
-                SectionLabel(L.settings.dialog.inTheBar, currentItems.size)
+                displayedList.forEach { itemId ->
+                    val isEnabled = currentItems.contains(itemId)
+                    val itemLabel = when (itemId) {
+                        "chat" -> L.common.chat
+                        "settings" -> L.common.settings
+                        "ide" -> L.settings.dialog.ideCodeEditor
+                        "terminal" -> L.common.terminal
+                        "browser" -> L.settings.dialog.webBrowser
+                        "notes" -> L.common.notesToDos
+                        "files" -> L.settings.dialog.filesFileExplorer
+                        "run" -> L.settings.dialog.runBuildRunCommands
+                        "private" -> L.privateSpace.settings.switcherLabel
+                        "teams" -> L.common.teams
+                        else -> itemId
+                    }
+                    val itemIcon = when (itemId) {
+                        "chat" -> Icons.Outlined.ChatBubbleOutline
+                        "settings" -> Icons.Outlined.Settings
+                        "ide" -> Icons.Outlined.Code
+                        "terminal" -> Icons.Outlined.Terminal
+                        "browser" -> Icons.Outlined.Language
+                        "notes" -> Icons.Outlined.EditNote
+                        "files" -> Icons.Outlined.FolderOpen
+                        "run" -> Icons.Outlined.PlayCircle
+                        "private" -> Icons.Outlined.Shield
+                        "teams" -> Icons.Outlined.Groups
+                        else -> Icons.Outlined.ChatBubbleOutline
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            val onToggleSwitcherItem: (Boolean) -> Unit = { checked ->
+                                val updated = if (checked) {
+                                    currentItems + itemId
+                                } else {
+                                    if (currentItems.size > 1) currentItems.filter { it != itemId } else currentItems
+                                }
+                                onSetFloatingSwitcherItems(updated)
+                            }
+                            val canToggle = itemId != "settings"
+                            val toggleModifier = if (canToggle) {
+                                Modifier.toggleRowSemantics(isEnabled, onToggleSwitcherItem, role = Role.Checkbox)
+                            } else Modifier
+                            Row(toggleModifier, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = isEnabled,
+                                    enabled = canToggle,
+                                    onCheckedChange = onToggleSwitcherItem,
+                                    colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                                    modifier = Modifier.size(24.dp).mergedIntoRow()
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(itemIcon, contentDescription = null, tint = if (isEnabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = itemLabel,
+                                    fontSize = 12.sp,
+                                    color = if (isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                )
+                            }
+
+                            if (isEnabled) {
+                                val itemOrderIndex = currentItems.indexOf(itemId)
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    IconButton(
+                                        onClick = {
+                                            if (itemOrderIndex > 0) {
+                                                val copy = currentItems.toMutableList()
+                                                val temp = copy[itemOrderIndex]
+                                                copy[itemOrderIndex] = copy[itemOrderIndex - 1]
+                                                copy[itemOrderIndex - 1] = temp
+                                                onSetFloatingSwitcherItems(copy)
+                                            }
+                                        },
+                                        enabled = itemOrderIndex > 0,
+                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.ExpandLess, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (itemOrderIndex < currentItems.size - 1) {
+                                                val copy = currentItems.toMutableList()
+                                                val temp = copy[itemOrderIndex]
+                                                copy[itemOrderIndex] = copy[itemOrderIndex + 1]
+                                                copy[itemOrderIndex + 1] = temp
+                                                onSetFloatingSwitcherItems(copy)
+                                            }
+                                        },
+                                        enabled = itemOrderIndex < currentItems.size - 1,
+                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.ExpandMore, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Reset Position Button
+                OutlinedButton(
+                    onClick = onResetFloatingSwitcherPosition,
+                    modifier = Modifier.searchableSetting(
+                        SettingsSection.APPEARANCE, L.settings.dialog.resetScreenPositionToRightCenter, keywords = "switcher pill move back"
+                    ).fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta)
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(L.settings.dialog.resetScreenPositionToRightCenter, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Standalone Terminal Launcher Icon & Style Settings (PackageManager as source of truth)
+        val context = LocalContext.current
+        val authPrefs = remember(context) { ai.antigem.data.preferences.AuthPreferences(context) }
+        var isTerminalLauncherEnabled by remember(context) {
+            mutableStateOf(ai.antigem.data.preferences.TerminalLauncherManager.isLauncherEnabled(context))
+        }
+        var terminalLauncherStyle by remember(context) {
+            mutableStateOf(ai.antigem.data.preferences.TerminalLauncherManager.getLauncherStyle(context))
+        }
+        val coroutineScope = rememberCoroutineScope()
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = cardBg,
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                val onToggleTerminalLauncher: (Boolean) -> Unit = { enable ->
+                    isTerminalLauncherEnabled = enable
+                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
+                        context = context,
+                        enabled = enable,
+                        style = terminalLauncherStyle
+                    )
+                    coroutineScope.launch {
+                        authPrefs.setTerminalLauncherEnabled(enable)
+                    }
+                }
+                Row(
+                    modifier = Modifier.searchableSetting(
+                        SettingsSection.APPEARANCE, L.settings.dialog.separateTerminalAppIcon, hint = L.settings.dialog.showADedicatedTerminalIconOn,
+                        keywords = "launcher home shortcut antiterm"
+                    ).fillMaxWidth().toggleRowSemantics(isTerminalLauncherEnabled, onToggleTerminalLauncher),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = L.settings.dialog.separateTerminalAppIcon,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = L.settings.dialog.showADedicatedTerminalIconOn,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Switch(
+                        checked = isTerminalLauncherEnabled,
+                        modifier = Modifier.mergedIntoRow(),
+                        onCheckedChange = onToggleTerminalLauncher,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ClaudeTerracotta
+                        )
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isTerminalLauncherEnabled,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+                        )
+
+                        Text(
+                            text = L.settings.dialog.launcherIconNameStyle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                            modifier = Modifier.searchableSetting(
+                                SettingsSection.APPEARANCE, L.settings.dialog.launcherIconNameStyle, keywords = "antiterm termux terminal classic"
+                            ).padding(bottom = 8.dp)
+                        )
+
+                        // Option 1: AntiTerm
+                        val isAntiTerm = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isAntiTerm) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isAntiTerm) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = isAntiTerm, role = Role.RadioButton) {
+                                    terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
+                                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
+                                        context = context,
+                                        enabled = true,
+                                        style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
+                                    )
+                                    coroutineScope.launch {
+                                        authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ai.antigem.ui.components.AppIconImage(
+                                        contentDescription = "AntiTerm",
+                                        modifier = Modifier.matchParentSize()
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AntiTerm",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = L.settings.dialog.modernAntigemStyledIconName,
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    )
+                                }
+
+                                RadioButton(
+                                    selected = isAntiTerm,
+                                    modifier = Modifier.mergedIntoRow(),
+                                    onClick = {
+                                        terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
+                                        ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
+                                            context = context,
+                                            enabled = true,
+                                            style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
+                                        )
+                                        coroutineScope.launch {
+                                            authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
+                                        }
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Option 2: Termux Classic
+                        val isTermux = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isTermux) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isTermux) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = isTermux, role = Role.RadioButton) {
+                                    terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
+                                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
+                                        context = context,
+                                        enabled = true,
+                                        style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
+                                    )
+                                    coroutineScope.launch {
+                                        authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black)
+                                        .padding(3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(id = ai.antigem.R.drawable.ic_termux_foreground),
+                                        contentDescription = L.common.termux,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = L.common.termux,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = L.settings.dialog.classicPromptIconName,
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    )
+                                }
+
+                                RadioButton(
+                                    selected = isTermux,
+                                    modifier = Modifier.mergedIntoRow(),
+                                    onClick = {
+                                        terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
+                                        ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
+                                            context = context,
+                                            enabled = true,
+                                            style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
+                                        )
+                                        coroutineScope.launch {
+                                            authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
+                                        }
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// SUB-SCREEN 3: MCP SERVERS & TOOLS SETTINGS
+// ==========================================
+private data class McpPreset(
+    val name: String,
+    val subtitle: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val accent: Color,
+    val spec: ai.antigem.domain.model.McpServerSpec?,
+    val added: Boolean = false,
+    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
+    val individual: Boolean = false
+)
+
+/** One preset in the MCP screens' grid (also used by the Claude CLI MCP settings). */
+@Composable
+internal fun McpPresetTile(
+    name: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    added: Boolean,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    addedLabel: String = L.settings.dialog.addedTapToEdit,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, if (added) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        name,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (added) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.CheckCircle, contentDescription = L.common.added, tint = QuotaGreen, modifier = Modifier.size(13.dp))
+                    }
+                }
+                Text(
+                    if (added) addedLabel else subtitle,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** Picks which shortcut icons the chat's top bar shows (none is fine) and their order, like the floating switcher. */
+@Composable
+private fun ChatHeaderIconsCard(
+    items: List<String>,
+    hidden: Boolean,
+    labels: Map<String, String>,
+    cardBg: Color,
+    cardBorder: BorderStroke,
+    onSetItems: (List<String>) -> Unit,
+    onSetHidden: (Boolean) -> Unit,
+    onSetLabels: (Map<String, String>) -> Unit
+) {
+    var renaming by remember { mutableStateOf<String?>(null) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = cardBg,
+        border = cardBorder,
+        modifier = Modifier.searchableSetting(
+            SettingsSection.APPEARANCE, L.settings.dialog.chatHeaderIcons, hint = L.settings.dialog.shortcutButtonsInTheChatsTop,
+            keywords = "top bar toolbar buttons shortcuts core panel right sidebar"
+        ).fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = L.settings.dialog.chatHeaderIcons,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = L.settings.dialog.shortcutButtonsInTheChatsTop,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more", "core")
+            val currentItems = items.filter { it in allAvailable }
+            val availableItems = allAvailable.filterNot { currentItems.contains(it) }
+            fun defaultLabel(itemId: String): String = when (itemId) {
+                "newchat" -> L.settings.dialog.newChat
+                "ide" -> L.settings.dialog.ideCodeEditor
+                "terminal" -> L.common.terminal
+                "browser" -> L.settings.dialog.webBrowser
+                "notes" -> L.common.notesToDos
+                "files" -> L.settings.dialog.filesFileExplorer
+                "run" -> L.settings.dialog.runBuildRunCommands
+                "more" -> L.settings.dialog.chatMenuHeaderItem
+                // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
+                "core" -> "Core panel"
+                else -> itemId
+            }
+            fun itemLabel(itemId: String): String = labels[itemId]?.takeIf { it.isNotBlank() } ?: defaultLabel(itemId)
+            fun itemIcon(itemId: String): ImageVector = when (itemId) {
+                "newchat" -> Icons.Outlined.AddComment
+                "ide" -> Icons.Outlined.Code
+                "terminal" -> Icons.Outlined.Terminal
+                "browser" -> Icons.Outlined.Language
+                "notes" -> Icons.Outlined.EditNote
+                "files" -> Icons.Outlined.FolderOpen
+                "run" -> Icons.Outlined.PlayCircle
+                "more" -> Icons.Default.MoreVert
+                "core" -> Icons.Outlined.Dashboard
+                else -> Icons.Outlined.AddComment
+            }
+
+            // one switch hides the whole bar
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = L.settings.dialog.hideTopBar,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = L.settings.dialog.hideTopBarHint,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    )
+                }
+                Switch(
+                    checked = hidden,
+                    onCheckedChange = onSetHidden,
+                    colors = SwitchDefaults.colors(checkedTrackColor = ClaudeTerracotta)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // what the bar looks like right now, in order
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                    .border(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Aa",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                if (hidden) {
+                    Text(
+                        text = L.settings.dialog.topBarHidden,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    )
+                } else if (currentItems.isEmpty()) {
+                    Text(
+                        text = L.settings.dialog.noShortcuts,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                    )
+                } else {
+                    currentItems.forEach { itemId ->
+                        Icon(
+                            imageVector = itemIcon(itemId),
+                            contentDescription = null,
+                            tint = ClaudeTerracotta.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            SectionLabel(L.settings.dialog.inTheBar, currentItems.size)
             currentItems.forEachIndexed { index, itemId ->
                 HeaderItemRow(
                     icon = itemIcon(itemId),
@@ -2592,6 +3190,7 @@ private fun AppearanceSubScreen(
                     canDown = index < currentItems.lastIndex,
                     onUp = { moveHeaderItem(currentItems, index, index - 1, onSetItems) },
                     onDown = { moveHeaderItem(currentItems, index, index + 1, onSetItems) },
+                    onRename = { renaming = itemId },
                     onRemove = { onSetItems(currentItems - itemId) }
                 )
             }
@@ -2609,6 +3208,64 @@ private fun AppearanceSubScreen(
             }
         }
     }
+
+    // a custom name shows in this list and is read by TalkBack; the bar itself stays icons
+    renaming?.let { itemId ->
+        var text by remember(itemId, labels[itemId]) { mutableStateOf(labels[itemId].orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = {
+                Text(
+                    text = L.settings.dialog.renameShortcut,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = L.settings.dialog.renameShortcutHint,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        placeholder = { Text(defaultLabel(itemId), fontSize = 13.sp) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSetLabels(if (text.isBlank()) labels - itemId else labels + (itemId to text.trim()))
+                    renaming = null
+                }) {
+                    Text(L.common.save, fontSize = 13.5.sp)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (labels[itemId] != null) {
+                        TextButton(onClick = {
+                            onSetLabels(labels - itemId)
+                            renaming = null
+                        }) {
+                            Text(L.settings.dialog.resetName, fontSize = 13.5.sp)
+                        }
+                    }
+                    TextButton(onClick = { renaming = null }) {
+                        Text(L.common.cancel, fontSize = 13.5.sp)
+                    }
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(18.dp)
+        )
+    }
 }
 
 /** One shortcut row in the Chat Header Icons card: reorder and remove when in the bar, add when not. */
@@ -2621,6 +3278,7 @@ private fun HeaderItemRow(
     canDown: Boolean = false,
     onUp: (() -> Unit)? = null,
     onDown: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onAdd: (() -> Unit)? = null
 ) {
@@ -2653,6 +3311,7 @@ private fun HeaderItemRow(
         if (enabled) {
             HeaderIconButton(Icons.Outlined.ExpandLess, L.settings.dialog.moveUp, canUp, onUp)
             HeaderIconButton(Icons.Outlined.ExpandMore, L.settings.dialog.moveDown, canDown, onDown)
+            HeaderIconButton(Icons.Outlined.Edit, L.settings.dialog.renameShortcut, true, onRename)
             HeaderIconButton(
                 Icons.Default.Close,
                 L.settings.dialog.removeFromTopBar,

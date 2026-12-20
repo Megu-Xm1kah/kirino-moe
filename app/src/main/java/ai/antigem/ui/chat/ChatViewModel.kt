@@ -2722,6 +2722,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val chatHeaderItems: StateFlow<List<String>> = authPrefs.chatHeaderItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderItemsSync())
 
+    val chatHeaderHidden: StateFlow<Boolean> = authPrefs.chatHeaderHidden
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderHiddenSync())
+
+    val chatHeaderLabels: StateFlow<Map<String, String>> = authPrefs.chatHeaderLabels
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderLabelsSync())
+
     val floatingSwitcherAutoCollapseSec: StateFlow<Int> = authPrefs.floatingSwitcherAutoCollapseSec
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherAutoCollapseSecSync())
 
@@ -2758,6 +2764,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setChatHeaderItems(items: List<String>) {
         viewModelScope.launch {
             authPrefs.saveChatHeaderItems(items)
+        }
+    }
+
+    fun setChatHeaderHidden(hidden: Boolean) {
+        viewModelScope.launch {
+            authPrefs.saveChatHeaderHidden(hidden)
+        }
+    }
+
+    fun setChatHeaderLabels(labels: Map<String, String>) {
+        viewModelScope.launch {
+            authPrefs.saveChatHeaderLabels(labels)
         }
     }
 

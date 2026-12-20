@@ -737,6 +737,8 @@ fun ChatScreen(
     val showMessageStats by viewModel.showMessageStats.collectAsState()
     val showArchivedChats by viewModel.showArchivedChats.collectAsState()
     val chatHeaderItems by viewModel.chatHeaderItems.collectAsState()
+    val chatHeaderHidden by viewModel.chatHeaderHidden.collectAsState()
+    val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsState()
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
     var statusMenuOpen by remember { mutableStateOf(false) }
@@ -2719,6 +2721,11 @@ fun ChatScreen(
             topBar = topBar@{
                 // no bar while the text box is expanded: the box reaches the top of the screen
                 if (inputExpanded) return@topBar
+                // and none when Settings > Appearance > Chat Header Icons hides it, but keep the status bar inset
+                if (chatHeaderHidden) {
+                    Spacer(Modifier.statusBarsPadding())
+                    return@topBar
+                }
                 // The chat's title on the left, the agents' status dot with the project on the right. A thin line shows
                 // under the bar only once messages scroll beneath it.
                 val scrolledUnder by remember(listState) { derivedStateOf { listState.canScrollBackward } }
@@ -3039,7 +3046,7 @@ fun ChatScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Dashboard,
-                                        contentDescription = "Core",
+                                        contentDescription = chatHeaderLabels["core"] ?: "Core",
                                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -3144,7 +3151,7 @@ fun ChatScreen(
                                             "files" -> Icons.Outlined.FolderOpen
                                             else -> Icons.Outlined.AddComment
                                         },
-                                        contentDescription = when (id) {
+                                        contentDescription = chatHeaderLabels[id] ?: when (id) {
                                             "ide" -> L.chat.screen.openIde
                                             "terminal" -> L.chat.screen.openTerminal
                                             "browser" -> L.chat.screen.openBrowser

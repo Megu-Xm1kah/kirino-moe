@@ -39,6 +39,7 @@ internal fun ChatSettingsSurface(
     val chatFontScale by vm.chatFontScale.collectAsState(initial = 1.0f)
     val chatHeaderItems by vm.chatHeaderItems.collectAsState()
     val chatHeaderHidden by vm.chatHeaderHidden.collectAsState()
+    val chatHeaderLabels by vm.chatHeaderLabels.collectAsState()
     val commandAutoExecutionPolicy by vm.commandAutoExecutionPolicy.collectAsState(initial = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER")
     val commandSandboxEnabled by vm.commandSandboxEnabled.collectAsState(initial = false)
     val contextWindowLimit by vm.contextWindowLimit.collectAsState()
@@ -217,6 +218,8 @@ internal fun ChatSettingsSurface(
                     onSetChatHeaderItems = { vm.setChatHeaderItems(it) },
                     chatHeaderHidden = chatHeaderHidden,
                     onSetChatHeaderHidden = { vm.setChatHeaderHidden(it) },
+                    chatHeaderLabels = chatHeaderLabels,
+                    onSetChatHeaderLabels = { vm.setChatHeaderLabels(it) },
                     commandAutoExecutionPolicy = commandAutoExecutionPolicy,
                     commandSandboxEnabled = commandSandboxEnabled,
                     requireApprovalForFileEdits = requireApprovalForFileEdits,

@@ -120,6 +120,8 @@ class AuthPreferences(private val context: Context) {
         val FLOATING_SWITCHER_KEEP_ABOVE_INPUT = androidx.datastore.preferences.core.booleanPreferencesKey("floating_switcher_keep_above_input")
         val FLOATING_SWITCHER_LOCKED = androidx.datastore.preferences.core.booleanPreferencesKey("floating_switcher_locked")
         val CHAT_HEADER_ITEMS = stringPreferencesKey("chat_header_items")
+        val CHAT_HEADER_LABELS = stringPreferencesKey("chat_header_labels")
+        val CHAT_HEADER_HIDDEN = androidx.datastore.preferences.core.booleanPreferencesKey("chat_header_hidden")
         val FLOATING_SWITCHER_AUTO_COLLAPSE_SEC = androidx.datastore.preferences.core.intPreferencesKey("floating_switcher_auto_collapse_sec")
         val FLOATING_SWITCHER_POS_X = androidx.datastore.preferences.core.floatPreferencesKey("floating_switcher_pos_x")
         val FLOATING_SWITCHER_POS_Y = androidx.datastore.preferences.core.floatPreferencesKey("floating_switcher_pos_y")
@@ -395,13 +397,13 @@ class AuthPreferences(private val context: Context) {
 
         /** Settings that also live in the SharedPreferences copy, with the same names and types. */
         private val MIRRORED_STRINGS = listOf(
-            AGY_BINARY_PATH, AGY_BRIDGE_BINARY_PATH, AGY_BRIDGE_HTTP_URL, AGY_HUB_URL, APP_THEME_MODE, CHAT_HEADER_ITEMS,
+            AGY_BINARY_PATH, AGY_BRIDGE_BINARY_PATH, AGY_BRIDGE_HTTP_URL, AGY_HUB_URL, APP_THEME_MODE, CHAT_HEADER_ITEMS, CHAT_HEADER_LABELS,
             CHROOT_USERNAME, CLAUDE_BINARY_PATH, ENVIRONMENT_TYPE, FLOATING_SWITCHER_HANDLE_ICON, FLOATING_SWITCHER_ITEMS,
             FLOATING_SWITCHER_ORIENTATION, PAGE_OVERVIEW_LAYOUT, PAGE_OVERVIEW_MODE, SECURITY_TOKEN, TERMINAL_CURSOR_STYLE,
             TERMINAL_DRAWER_SWIPE_AREA, TERMINAL_EXTRA_KEYS, TERMINAL_SESSION_SHORTCUTS, TERMINAL_THEME,
         )
         private val MIRRORED_BOOLEANS = listOf(
-            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
+            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, CHAT_HEADER_HIDDEN, GROUP_AGENT_STEPS, IS_FLOATING_BUBBLE_ENABLED, IS_FLOATING_DIAGNOSTICS_ENABLED,
             IS_FLOATING_NETWORK_INSPECTOR_ENABLED, IS_FLOATING_SWITCHER_ENABLED, IS_NETWORK_INSPECTOR_ENABLED, FLOATING_SWITCHER_KEEP_ABOVE_INPUT,
             FLOATING_SWITCHER_LOCKED,
             COMPOSER_LOCKED, PAGE_OVERVIEW_KEEP_SCROLL, PAGE_OVERVIEW_TWO_FINGER_TAP, SHOW_MESSAGE_STATS, TERMINAL_CHAR_BASED_INPUT,
@@ -1349,6 +1351,39 @@ class AuthPreferences(private val context: Context) {
 
     fun getChatHeaderItemsSync(): List<String> =
         parseChatHeaderItems(syncPrefs.getString("chat_header_items", "newchat") ?: "newchat")
+
+    /** Custom names for the top bar shortcuts; an id with no entry keeps its built-in name. */
+    val chatHeaderLabels: Flow<Map<String, String>> = context.dataStore.data.map {
+        parseHeaderLabels(it[CHAT_HEADER_LABELS] ?: syncPrefs.getString("chat_header_labels", null))
+    }
+
+    fun getChatHeaderLabelsSync(): Map<String, String> =
+        parseHeaderLabels(syncPrefs.getString("chat_header_labels", null))
+
+    suspend fun saveChatHeaderLabels(labels: Map<String, String>) {
+        val clean = labels.filterValues { it.isNotBlank() }
+        val raw = org.json.JSONObject(clean).toString()
+        syncPrefs.edit().putString("chat_header_labels", raw).apply()
+        context.dataStore.edit { it[CHAT_HEADER_LABELS] = raw }
+    }
+
+    private fun parseHeaderLabels(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val o = org.json.JSONObject(raw)
+            o.keys().asSequence().associateWith { o.optString(it) }.filterValues { it.isNotBlank() }
+        }.getOrDefault(emptyMap())
+    }
+
+    /** Hides the chat's whole top bar; the drawer and the chat body still work. */
+    val chatHeaderHidden: Flow<Boolean> = context.dataStore.data.map { it[CHAT_HEADER_HIDDEN] ?: false }
+
+    fun getChatHeaderHiddenSync(): Boolean = syncPrefs.getBoolean("chat_header_hidden", false)
+
+    suspend fun saveChatHeaderHidden(hidden: Boolean) {
+        syncPrefs.edit().putBoolean("chat_header_hidden", hidden).apply()
+        context.dataStore.edit { it[CHAT_HEADER_HIDDEN] = hidden }
+    }
 
     private fun parseChatHeaderItems(raw: String): List<String> {
         val items = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()

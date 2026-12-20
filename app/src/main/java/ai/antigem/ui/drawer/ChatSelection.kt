@@ -1,5 +1,6 @@
 package ai.antigem.ui.drawer
 
+import ai.antigem.data.preferences.DrawerSwipePrefs
 import ai.antigem.i18n.L
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.components.LocalTalkBackOn
@@ -26,11 +27,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -126,6 +129,8 @@ internal fun SelectionHeader(
 /** The bottom bar while selecting: the batch actions, each with a label. */
 @Composable
 internal fun SelectionActionRow(
+    archivedView: Boolean,
+    allPinned: Boolean,
     onDelete: () -> Unit,
     onArchive: () -> Unit,
     onPin: () -> Unit
@@ -138,14 +143,14 @@ internal fun SelectionActionRow(
     ) {
         SelectionAction(Icons.Default.Delete, L.common.delete, MaterialTheme.colorScheme.error, onDelete)
         SelectionAction(
-            Icons.Outlined.Archive,
-            L.drawer.chatHistoryDrawer.archive,
+            if (archivedView) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+            if (archivedView) L.drawer.chatHistoryDrawer.unarchive else L.drawer.chatHistoryDrawer.archive,
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             onArchive
         )
         SelectionAction(
             Icons.Outlined.PushPin,
-            L.drawer.chatHistoryDrawer.pin,
+            if (allPinned) L.drawer.chatHistoryDrawer.unpin else L.drawer.chatHistoryDrawer.pin,
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             onPin
         )
@@ -269,5 +274,109 @@ internal fun BatchTrashDialog(
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(18.dp)
+    )
+}
+
+/** Edits the drawer's swipe directions and their actions. */
+@Composable
+internal fun SwipeActionsDialog(
+    config: DrawerSwipePrefs.Config,
+    onRight: (Boolean, DrawerSwipePrefs.Action) -> Unit,
+    onLeft: (Boolean, DrawerSwipePrefs.Action) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = L.drawer.chatHistoryDrawer.swipeActions,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = L.drawer.chatHistoryDrawer.swipeActionsHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 17.sp
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                SwipeDirectionEditor(
+                    title = L.drawer.chatHistoryDrawer.swipeRight,
+                    enabled = config.rightEnabled,
+                    action = config.rightAction,
+                    onEnabled = { onRight(it, config.rightAction) },
+                    onAction = { onRight(config.rightEnabled, it) }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                SwipeDirectionEditor(
+                    title = L.drawer.chatHistoryDrawer.swipeLeft,
+                    enabled = config.leftEnabled,
+                    action = config.leftAction,
+                    onEnabled = { onLeft(it, config.leftAction) },
+                    onAction = { onLeft(config.leftEnabled, it) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(L.common.done, fontSize = 13.5.sp)
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp)
+    )
+}
+
+@Composable
+private fun SwipeDirectionEditor(
+    title: String,
+    enabled: Boolean,
+    action: DrawerSwipePrefs.Action,
+    onEnabled: (Boolean) -> Unit,
+    onAction: (DrawerSwipePrefs.Action) -> Unit
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(checked = enabled, onCheckedChange = onEnabled)
+        }
+        if (enabled) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SwipeActionChip(L.drawer.chatHistoryDrawer.pin, action == DrawerSwipePrefs.Action.PIN) {
+                    onAction(DrawerSwipePrefs.Action.PIN)
+                }
+                SwipeActionChip(L.drawer.chatHistoryDrawer.archive, action == DrawerSwipePrefs.Action.ARCHIVE) {
+                    onAction(DrawerSwipePrefs.Action.ARCHIVE)
+                }
+                SwipeActionChip(L.drawer.chatHistoryDrawer.moveToTrash, action == DrawerSwipePrefs.Action.TRASH) {
+                    onAction(DrawerSwipePrefs.Action.TRASH)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeActionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     )
 }
