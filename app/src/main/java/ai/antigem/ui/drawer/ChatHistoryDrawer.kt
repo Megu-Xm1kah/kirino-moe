@@ -1779,7 +1779,7 @@ fun ChatHistoryDrawer(
                                     val isExpanded = expandedGroups.contains(groupName)
                                     val displayChats = if (isExpanded) chats else chats.take(5)
 
-                                        item(key = "hdr_$groupName") {
+                                    item(key = "hdr_$groupName") {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
