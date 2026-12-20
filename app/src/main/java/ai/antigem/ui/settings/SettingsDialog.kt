@@ -217,20 +217,6 @@ private val TERMUX_ONLY_SECTIONS = setOf(
 private fun chrootRunsPhone(): Boolean =
     !ai.antigem.data.preferences.AuthPreferences.currentRemoteMode && ai.antigem.data.local.chroot.ChrootManager.isActiveNow()
 
-/**
- * Search opened a result. [page]: that result's page while it is open (Back there goes back to the results; null while
- * the results show again). The rest is the page search was opened from, as it was: it comes back when search closes,
- * so Back goes result → results → where the search started (not to the result's page left under the results).
- */
-private data class SearchReturn(
-    val page: SettingsSection?,
-    val from: SettingsSection,
-    val claudePage: ai.antigem.ui.claude.ClaudeSettingsPage,
-    val openCodePage: ai.antigem.ui.opencode.OpenCodeSettingsPage,
-    val codexPage: ai.antigem.ui.codex.CodexSettingsPage,
-    val dshPage: ai.antigem.ui.dsh.DshSettingsPage,
-) : java.io.Serializable
-
 /** This page is [page], or Back leads from it to [page] (a page opened from it, or from one of those). */
 private fun SettingsSection.leadsBackTo(page: SettingsSection): Boolean {
     var s = this
@@ -244,258 +230,80 @@ private fun SettingsSection.leadsBackTo(page: SettingsSection): Boolean {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsDialog(
-    userEmail: String?,
-    projectId: String,
-    tier: String,
-    availableModels: List<AiModel> = AiModel.DEFAULT_MODELS,
-    enabledModelIds: Set<String>?,
-    quotas: List<ModelQuota>,
-    contextWindowLimit: Int = 10,
-    summaryModelId: String = "always_ask",
-    isDevModeEnabled: Boolean = false,
-    chatFontScale: Float = 1.0f,
-    themeMode: String = "DARK",
-    agyHubUrl: String = ai.antigem.data.preferences.AuthPreferences.currentHubUrl,
-    agyBridgeHttpUrl: String = ai.antigem.data.preferences.AuthPreferences.currentBridgeHttpUrl,
-    isServerOnline: Boolean = true,
-    isBridgeOnline: Boolean = false,
-    useSshTerminal: Boolean = false,
-    sshHost: String = "127.0.0.1",
-    sshPort: Int = 8022,
-    sshUser: String = "root",
-    sshPass: String = "root",
-    terminalFontSize: Int = 14,
-    terminalCursorStyle: String = "BAR",
-    terminalBufferSize: Int = 20000,
-    terminalTheme: String = "DEFAULT",
-    isLocalToolsEnabled: Boolean = false,
-    isLocalToolsInstalled: Boolean = false,
-    onLogout: () -> Unit = {},
-    onToggleModelEnabled: (String, Boolean) -> Unit,
-    onEnableAllModels: () -> Unit,
-    onRefreshQuotas: () -> Unit,
-    onSetContextWindowLimit: (Int) -> Unit = {},
-    onSetSummaryModelId: (String) -> Unit = {},
-    onSetChatFontScale: (Float) -> Unit = {},
-    /** Saves a new app text size and restarts the screen with it (Settings → Appearance → App text size). */
-    onApplyAppFontScale: (Float) -> Unit = {},
-    onSetThemeMode: (String) -> Unit = {},
-    onSaveServerUrls: (String, String) -> Unit = { _, _ -> },
-    onSaveTerminalPreferences: (Int, String, Int, String) -> Unit = { _, _, _, _ -> },
-    onToggleDevMode: (Boolean) -> Unit = {},
-    onToggleUseSshTerminal: (Boolean) -> Unit = {},
-    onSaveSshSettings: (String, Int, String, String) -> Unit = { _, _, _, _ -> },
-    onToggleLocalTools: (Boolean) -> Unit = {},
-    onInstallLocalTools: () -> Unit = {},
-    onOpenLocalTerminal: () -> Unit = {},
-    onResetLocalTools: () -> Unit = {},
-    mcpServers: List<ai.antigem.domain.model.McpServerState> = emptyList(),
-    isMcpLoading: Boolean = false,
-    isMcpRefreshing: Boolean = false,
-    refreshingMcpServer: String? = null,
-    mcpErrorMessage: String? = null,
-    mcpStatusMessage: String? = null,
-    onClearMcpStatus: () -> Unit = {},
-    onRefreshMcpServers: () -> Unit = {},
-    onRefreshMcpServer: (String) -> Unit = {},
-    onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
-    onSaveMcpServer: (ai.antigem.domain.model.McpServerSpec, String?) -> Unit = { _, _ -> },
-    onDeleteMcpServer: (String) -> Unit = {},
-    availableCascadePlugins: List<ai.antigem.data.remote.dto.AvailableCascadePluginDto> = emptyList(),
-    isCascadePluginsLoading: Boolean = false,
-    installingCascadePluginId: String? = null,
-    onSearchCascadePlugins: (String) -> Unit = {},
-    onInstallCascadePlugin: (ai.antigem.data.remote.dto.AvailableCascadePluginDto) -> Unit = {},
-    allSkills: List<ai.antigem.data.remote.dto.SkillDefinitionDto> = emptyList(),
-    isSkillsLoading: Boolean = false,
-    skillsFilterScope: String = "GLOBAL",
-    onSetSkillsFilterScope: (String) -> Unit = {},
-    onRefreshSkills: () -> Unit = {},
-    installedPlugins: List<ai.antigem.data.remote.dto.InstalledPluginDto> = emptyList(),
-    isInstalledPluginsLoading: Boolean = false,
-    onRefreshInstalledPlugins: () -> Unit = {},
-    googlePluginsCatalog: List<ai.antigem.data.remote.dto.BuildWithGooglePluginItemDto> = emptyList(),
-    isGooglePluginsLoading: Boolean = false,
-    installingGooglePluginId: String? = null,
-    deletingPluginId: String? = null,
-    onRefreshGooglePlugins: () -> Unit = {},
-    onInstallGooglePlugin: (String, String) -> Unit = { _, _ -> },
-    onDeletePlugin: (String, String) -> Unit = { _, _ -> },
-    pluginActionStatusMessage: String? = null,
-    pluginActionErrorMessage: String? = null,
-    onClearPluginStatus: () -> Unit = {},
-    floatingSwitcherOrientation: String = "VERTICAL",
-    floatingSwitcherItems: List<String> = AuthPreferences.DEFAULT_FLOATING_SWITCHER_ITEMS,
-    floatingSwitcherAutoCollapseSec: Int = 0,
-    onSetFloatingSwitcherOrientation: (String) -> Unit = {},
-    floatingSwitcherHandleIcon: String = "grid",
-    onSetFloatingSwitcherHandleIcon: (String) -> Unit = {},
-    onSetFloatingSwitcherItems: (List<String>) -> Unit = {},
-    onSetFloatingSwitcherAutoCollapseSec: (Int) -> Unit = {},
-    onResetFloatingSwitcherPosition: () -> Unit = {},
-    chatHeaderItems: List<String> = AuthPreferences.DEFAULT_CHAT_HEADER_ITEMS,
-    onSetChatHeaderItems: (List<String>) -> Unit = {},
-    commandAutoExecutionPolicy: String = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
-    commandSandboxEnabled: Boolean = false,
-    requireApprovalForFileEdits: Boolean = false,
-    defaultApprovalScope: String = "PERMISSION_SCOPE_ONCE",
-    groupAgentSteps: Boolean = true,
-    onToggleGroupAgentSteps: (Boolean) -> Unit = {},
-    groupStepsMin: Int = 2,
-    onSetGroupStepsMin: (Int) -> Unit = {},
-    showMessageStats: Boolean = true,
-    onToggleShowMessageStats: (Boolean) -> Unit = {},
-    globalSecuritySettings: ai.antigem.data.remote.AgyHubClient.GlobalUserSettings? = null,
-    globalSettingsError: String? = null,
-    isGlobalSettingsLoading: Boolean = false,
-    projectsList: List<ai.antigem.data.remote.AgyHubClient.ProjectItem> = emptyList(),
-    isProjectsLoading: Boolean = false,
-    onSetGlobalArtifactReviewMode: (String) -> Unit = {},
-    onSetGlobalSecurityPreset: (autoExec: String, fileAccess: String) -> Unit = { _, _ -> },
-    onSetGlobalCustomTerminalPolicy: (String) -> Unit = {},
-    onSetGlobalCustomFileAccessPolicy: (String) -> Unit = {},
-    onSetGlobalTerminalSandbox: (Boolean) -> Unit = {},
-    onSetProjectInheritGlobal: (ai.antigem.data.remote.AgyHubClient.ProjectItem) -> Unit = {},
-    onSetProjectPreset: (ai.antigem.data.remote.AgyHubClient.ProjectItem, autoExec: String, fileAccess: String) -> Unit = { _, _, _ -> },
-    onRefreshSecurityAndProjects: () -> Unit = {},
-    onSetCommandAutoExecutionPolicy: (String) -> Unit = {},
-    onSetCommandSandboxEnabled: (Boolean) -> Unit = {},
-    onSetRequireApprovalForFileEdits: (Boolean) -> Unit = {},
-    onSetDefaultApprovalScope: (String) -> Unit = {},
-    onAddPermissionRule: (action: String, pattern: String, decision: String) -> Unit = { _, _, _ -> },
-    onRemovePermissionRule: (rawRule: String) -> Unit = {},
-    onChangePermissionRuleDecision: (rawRule: String, newDecision: String) -> Unit = { _, _ -> },
-    isFloatingDiagnosticsEnabled: Boolean = false,
-    onToggleFloatingDiagnostics: (Boolean) -> Unit = {},
-    isNetworkInspectorEnabled: Boolean = false,
-    onToggleNetworkInspector: (Boolean) -> Unit = {},
-    isFloatingNetworkInspectorEnabled: Boolean = false,
-    onToggleFloatingNetworkInspector: (Boolean) -> Unit = {},
-    onOpenNetworkInspector: () -> Unit = {},
-    claude: ai.antigem.ui.claude.ClaudeSettingsDeps? = null,
-    initialClaudePage: ai.antigem.ui.claude.ClaudeSettingsPage? = null,
-    openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null,
-    /** Opens on this OpenCode page (e.g. OpenCode CLI from an Install button). */
-    initialOpenCodePage: ai.antigem.ui.opencode.OpenCodeSettingsPage? = null,
-    codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
-    /** Opens on this Codex page (e.g. Account & CLI from an Install button). */
-    initialCodexPage: ai.antigem.ui.codex.CodexSettingsPage? = null,
-    dsh: ai.antigem.data.agent.dsh.DshChatBackend? = null,
-    /** Opens on this DeepSeek Harness page (e.g. Install from the chat's setup card). */
-    initialDshPage: ai.antigem.ui.dsh.DshSettingsPage? = null,
-    /** fx: its provider settings (null: fx is off). */
-    fx: ai.antigem.data.agent.fx.FxChatBackend? = null,
-    /** Antigravity's status and Google account, for its Account & CLI page (null: Antigravity is off). */
-    agyStatus: ai.antigem.ui.agents.AgentStatusEntry? = null,
-    agyAuth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo = ai.antigem.data.remote.AgyHubClient.AgyAuthInfo(),
-    onAgySignOut: () -> Unit = {},
-    onAgyCancelSignIn: () -> Unit = {},
-    /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */
-    initialSection: SettingsSection? = null,
-    enabledAgents: Set<ai.antigem.domain.model.AgentKind> = setOf(ai.antigem.domain.model.AgentKind.AGY),
-    isApplyingAgents: Boolean = false,
-    onApplyAgents: (Set<ai.antigem.domain.model.AgentKind>) -> Unit = {},
-    /** Opens a project cloned from Settings → GitHub (the dialog closes itself). */
-    onOpenProject: (ProjectItem) -> Unit = {},
-    onDismiss: () -> Unit
+internal fun SettingsDialog(
+    deps: SettingsDeps,
+    navigator: SettingsNavigator
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var currentSection by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsSection.MAIN) }
-    // How this page was reached: Back walks it. A page deep-linked from the chat starts empty, so Back closes Settings.
-    var sectionBack by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<SettingsSection>()) }
-    fun openSection(section: SettingsSection) {
-        if (section == currentSection) return
-        sectionBack = sectionBack + currentSection
-        currentSection = section
-    }
-    fun resetSection(section: SettingsSection) {
-        sectionBack = emptyList()
-        currentSection = section
-    }
-    /** Goes back to [section], dropping the pages that were opened after it. */
-    fun returnToSection(section: SettingsSection) {
-        val i = sectionBack.indexOfLast { it == section }
-        sectionBack = if (i >= 0) sectionBack.take(i) else emptyList()
-        currentSection = section
-    }
-    // the Ubuntu chroot shown on its page (null: the one in use)
-    var chrootManagePath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var claudePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.claude.ClaudeSettingsPage.ACCOUNT) }
-    // Settings → Language → the texts of this language
-    var languageTextsId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.i18n.LanguageManager.currentId) }
-    var openCodePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.opencode.OpenCodeSettingsPage.SERVER) }
-    var codexPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.codex.CodexSettingsPage.ACCOUNT) }
-    var dshPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ai.antigem.ui.dsh.DshSettingsPage.SERVER) }
+    // The page, its back stack, the agent sub-pages, search and the leave guard live in SettingsNavigator
+    // (owned by the shell, saveable); this dialog only renders it.
+    fun openSection(section: SettingsSection) = navigator.openSection(section)
+    fun resetSection(section: SettingsSection) = navigator.resetSection(section)
+    fun returnToSection(section: SettingsSection) = navigator.returnToSection(section)
+    fun leave(go: () -> Unit) = navigator.leave(go)
+    fun closeSearch() = navigator.closeSearch()
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
-    // ...and Developer & Device keeps its expansion while a device tool page is open
-    var devSectionExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-
-    // ---- search: open over the pages; a result opens its page, and Back from there comes back to the results
-    var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // the field (text and cursor) and the results' scroll: kept here, as the search screen goes away while a result is open
     val searchState = ai.antigem.ui.settings.search.rememberSettingsSearchState()
-    // a result opened from search: its page, and the page search was opened from (see SearchReturn)
-    var searchReturn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<SearchReturn?>(null) }
     // Developer options (read once): their pages only while they are on
     remember(context) { ai.antigem.data.debug.DeveloperOptions.init(context) }
     val developerOn = ai.antigem.data.debug.DeveloperOptions.enabled
     // pages that can be opened now (an agent that is off has no pages)
     val searchAvailable: (SettingsSection) -> Boolean = { s ->
         when (s) {
-            SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> claude != null && ai.antigem.domain.model.AgentKind.CLAUDE in enabledAgents
-            SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> openCode != null && ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents
-            SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> codex != null && ai.antigem.domain.model.AgentKind.CODEX in enabledAgents
-            SettingsSection.DSH, SettingsSection.DSH_PAGE -> dsh != null && ai.antigem.domain.model.AgentKind.DSH in enabledAgents
-            SettingsSection.FX -> fx != null && ai.antigem.domain.model.AgentKind.FX in enabledAgents
-            SettingsSection.LOCAL -> ai.antigem.domain.model.AgentKind.LOCAL in enabledAgents
+            SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> deps.claude != null && ai.antigem.domain.model.AgentKind.CLAUDE in deps.enabledAgents
+            SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> deps.openCode != null && ai.antigem.domain.model.AgentKind.OPENCODE in deps.enabledAgents
+            SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> deps.codex != null && ai.antigem.domain.model.AgentKind.CODEX in deps.enabledAgents
+            SettingsSection.DSH, SettingsSection.DSH_PAGE -> deps.dsh != null && ai.antigem.domain.model.AgentKind.DSH in deps.enabledAgents
+            SettingsSection.FX -> deps.fx != null && ai.antigem.domain.model.AgentKind.FX in deps.enabledAgents
+            SettingsSection.LOCAL -> ai.antigem.domain.model.AgentKind.LOCAL in deps.enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
-            SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> ai.antigem.domain.model.AgentKind.AGY in enabledAgents
+            SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> ai.antigem.domain.model.AgentKind.AGY in deps.enabledAgents
             // Developer options and the pages in it only while they are on
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
             else -> true
         }
     }
-    LaunchedEffect(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage) {
+    LaunchedEffect(deps.initialSection, deps.initialClaudePage, deps.initialOpenCodePage, deps.initialCodexPage, deps.initialDshPage) {
         val destination = when {
-            initialOpenCodePage != null && openCode != null -> {
-                openCodePage = initialOpenCodePage
+            deps.initialOpenCodePage != null && deps.openCode != null -> {
+                navigator.openCodePage = deps.initialOpenCodePage
                 SettingsSection.OPENCODE_PAGE
             }
-            initialCodexPage != null && codex != null -> {
-                codexPage = initialCodexPage
+            deps.initialCodexPage != null && deps.codex != null -> {
+                navigator.codexPage = deps.initialCodexPage
                 SettingsSection.CODEX_PAGE
             }
-            initialDshPage != null && dsh != null -> {
-                dshPage = initialDshPage
+            deps.initialDshPage != null && deps.dsh != null -> {
+                navigator.dshPage = deps.initialDshPage
                 SettingsSection.DSH_PAGE
             }
-            initialSection != null -> initialSection
-            initialClaudePage != null && claude != null -> {
-                claudePage = initialClaudePage
+            deps.initialSection != null -> deps.initialSection
+            deps.initialClaudePage != null && deps.claude != null -> {
+                navigator.claudePage = deps.initialClaudePage
                 SettingsSection.CLAUDE_PAGE
             }
             else -> return@LaunchedEffect
         }
         if (searchAvailable(destination)) {
-            searchOpen = false
-            searchReturn = null
+            navigator.searchOpen = false
+            navigator.searchReturn = null
             resetSection(destination)
         }
     }
-    LaunchedEffect(enabledAgents, developerOn, currentSection) {
-        if (!searchAvailable(currentSection)) {
-            searchOpen = false
-            searchReturn = null
+    LaunchedEffect(deps.enabledAgents, developerOn, navigator.currentSection) {
+        if (!searchAvailable(navigator.currentSection)) {
+            navigator.searchOpen = false
+            navigator.searchReturn = null
             resetSection(SettingsSection.MAIN)
         }
     }
     // built off the main thread when Settings opens (a few ms), again for another language or other agents
     var searchIndex by remember { mutableStateOf<ai.antigem.ui.settings.search.SettingsSearchIndex?>(null) }
-    val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, enabledAgents, mcpNames, claude, openCode, codex, dsh, developerOn) {
+    val mcpNames = deps.mcpServers.map { it.name }
+    LaunchedEffect(ai.antigem.i18n.LanguageManager.currentId, ai.antigem.i18n.LanguageManager.version, deps.enabledAgents, mcpNames, deps.claude, deps.openCode, deps.codex, deps.dsh, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching {
                 val search = ai.antigem.ui.settings.search.SettingsSearchData
@@ -504,17 +312,11 @@ fun SettingsDialog(
         }
     }
 
-    // Where agents run has edits not saved yet: every way out of it (Back, the back arrow, Done, Manage) asks first
-    var serversUnsaved by remember { mutableStateOf(false) }
-    // the way out the user took, waiting for their answer to "Unsaved server settings"
-    var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
-    fun leave(go: () -> Unit) {
-        if (serversUnsaved && currentSection == SettingsSection.SERVERS) pendingLeave = go else go()
-    }
-    SettingsLeaveGuard { leave(it) }
-    pendingLeave?.let { go ->
+    // Where agents run has edits not saved yet: every way out of it (Back, the back arrow, Done, Manage) asks first.
+    // The guard lives in SettingsNavigator (see leave there); this is only its dialog.
+    navigator.pendingLeave?.let {
         AlertDialog(
-            onDismissRequest = { pendingLeave = null },
+            onDismissRequest = { navigator.keepEditing() },
             icon = { Icon(Icons.Outlined.Info, null, tint = ClaudeTerracotta, modifier = Modifier.size(28.dp)) },
             title = { Text(L.settings.serversSettings.unsavedServerSettings, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
             text = {
@@ -525,73 +327,30 @@ fun SettingsDialog(
             },
             confirmButton = {
                 Button(
-                    onClick = { pendingLeave = null },
+                    onClick = { navigator.keepEditing() },
                     colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
                     shape = RoundedCornerShape(8.dp)
                 ) { Text(L.settings.serversSettings.keepEditing, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 // leaving drops the page and its edits: the next visit shows the saved settings
-                TextButton(onClick = {
-                    pendingLeave = null
-                    serversUnsaved = false
-                    go()
-                }) { Text(L.settings.serversSettings.discardChanges, color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { navigator.discardAndLeave() }) {
+                    Text(L.settings.serversSettings.discardChanges, color = MaterialTheme.colorScheme.error)
+                }
             },
             shape = RoundedCornerShape(16.dp),
             containerColor = MaterialTheme.colorScheme.surface
         )
     }
 
-    /** Search closes. After a result, the page search was opened from comes back as it was, not the result's page. */
-    fun closeSearch() {
-        searchReturn?.let { r ->
-            claudePage = r.claudePage
-            openCodePage = r.openCodePage
-            codexPage = r.codexPage
-            dshPage = r.dshPage
-            currentSection = r.from
-        }
-        searchReturn = null
-        searchOpen = false
-    }
+    /** Back: the system's, or the top bar's arrow (the steps live in SettingsNavigator). */
+    fun goBack() = navigator.goBack(searchAvailable, deps.onDismiss)
 
-    /** Back: the system's, or the top bar's arrow. */
-    fun goBack() {
-        val r = searchReturn
-        when {
-            searchOpen -> closeSearch()
-            // a search result's page: back to the results (TalkBack goes back onto that result there)
-            r != null && r.page == currentSection -> leave {
-                searchReturn = r.copy(page = null)
-                ai.antigem.ui.settings.search.SettingsSearchNav.backToResults = true
-                searchOpen = true
-            }
-            // (a page opened from a result's page: Back walks to that page, then to the results; see the effect below)
-            else -> leave {
-                val stack = sectionBack
-                when {
-                    stack.isNotEmpty() -> {
-                        sectionBack = stack.dropLast(1)
-                        currentSection = stack.last()
-                    }
-                    // a deep-linked (or restored) page: Back walks up its parent chain instead of trapping the user
-                    currentSection != SettingsSection.MAIN -> {
-                        var up = currentSection.parent
-                        var hops = 0
-                        // a disabled/hidden parent is skipped; the chain always ends at MAIN (the enum's else branch)
-                        while (up != SettingsSection.MAIN && !searchAvailable(up) && hops++ < SettingsSection.entries.size) {
-                            up = up.parent
-                        }
-                        sectionBack = emptyList()
-                        currentSection = if (up == SettingsSection.MAIN || searchAvailable(up)) up else SettingsSection.MAIN
-                    }
-                    else -> {
-                        searchReturn = null
-                        onDismiss()
-                    }
-                }
-            }
+    // The unsaved-edits guard lives only while Settings is open, as the remember it replaced did.
+    DisposableEffect(Unit) {
+        onDispose {
+            navigator.serversUnsaved = false
+            navigator.pendingLeave = null
         }
     }
 
@@ -603,21 +362,21 @@ fun SettingsDialog(
 
     // app_mcp: which page the dialog shows, so app_screen, app_state and app_back can see it
     val appMcpSection = ai.antigem.data.app.AppUiState.settingsSection
-    LaunchedEffect(currentSection) { appMcpSection.value = currentSection.name.lowercase() }
+    LaunchedEffect(navigator.currentSection) { appMcpSection.value = navigator.currentSection.name.lowercase() }
     DisposableEffect(Unit) {
-        onDispose { if (appMcpSection.value == currentSection.name.lowercase()) appMcpSection.value = null }
+        onDispose { if (appMcpSection.value == navigator.currentSection.name.lowercase()) appMcpSection.value = null }
     }
 
     // a result's page left for a page Back doesn't lead from to it (a link to another part of Settings): the way back to
     // the results ends there
-    LaunchedEffect(currentSection) {
-        val page = searchReturn?.page ?: return@LaunchedEffect
+    LaunchedEffect(navigator.currentSection) {
+        val page = navigator.searchReturn?.page ?: return@LaunchedEffect
         // the real Back stack, not the static parent tree: a result can open a page whose parent is elsewhere
-        if (currentSection != page && page !in sectionBack) searchReturn = null
+        if (navigator.currentSection != page && page !in navigator.sectionBack) navigator.searchReturn = null
     }
     // search opened anew on a result's page (its search button, not Back): a new search, from that page
-    LaunchedEffect(searchOpen) {
-        if (searchOpen && searchReturn?.page != null) searchReturn = null
+    LaunchedEffect(navigator.searchOpen) {
+        if (navigator.searchOpen && navigator.searchReturn?.page != null) navigator.searchReturn = null
     }
 
     val searchTalkBackOn = ai.antigem.ui.components.rememberTalkBackOn()
@@ -627,12 +386,12 @@ fun SettingsDialog(
     fun openSearchResult(e: ai.antigem.ui.settings.search.SettingsIndexEntry) {
         leave {
             // the page search was opened from, as it is now (the first result's; later results keep it)
-            val from = searchReturn ?: SearchReturn(null, currentSection, claudePage, openCodePage, codexPage, dshPage)
+            val from = navigator.searchReturn ?: SearchReturn(null, navigator.currentSection, navigator.claudePage, navigator.openCodePage, navigator.codexPage, navigator.dshPage)
             when (e.section) {
-                SettingsSection.CLAUDE_PAGE -> e.page?.let { p -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { claudePage = it } }
-                SettingsSection.OPENCODE_PAGE -> e.page?.let { p -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { openCodePage = it } }
-                SettingsSection.CODEX_PAGE -> e.page?.let { p -> ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == p }?.let { codexPage = it } }
-                SettingsSection.DSH_PAGE -> e.page?.let { p -> ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { dshPage = it } }
+                SettingsSection.CLAUDE_PAGE -> e.page?.let { p -> ai.antigem.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { navigator.claudePage = it } }
+                SettingsSection.OPENCODE_PAGE -> e.page?.let { p -> ai.antigem.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { navigator.openCodePage = it } }
+                SettingsSection.CODEX_PAGE -> e.page?.let { p -> ai.antigem.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == p }?.let { navigator.codexPage = it } }
+                SettingsSection.DSH_PAGE -> e.page?.let { p -> ai.antigem.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { navigator.dshPage = it } }
                 else -> Unit
             }
             val nav = ai.antigem.ui.settings.search.SettingsSearchNav
@@ -648,9 +407,9 @@ fun SettingsDialog(
                     if (!moved) searchView.announceForAccessibility(pageTitle)
                 }, 400)
             }
-            searchOpen = false
-            currentSection = e.section
-            searchReturn = from.copy(page = e.section)
+            navigator.searchOpen = false
+            navigator.currentSection = e.section
+            navigator.searchReturn = from.copy(page = e.section)
         }
     }
     // a target whose row never showed (a long list that only builds what is on screen) doesn't wait for ever
@@ -682,20 +441,20 @@ fun SettingsDialog(
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                 // under the search screen: TalkBack can't wander into the page it covers
-                .then(if (searchOpen) Modifier.clearAndSetSemantics { } else Modifier)
+                .then(if (navigator.searchOpen) Modifier.clearAndSetSemantics { } else Modifier)
         ) {
             // Top App Bar
             TopAppBar(
                 title = {
                     // a Claude Code page names itself here (it has no header of its own)
-                    val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
-                    val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
-                    val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
-                    val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
+                    val isClaudePage = navigator.currentSection == SettingsSection.CLAUDE_PAGE && deps.claude != null
+                    val isOpenCodePage = navigator.currentSection == SettingsSection.OPENCODE_PAGE && deps.openCode != null
+                    val isCodexPage = navigator.currentSection == SettingsSection.CODEX_PAGE && deps.codex != null
+                    val isDshPage = navigator.currentSection == SettingsSection.DSH_PAGE && deps.dsh != null
                     Column {
                         Text(
-                            text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(claudePage.title) else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) dshPage.title else currentSection.title,
+                            text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(navigator.claudePage.title) else if (isOpenCodePage) "OpenCode · ${navigator.openCodePage.title}"
+                                else if (isCodexPage) "Codex · ${navigator.codexPage.title}" else if (isDshPage) navigator.dshPage.title else navigator.currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -706,10 +465,10 @@ fun SettingsDialog(
                                 Modifier.talkBackFocusMark(ai.antigem.ui.settings.search.SettingsSearchNav.PAGE_TITLE_MARK)
                             } else Modifier
                         )
-                        if (currentSection != SettingsSection.MAIN) {
+                        if (navigator.currentSection != SettingsSection.MAIN) {
                             Text(
-                                text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else currentSection.subtitle,
+                                text = if (isClaudePage) navigator.claudePage.subtitle else if (isOpenCodePage) navigator.openCodePage.subtitle
+                                    else if (isCodexPage) navigator.codexPage.subtitle else if (isDshPage) navigator.dshPage.subtitle else navigator.currentSection.subtitle,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 1,
@@ -729,12 +488,12 @@ fun SettingsDialog(
                 },
                 actions = {
                     // the main page has the search field itself
-                    if (currentSection != SettingsSection.MAIN) {
-                        IconButton(onClick = { searchOpen = true }) {
+                    if (navigator.currentSection != SettingsSection.MAIN) {
+                        IconButton(onClick = { navigator.searchOpen = true }) {
                             Icon(Icons.Outlined.Search, L.settings.search.searchSettings, tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    TextButton(onClick = { leave(onDismiss) }) {
+                    TextButton(onClick = { leave(deps.onDismiss) }) {
                         Text(
                             text = L.common.done,
                             color = ClaudeTerracotta,
@@ -755,7 +514,7 @@ fun SettingsDialog(
 
             // Animated Screen Content
             AnimatedContent(
-                targetState = currentSection,
+                targetState = navigator.currentSection,
                 transitionSpec = {
                     // back: to the page's parent, or further up (search closing onto the page it was opened from)
                     if (!initialState.leadsBackTo(targetState)) {
@@ -780,93 +539,95 @@ fun SettingsDialog(
                         openSection(SettingsSection.SERVERS)
                     }
                     SettingsSection.UBUNTU_CHROOT -> ai.antigem.ui.settings.chroot.ChrootManageScreen(
-                        path = chrootManagePath,
+                        path = navigator.chrootManagePath,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onOpenTerminal = {
-                            onOpenLocalTerminal()
-                            onDismiss()
+                            deps.onOpenLocalTerminal()
+                            deps.onDismiss()
                         },
                         onDeleted = {
-                            chrootManagePath = null
+                            navigator.chrootManagePath = null
                             returnToSection(SettingsSection.SERVERS)
                         }
                     )
                     SettingsSection.MAIN -> MainSettingsMenu(
-                        themeMode = themeMode,
-                        isServerOnline = isServerOnline,
-                        isBridgeOnline = isBridgeOnline,
-                        useSshTerminal = useSshTerminal,
-                        mcpServers = mcpServers,
-                        isFloatingDiagnosticsEnabled = isFloatingDiagnosticsEnabled,
-                        isLocalToolsInstalled = isLocalToolsInstalled,
+                        themeMode = deps.themeMode,
+                        isServerOnline = deps.isServerOnline,
+                        isBridgeOnline = deps.isBridgeOnline,
+                        useSshTerminal = deps.useSshTerminal,
+                        mcpServers = deps.mcpServers,
+                        isFloatingDiagnosticsEnabled = deps.isFloatingDiagnosticsEnabled,
+                        isLocalToolsInstalled = deps.isLocalToolsInstalled,
                         cardBg = cardBg,
                         scrollState = mainMenuScrollState,
-                        devSectionExpanded = devSectionExpanded,
-                        onToggleDevSection = { devSectionExpanded = !devSectionExpanded },
-                        enabledAgents = enabledAgents,
-                        claude = claude,
-                        openCode = openCode,
-                        codex = codex,
-                        dsh = dsh,
-                        fx = fx,
-                        onSearch = { searchOpen = true },
+                        devSectionExpanded = navigator.devSectionExpanded,
+                        onToggleDevSection = { navigator.devSectionExpanded = !navigator.devSectionExpanded },
+                        enabledAgents = deps.enabledAgents,
+                        claude = deps.claude,
+                        openCode = deps.openCode,
+                        codex = deps.codex,
+                        dsh = deps.dsh,
+                        fx = deps.fx,
+                        onSearch = { navigator.searchOpen = true },
                         onNavigate = { openSection(it) }
                     )
 
-                    SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { languageTextsId = it; openSection(SettingsSection.LANGUAGE_TEXTS) })
-                    SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(languageTextsId, onOpen = { languageTextsId = it })
+                    SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { navigator.languageTextsId = it; openSection(SettingsSection.LANGUAGE_TEXTS) })
+                    SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(navigator.languageTextsId, onOpen = { navigator.languageTextsId = it })
                     SettingsSection.THEMES -> ThemesSubScreen(
-                        themeMode = themeMode,
+                        themeMode = deps.themeMode,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onSetThemeMode = onSetThemeMode
+                        onSetThemeMode = deps.onSetThemeMode
                     )
 
                     SettingsSection.APPEARANCE -> AppearanceSubScreen(
-                        chatFontScale = chatFontScale,
-                        floatingSwitcherOrientation = floatingSwitcherOrientation,
-                        floatingSwitcherItems = floatingSwitcherItems,
-                        floatingSwitcherAutoCollapseSec = floatingSwitcherAutoCollapseSec,
+                        chatFontScale = deps.chatFontScale,
+                        floatingSwitcherOrientation = deps.floatingSwitcherOrientation,
+                        floatingSwitcherItems = deps.floatingSwitcherItems,
+                        floatingSwitcherAutoCollapseSec = deps.floatingSwitcherAutoCollapseSec,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onSetChatFontScale = onSetChatFontScale,
-                        onApplyAppFontScale = onApplyAppFontScale,
-                        onSetFloatingSwitcherOrientation = onSetFloatingSwitcherOrientation,
-                        floatingSwitcherHandleIcon = floatingSwitcherHandleIcon,
-                        onSetFloatingSwitcherHandleIcon = onSetFloatingSwitcherHandleIcon,
-                        onSetFloatingSwitcherItems = onSetFloatingSwitcherItems,
-                        onSetFloatingSwitcherAutoCollapseSec = onSetFloatingSwitcherAutoCollapseSec,
-                        onResetFloatingSwitcherPosition = onResetFloatingSwitcherPosition,
-                        chatHeaderItems = chatHeaderItems,
-                        onSetChatHeaderItems = onSetChatHeaderItems,
-                        groupAgentSteps = groupAgentSteps,
-                        onToggleGroupAgentSteps = onToggleGroupAgentSteps,
-                        groupStepsMin = groupStepsMin,
-                        onSetGroupStepsMin = onSetGroupStepsMin,
-                        showMessageStats = showMessageStats,
-                        onToggleShowMessageStats = onToggleShowMessageStats
+                        onSetChatFontScale = deps.onSetChatFontScale,
+                        onApplyAppFontScale = deps.onApplyAppFontScale,
+                        onSetFloatingSwitcherOrientation = deps.onSetFloatingSwitcherOrientation,
+                        floatingSwitcherHandleIcon = deps.floatingSwitcherHandleIcon,
+                        onSetFloatingSwitcherHandleIcon = deps.onSetFloatingSwitcherHandleIcon,
+                        onSetFloatingSwitcherItems = deps.onSetFloatingSwitcherItems,
+                        onSetFloatingSwitcherAutoCollapseSec = deps.onSetFloatingSwitcherAutoCollapseSec,
+                        onResetFloatingSwitcherPosition = deps.onResetFloatingSwitcherPosition,
+                        chatHeaderItems = deps.chatHeaderItems,
+                        onSetChatHeaderItems = deps.onSetChatHeaderItems,
+                        chatHeaderHidden = deps.chatHeaderHidden,
+                        onSetChatHeaderHidden = deps.onSetChatHeaderHidden,
+                        groupAgentSteps = deps.groupAgentSteps,
+                        onToggleGroupAgentSteps = deps.onToggleGroupAgentSteps,
+                        groupStepsMin = deps.groupStepsMin,
+                        onSetGroupStepsMin = deps.onSetGroupStepsMin,
+                        showMessageStats = deps.showMessageStats,
+                        onToggleShowMessageStats = deps.onToggleShowMessageStats
                     )
 
                     // a PC in use (Connect to PC): the form would show the PC's values, so it waits for the switch back
                     SettingsSection.SERVERS -> if (ai.antigem.data.pc.PcConnect.active() != null) {
                         ai.antigem.ui.pc.PcServersNotice(cardBg, cardBorder, onOpenConnectPc = { openSection(SettingsSection.CONNECT_PC) })
                     } else ServersSubScreen(
-                        currentHubUrl = agyHubUrl,
-                        currentBridgeUrl = agyBridgeHttpUrl,
-                        isServerOnline = isServerOnline,
-                        isBridgeOnline = isBridgeOnline,
+                        currentHubUrl = deps.agyHubUrl,
+                        currentBridgeUrl = deps.agyBridgeHttpUrl,
+                        isServerOnline = deps.isServerOnline,
+                        isBridgeOnline = deps.isBridgeOnline,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onSaveServerUrls = onSaveServerUrls,
-                        onInstallTermux = onInstallLocalTools,
+                        onSaveServerUrls = deps.onSaveServerUrls,
+                        onInstallTermux = deps.onInstallLocalTools,
                         onManageChroot = { path ->
                             leave {
-                                chrootManagePath = path
+                                navigator.chrootManagePath = path
                                 openSection(SettingsSection.UBUNTU_CHROOT)
                             }
                         },
-                        onUnsavedChanged = { serversUnsaved = it }
+                        onUnsavedChanged = { navigator.serversUnsaved = it }
                     )
 
                     SettingsSection.CONNECT_PC -> ai.antigem.ui.pc.ConnectPcScreen(cardBg = cardBg, cardBorder = cardBorder)
@@ -879,78 +640,78 @@ fun SettingsDialog(
                     SettingsSection.PROJECT_CHECKPOINTS -> ai.antigem.ui.checkpoint.ProjectCheckpointsScreen()
 
                     SettingsSection.MCP -> McpSubScreen(
-                        mcpServers = mcpServers,
-                        isLoading = isMcpLoading,
-                        isRefreshing = isMcpRefreshing,
-                        refreshingServerName = refreshingMcpServer,
-                        errorMessage = mcpErrorMessage,
-                        statusMessage = mcpStatusMessage,
-                        onClearStatus = onClearMcpStatus,
+                        mcpServers = deps.mcpServers,
+                        isLoading = deps.isMcpLoading,
+                        isRefreshing = deps.isMcpRefreshing,
+                        refreshingServerName = deps.refreshingMcpServer,
+                        errorMessage = deps.mcpErrorMessage,
+                        statusMessage = deps.mcpStatusMessage,
+                        onClearStatus = deps.onClearMcpStatus,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onRefreshAll = onRefreshMcpServers,
-                        onRefreshServer = onRefreshMcpServer,
-                        onToggleServer = onToggleMcpServer,
-                        onSaveServer = onSaveMcpServer,
-                        onDeleteServer = onDeleteMcpServer,
-                        availableCascadePlugins = availableCascadePlugins,
-                        isCascadePluginsLoading = isCascadePluginsLoading,
-                        installingCascadePluginId = installingCascadePluginId,
-                        onSearchCascadePlugins = onSearchCascadePlugins,
-                        onInstallCascadePlugin = onInstallCascadePlugin
+                        onRefreshAll = deps.onRefreshMcpServers,
+                        onRefreshServer = deps.onRefreshMcpServer,
+                        onToggleServer = deps.onToggleMcpServer,
+                        onSaveServer = deps.onSaveMcpServer,
+                        onDeleteServer = deps.onDeleteMcpServer,
+                        availableCascadePlugins = deps.availableCascadePlugins,
+                        isCascadePluginsLoading = deps.isCascadePluginsLoading,
+                        installingCascadePluginId = deps.installingCascadePluginId,
+                        onSearchCascadePlugins = deps.onSearchCascadePlugins,
+                        onInstallCascadePlugin = deps.onInstallCascadePlugin
                     )
 
                     SettingsSection.SKILLS_PLUGINS -> SkillsAndPluginsSubScreen(
-                        skills = allSkills,
-                        isSkillsLoading = isSkillsLoading,
-                        skillsFilterScope = skillsFilterScope,
-                        onSetSkillsFilterScope = onSetSkillsFilterScope,
-                        onRefreshSkills = onRefreshSkills,
-                        installedPlugins = installedPlugins,
-                        isInstalledPluginsLoading = isInstalledPluginsLoading,
-                        onRefreshInstalledPlugins = onRefreshInstalledPlugins,
-                        googlePlugins = googlePluginsCatalog,
-                        isGooglePluginsLoading = isGooglePluginsLoading,
-                        installingGooglePluginId = installingGooglePluginId,
-                        deletingPluginId = deletingPluginId,
-                        onRefreshGooglePlugins = onRefreshGooglePlugins,
-                        onInstallGooglePlugin = onInstallGooglePlugin,
-                        onDeletePlugin = onDeletePlugin,
-                        statusMessage = pluginActionStatusMessage,
-                        errorMessage = pluginActionErrorMessage,
-                        onClearStatus = onClearPluginStatus,
+                        skills = deps.allSkills,
+                        isSkillsLoading = deps.isSkillsLoading,
+                        skillsFilterScope = deps.skillsFilterScope,
+                        onSetSkillsFilterScope = deps.onSetSkillsFilterScope,
+                        onRefreshSkills = deps.onRefreshSkills,
+                        installedPlugins = deps.installedPlugins,
+                        isInstalledPluginsLoading = deps.isInstalledPluginsLoading,
+                        onRefreshInstalledPlugins = deps.onRefreshInstalledPlugins,
+                        googlePlugins = deps.googlePluginsCatalog,
+                        isGooglePluginsLoading = deps.isGooglePluginsLoading,
+                        installingGooglePluginId = deps.installingGooglePluginId,
+                        deletingPluginId = deps.deletingPluginId,
+                        onRefreshGooglePlugins = deps.onRefreshGooglePlugins,
+                        onInstallGooglePlugin = deps.onInstallGooglePlugin,
+                        onDeletePlugin = deps.onDeletePlugin,
+                        statusMessage = deps.pluginActionStatusMessage,
+                        errorMessage = deps.pluginActionErrorMessage,
+                        onClearStatus = deps.onClearPluginStatus,
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
 
 
                     SettingsSection.TERMINAL -> TerminalSubScreen(
-                        useSshTerminal = useSshTerminal,
-                        sshHost = sshHost,
-                        sshPort = sshPort,
-                        sshUser = sshUser,
-                        sshPass = sshPass,
-                        isLocalToolsEnabled = isLocalToolsEnabled,
-                        isLocalToolsInstalled = isLocalToolsInstalled,
-                        terminalFontSize = terminalFontSize,
-                        terminalCursorStyle = terminalCursorStyle,
-                        terminalBufferSize = terminalBufferSize,
-                        terminalTheme = terminalTheme,
+                        useSshTerminal = deps.useSshTerminal,
+                        sshHost = deps.sshHost,
+                        sshPort = deps.sshPort,
+                        sshUser = deps.sshUser,
+                        sshPass = deps.sshPass,
+                        isLocalToolsEnabled = deps.isLocalToolsEnabled,
+                        isLocalToolsInstalled = deps.isLocalToolsInstalled,
+                        terminalFontSize = deps.terminalFontSize,
+                        terminalCursorStyle = deps.terminalCursorStyle,
+                        terminalBufferSize = deps.terminalBufferSize,
+                        terminalTheme = deps.terminalTheme,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onToggleUseSshTerminal = onToggleUseSshTerminal,
-                        onSaveSshSettings = onSaveSshSettings,
-                        onToggleLocalTools = onToggleLocalTools,
-                        onInstallLocalTools = onInstallLocalTools,
-                        onResetLocalTools = onResetLocalTools,
-                        onSaveTerminalPreferences = onSaveTerminalPreferences,
-                        onOpenLocalTerminal = onOpenLocalTerminal,
+                        onToggleUseSshTerminal = deps.onToggleUseSshTerminal,
+                        onSaveSshSettings = deps.onSaveSshSettings,
+                        onToggleLocalTools = deps.onToggleLocalTools,
+                        onInstallLocalTools = deps.onInstallLocalTools,
+                        onResetLocalTools = deps.onResetLocalTools,
+                        onSaveTerminalPreferences = deps.onSaveTerminalPreferences,
+                        onOpenLocalTerminal = deps.onOpenLocalTerminal,
                         onOpenRuntime = { openSection(SettingsSection.SERVERS) }
                     )
 
                     SettingsSection.BACKUPS -> BackupsSubScreen(
-                        isServerOnline = isServerOnline,
-                        isBridgeOnline = isBridgeOnline,
+                        isServerOnline = deps.isServerOnline,
+                        isBridgeOnline = deps.isBridgeOnline,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onStopServer = {
@@ -964,50 +725,50 @@ fun SettingsDialog(
                     )
 
                     SettingsSection.COMMANDS -> CommandsSubScreen(
-                        commandAutoExecutionPolicy = commandAutoExecutionPolicy,
-                        commandSandboxEnabled = commandSandboxEnabled,
-                        requireApprovalForFileEdits = requireApprovalForFileEdits,
-                        defaultApprovalScope = defaultApprovalScope,
-                        globalSecuritySettings = globalSecuritySettings,
-                        globalSettingsError = globalSettingsError,
-                        isGlobalSettingsLoading = isGlobalSettingsLoading,
-                        projectsList = projectsList,
-                        isProjectsLoading = isProjectsLoading,
+                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
+                        commandSandboxEnabled = deps.commandSandboxEnabled,
+                        requireApprovalForFileEdits = deps.requireApprovalForFileEdits,
+                        defaultApprovalScope = deps.defaultApprovalScope,
+                        globalSecuritySettings = deps.globalSecuritySettings,
+                        globalSettingsError = deps.globalSettingsError,
+                        isGlobalSettingsLoading = deps.isGlobalSettingsLoading,
+                        projectsList = deps.projectsList,
+                        isProjectsLoading = deps.isProjectsLoading,
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onSetGlobalArtifactReviewMode = onSetGlobalArtifactReviewMode,
-                        onSetGlobalSecurityPreset = onSetGlobalSecurityPreset,
-                        onSetGlobalCustomTerminalPolicy = onSetGlobalCustomTerminalPolicy,
-                        onSetGlobalCustomFileAccessPolicy = onSetGlobalCustomFileAccessPolicy,
-                        onSetGlobalTerminalSandbox = onSetGlobalTerminalSandbox,
-                        onSetProjectInheritGlobal = onSetProjectInheritGlobal,
-                        onSetProjectPreset = onSetProjectPreset,
-                        onRefreshSecurityAndProjects = onRefreshSecurityAndProjects,
-                        onSetCommandAutoExecutionPolicy = onSetCommandAutoExecutionPolicy,
-                        onSetCommandSandboxEnabled = onSetCommandSandboxEnabled,
-                        onSetRequireApprovalForFileEdits = onSetRequireApprovalForFileEdits,
-                        onSetDefaultApprovalScope = onSetDefaultApprovalScope,
-                        onAddPermissionRule = onAddPermissionRule,
-                        onRemovePermissionRule = onRemovePermissionRule,
-                        onChangePermissionRuleDecision = onChangePermissionRuleDecision
+                        onSetGlobalArtifactReviewMode = deps.onSetGlobalArtifactReviewMode,
+                        onSetGlobalSecurityPreset = deps.onSetGlobalSecurityPreset,
+                        onSetGlobalCustomTerminalPolicy = deps.onSetGlobalCustomTerminalPolicy,
+                        onSetGlobalCustomFileAccessPolicy = deps.onSetGlobalCustomFileAccessPolicy,
+                        onSetGlobalTerminalSandbox = deps.onSetGlobalTerminalSandbox,
+                        onSetProjectInheritGlobal = deps.onSetProjectInheritGlobal,
+                        onSetProjectPreset = deps.onSetProjectPreset,
+                        onRefreshSecurityAndProjects = deps.onRefreshSecurityAndProjects,
+                        onSetCommandAutoExecutionPolicy = deps.onSetCommandAutoExecutionPolicy,
+                        onSetCommandSandboxEnabled = deps.onSetCommandSandboxEnabled,
+                        onSetRequireApprovalForFileEdits = deps.onSetRequireApprovalForFileEdits,
+                        onSetDefaultApprovalScope = deps.onSetDefaultApprovalScope,
+                        onAddPermissionRule = deps.onAddPermissionRule,
+                        onRemovePermissionRule = deps.onRemovePermissionRule,
+                        onChangePermissionRuleDecision = deps.onChangePermissionRuleDecision
                     )
 
                     SettingsSection.DIAGNOSTICS -> DiagnosticsSubScreen(
-                        isFloatingDiagnosticsEnabled = isFloatingDiagnosticsEnabled,
-                        onToggleFloatingDiagnostics = onToggleFloatingDiagnostics,
-                        isNetworkInspectorEnabled = isNetworkInspectorEnabled,
-                        onToggleNetworkInspector = onToggleNetworkInspector,
-                        isFloatingNetworkInspectorEnabled = isFloatingNetworkInspectorEnabled,
-                        onToggleFloatingNetworkInspector = onToggleFloatingNetworkInspector,
-                        onOpenNetworkInspector = onOpenNetworkInspector,
+                        isFloatingDiagnosticsEnabled = deps.isFloatingDiagnosticsEnabled,
+                        onToggleFloatingDiagnostics = deps.onToggleFloatingDiagnostics,
+                        isNetworkInspectorEnabled = deps.isNetworkInspectorEnabled,
+                        onToggleNetworkInspector = deps.onToggleNetworkInspector,
+                        isFloatingNetworkInspectorEnabled = deps.isFloatingNetworkInspectorEnabled,
+                        onToggleFloatingNetworkInspector = deps.onToggleFloatingNetworkInspector,
+                        onOpenNetworkInspector = deps.onOpenNetworkInspector,
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
 
                     SettingsSection.AGENTS -> ai.antigem.ui.agents.AgentsSettingsPage(
-                        enabled = enabledAgents,
-                        isApplying = isApplyingAgents,
-                        onApply = onApplyAgents,
+                        enabled = deps.enabledAgents,
+                        isApplying = deps.isApplyingAgents,
+                        onApply = deps.onApplyAgents,
                         onOpenGlobalContext = { openSection(SettingsSection.GLOBAL_CONTEXT) },
                         onOpenAgentMemory = { openSection(SettingsSection.AGENT_MEMORY) }
                     )
@@ -1020,16 +781,16 @@ fun SettingsDialog(
                         vm = ai.antigem.ui.chat.ChatViewModelHolder.get(androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application),
                         modifier = Modifier.fillMaxSize(),
                         // Settings closes and the Teams page (the one in the page overview) opens
-                        onOpenTeams = { leave { ai.antigem.ui.teams.TeamsNav.open(); onDismiss() } }
+                        onOpenTeams = { leave { ai.antigem.ui.teams.TeamsNav.open(); deps.onDismiss() } }
                     )
                     SettingsSection.MEMBERS -> ai.antigem.ui.teams.MembersSettingsPage(
                         vm = ai.antigem.ui.chat.ChatViewModelHolder.get(androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application)
                     )
                     SettingsSection.ANTIGRAVITY -> AntigravitySettingsMenu(
-                        mcpServers = mcpServers,
-                        allSkills = allSkills,
-                        installedPlugins = installedPlugins,
-                        commandAutoExecutionPolicy = commandAutoExecutionPolicy,
+                        mcpServers = deps.mcpServers,
+                        allSkills = deps.allSkills,
+                        installedPlugins = deps.installedPlugins,
+                        commandAutoExecutionPolicy = deps.commandAutoExecutionPolicy,
                         cardBg = cardBg,
                         onNavigate = { openSection(it) }
                     )
@@ -1038,8 +799,8 @@ fun SettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ai.antigem.ui.agents.AgyCliCard()
-                        ai.antigem.ui.agents.AgyAccountCard(agyStatus, agyAuth, onAgySignOut, onAgyCancelSignIn)
-                        ai.antigem.ui.agents.AgyAccountsCard(agyStatus, agyAuth)
+                        ai.antigem.ui.agents.AgyAccountCard(deps.agyStatus, deps.agyAuth, deps.onAgySignOut, deps.onAgyCancelSignIn)
+                        ai.antigem.ui.agents.AgyAccountsCard(deps.agyStatus, deps.agyAuth)
                         ai.antigem.ui.agents.AgyHubConnectionCard()
                         ai.antigem.ui.agents.AgyBrowserAccessCard()
                     }
@@ -1063,38 +824,38 @@ fun SettingsDialog(
                     ) {
                         ai.antigem.ui.files.FilePickerSettingsCard()
                     }
-                    SettingsSection.CLAUDE -> if (claude != null) {
-                        ai.antigem.ui.claude.ClaudeSettingsGroup(claude, cardBg) { page ->
-                            claudePage = page
+                    SettingsSection.CLAUDE -> if (deps.claude != null) {
+                        ai.antigem.ui.claude.ClaudeSettingsGroup(deps.claude, cardBg) { page ->
+                            navigator.claudePage = page
                             openSection(SettingsSection.CLAUDE_PAGE)
                         }
                     }
-                    SettingsSection.OPENCODE -> if (openCode != null) {
-                        ai.antigem.ui.opencode.OpenCodeSettingsGroup(openCode, cardBg) { page ->
-                            openCodePage = page
+                    SettingsSection.OPENCODE -> if (deps.openCode != null) {
+                        ai.antigem.ui.opencode.OpenCodeSettingsGroup(deps.openCode, cardBg) { page ->
+                            navigator.openCodePage = page
                             openSection(SettingsSection.OPENCODE_PAGE)
                         }
                     }
-                    SettingsSection.CODEX -> if (codex != null) {
-                        ai.antigem.ui.codex.CodexSettingsGroup(codex, cardBg) { page ->
-                            codexPage = page
+                    SettingsSection.CODEX -> if (deps.codex != null) {
+                        ai.antigem.ui.codex.CodexSettingsGroup(deps.codex, cardBg) { page ->
+                            navigator.codexPage = page
                             openSection(SettingsSection.CODEX_PAGE)
                         }
                     }
-                    SettingsSection.CODEX_PAGE -> if (codex != null) {
-                        ai.antigem.ui.codex.CodexSettingsScreen(codex, codexPage)
+                    SettingsSection.CODEX_PAGE -> if (deps.codex != null) {
+                        ai.antigem.ui.codex.CodexSettingsScreen(deps.codex, navigator.codexPage)
                     }
-                    SettingsSection.DSH -> if (dsh != null) {
-                        ai.antigem.ui.dsh.DshSettingsGroup(dsh, cardBg) { page ->
-                            dshPage = page
-                            currentSection = SettingsSection.DSH_PAGE
+                    SettingsSection.DSH -> if (deps.dsh != null) {
+                        ai.antigem.ui.dsh.DshSettingsGroup(deps.dsh, cardBg) { page ->
+                            navigator.dshPage = page
+                            navigator.currentSection = SettingsSection.DSH_PAGE
                         }
                     }
-                    SettingsSection.DSH_PAGE -> if (dsh != null) {
-                        ai.antigem.ui.dsh.DshSettingsScreen(dsh, dshPage)
+                    SettingsSection.DSH_PAGE -> if (deps.dsh != null) {
+                        ai.antigem.ui.dsh.DshSettingsScreen(deps.dsh, navigator.dshPage)
                     }
-                    SettingsSection.FX -> if (fx != null) {
-                        ai.antigem.ui.fx.FxSettingsScreen(fx)
+                    SettingsSection.FX -> if (deps.fx != null) {
+                        ai.antigem.ui.fx.FxSettingsScreen(deps.fx)
                     }
                     SettingsSection.UNIFIED_REGISTRY -> {
                         val appContext = LocalContext.current.applicationContext
@@ -1106,18 +867,18 @@ fun SettingsDialog(
                         }
                         UnifiedRegistryScreen(registryPrefs)
                     }
-                    SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
-                        ai.antigem.ui.opencode.OpenCodeSettingsScreen(openCode, openCodePage)
+                    SettingsSection.OPENCODE_PAGE -> if (deps.openCode != null) {
+                        ai.antigem.ui.opencode.OpenCodeSettingsScreen(deps.openCode, navigator.openCodePage)
                     }
-                    SettingsSection.CLAUDE_PAGE -> if (claude != null) {
-                        ai.antigem.ui.claude.ClaudeSettingsScreen(claude, claudePage) { returnToSection(SettingsSection.CLAUDE) }
+                    SettingsSection.CLAUDE_PAGE -> if (deps.claude != null) {
+                        ai.antigem.ui.claude.ClaudeSettingsScreen(deps.claude, navigator.claudePage) { returnToSection(SettingsSection.CLAUDE) }
                     }
                     SettingsSection.GITHUB -> GitHubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onOpenProject = { project ->
-                            onOpenProject(project)
-                            onDismiss()
+                            deps.onOpenProject(project)
+                            deps.onDismiss()
                         }
                     )
                     SettingsSection.ADB_CONNECT -> AdbConnectScreen(
@@ -1154,11 +915,11 @@ fun SettingsDialog(
                     SettingsSection.DEVELOPER -> DeveloperOptionsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        hudOn = isFloatingDiagnosticsEnabled,
+                        hudOn = deps.isFloatingDiagnosticsEnabled,
                         onNavigate = { openSection(it) },
                         // turned off: the page is gone, back to the main list
                         onTurnedOff = { resetSection(SettingsSection.MAIN) },
-                        onCloseSettings = onDismiss
+                        onCloseSettings = deps.onDismiss
                     )
                     SettingsSection.DEV_LOGS -> DeveloperLogScreen(cardBg = cardBg, cardBorder = cardBorder)
                     SettingsSection.DEV_RUNTIME -> DeveloperRuntimeScreen(cardBg = cardBg, cardBorder = cardBorder)
@@ -1172,7 +933,7 @@ fun SettingsDialog(
         }
         // search over the pages (they stay as they were underneath, so Back from a result finds them unchanged)
         AnimatedVisibility(
-            visible = searchOpen,
+            visible = navigator.searchOpen,
             enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 24 },
             exit = fadeOut(tween(140)),
         ) {
@@ -2149,6 +1910,8 @@ private fun AppearanceSubScreen(
     onResetFloatingSwitcherPosition: () -> Unit,
     chatHeaderItems: List<String>,
     onSetChatHeaderItems: (List<String>) -> Unit,
+    chatHeaderHidden: Boolean,
+    onSetChatHeaderHidden: (Boolean) -> Unit,
     groupAgentSteps: Boolean,
     onToggleGroupAgentSteps: (Boolean) -> Unit,
     groupStepsMin: Int,
@@ -2579,9 +2342,11 @@ private fun AppearanceSubScreen(
         // Chat Header Icons Card: shortcut buttons in the chat's top bar, next to the project
         ChatHeaderIconsCard(
             items = chatHeaderItems,
+            hidden = chatHeaderHidden,
             cardBg = cardBg,
             cardBorder = cardBorder,
-            onSetItems = onSetChatHeaderItems
+            onSetItems = onSetChatHeaderItems,
+            onSetHidden = onSetChatHeaderHidden
         )
 
         // Floating App Switcher Card
@@ -2817,599 +2582,143 @@ private fun AppearanceSubScreen(
                 val currentItems = if ("settings" in visibleItems) visibleItems else visibleItems + "settings"
                 val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
 
-                displayedList.forEach { itemId ->
-                    val isEnabled = currentItems.contains(itemId)
-                    val itemLabel = when (itemId) {
-                        "chat" -> L.common.chat
-                        "settings" -> L.common.settings
-                        "ide" -> L.settings.dialog.ideCodeEditor
-                        "terminal" -> L.common.terminal
-                        "browser" -> L.settings.dialog.webBrowser
-                        "notes" -> L.common.notesToDos
-                        "files" -> L.settings.dialog.filesFileExplorer
-                        "run" -> L.settings.dialog.runBuildRunCommands
-                        "private" -> L.privateSpace.settings.switcherLabel
-                        "teams" -> L.common.teams
-                        else -> itemId
-                    }
-                    val itemIcon = when (itemId) {
-                        "chat" -> Icons.Outlined.ChatBubbleOutline
-                        "settings" -> Icons.Outlined.Settings
-                        "ide" -> Icons.Outlined.Code
-                        "terminal" -> Icons.Outlined.Terminal
-                        "browser" -> Icons.Outlined.Language
-                        "notes" -> Icons.Outlined.EditNote
-                        "files" -> Icons.Outlined.FolderOpen
-                        "run" -> Icons.Outlined.PlayCircle
-                        "private" -> Icons.Outlined.Shield
-                        "teams" -> Icons.Outlined.Groups
-                        else -> Icons.Outlined.ChatBubbleOutline
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            val onToggleSwitcherItem: (Boolean) -> Unit = { checked ->
-                                val updated = if (checked) {
-                                    currentItems + itemId
-                                } else {
-                                    if (currentItems.size > 1) currentItems.filter { it != itemId } else currentItems
-                                }
-                                onSetFloatingSwitcherItems(updated)
-                            }
-                            val canToggle = itemId != "settings"
-                            val toggleModifier = if (canToggle) {
-                                Modifier.toggleRowSemantics(isEnabled, onToggleSwitcherItem, role = Role.Checkbox)
-                            } else Modifier
-                            Row(toggleModifier, verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = isEnabled,
-                                    enabled = canToggle,
-                                    onCheckedChange = onToggleSwitcherItem,
-                                    colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
-                                    modifier = Modifier.size(24.dp).mergedIntoRow()
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(itemIcon, contentDescription = null, tint = if (isEnabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = itemLabel,
-                                    fontSize = 12.sp,
-                                    color = if (isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                )
-                            }
-
-                            if (isEnabled) {
-                                val itemOrderIndex = currentItems.indexOf(itemId)
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    IconButton(
-                                        onClick = {
-                                            if (itemOrderIndex > 0) {
-                                                val copy = currentItems.toMutableList()
-                                                val temp = copy[itemOrderIndex]
-                                                copy[itemOrderIndex] = copy[itemOrderIndex - 1]
-                                                copy[itemOrderIndex - 1] = temp
-                                                onSetFloatingSwitcherItems(copy)
-                                            }
-                                        },
-                                        enabled = itemOrderIndex > 0,
-                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.ExpandLess, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (itemOrderIndex < currentItems.size - 1) {
-                                                val copy = currentItems.toMutableList()
-                                                val temp = copy[itemOrderIndex]
-                                                copy[itemOrderIndex] = copy[itemOrderIndex + 1]
-                                                copy[itemOrderIndex + 1] = temp
-                                                onSetFloatingSwitcherItems(copy)
-                                            }
-                                        },
-                                        enabled = itemOrderIndex < currentItems.size - 1,
-                                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.ExpandMore, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Reset Position Button
-                OutlinedButton(
-                    onClick = onResetFloatingSwitcherPosition,
-                    modifier = Modifier.searchableSetting(
-                        SettingsSection.APPEARANCE, L.settings.dialog.resetScreenPositionToRightCenter, keywords = "switcher pill move back"
-                    ).fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta)
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(L.settings.dialog.resetScreenPositionToRightCenter, fontSize = 12.sp)
-                }
-            }
-        }
-
-        // Standalone Terminal Launcher Icon & Style Settings (PackageManager as source of truth)
-        val context = LocalContext.current
-        val authPrefs = remember(context) { ai.antigem.data.preferences.AuthPreferences(context) }
-        var isTerminalLauncherEnabled by remember(context) {
-            mutableStateOf(ai.antigem.data.preferences.TerminalLauncherManager.isLauncherEnabled(context))
-        }
-        var terminalLauncherStyle by remember(context) {
-            mutableStateOf(ai.antigem.data.preferences.TerminalLauncherManager.getLauncherStyle(context))
-        }
-        val coroutineScope = rememberCoroutineScope()
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                val onToggleTerminalLauncher: (Boolean) -> Unit = { enable ->
-                    isTerminalLauncherEnabled = enable
-                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                        context = context,
-                        enabled = enable,
-                        style = terminalLauncherStyle
-                    )
-                    coroutineScope.launch {
-                        authPrefs.setTerminalLauncherEnabled(enable)
-                    }
-                }
-                Row(
-                    modifier = Modifier.searchableSetting(
-                        SettingsSection.APPEARANCE, L.settings.dialog.separateTerminalAppIcon, hint = L.settings.dialog.showADedicatedTerminalIconOn,
-                        keywords = "launcher home shortcut antiterm"
-                    ).fillMaxWidth().toggleRowSemantics(isTerminalLauncherEnabled, onToggleTerminalLauncher),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = L.settings.dialog.separateTerminalAppIcon,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = L.settings.dialog.showADedicatedTerminalIconOn,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Switch(
-                        checked = isTerminalLauncherEnabled,
-                        modifier = Modifier.mergedIntoRow(),
-                        onCheckedChange = onToggleTerminalLauncher,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
-                        )
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = isTerminalLauncherEnabled,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                    ) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-                        )
-
-                        Text(
-                            text = L.settings.dialog.launcherIconNameStyle,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                            modifier = Modifier.searchableSetting(
-                                SettingsSection.APPEARANCE, L.settings.dialog.launcherIconNameStyle, keywords = "antiterm termux terminal classic"
-                            ).padding(bottom = 8.dp)
-                        )
-
-                        // Option 1: AntiTerm
-                        val isAntiTerm = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isAntiTerm) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isAntiTerm) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = isAntiTerm, role = Role.RadioButton) {
-                                    terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                        context = context,
-                                        enabled = true,
-                                        style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                    )
-                                    coroutineScope.launch {
-                                        authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ai.antigem.ui.components.AppIconImage(
-                                        contentDescription = "AntiTerm",
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "AntiTerm",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = L.settings.dialog.modernAntigemStyledIconName,
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
-                                }
-
-                                RadioButton(
-                                    selected = isAntiTerm,
-                                    modifier = Modifier.mergedIntoRow(),
-                                    onClick = {
-                                        terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                        ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                            context = context,
-                                            enabled = true,
-                                            style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                        )
-                                        coroutineScope.launch {
-                                            authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
-                                        }
-                                    },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Option 2: Termux Classic
-                        val isTermux = terminalLauncherStyle == ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isTermux) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isTermux) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(selected = isTermux, role = Role.RadioButton) {
-                                    terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                    ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                        context = context,
-                                        enabled = true,
-                                        style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                    )
-                                    coroutineScope.launch {
-                                        authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black)
-                                        .padding(3.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    androidx.compose.foundation.Image(
-                                        painter = androidx.compose.ui.res.painterResource(id = ai.antigem.R.drawable.ic_termux_foreground),
-                                        contentDescription = L.common.termux,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = L.common.termux,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = L.settings.dialog.classicPromptIconName,
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
-                                }
-
-                                RadioButton(
-                                    selected = isTermux,
-                                    modifier = Modifier.mergedIntoRow(),
-                                    onClick = {
-                                        terminalLauncherStyle = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                        ai.antigem.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                            context = context,
-                                            enabled = true,
-                                            style = ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                        )
-                                        coroutineScope.launch {
-                                            authPrefs.setTerminalLauncherStyle(ai.antigem.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
-                                        }
-                                    },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ==========================================
-// SUB-SCREEN 3: MCP SERVERS & TOOLS SETTINGS
-// ==========================================
-private data class McpPreset(
-    val name: String,
-    val subtitle: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val accent: Color,
-    val spec: ai.antigem.domain.model.McpServerSpec?,
-    val added: Boolean = false,
-    /** A built-in single-server Kirino preset: folded under "Individual Kirino servers". */
-    val individual: Boolean = false
-)
-
-/** One preset in the MCP screens' grid (also used by the Claude CLI MCP settings). */
-@Composable
-internal fun McpPresetTile(
-    name: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accent: Color,
-    added: Boolean,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    addedLabel: String = L.settings.dialog.addedTapToEdit,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, if (added) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-        modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
-            }
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        name,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (added) {
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.CheckCircle, contentDescription = L.common.added, tint = QuotaGreen, modifier = Modifier.size(13.dp))
-                    }
-                }
-                Text(
-                    if (added) addedLabel else subtitle,
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                SectionLabel(L.settings.dialog.inTheBar, currentItems.size)
+            currentItems.forEachIndexed { index, itemId ->
+                HeaderItemRow(
+                    icon = itemIcon(itemId),
+                    label = itemLabel(itemId),
+                    enabled = true,
+                    canUp = index > 0,
+                    canDown = index < currentItems.lastIndex,
+                    onUp = { moveHeaderItem(currentItems, index, index - 1, onSetItems) },
+                    onDown = { moveHeaderItem(currentItems, index, index + 1, onSetItems) },
+                    onRemove = { onSetItems(currentItems - itemId) }
                 )
             }
-        }
-    }
-}
-
-/** Picks which shortcut icons the chat's top bar shows (none is fine) and their order, like the floating switcher. */
-@Composable
-private fun ChatHeaderIconsCard(
-    items: List<String>,
-    cardBg: Color,
-    cardBorder: BorderStroke,
-    onSetItems: (List<String>) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cardBg,
-        border = cardBorder,
-        modifier = Modifier.searchableSetting(
-            SettingsSection.APPEARANCE, L.settings.dialog.chatHeaderIcons, hint = L.settings.dialog.shortcutButtonsInTheChatsTop,
-            keywords = "top bar toolbar buttons shortcuts core panel right sidebar"
-        ).fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = L.settings.dialog.chatHeaderIcons,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = L.settings.dialog.shortcutButtonsInTheChatsTop,
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more", "core")
-            val currentItems = items.filter { it in allAvailable }
-            val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
-
-            displayedList.forEach { itemId ->
-                val isEnabled = currentItems.contains(itemId)
-                val itemLabel = when (itemId) {
-                    "newchat" -> L.settings.dialog.newChat
-                    "ide" -> L.settings.dialog.ideCodeEditor
-                    "terminal" -> L.common.terminal
-                    "browser" -> L.settings.dialog.webBrowser
-                    "notes" -> L.common.notesToDos
-                    "files" -> L.settings.dialog.filesFileExplorer
-                    "run" -> L.settings.dialog.runBuildRunCommands
-                    "more" -> L.settings.dialog.chatMenuHeaderItem
-                    // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
-                    "core" -> "Core panel"
-                    else -> itemId
-                }
-                val itemIcon = when (itemId) {
-                    "newchat" -> Icons.Outlined.AddComment
-                    "ide" -> Icons.Outlined.Code
-                    "terminal" -> Icons.Outlined.Terminal
-                    "browser" -> Icons.Outlined.Language
-                    "notes" -> Icons.Outlined.EditNote
-                    "files" -> Icons.Outlined.FolderOpen
-                    "run" -> Icons.Outlined.PlayCircle
-                    "more" -> Icons.Default.MoreVert
-                    "core" -> Icons.Outlined.Dashboard
-                    else -> Icons.Outlined.AddComment
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp),
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val onToggleShortcutItem: (Boolean) -> Unit = { checked ->
-                            onSetItems(if (checked) currentItems + itemId else currentItems.filter { it != itemId })
-                        }
-                        Row(Modifier.toggleRowSemantics(isEnabled, onToggleShortcutItem, role = Role.Checkbox), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = isEnabled,
-                                onCheckedChange = onToggleShortcutItem,
-                                colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
-                                modifier = Modifier.size(24.dp).mergedIntoRow()
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(itemIcon, contentDescription = null, tint = if (isEnabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = itemLabel,
-                                fontSize = 12.sp,
-                                color = if (isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                            )
-                        }
-
-                        if (isEnabled) {
-                            val index = currentItems.indexOf(itemId)
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                IconButton(
-                                    onClick = {
-                                        if (index > 0) {
-                                            val copy = currentItems.toMutableList()
-                                            copy[index] = copy[index - 1].also { copy[index - 1] = copy[index] }
-                                            onSetItems(copy)
-                                        }
-                                    },
-                                    enabled = index > 0,
-                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
-                                ) {
-                                    Icon(Icons.Outlined.ExpandLess, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (index < currentItems.size - 1) {
-                                            val copy = currentItems.toMutableList()
-                                            copy[index] = copy[index + 1].also { copy[index + 1] = copy[index] }
-                                            onSetItems(copy)
-                                        }
-                                    },
-                                    enabled = index < currentItems.size - 1,
-                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
-                                ) {
-                                    Icon(Icons.Outlined.ExpandMore, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
+            if (availableItems.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SectionLabel(L.settings.dialog.availableShortcuts, availableItems.size)
+                availableItems.forEach { itemId ->
+                    HeaderItemRow(
+                        icon = itemIcon(itemId),
+                        label = itemLabel(itemId),
+                        enabled = false,
+                        onAdd = { onSetItems(currentItems + itemId) }
+                    )
                 }
             }
         }
     }
+}
+
+/** One shortcut row in the Chat Header Icons card: reorder and remove when in the bar, add when not. */
+@Composable
+private fun HeaderItemRow(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    canUp: Boolean = false,
+    canDown: Boolean = false,
+    onUp: (() -> Unit)? = null,
+    onDown: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onAdd: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                if (enabled) ClaudeTerracotta.copy(alpha = 0.06f)
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.4f)
+            )
+            .padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.weight(1f)
+        )
+        if (enabled) {
+            HeaderIconButton(Icons.Outlined.ExpandLess, L.settings.dialog.moveUp, canUp, onUp)
+            HeaderIconButton(Icons.Outlined.ExpandMore, L.settings.dialog.moveDown, canDown, onDown)
+            HeaderIconButton(
+                Icons.Default.Close,
+                L.settings.dialog.removeFromTopBar,
+                enabled = true,
+                onClick = onRemove,
+                tint = ClaudeTerracotta.copy(alpha = 0.7f)
+            )
+        } else {
+            HeaderIconButton(Icons.Default.Add, L.settings.dialog.addToTopBar, enabled = true, onClick = onAdd)
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean,
+    onClick: (() -> Unit)?,
+    tint: Color? = null
+) {
+    val resolved = tint ?: MaterialTheme.colorScheme.onSurfaceVariant
+    IconButton(
+        onClick = { onClick?.invoke() },
+        enabled = enabled && onClick != null,
+        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(26.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = if (enabled && onClick != null) resolved else resolved.copy(alpha = 0.25f),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "$count",
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
+    }
+}
+
+/** Moves an item inside the header list and saves the result. */
+private fun moveHeaderItem(items: List<String>, from: Int, to: Int, onSetItems: (List<String>) -> Unit) {
+    if (from == to || from !in items.indices || to !in items.indices) return
+    val copy = items.toMutableList()
+    copy.add(to, copy.removeAt(from))
+    onSetItems(copy)
 }
 
 @Composable

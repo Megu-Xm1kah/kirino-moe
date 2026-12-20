@@ -236,6 +236,15 @@ class MainActivity : ComponentActivity() {
                 ai.antigem.ui.drawer.DrawerFilterSelection.onTeams = currentViewMode == AppViewMode.TEAMS
             }
             var previousViewMode by remember { mutableStateOf(AppViewMode.CHAT) }
+            // Settings' own navigation (page stack, search, leave guard). The shell owns it because it owns the page:
+            // the dialog only renders it, and a page change away from Settings asks it directly.
+            // TODO(S1/B): Settings still renders inside ChatScreen (ChatSettingsSurface); hosting it as its own page
+            // layer here needs ChatScreen.kt, which this phase does not touch.
+            val settingsNavigator = androidx.compose.runtime.saveable.rememberSaveable(
+                saver = ai.antigem.ui.settings.SettingsNavigator.Saver
+            ) {
+                ai.antigem.ui.settings.SettingsNavigator()
+            }
             val settingsWindow = remember {
                 ai.antigem.ui.settings.SettingsWindow(
                     readPage = { currentViewMode == AppViewMode.SETTINGS },
@@ -247,10 +256,12 @@ class MainActivity : ComponentActivity() {
                             currentViewMode = AppViewMode.CHAT
                         }
                     },
-                ).also { window ->
+                ).also {
+                    // Leaving Settings (switcher, drawer, Back, a request from another screen) goes through the
+                    // navigator's leave guard; it answers with the unsaved-servers dialog instead of a callback
+                    // lent up from the dialog.
                     pageState.confirmChange = { old, change ->
-                        val confirm = window.confirmLeave
-                        if (old == AppViewMode.SETTINGS && confirm != null) confirm(change) else change()
+                        if (old == AppViewMode.SETTINGS) settingsNavigator.leave(change) else change()
                     }
                 }
             }
@@ -308,7 +319,7 @@ class MainActivity : ComponentActivity() {
                 if (backRequest == 0) return@LaunchedEffect
                 when {
                     showPageOverview -> showPageOverview = false
-                    settingsWindow.back != null -> settingsWindow.leave()
+                    settingsNavigator.backStep != null -> settingsNavigator.backStep?.invoke()
                     currentViewMode != AppViewMode.CHAT ->
                         currentViewMode =
                             if (previousViewMode != currentViewMode && previousViewMode != AppViewMode.BROWSER) previousViewMode else AppViewMode.CHAT
@@ -566,6 +577,7 @@ class MainActivity : ComponentActivity() {
                         CompositionLocalProvider(
                             ai.antigem.ui.components.LocalAppFocusCoordinator provides focusCoordinator,
                             ai.antigem.ui.settings.LocalSettingsWindow provides settingsWindow,
+                            ai.antigem.ui.settings.LocalSettingsNavigator provides settingsNavigator,
                             // the page overview covers the pages: their native views (terminal, editor, WebView) leave TalkBack too
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {

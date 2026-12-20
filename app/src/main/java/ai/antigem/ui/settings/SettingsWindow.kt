@@ -6,10 +6,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.staticCompositionLocalOf
 
 internal val LocalSettingsWindow = staticCompositionLocalOf<SettingsWindow?> { null }
+
+/**
+ * Settings' navigation state (page stack, search, leave guard), made once by the shell: MainActivity owns
+ * the Settings page, so it owns the navigator and its leave guard too. Null outside the main shell.
+ */
+internal val LocalSettingsNavigator = staticCompositionLocalOf<SettingsNavigator?> { null }
 
 @Composable
 internal fun rememberSettingsWindow(): SettingsWindow {
@@ -17,24 +24,21 @@ internal fun rememberSettingsWindow(): SettingsWindow {
     return shared ?: remember { SettingsWindow() }
 }
 
+/** The shell's navigator, or one of its own (a preview or a host without the main activity). */
 @Composable
-internal fun SettingsLeaveGuard(onLeave: (() -> Unit) -> Unit) {
-    val window = LocalSettingsWindow.current ?: return
-    val latestLeave by rememberUpdatedState(onLeave)
-    DisposableEffect(window) {
-        window.confirmLeave = { latestLeave(it) }
-        onDispose { window.confirmLeave = null }
-    }
+internal fun rememberSettingsNavigator(): SettingsNavigator {
+    val shared = LocalSettingsNavigator.current
+    return shared ?: rememberSaveable(saver = SettingsNavigator.Saver) { SettingsNavigator() }
 }
 
-/** The dialog lends its Back to the window, so app_mcp's app_back walks the same steps as the Back button. */
+/** The dialog lends its Back to the navigator, so app_mcp's app_back walks the same steps as the Back button. */
 @Composable
 internal fun SettingsBackGuard(onBack: () -> Unit) {
-    val window = LocalSettingsWindow.current ?: return
+    val navigator = LocalSettingsNavigator.current ?: return
     val latestBack by rememberUpdatedState(onBack)
-    DisposableEffect(window) {
-        window.back = { latestBack() }
-        onDispose { window.back = null }
+    DisposableEffect(navigator) {
+        navigator.backStep = { latestBack() }
+        onDispose { navigator.backStep = null }
     }
 }
 
@@ -44,16 +48,6 @@ internal class SettingsWindow(
     private val selectPage: ((Boolean) -> Unit)? = null,
 ) {
     private val floatingOpen = mutableStateOf(false)
-    var confirmLeave: ((() -> Unit) -> Unit)? = null
-
-    /** The dialog's own Back (a section back to its parent, or out of Settings); app_mcp's app_back calls it. */
-    var back: (() -> Unit)? = null
-
-    /** One level back from outside: the dialog's Back when it is composed, otherwise leave the page. */
-    fun leave() {
-        val step = back
-        if (step != null) step() else open = false
-    }
 
     var open: Boolean
         get() = readPage?.invoke() ?: floatingOpen.value
