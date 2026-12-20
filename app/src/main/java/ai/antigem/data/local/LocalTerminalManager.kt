@@ -108,9 +108,10 @@ private class CappedByteBuffer(private val limit: Int, private val marker: ByteA
 
 /**
  * Runs [block] on the main thread when the caller is not on it. [com.termux.terminal.TerminalSession]'s constructor
- * makes a Handler on the calling thread's Looper, and for a local shell that Handler must be the main one (it applies
- * the process output there). Sessions are built on IO so the shell setup and the fork do not block the UI, so only
- * that cheap constructor runs on Main; Main runs it between other messages, it is never held by this wait.
+ * makes a Handler on the calling thread's Looper, and the Termux emulator it owns is only safe on Main (the view,
+ * input and resize use it there, and it has no synchronization). Sessions are built on IO so the shell setup around
+ * them (wrappers, glibc, packages) does not block the UI; the session constructor and the emulator's start hop here.
+ * Main runs [block] between other messages, it is never held by this wait.
  */
 private fun <T> onMainThread(block: () -> T): T {
     if (Looper.myLooper() == Looper.getMainLooper()) return block()
@@ -222,12 +223,6 @@ class LocalPtySession(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val sshInputDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-    // Terminal output is parsed off the UI thread, but by ONE consumer: the emulator keeps its cursor and escape
-    // state in plain fields (TerminalEmulator.append is not synchronized). Every append (the PTY drain, the tmux
-    // info sequences) runs on this serialized dispatcher, in order; only a coalesced repaint request goes to Main.
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val outputDispatcher = Dispatchers.IO.limitedParallelism(1)
-
     private var jschSession: Session? = null
     private var sshChannel: ChannelExec? = null
     private var sshIn: InputStream? = null
@@ -273,7 +268,7 @@ class LocalPtySession(
                 )
             }
 
-            hookEmulatorForSsh(terminalSession)
+            onMainThread { hookEmulatorForSsh(terminalSession) }
             // connectSsh() is started by the init block at the end of the class, once every property is set
         } else {
             val safeCols = if (ptyCols > 0) ptyCols else if (LocalTerminalManager.lastKnownCols > 0) LocalTerminalManager.lastKnownCols else 80
@@ -313,7 +308,7 @@ class LocalPtySession(
                     )
                 }
                 try {
-                    terminalSession.updateSize(safeCols, safeRows)
+                    onMainThread { terminalSession.updateSize(safeCols, safeRows) }
                 } catch (_: Exception) {}
             } else {
                 val prefix = LocalEnvironmentManager.getPrefixDir(context)
@@ -411,7 +406,7 @@ class LocalPtySession(
                     )
                 }
                 try {
-                    terminalSession.updateSize(safeCols, safeRows)
+                    onMainThread { terminalSession.updateSize(safeCols, safeRows) }
                 } catch (_: Exception) {
                 }
             }
@@ -423,8 +418,10 @@ class LocalPtySession(
     private var isHistoryRequested = false
     private val earlyOutputBuffer = CappedByteBuffer(MAX_PENDING_OUTPUT_BYTES, OUTPUT_TRUNCATED_MARKER)
 
-    // PTY output is applied by one drain loop, not one coroutine per chunk: a fast stream (build logs, yes) would
-    // queue thousands of them. Chunks collect in a capped buffer and are appended in batches, in order.
+    // PTY output is applied by one Main loop, not one coroutine per chunk: a fast stream (build logs, yes) would
+    // queue thousands of them. Chunks collect in a capped buffer and are appended in batches, in order. The Termux
+    // emulator is not thread-safe (plain cursor/escape fields) and the view, input and resize all use it on Main,
+    // so appends stay on Main too; only the byte buffering is off it.
     private val outputLock = Any()
     private val pendingOutput = CappedByteBuffer(MAX_PENDING_OUTPUT_BYTES, OUTPUT_TRUNCATED_MARKER)
     private var pendingClear = false
@@ -441,9 +438,7 @@ class LocalPtySession(
             if (outputLoopRunning) return
             outputLoopRunning = true
         }
-        // A local shell's emulator already lives on Main (its Termux handler applies the process output there);
-        // an SSH session's emulator is fed only here, so its drain can leave Main.
-        sessionScope.launch(if (isSsh) outputDispatcher else Dispatchers.Main) {
+        sessionScope.launch(Dispatchers.Main) {
             while (true) {
                 val chunks: List<ByteArray>
                 val clear: Boolean
@@ -464,16 +459,14 @@ class LocalPtySession(
                 }
                 for (chunk in chunks) terminalSession.emulator?.append(chunk, chunk.size)
                 notifyOutputChanged()
+                // let the frame, input and the queued repaint run between batches instead of draining a whole build log first
+                yield()
             }
         }
     }
 
     /** One repaint request per drained batch, at most one queued: the view redraws on the next frame anyway. */
     private fun notifyOutputChanged() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            notifyTextChanged()
-            return
-        }
         if (!invalidateScheduled.compareAndSet(false, true)) return
         sessionScope.launch(Dispatchers.Main) {
             invalidateScheduled.set(false)
@@ -790,7 +783,7 @@ class LocalPtySession(
 
         val isAlt = altVal == "1"
 
-        sessionScope.launch(outputDispatcher) {
+        sessionScope.launch(Dispatchers.Main) {
             val em = terminalSession.emulator ?: return@launch
             var changed = false
 

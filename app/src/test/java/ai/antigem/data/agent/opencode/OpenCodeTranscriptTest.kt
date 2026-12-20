@@ -1,5 +1,8 @@
 package ai.antigem.data.agent.opencode
 
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
 import kotlinx.serialization.json.JsonArray

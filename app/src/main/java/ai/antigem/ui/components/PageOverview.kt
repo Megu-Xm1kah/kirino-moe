@@ -217,10 +217,11 @@ object PageSnapshots {
         try {
             // Copies the frame on screen now (the page change isn't drawn yet), scaled down into the bitmap
             PixelCopy.request(window, bitmap, { result ->
-                if (result == PixelCopy.SUCCESS) shots[mode] = bitmap.asImageBitmap()
+                if (result == PixelCopy.SUCCESS) shots[mode] = bitmap.asImageBitmap() else bitmap.recycle()
             }, mainHandler)
         } catch (e: Exception) {
             // the window has no surface yet: the card keeps its old picture
+            bitmap.recycle()
         }
     }
 }
