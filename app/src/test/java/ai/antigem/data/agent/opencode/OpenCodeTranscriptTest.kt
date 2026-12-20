@@ -18,10 +18,12 @@ import org.junit.Test
  * Replays a real OpenCode 2.2 session (recorded from `opencode serve`): the prompt asks for a shell command, the
  * command needs approval (approved once), then the model answers. The same chat is also loaded from the stored
  * history; both must render the same way.
+ *
+ * The recording lives in app/src/test/resources/opencode/ and is not committed: the two replay tests are reported
+ * as skipped (not silently passed) when it is missing. Put sanitized recordings there to enable them.
  */
 class OpenCodeTranscriptTest {
 
-    // the recorded session (src/test/resources/opencode/); the tests that replay it are skipped when it is not there
     private fun resource(name: String): JsonArray? =
         javaClass.classLoader?.getResource("opencode/$name")?.readText()?.let { OpenCodeJson.parseToJsonElement(it).jsonArray }
 
@@ -31,7 +33,10 @@ class OpenCodeTranscriptTest {
     private val sessionId by lazy { events.first { it.obj().o("data").str("sessionID") != null }.o("data").str("sessionID")!! }
     private val promptId by lazy { events.first { it.str("type") == "session.inbox.enqueued" }.o("data").str("inboxID")!! }
 
-    private fun needsRecording() = org.junit.Assume.assumeTrue("recorded OpenCode session not present", recorded != null)
+    private fun needsRecording() = org.junit.Assume.assumeTrue(
+        "recorded OpenCode session (src/test/resources/opencode/opencode_events.json and opencode_history.json) not present",
+        recorded != null,
+    )
 
     // a small stored chat: one prompt and its answer
     private val miniHistory = listOf(

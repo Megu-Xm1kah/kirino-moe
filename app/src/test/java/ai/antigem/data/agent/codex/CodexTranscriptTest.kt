@@ -15,14 +15,24 @@ import org.junit.Test
 /**
  * Replays real Codex app-server traffic (recorded from codex-cli 0.167 on a live account) through [CodexTranscript]:
  * the model of each reply, its token card, the thinking block, a chat reopened from history, and a review.
+ *
+ * The recordings live in app/src/test/resources/codex/ and are not committed, so the replay tests are skipped
+ * (JUnit reports them as skipped) when they are missing; the inline tests always run. Put sanitized recordings
+ * there to enable them.
  */
 class CodexTranscriptTest {
 
-    private fun resource(name: String): String =
-        javaClass.classLoader!!.getResource("codex/$name")!!.readText()
+    private fun resource(name: String): String? =
+        javaClass.classLoader?.getResource("codex/$name")?.readText()
+
+    private fun recorded(name: String): String {
+        val text = resource(name)
+        org.junit.Assume.assumeTrue("codex recording src/test/resources/codex/$name not present", text != null)
+        return text!!
+    }
 
     private fun replay(t: CodexTranscript, file: String, skipLast: Int = 0) {
-        val lines = resource(file).lines().filter { it.isNotBlank() }
+        val lines = recorded(file).lines().filter { it.isNotBlank() }
         for (line in lines.dropLast(skipLast)) {
             val o = CodexJson.parseToJsonElement(line).obj()!!
             t.apply(o.str("method")!!, o["params"].obj()!!)
@@ -30,7 +40,7 @@ class CodexTranscriptTest {
     }
 
     private fun threadOf(file: String): String {
-        val first = CodexJson.parseToJsonElement(resource(file).lines().first { it.isNotBlank() }).obj()!!["params"].obj()!!
+        val first = CodexJson.parseToJsonElement(recorded(file).lines().first { it.isNotBlank() }).obj()!!["params"].obj()!!
         return first.str("threadId") ?: first["thread"].obj().str("id")!!
     }
 
@@ -98,7 +108,7 @@ class CodexTranscriptTest {
     fun thinkingStreamsWhileTheTurnRuns() {
         val tid = threadOf("live_model_switch.jsonl")
         val t = CodexTranscript(tid)
-        val lines = resource("live_model_switch.jsonl").lines().filter { it.isNotBlank() }
+        val lines = recorded("live_model_switch.jsonl").lines().filter { it.isNotBlank() }
         // stop right after the first summary delta: the thought is open and marked streaming
         val cut = lines.indexOfFirst { it.contains("item/reasoning/summaryTextDelta") }
         for (line in lines.take(cut + 1)) {
@@ -113,8 +123,8 @@ class CodexTranscriptTest {
 
     @Test
     fun reopenedChatKeepsModelsAndTokenCards() {
-        val stored = CodexJson.parseToJsonElement(resource("history_turns.json")) as JsonArray
-        val meta = CodexBridgeClient.parseTurnsMeta(CodexJson.parseToJsonElement(resource("history_meta.json")).obj())
+        val stored = CodexJson.parseToJsonElement(recorded("history_turns.json")) as JsonArray
+        val meta = CodexBridgeClient.parseTurnsMeta(CodexJson.parseToJsonElement(recorded("history_meta.json")).obj())
         val t = CodexTranscript("thread")
         // history comes newest first
         t.loadHistory(stored.mapNotNull { it.obj() }.asReversed(), active = false)
@@ -161,7 +171,7 @@ class CodexTranscriptTest {
      */
     @Test
     fun comingBackMidReplyKeepsWhatWasStreamedSoFar() {
-        val rec = CodexJson.parseToJsonElement(resource("midturn.json")).obj()!!
+        val rec = CodexJson.parseToJsonElement(recorded("midturn.json")).obj()!!
         val tid = rec.str("thread")!!
         val events = (rec["events"] as JsonArray).mapNotNull { it.obj() }
         val upTo = rec["snapshot_after"].toString().toInt()
@@ -190,7 +200,7 @@ class CodexTranscriptTest {
 
     @Test
     fun finishedHistoryReplacesWhatWasSeenLive() {
-        val rec = CodexJson.parseToJsonElement(resource("midturn.json")).obj()!!
+        val rec = CodexJson.parseToJsonElement(recorded("midturn.json")).obj()!!
         val tid = rec.str("thread")!!
         val events = (rec["events"] as JsonArray).mapNotNull { it.obj() }
         val t = CodexTranscript(tid)
@@ -206,7 +216,7 @@ class CodexTranscriptTest {
         val tid = threadOf("live_model_switch.jsonl")
         val t = CodexTranscript(tid)
         // the first usage event recorded is that of an older turn, repeated when the chat was resumed
-        val first = CodexJson.parseToJsonElement(resource("live_model_switch.jsonl").lines().first { it.contains("thread/tokenUsage/updated") }).obj()!!
+        val first = CodexJson.parseToJsonElement(recorded("live_model_switch.jsonl").lines().first { it.contains("thread/tokenUsage/updated") }).obj()!!
         t.apply(first.str("method")!!, first["params"].obj()!!)
         assertFalse(t.isTurnActive)
         assertTrue(t.toChatMessages(tid, emptySet(), null).isEmpty())

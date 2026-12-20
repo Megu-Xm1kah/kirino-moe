@@ -12,7 +12,7 @@ private val termuxAm = rootProject.file("termux-am/app/src/main")
 
 android {
     namespace = "com.termux.termuxam"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.termux.termuxam"
         minSdk = 21
@@ -33,12 +33,12 @@ android {
     }
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
     }
 }
 
 dependencies {
     // as termux-am/app/build.gradle
-    implementation("androidx.annotation:annotation:1.7.1")
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:4.3")
+    implementation(libs.androidx.annotation)
+    implementation(libs.hiddenapibypass)
 }

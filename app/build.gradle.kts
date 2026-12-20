@@ -92,6 +92,9 @@ val isBetaBuild = appRelease.isBeta
 
 // The IDE bridge (Go) reports the same version as the app: its build embeds a copy of version.json, refreshed here on
 // every Gradle build so the two can never differ and nobody has to remember it (it picks the newer release the same way).
+// It is the one generated file kept in the source tree: Go's //go:embed can only embed a file inside its own package
+// directory, so pkg/buildinfo/version.json has to exist there before `go build`. It is gitignored, so it never shows
+// up as a tree change.
 val syncBridgeVersion by tasks.registering(Copy::class) {
     from(versionFile)
     into(rootProject.file("agy_ide_bridge/pkg/buildinfo"))
@@ -215,7 +218,7 @@ android {
     }
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
         disable += "ExpiredTargetSdkVersion"
     }
 
@@ -269,11 +272,11 @@ dependencies {
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.activity.compose)
-  implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-  implementation("androidx.work:work-runtime-ktx:2.10.0")
+  implementation(libs.androidx.swiperefreshlayout)
+  implementation(libs.androidx.work.runtime.ktx)
   // Home-screen widgets (chats, quick actions, one chat, scripts): Compose-style code drawn as RemoteViews
-  implementation("androidx.glance:glance-appwidget:1.2.0")
-  implementation("androidx.glance:glance-material3:1.2.0")
+  implementation(libs.androidx.glance.appwidget)
+  implementation(libs.androidx.glance.material3)
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -296,47 +299,49 @@ dependencies {
   implementation(libs.androidx.webkit)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.androidx.datastore.preferences)
-  implementation("com.telemetrydeck:kotlin-sdk:6.0.1")
+  implementation(libs.telemetrydeck.kotlin.sdk)
 
   // Image Loading (Coil for Markdown Images and IDE Asset Viewer)
-  implementation("io.coil-kt:coil-compose:2.7.0")
-  implementation("io.coil-kt:coil-svg:2.7.0")
+  implementation(libs.coil.compose)
+  implementation(libs.coil.svg)
 
   // Shizuku (Settings → ADB Connect → Shizuku): shell-user commands without adb pairing
-  implementation("dev.rikka.shizuku:api:13.1.5")
-  implementation("dev.rikka.shizuku:provider:13.1.5")
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
 
   // Native Android JLaTeXMath / LaTeX Renderer (Pure Android Canvas, Zero WebViews)
-  implementation("io.noties.markwon:ext-latex:4.6.2")
-  implementation("ru.noties:jlatexmath-android:0.2.0")
+  implementation(libs.markwon.ext.latex)
+  implementation(libs.jlatexmath.android)
 
   // Pure Java/Kotlin SSH Client (Persistent Termux SSH connection pool)
-  implementation("com.github.mwiede:jsch:0.2.20")
+  implementation(libs.jsch)
 
   // On-device models (Google AI Edge LiteRT-LM, the engine of AI Edge Gallery): only its Kotlin API is packaged, the
   // native library is downloaded at runtime (see packaging.jniLibs). Same version as RuntimeVersion in the bridge's
   // pkg/localllm: change both together.
-  implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
-  implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+  implementation(libs.litertlm.android)
+  implementation(libs.bouncycastle.bcprov)
 
   // HTML Parser & Web Content Scraper (Free Web Search & Webpage Reader)
-  implementation("org.jsoup:jsoup:1.18.3")
+  implementation(libs.jsoup)
 
   // Sora Editor (Industry standard Android Code Editor)
-  implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
-  implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.6")
-  implementation("io.github.Rosemoe.sora-editor:language-java:0.23.6")
+  implementation(libs.sora.editor.core)
+  implementation(libs.sora.editor.textmate)
+  implementation(libs.sora.editor.java)
 
   // Archive and Compression Utilities (Supports tar, xz, ar, deb extraction)
-  implementation("org.apache.commons:commons-compress:1.26.1")
-  implementation("org.tukaani:xz:1.9")
+  implementation(libs.commons.compress)
+  implementation(libs.xz)
   // Core library desugaring runtime: backports the java.nio.file / java.time APIs used above
   // (commons-compress ZipFile needs StandardOpenOption, API 26+) down to minSdk 24 (issue #85)
-  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
+  coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
   // Termux Terminal Emulator with Native PTY Support (Terminal View is compiled from source)
-  implementation("com.github.termux.termux-app:terminal-emulator:v0.118.1")
-  implementation("com.google.guava:listenablefuture:1.0")
+  implementation(libs.termux.terminal.emulator)
+  // Guava's empty stub artifact (the real classes come from Guava transitively): pins the coordinate so
+  // nothing pulls a second, differently-packaged copy of the ListenableFuture classes.
+  implementation(libs.listenablefuture)
 
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
@@ -360,8 +365,9 @@ dependencies {
 
 configurations.all {
   resolutionStrategy {
-    force("com.squareup.okhttp3:okhttp:4.12.0")
-    force("com.squareup.okhttp3:okhttp-android:4.12.0")
+    // both from the catalog's okhttp version, so they can never disagree with libs.okhttp
+    force("com.squareup.okhttp3:okhttp:${libs.versions.okhttp.get()}")
+    force("com.squareup.okhttp3:okhttp-android:${libs.versions.okhttp.get()}")
   }
 }
 
@@ -429,14 +435,29 @@ val buildAgyIdeBridgeLinux = tasks.register<Exec>("buildAgyIdeBridgeLinux") {
 
 // It is packed only into the builds with the Ubuntu chroot (hasChroot): from each variant's own generated folder
 // (LinuxBridgeAssetTask, androidComponents below), so a build without it can't pick up a copy. Builds before that
-// wrote it into src/main/assets/bin, where every build would package it: removed.
-val deleteLegacyLinuxBridgeAsset = tasks.register<Delete>("deleteLegacyLinuxBridgeAsset") {
+// wrote it into src/main/assets/bin, where every build would package it: removed (as is the Android bridge older
+// builds left there, now generated into build/generated/agyIdeBridgeAssets).
+val deleteLegacyBridgeAssets = tasks.register<Delete>("deleteLegacyBridgeAssets") {
   delete(layout.projectDirectory.file("src/main/assets/bin/agy_ide_bridge_linux.xz"))
+  delete(layout.projectDirectory.file("src/main/assets/bin/agy_ide_bridge.xz"))
+  // the helper scripts are generated into build/generated/scriptsAssets/bin now: a stale copy in src/ from an older
+  // build would be packaged twice
+  delete(
+    layout.projectDirectory.file("src/main/assets/bin/backup_bootstrap"),
+    layout.projectDirectory.file("src/main/assets/bin/backup_chats"),
+    layout.projectDirectory.file("src/main/assets/bin/restore_chats"),
+    layout.projectDirectory.file("src/main/assets/bin/backup_projects"),
+    layout.projectDirectory.file("src/main/assets/bin/restore_projects"),
+    layout.projectDirectory.file("src/main/assets/bin/git_clone"),
+  )
 }
 
+// Generated assets live in build/generated, never in src/: a build must not leave the source tree dirty (the release
+// workflow rebases on the tree afterwards), and the configuration cache cannot track outputs written outside build/.
+val agyIdeBridgeAssets = layout.buildDirectory.dir("generated/agyIdeBridgeAssets")
 val compressAgyIdeBridge = tasks.register<Exec>("compressAgyIdeBridge") {
   dependsOn(buildAgyIdeBridge)
-  val binDir = layout.projectDirectory.dir("src/main/assets/bin").asFile
+  val binDir = agyIdeBridgeAssets.get().dir("bin").asFile
   val rawFile = agyIdeBridgeRaw.get().asFile
   // declared, so Gradle knows the asset changed: without it mergeDebugAssets could package the bridge of an earlier
   // build (seen when switching -Pabi); unchanged bridge bytes skip the compression
@@ -451,6 +472,7 @@ val compressAgyIdeBridge = tasks.register<Exec>("compressAgyIdeBridge") {
 
   commandLine("sh", "-c", "xz -6 -T1 -c \"$1\" > \"$2\"", "sh", rawFile.absolutePath, File(binDir, "agy_ide_bridge.xz").absolutePath)
 }
+android.sourceSets.getByName("main").assets.srcDir(agyIdeBridgeAssets.get().asFile)
 
 // kirino-core: the Rust Markdown block parser (rust/kirino-core), called through JNI by NativeMarkdown.kt. Its
 // Kotlin bridge falls back to the Kotlin parser when the library is missing (armeabi-v7a, host tests).
@@ -471,6 +493,13 @@ val buildKirinoCoreRust = tasks.register<Exec>("buildKirinoCoreRust") {
     environment("CARGO_TARGET_${rustTriple.uppercase().replace('-', '_')}_LINKER", clang.absolutePath)
   }
   workingDir = rustDir
+  // The Rust sources and the lockfile are the task's real inputs (Cargo.lock too: --locked fails on a stale one).
+  // rustDir/target is Cargo's own output, rewritten on every build, so it is left out of the input snapshot.
+  inputs.files(fileTree(rustDir) { exclude("target/**") })
+    .withPropertyName("rustSources")
+    .withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs.property("rustTriple", rustTriple)
+  outputs.dir(kirinoCoreJniLibs)
   doFirst {
     if (clang == null) {
       throw GradleException("The kirino-core build needs the Android NDK: install one in ${sdkDir ?: "the SDK"}/ndk or set ANDROID_NDK_HOME")
@@ -479,11 +508,12 @@ val buildKirinoCoreRust = tasks.register<Exec>("buildKirinoCoreRust") {
   }
   commandLine(
     "sh", "-c",
-    "cargo build --release --target $rustTriple && " +
+    "cargo build --release --locked --target $rustTriple && " +
       "cp \"target/$rustTriple/release/libkirino_core.so\" \"$outDir/libkirino_core.so\""
   )
 }
 
+val scriptsAssets = layout.buildDirectory.dir("generated/scriptsAssets")
 val copyScriptsToAssets = tasks.register<Copy>("copyScriptsToAssets") {
   from(layout.projectDirectory.file("../scripts/backup_bootstrap.sh")) {
     rename { "backup_bootstrap" }
@@ -503,11 +533,12 @@ val copyScriptsToAssets = tasks.register<Copy>("copyScriptsToAssets") {
   from(layout.projectDirectory.file("../scripts/git_clone.sh")) {
     rename { "git_clone" }
   }
-  into(layout.projectDirectory.dir("src/main/assets/bin"))
+  into(scriptsAssets.get().dir("bin"))
 }
+android.sourceSets.getByName("main").assets.srcDir(scriptsAssets.get().asFile)
 
 tasks.named("preBuild") {
-  dependsOn(compressAgyIdeBridge, deleteLegacyLinuxBridgeAsset, copyScriptsToAssets)
+  dependsOn(compressAgyIdeBridge, deleteLegacyBridgeAssets, copyScriptsToAssets)
   if (!skipRust) dependsOn(buildKirinoCoreRust)
 }
 
