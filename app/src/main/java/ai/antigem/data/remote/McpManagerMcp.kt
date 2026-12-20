@@ -835,10 +835,10 @@ object McpManagerMcp {
     )
 
     private fun presetSets(tools: List<KirinoMcpAccess.Tool>): Map<String, Set<String>> = linkedMapOf(
-        "orchestrator" to tools.filter { it.server in KirinoMcpAccess.ORCHESTRATOR_SERVERS }.map { it.id }.toSet(),
-        "read_only" to tools.filter { it.readOnly && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
-        "app_control" to tools.filter { !it.sensitive && it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
-        "all" to tools.filter { it.server !in KirinoMcpAccess.OPT_IN_SERVERS }.map { it.id }.toSet(),
+        "orchestrator" to tools.filter { it.server in McpToolRegistry.ORCHESTRATOR_SERVERS }.map { it.id }.toSet(),
+        "read_only" to tools.filter { it.readOnly && it.server !in McpToolRegistry.OPT_IN_SERVERS }.map { it.id }.toSet(),
+        "app_control" to tools.filter { !it.sensitive && it.server !in McpToolRegistry.OPT_IN_SERVERS }.map { it.id }.toSet(),
+        "all" to tools.filter { it.server !in McpToolRegistry.OPT_IN_SERVERS }.map { it.id }.toSet(),
         "none" to emptySet()
     )
 
@@ -905,7 +905,7 @@ object McpManagerMcp {
             next = presets[preset] ?: return failure("Unknown preset '$preset'. Use ${presets.keys.joinToString()}.")
         }
         for (group in args.stringArray("add_groups")) {
-            if (group in KirinoMcpAccess.OPT_IN_SERVERS) {
+            if (group in McpToolRegistry.OPT_IN_SERVERS) {
                 val ids = tools.filter { it.server == group }.map { it.id }
                 return failure(
                     "'$group' is strictly opt-in: use add_tools with explicit tool ids" +

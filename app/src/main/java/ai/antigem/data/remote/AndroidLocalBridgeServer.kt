@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import android.view.KeyEvent
 import ai.antigem.data.local.LocalTerminalBridge
+import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
 import ai.antigem.ui.browser.BrowserSessionManager
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -24,26 +25,6 @@ import java.util.concurrent.Executors
  * and Live Terminal Control (Commands, Keystrokes, Output inspection).
  */
 class AndroidLocalBridgeServer private constructor() {
-
-    enum class McpEndpoint(val serverName: String) {
-        BROWSER("browser_mcp"),
-        TERMINAL("terminal_mcp"),
-        NOTES("notes_mcp"),
-        APP("app_mcp"),
-        CHAT("chat_mcp"),
-        AGENTS("agents_mcp"),
-        AUTOMATION("automation_mcp"),
-        FILES("files_mcp"),
-        THEME("theme_mcp"),
-        LANGUAGE("language_mcp"),
-        MINI_APP_DEVELOPER("mini_app_developer_mcp"),
-        /** The XFCE/LXQt desktop on Termux:X11: control, desktop apps, display preferences and the AI lock overlay. */
-        X11("x11_mcp"),
-        /** The MCP servers of every harness and the Kirino Ultra Max grants: strictly opt-in, never for mini apps. */
-        MCP_MANAGER("mcp_mcp"),
-        /** Teams' member tools. In Ultra Max as an opt-in group; never for mini apps (see [callMcpInProcess]). */
-        TEAM("team_mcp")
-    }
 
     companion object {
         const val NOTES_MCP_NAME = "notes_mcp"
@@ -266,7 +247,7 @@ class AndroidLocalBridgeServer private constructor() {
 
     /** The most body a route may send: only files_mcp (base64 uploads), direct or through a Kirino profile, needs more. */
     private fun bodyLimit(path: String): Long =
-        if (path == "/files" || path.startsWith("/kirino/")) MAX_UPLOAD_BODY_BYTES else MAX_BODY_BYTES
+        if (path.startsWith("/kirino/") || McpToolRegistry.acceptsLargeBody(path)) MAX_UPLOAD_BODY_BYTES else MAX_BODY_BYTES
 
     private fun handleClient(socket: Socket) {
         var head: HttpHead? = null
@@ -340,26 +321,15 @@ class AndroidLocalBridgeServer private constructor() {
 
             // Route request
             runBlocking {
+                val mcpEndpoint = McpToolRegistry.serverForPath(path)
                 when {
                     kirinoProfile != null -> handleMcpHttp(null, method, body, out, headers["mcp-session-id"], kirinoProfile)
-                    path == "/browser" -> handleMcpHttp(McpEndpoint.BROWSER, method, body, out)
-                    path == "/terminal" -> handleMcpHttp(McpEndpoint.TERMINAL, method, body, out)
-                    path == "/notes" -> handleMcpHttp(McpEndpoint.NOTES, method, body, out)
-                    path == "/app" -> handleMcpHttp(McpEndpoint.APP, method, body, out)
-                    path == "/chat" -> handleMcpHttp(McpEndpoint.CHAT, method, body, out)
-                    path == "/agents" -> handleMcpHttp(McpEndpoint.AGENTS, method, body, out)
-                    path == "/automation" -> handleMcpHttp(McpEndpoint.AUTOMATION, method, body, out)
-                    path == "/files" -> handleMcpHttp(McpEndpoint.FILES, method, body, out)
-                    path == "/theme" -> handleMcpHttp(McpEndpoint.THEME, method, body, out)
-                    path == "/language" -> handleMcpHttp(McpEndpoint.LANGUAGE, method, body, out)
-                    path == "/x11" -> handleMcpHttp(McpEndpoint.X11, method, body, out)
-                    path == "/mcp" -> handleMcpHttp(McpEndpoint.MCP_MANAGER, method, body, out)
-                    path == "/mini_app_developer" -> handleMcpHttp(McpEndpoint.MINI_APP_DEVELOPER, method, body, out)
                     // Teams' member tools: /team (shared entry), /team/s/<token> (a member's own), /team/admin (debug builds)
-                    path == "/team" || path.startsWith("/team/") -> {
+                    mcpEndpoint == McpEndpoint.TEAM -> {
                         val (code, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp(path, method, body)
                         sendResponse(out, code, "application/json", text)
                     }
+                    mcpEndpoint != null -> handleMcpHttp(mcpEndpoint, method, body, out)
                     path == "/api/health" -> {
                         val res = JSONObject().apply {
                             put("status", "ok")
@@ -391,7 +361,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/mcp" || path == "/team" || path.startsWith("/team/")) {
+                    if (KirinoMcpAccess.profileFor(path) != null || McpToolRegistry.isMcpPath(path)) {
                         val id = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -481,9 +451,9 @@ class AndroidLocalBridgeServer private constructor() {
         val name = tool.optString("name")
         return KirinoMcpAccess.Tool(
             server, name, tool.optString("description"),
-            ai.antigem.data.miniapps.MiniAppMcpAccess.isReadOnly(server, tool),
+            McpToolRegistry.isReadOnly(server, name, tool.optJSONObject("annotations")?.optBoolean("readOnlyHint") == true),
             // a mini app's rule, plus the tools the picker must never hand out in App control
-            ai.antigem.data.miniapps.MiniAppMcpAccess.isSensitiveTool(server, name) || name in KirinoMcpAccess.SENSITIVE_TOOLS,
+            McpToolRegistry.isSensitiveTool(server, name),
             surface = tool.optString("x-kirino-surface").takeIf { it.isNotBlank() }
                 ?: KirinoMcpAccess.surfaceOf(name),
         )
@@ -806,10 +776,7 @@ class AndroidLocalBridgeServer private constructor() {
         // x11_mcp runs programs on the desktop and can lock the screen; mcp_mcp rewrites the MCP configs of every
         // harness and the Kirino grants: never for a mini app
         val endpoint = McpEndpoint.entries.firstOrNull {
-            it.serverName == serverName && it != McpEndpoint.APP &&
-                it != McpEndpoint.CHAT && it != McpEndpoint.MINI_APP_DEVELOPER &&
-                it != McpEndpoint.TEAM && it != McpEndpoint.AGENTS && it != McpEndpoint.AUTOMATION && it != McpEndpoint.FILES &&
-                it != McpEndpoint.X11 && it != McpEndpoint.MCP_MANAGER
+            it.serverName == serverName && !McpToolRegistry.isMiniAppBlocked(it.serverName)
         } ?: return null
         if (appContext == null) start(context)
         return runMcpRequest(request, endpoint)
@@ -894,19 +861,7 @@ class AndroidLocalBridgeServer private constructor() {
             "initialize" -> {
                 val result = JSONObject().apply {
                     put("protocolVersion", "2024-11-05")
-                    if (endpoint == McpEndpoint.NOTES) put("instructions", ai.antigem.data.notes.NotesMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.APP) put("instructions", ai.antigem.data.app.KirinoAppMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.CHAT) put("instructions", ai.antigem.data.chat.ChatMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.AGENTS) put("instructions", ai.antigem.data.agents.AgentsMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.AUTOMATION) put("instructions", ai.antigem.data.automation.AutomationMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.FILES) put("instructions", ai.antigem.data.files.FilesMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.THEME) put("instructions", ai.antigem.theme.ThemeMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.LANGUAGE) put("instructions", ai.antigem.i18n.LanguageMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.X11) put("instructions", ai.antigem.data.x11.X11Mcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.MCP_MANAGER) put("instructions", McpManagerMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) put("instructions", ai.antigem.ui.miniapps.MiniAppDevMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.TEAM) put("instructions", ai.antigem.data.teams.mcp.TeamMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.BROWSER) put("instructions", ai.antigem.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
+                    McpToolRegistry.instructionsOf(endpoint)?.let { put("instructions", it) }
                     put("capabilities", JSONObject().apply {
                         put("tools", JSONObject())
                     })
@@ -964,24 +919,11 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     private suspend fun buildMcpToolsList(endpoint: McpEndpoint): JSONArray {
-        if (endpoint == McpEndpoint.NOTES) return ai.antigem.data.notes.NotesMcp.tools()
-        if (endpoint == McpEndpoint.APP) return ai.antigem.data.app.KirinoAppMcp.tools()
-        if (endpoint == McpEndpoint.CHAT) return ai.antigem.data.chat.ChatMcp.tools()
-        if (endpoint == McpEndpoint.AGENTS) return ai.antigem.data.agents.AgentsMcp.tools()
-        if (endpoint == McpEndpoint.AUTOMATION) return ai.antigem.data.automation.AutomationMcp.tools()
-        if (endpoint == McpEndpoint.FILES) return ai.antigem.data.files.FilesMcp.tools()
-        if (endpoint == McpEndpoint.THEME) return ai.antigem.theme.ThemeMcp.tools()
-        if (endpoint == McpEndpoint.LANGUAGE) return ai.antigem.i18n.LanguageMcp.tools()
-        if (endpoint == McpEndpoint.X11) return ai.antigem.data.x11.X11Mcp.tools()
-        if (endpoint == McpEndpoint.MCP_MANAGER) return McpManagerMcp.tools()
-        if (endpoint == McpEndpoint.MINI_APP_DEVELOPER) return ai.antigem.ui.miniapps.MiniAppDevMcp.tools()
-        if (endpoint == McpEndpoint.BROWSER) return ai.antigem.ui.browser.mcp.BrowserMcp.tools()
-        // the member tools only: team_admin_* is served on /team/admin in debug builds, never through Ultra Max
-        if (endpoint == McpEndpoint.TEAM) return ai.antigem.data.teams.mcp.TeamTools.tools()
+        // every server's schema comes from the registry; terminal is the last one the bridge still owns
+        McpToolRegistry.toolsOf(endpoint)?.let { return it }
         val tools = JSONArray()
-        val terminalEnabled = endpoint == McpEndpoint.TERMINAL
 
-    if (terminalEnabled) {
+        if (endpoint == McpEndpoint.TERMINAL) {
             // 10. Terminal List Sessions
             tools.put(JSONObject().apply {
                 put("name", "terminal_list_sessions")
@@ -1074,21 +1016,23 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     private suspend fun executeMcpToolCall(toolName: String, args: JSONObject): JSONObject {
-        if (toolName.startsWith("notes_")) return ai.antigem.data.notes.NotesMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("app_")) return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
-        if (toolName == "cloud_pull_file" || toolName == "cloud_status" || toolName == "cloud_sleep" ||
-            toolName.startsWith("chat_")
-        ) return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("agent_") || toolName.startsWith("model_")) return ai.antigem.data.agents.AgentsMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("schedule_") || toolName.startsWith("routine_") || toolName.startsWith("attention_")) return ai.antigem.data.automation.AutomationMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("checkpoint_") || toolName.startsWith("file_diff_")) return ai.antigem.data.files.FilesMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("theme_")) return ai.antigem.theme.ThemeMcp.call(toolName, args)
-        if (toolName.startsWith("language_")) return ai.antigem.i18n.LanguageMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("x11_")) return ai.antigem.data.x11.X11Mcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("mcp_")) return McpManagerMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("miniapp_")) return ai.antigem.ui.miniapps.MiniAppDevMcp.call(appContext!!, toolName, args)
-        if (toolName.startsWith("browser_")) return ai.antigem.ui.browser.mcp.BrowserMcp.call(appContext!!, toolName, args)
-
+        // who owns the tool is the registry's answer; the handlers stay here
+        when (McpToolRegistry.ownerOf(toolName)) {
+            McpEndpoint.NOTES -> return ai.antigem.data.notes.NotesMcp.call(appContext!!, toolName, args)
+            McpEndpoint.APP -> return ai.antigem.data.app.KirinoAppMcp.call(appContext!!, toolName, args)
+            McpEndpoint.CHAT -> return ai.antigem.data.chat.ChatMcp.call(appContext!!, toolName, args)
+            McpEndpoint.AGENTS -> return ai.antigem.data.agents.AgentsMcp.call(appContext!!, toolName, args)
+            McpEndpoint.AUTOMATION -> return ai.antigem.data.automation.AutomationMcp.call(appContext!!, toolName, args)
+            McpEndpoint.FILES -> return ai.antigem.data.files.FilesMcp.call(appContext!!, toolName, args)
+            McpEndpoint.THEME -> return ai.antigem.theme.ThemeMcp.call(toolName, args)
+            McpEndpoint.LANGUAGE -> return ai.antigem.i18n.LanguageMcp.call(appContext!!, toolName, args)
+            McpEndpoint.X11 -> return ai.antigem.data.x11.X11Mcp.call(appContext!!, toolName, args)
+            McpEndpoint.MCP_MANAGER -> return McpManagerMcp.call(appContext!!, toolName, args)
+            McpEndpoint.MINI_APP_DEVELOPER -> return ai.antigem.ui.miniapps.MiniAppDevMcp.call(appContext!!, toolName, args)
+            McpEndpoint.BROWSER -> return ai.antigem.ui.browser.mcp.BrowserMcp.call(appContext!!, toolName, args)
+            // terminal (and anything the registry does not claim) falls through to the local terminal bridge below
+            else -> Unit
+        }
 
         val tBridge = LocalTerminalBridge.instance
         val content = JSONArray()

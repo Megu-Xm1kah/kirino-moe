@@ -17,13 +17,13 @@ internal object KirinoMcpAccess {
     const val TOKEN_HEADER = "X-Kirino-Mcp-Key"
 
     /** The servers of the featured Orchestrator template: chats, agents, automation and files working together. */
-    val ORCHESTRATOR_SERVERS = setOf("chat_mcp", "agents_mcp", "automation_mcp", "files_mcp")
+    val ORCHESTRATOR_SERVERS: Set<String> get() = McpToolRegistry.ORCHESTRATOR_SERVERS
 
     /**
      * Groups that are strictly opt-in: no bulk preset (Read only, App control, Orchestrator) turns them on, each
      * tool has to be picked by name. mcp_mcp rewrites the MCP configs of every harness and the Kirino grants.
      */
-    val OPT_IN_SERVERS = setOf("mcp_mcp")
+    val OPT_IN_SERVERS: Set<String> get() = McpToolRegistry.OPT_IN_SERVERS
 
     fun profileFor(path: String): Profile? = Profile.entries.firstOrNull { path == "/kirino/${it.route}" }
 
@@ -76,20 +76,12 @@ internal object KirinoMcpAccess {
         prefs(context).edit().putBoolean("${profile.route}_compact", enabled).apply()
     }
 
-    /** Tools that only read, by name: their schema says so too (annotations.readOnlyHint). */
-    private val READ_ONLY_TOOLS = setOf(
-        "app_screen", "app_state", "app_wait", "app_ui_snapshot", "app_ui_find", "app_ui_wait",
-        "chat_list", "chat_status", "chat_messages", "chat_search", "chat_models",
-        "agent_list", "model_quota",
-        "schedule_list", "cloud_status"
-    )
-
     /**
      * Tools that act on the user's chats or projects beyond changing a page: approving or rejecting tool calls,
      * deleting a chat, scheduling work and restoring checkpoints. Marked sensitive, so the App control preset never
-     * grants them and each one has to be picked by name.
+     * grants them and each one has to be picked by name. [McpToolRegistry] owns the list.
      */
-    val SENSITIVE_TOOLS = setOf("schedule_create", "checkpoint_restore", "chat_approve", "chat_reject", "chat_delete", "cloud_pull_file", "cloud_sleep")
+    val SENSITIVE_TOOLS: Set<String> get() = McpToolRegistry.SENSITIVE_TOOLS
 
     /** The part of the app a tool works: the app itself, its chats, or the screen. */
     fun surfaceOf(name: String): String = when {
@@ -107,7 +99,7 @@ internal object KirinoMcpAccess {
             val tool = tools.optJSONObject(i) ?: continue
             val name = tool.optString("name")
             val tagged = JSONObject(tool.toString())
-            if (name in READ_ONLY_TOOLS) {
+            if (name in McpToolRegistry.ANNOTATED_READ_ONLY_TOOLS) {
                 tagged.put("annotations", JSONObject(tagged.optJSONObject("annotations")?.toString() ?: "{}").put("readOnlyHint", true))
             }
             tagged.put("x-kirino-surface", surfaceOf(name))

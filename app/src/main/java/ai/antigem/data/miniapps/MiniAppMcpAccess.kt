@@ -1,6 +1,7 @@
 package ai.antigem.data.miniapps
 
 import android.content.Context
+import ai.antigem.data.remote.McpToolRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,52 +15,30 @@ import org.json.JSONObject
  */
 object MiniAppMcpAccess {
     /**
-     * Never reachable from a mini app: installing plugins, voice control, controlling the app itself, building and
-     * scripting other mini apps, acting as a member of the user's company (`team_mcp`, also under its member-session
-     * names `team` / `antigem_team`), the agent accounts, quota and approvals (`agents_mcp`), scheduling prompts or
-     * commands or posting attention (`automation_mcp`), restoring project checkpoints (`files_mcp`), the app's
-     * chats (`chat_mcp`: one grant would reach every conversation, send prompts, approve tools and delete chats),
-     * running programs on the X11 desktop (`x11_mcp`), and rewriting the MCP configs of every harness or the Kirino
-     * grants (`mcp_mcp`).
+     * Never reachable from a mini app. [McpToolRegistry] owns the list: installing plugins, controlling the app,
+     * building mini apps, acting as a team member (also under `team` / `antigem_team`), the agent accounts,
+     * automation, project files, chats, the X11 desktop and the MCP configs.
      */
-    val BLOCKED = setOf(
-        "app_mcp", "mini_app_developer_mcp",
-        "team_mcp", "team", "antigem_team", "agents_mcp", "automation_mcp", "files_mcp", "chat_mcp", "x11_mcp", "mcp_mcp"
-    )
+    val BLOCKED: Set<String> get() = McpToolRegistry.MINI_APP_BLOCKED
 
     /** Servers that run commands, drive the phone or read what's in the browser. */
-    fun isSensitive(server: String): Boolean = server == "terminal_mcp" || server == "browser_mcp" ||
-        server == "x11_mcp" || server == "mcp_mcp" ||
-        listOf("terminal", "browser", "shell").any { server.contains(it) }
-
-    /** Servers whose reading tools are harmless but whose writing tools change what every chat, agent or app shows. */
-    private val WRITE_GUARDED = setOf("language_mcp", "theme_mcp", "notes_mcp", "team_mcp")
-
-    /**
-     * Never offered to a mini app, whatever its manifest says: the AI reply language is put into every chat's context,
-     * so an app could plant instructions there.
-     */
-    private val NEVER_TOOLS = mapOf("language_mcp" to setOf("language_set_ai_reply"))
+    fun isSensitive(server: String): Boolean = McpToolRegistry.isMiniAppSensitive(server)
 
     /**
      * [tool] of [server] (null: the whole server) needs the typed confirmation and, by default, an OK before each call:
      * a sensitive server, or a writing tool of language/theme/notes (a language can relabel "Allow" and "Deny").
      */
     fun isSensitiveTool(server: String, tool: String?): Boolean =
-        isSensitive(server) || (server in WRITE_GUARDED && (tool == null || tool !in READ_ONLY[server].orEmpty()))
+        McpToolRegistry.isMiniAppSensitiveTool(server, tool)
 
-    /** Built-in tools that only read (the built-in servers don't set readOnlyHint, and their schemas stay as agents know them). */
-    private val READ_ONLY = mapOf(
-        "notes_mcp" to setOf("notes_list", "notes_get"),
-        "theme_mcp" to setOf("theme_list", "theme_get", "theme_tokens", "theme_export"),
-        "language_mcp" to setOf("language_list", "language_catalog", "language_sections", "language_missing", "language_get", "language_export"),
-        "browser_mcp" to setOf("browser_list_tabs", "browser_read_page", "browser_find", "browser_get_page_text", "browser_get_console_logs", "browser_read_network"),
-        "terminal_mcp" to setOf("terminal_list_sessions", "terminal_read_output"),
-        "team_mcp" to setOf("team_info"),
+    /**
+     * Whether [tool] only reads: its own readOnlyHint, or the server's built-in list (the built-in servers don't set
+     * readOnlyHint, and their schemas stay as agents know them).
+     */
+    fun isReadOnly(server: String, tool: JSONObject): Boolean = McpToolRegistry.isReadOnly(
+        server, tool.optString("name"),
+        tool.optJSONObject("annotations")?.optBoolean("readOnlyHint") == true
     )
-
-    fun isReadOnly(server: String, tool: JSONObject): Boolean =
-        tool.optJSONObject("annotations")?.optBoolean("readOnlyHint") == true || tool.optString("name") in READ_ONLY[server].orEmpty()
 
     /** The permission that covers [tool] on [server]: the tool's own, else the whole server's; null when not declared. */
     fun permissionFor(app: MiniApp, server: String, tool: String): String? = when {
@@ -80,7 +59,7 @@ object MiniAppMcpAccess {
 
     fun allows(context: Context, app: MiniApp, server: String, tool: JSONObject): Boolean {
         val name = tool.optString("name")
-        if (name in NEVER_TOOLS[server].orEmpty()) return false
+        if (McpToolRegistry.isNeverTool(server, name)) return false
         val perm = permissionFor(app, server, name) ?: return false
         if (!MiniAppPermissions.isGranted(context, app, perm)) return false
         return perm != "mcp:$server" || app.permissions[perm]?.optBoolean("readOnly") != true || isReadOnly(server, tool)
