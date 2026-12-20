@@ -131,8 +131,9 @@ internal object SecretStore {
         is Policy.UsageLimitedHmac -> strongBoxFirst(slot.alias) { strongBox ->
             val builder = KeyGenParameterSpec.Builder(slot.alias, KeyProperties.PURPOSE_SIGN)
                 .setDigests(KeyProperties.DIGEST_SHA256)
-                .setMaxUsageCount(policy.maxUses)
-            if (strongBox) builder.setIsStrongBoxBacked(true)
+            // usage limits are enforced by the Keystore from API 31; older devices keep the key uncapped
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setMaxUsageCount(policy.maxUses)
+            if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setIsStrongBoxBacked(true)
             KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, KEYSTORE).apply { init(builder.build()) }.generateKey()
         }
     }
