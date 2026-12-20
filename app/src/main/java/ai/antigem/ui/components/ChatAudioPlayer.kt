@@ -26,6 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.theme.ClaudeTerracotta
@@ -211,17 +214,20 @@ fun ChatAudioPlayer(
         }
     }
 
-    // Playback ticker
-    LaunchedEffect(isPlaying) {
-        while (isPlaying && isActive) {
-            try {
-                if (mediaPlayer.isPlaying) {
-                    currentPositionMs = mediaPlayer.currentPosition
+    // Playback ticker: the progress UI pauses with the screen, the playback itself keeps going
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isPlaying, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isPlaying && isActive) {
+                try {
+                    if (mediaPlayer.isPlaying) {
+                        currentPositionMs = mediaPlayer.currentPosition
+                    }
+                } catch (_: Exception) {
+                    break
                 }
-            } catch (_: Exception) {
-                break
+                delay(80)
             }
-            delay(80)
         }
     }
 

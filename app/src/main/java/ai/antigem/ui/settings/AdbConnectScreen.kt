@@ -32,12 +32,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.adb.AdbConnectManager
 import ai.antigem.data.adb.AdbConnectManager.Pairing
 import ai.antigem.data.adb.DeviceAccess
 import ai.antigem.data.adb.RootShell
 import ai.antigem.data.adb.ShizukuShell
 import ai.antigem.theme.QuotaGreen
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
@@ -104,17 +108,26 @@ private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
     var devOptionsOn by remember { mutableStateOf(AdbConnectManager.isDeveloperOptionsOn(context)) }
     var wirelessOn by remember { mutableStateOf(AdbConnectManager.isWirelessDebuggingOn(context)) }
     var notificationsOn by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
-    LaunchedEffect(Unit) {
+    // the poll only runs while the page is on screen (composition survives the app going to the background)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         // opening ADB (or switching back to it) connects a paired phone that isn't connected, like the Connect button
         AdbConnectManager.refreshAndConnect()
+        // kept across a stop/start so a refresh already in flight is still seen
+        var refreshJob: Job? = null
         var tick = 0
-        while (true) {
-            delay(1500)
-            devOptionsOn = AdbConnectManager.isDeveloperOptionsOn(context)
-            wirelessOn = AdbConnectManager.isWirelessDebuggingOn(context)
-            notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
-            val s = AdbConnectManager.state.value
-            if (++tick % 4 == 0 && s.adbInstalled == true && s.busy == null && !s.installing) AdbConnectManager.refresh(quiet = true)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(1500)
+                devOptionsOn = AdbConnectManager.isDeveloperOptionsOn(context)
+                wirelessOn = AdbConnectManager.isWirelessDebuggingOn(context)
+                notificationsOn = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                val s = AdbConnectManager.state.value
+                // every 4th tick re-runs adb itself: never start one while the last is still in flight
+                if (++tick % 4 == 0 && refreshJob?.isActive != true && !s.refreshing && s.adbInstalled == true && s.busy == null && !s.installing) {
+                    refreshJob = AdbConnectManager.refresh(quiet = true)
+                }
+            }
         }
     }
 

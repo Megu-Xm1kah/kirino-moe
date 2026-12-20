@@ -224,14 +224,20 @@ fun BrowserScreen(
         }
     }
 
-    // Manage WebViews pause/resume
+    // Manage WebViews pause/resume: only the active tab of a visible browser runs; every other tab (and all of
+    // them while another page is in front) keeps no JS timers, video or media
     LaunchedEffect(isVisible, activeTabId, tabs.size) {
+        val active = if (isVisible) tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() else null
         tabs.forEach { tab ->
-            val wv = tab.webView ?: return@forEach
-            wv.onResume()
+            if (tab.id != active?.id) {
+                tab.webView?.onPause()
+                tab.webView?.pauseTimers()
+            }
         }
-        val anyWebView = tabs.firstNotNullOfOrNull { it.webView }
-        anyWebView?.resumeTimers()
+        active?.webView?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -239,12 +245,20 @@ fun BrowserScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    tabs.forEach { tab ->
-                        tab.webView?.onResume()
+                    // only the tab on screen resumes: a hidden browser resumes nothing
+                    if (isVisible) {
+                        val active = tabs.find { it.id == activeTabId } ?: tabs.firstOrNull()
+                        active?.webView?.let { wv ->
+                            wv.onResume()
+                            wv.resumeTimers()
+                        }
                     }
-                    tabs.firstNotNullOfOrNull { it.webView }?.resumeTimers()
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    tabs.forEach { tab ->
+                        tab.webView?.onPause()
+                        tab.webView?.pauseTimers()
+                    }
                     // A temporary unlock of an AI-locked tab ends when the app goes to the background
                     tabs.forEach { it.userUnlocked = false }
                 }

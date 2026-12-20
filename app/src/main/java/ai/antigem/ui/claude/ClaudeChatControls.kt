@@ -66,6 +66,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.agent.claude.ClaudeAccountManager
 import ai.antigem.data.agent.claude.ClaudeChatBackend
 import ai.antigem.data.agent.claude.contextLabel
@@ -144,12 +147,15 @@ fun ClaudeControlsStrip(
     var showContext by remember { mutableStateOf(false) }
     var showCache by remember { mutableStateOf(false) }
 
-    // re-evaluate the cache timer every 30 s
+    // re-evaluate the cache timer every 30 s, only while the strip is on screen
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000)
-            now = System.currentTimeMillis()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(30_000)
+                now = System.currentTimeMillis()
+            }
         }
     }
 

@@ -2000,6 +2000,8 @@ object ChatMcp {
     ) {
         val start = System.currentTimeMillis()
         var sawTurn = false
+        // when a seen turn stopped running: a step boundary dips to idle, only a held idle is the end
+        var notRunningSince: Long? = null
         while (true) {
             // the chat may be remapped mid-watch: resolve and check ownership under the same lock as the migration
             val (target, replyTo, key) = synchronized(aliasLock) {
@@ -2023,9 +2025,15 @@ object ChatMcp {
                 }
                 sawTurn = true
             }
+            if (name == "running") {
+                notRunningSince = null
+            } else if (sawTurn && notRunningSince == null) {
+                notRunningSince = System.currentTimeMillis()
+            }
             val elapsed = System.currentTimeMillis() - start
-            // a turn seen working, then settled: its end. A turn that ended before a poll: the grace below.
-            if (sawTurn && name != "running") { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
+            // a turn seen working, then not running for the whole grace: its end. A turn that ended before a poll: the grace below.
+            val settledFor = notRunningSince?.let { System.currentTimeMillis() - it }
+            if (settledFor != null && settledFor >= CALLBACK_GRACE_MS) { deliverCallback(vm, target, replyTo, timedOut = false, token, guard); return }
             if (!sawTurn && elapsed >= CALLBACK_GRACE_MS) {
                 // a chat the list does not know yet may still be starting: give its first turn a minute
                 val listed = vm.allConversations.value.any { it.id == target }

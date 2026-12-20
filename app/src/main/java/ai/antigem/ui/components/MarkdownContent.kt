@@ -872,10 +872,21 @@ fun MermaidDiagramView(
         }
     }
 
+    // A Mermaid fence still streaming changes every token: reload the WebView only once the text settles, or every
+    // token reloads mermaid.js and re-renders the diagram (tens to hundreds of ms each, queued). The last value always
+    // arrives, so the finished diagram renders.
+    var settledCode by remember { mutableStateOf(code) }
+    LaunchedEffect(code) {
+        if (code != settledCode) {
+            delay(300)
+            settledCode = code
+        }
+    }
+
     // the diagram source as a JS string literal: it goes into the page as text (textContent), never as HTML, so a
     // block with </div><script>… in it can't run anything. "<" is escaped too, so no "</script>" ends the script early.
-    val safeCode = remember(code) {
-        org.json.JSONObject.quote(code.trim()).replace("<", "\\u003c")
+    val safeCode = remember(settledCode) {
+        org.json.JSONObject.quote(settledCode.trim()).replace("<", "\\u003c")
     }
 
     val mermaidTheme = if (isDark) "dark" else "default"
@@ -3778,7 +3789,8 @@ internal fun parseMarkdownBlocksKotlin(
             } else if (lang.equals(MemoryBlocks.LANG, ignoreCase = true)) {
                 // Agent memory: the bridge saves it, the chat shows a chip
                 result.add(MarkdownBlock.MemoryChip(body = codeLines.joinToString("\n"), complete = i < lines.size))
-            } else if (lang.equals("mermaid", ignoreCase = true)) {
+            } else if (lang.equals("mermaid", ignoreCase = true) && i < lines.size) {
+                // only once the closing ``` arrived: a diagram still streaming stays code (no mermaid.js reload per token)
                 result.add(MarkdownBlock.Mermaid(code = codeLines.joinToString("\n").trim()))
             } else if (StemKind.fromLang(lang) != null && i < lines.size) {
                 // only once the closing ``` arrived: a block still streaming in stays code (no TeX run per token)

@@ -90,6 +90,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.collectAsState
 import ai.antigem.data.daemon.FileNode
@@ -768,10 +769,23 @@ fun ChatScreen(
     val isAnyGenerationOrTaskActive by viewModel.isAnyGenerationOrTaskActive.collectAsState()
     val screenAwakeReasons by viewModel.screenAwakeReasons.collectAsState()
     var screenAwakeInfoOpen by remember { mutableStateOf(false) }
+    // The page in front: MainActivity publishes its page to JarvisController.screen ("chat", "settings" over the chat,
+    // "ide"…), the floating chat window publishes its own to AppUiState.floatingPage.
+    val appPage by ai.antigem.data.jarvis.JarvisController.screen.collectAsState()
+    val floatingPage by ai.antigem.data.app.AppUiState.floatingPage.collectAsState()
+    val chatPageInFront = if (isInFloatingWindow) floatingPage == "chat" else appPage == "chat" || appPage == "settings"
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+    // the user's own keep-screen-on setting (Jarvis) keeps it on from any page, as it asks
+    val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsState()
 
-    DisposableEffect(isAnyGenerationOrTaskActive) {
+    // Keep the screen on only while an agent works AND (the chat is the page in front OR the user asked to always
+    // keep it on) AND the window is started: the flag lives on the window, so on its own it kept the display on from
+    // the IDE or terminal for the whole turn.
+    DisposableEffect(isAnyGenerationOrTaskActive, chatPageInFront, lifecycleState, keepScreenOnSetting) {
         val window = (context as? Activity)?.window
-        if (isAnyGenerationOrTaskActive) {
+        val keepOn = isAnyGenerationOrTaskActive && (chatPageInFront || keepScreenOnSetting) &&
+            lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+        if (keepOn) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

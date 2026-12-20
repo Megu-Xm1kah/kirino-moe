@@ -23,6 +23,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LocalLanguageVersion
@@ -137,10 +140,14 @@ fun AgentWorkingSpinner(
 
 @Composable
 private fun GlyphTicker(step: androidx.compose.runtime.MutableIntState) {
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(GLYPH_STEP_MS)
-            step.intValue = (step.intValue + 1) % GLYPHS.size
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // the ticker pauses with the screen (a composed list keeps running after onStop otherwise)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(GLYPH_STEP_MS)
+                step.intValue = (step.intValue + 1) % GLYPHS.size
+            }
         }
     }
 }
@@ -149,41 +156,46 @@ private fun GlyphTicker(step: androidx.compose.runtime.MutableIntState) {
 private fun WordDecoder(shown: androidx.compose.runtime.MutableState<String>, compacting: Boolean, language: Int, claude: Boolean) {
     var verb by remember { mutableStateOf(verbsFor(claude).random()) }
     val claudeNow by androidx.compose.runtime.rememberUpdatedState(claude)
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         var changes = 0
-        while (true) {
-            delay(WORD_DELAYS_MS.getOrElse(changes) { WORD_DELAY_MS })
-            changes++
-            verb = verbsFor(claudeNow).random()
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(WORD_DELAYS_MS.getOrElse(changes) { WORD_DELAY_MS })
+                changes++
+                verb = verbsFor(claudeNow).random()
+            }
         }
     }
     // a new language (or another agent): a verb it can show right away, not after the next change
     LaunchedEffect(language, claude) { if (verb !in verbsFor(claude)) verb = verbsFor(claude).random() }
     // A cursor runs over the old text; the three characters behind it flicker through '.' and '_' before settling.
-    LaunchedEffect(verb, compacting, language) {
-        val target = ((if (compacting) L.components.agentWorkingSpinner.compacting2 else verb) + "...").padEnd(textWidth())
-        var cursor = 0
-        while (cursor - 3 < target.length) {
-            // the old text can be shorter or longer than the new one (it was in another language): cut or pad it to
-            // the new length, so every index the cursor writes exists
-            val next = StringBuilder(shown.value.take(target.length).padEnd(target.length))
-            for (behind in 0..3) {
-                val k = cursor - behind
-                if (k < 0 || k >= target.length) continue
-                val want = target[k]
-                next.setCharAt(
-                    k,
-                    when {
-                        want == ' ' -> ' '
-                        behind == 3 -> want
-                        behind == 0 -> '▌'
-                        else -> charArrayOf('.', '_', want).random()
-                    }
-                )
+    LaunchedEffect(verb, compacting, language, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val target = ((if (compacting) L.components.agentWorkingSpinner.compacting2 else verb) + "...").padEnd(textWidth())
+            var cursor = 0
+            while (cursor - 3 < target.length) {
+                // the old text can be shorter or longer than the new one (it was in another language): cut or pad it to
+                // the new length, so every index the cursor writes exists
+                val next = StringBuilder(shown.value.take(target.length).padEnd(target.length))
+                for (behind in 0..3) {
+                    val k = cursor - behind
+                    if (k < 0 || k >= target.length) continue
+                    val want = target[k]
+                    next.setCharAt(
+                        k,
+                        when {
+                            want == ' ' -> ' '
+                            behind == 3 -> want
+                            behind == 0 -> '▌'
+                            else -> charArrayOf('.', '_', want).random()
+                        }
+                    )
+                }
+                shown.value = next.toString()
+                cursor++
+                delay(DECODE_FRAME_MS)
             }
-            shown.value = next.toString()
-            cursor++
-            delay(DECODE_FRAME_MS)
         }
     }
 }

@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ModelQuota
 import ai.antigem.data.preferences.AuthPreferences
@@ -1850,17 +1852,21 @@ private fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
     var appInstalled by remember { mutableStateOf(env.isTermuxApiAppInstalled(context)) }
     // pkg only runs inside the local environment: without it the package can't be installed from here
     var envInstalled by remember { mutableStateOf(env.isTermuxInstalled(context)) }
-    LaunchedEffect(activeCommandExecution) {
-        while (true) {
-            envInstalled = withContext(Dispatchers.IO) { env.isTermuxInstalled(context) }
-            packageInstalled = withContext(Dispatchers.IO) { env.isTermuxApiPackageInstalled(context) }
-            val nowInstalled = withContext(Dispatchers.IO) { env.isTermuxApiAppInstalled(context) }
-            if (nowInstalled != appInstalled) {
-                appInstalled = nowInstalled
-                // the dispatcher says whether the app is installed: rewritten now, not only at the next start
-                withContext(Dispatchers.IO) { env.ensureTermuxApiDispatcher(context) }
+    // the poll only runs while the page is on screen (composition survives the app going to the background)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                envInstalled = withContext(Dispatchers.IO) { env.isTermuxInstalled(context) }
+                packageInstalled = withContext(Dispatchers.IO) { env.isTermuxApiPackageInstalled(context) }
+                val nowInstalled = withContext(Dispatchers.IO) { env.isTermuxApiAppInstalled(context) }
+                if (nowInstalled != appInstalled) {
+                    appInstalled = nowInstalled
+                    // the dispatcher says whether the app is installed: rewritten now, not only at the next start
+                    withContext(Dispatchers.IO) { env.ensureTermuxApiDispatcher(context) }
+                }
+                delay(2000)
             }
-            delay(2000)
         }
     }
     val apiApp = env.termuxApiAppPackage(context)

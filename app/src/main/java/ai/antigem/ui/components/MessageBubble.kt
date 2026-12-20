@@ -59,6 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import android.net.Uri
 import android.content.Intent
@@ -1035,12 +1038,16 @@ fun ModelTypingIndicator(
     modifier: Modifier = Modifier
 ) {
     var phraseIndex by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(Unit) {
+    // the phrase pauses with the screen (a composed list keeps running after onStop otherwise)
+    LaunchedEffect(lifecycleOwner) {
         phraseIndex = (0 until WAITING_PHRASES.size).random()
-        while (true) {
-            delay(3500L)
-            phraseIndex = (phraseIndex + 1) % WAITING_PHRASES.size
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(3500L)
+                phraseIndex = (phraseIndex + 1) % WAITING_PHRASES.size
+            }
         }
     }
 
@@ -1063,12 +1070,16 @@ fun ModelTypingIndicator(
 
 @Composable
 private fun WaitingDotsText(phrase: String) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val dots by produceState(initialValue = ".") {
-        var count = 1
-        while (true) {
-            delay(500L)
-            count = (count % 3) + 1
-            value = ".".repeat(count)
+        // the dots pause with the screen too
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var count = 1
+            while (true) {
+                delay(500L)
+                count = (count % 3) + 1
+                value = ".".repeat(count)
+            }
         }
     }
 

@@ -42,6 +42,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.privatespace.PasswordTools
 import ai.antigem.data.privatespace.PrivateSpace
 import ai.antigem.data.privatespace.QuickNotice
@@ -611,14 +614,21 @@ private fun FieldView(field: SpaceField, onCopy: (String) -> Unit) {
 
 @Composable
 private fun TotpView(label: String, secret: String, onCopy: (String) -> Unit) {
+    val periodMs = remember(secret) { (Totp.parse(secret)?.period ?: 30) * 1000L }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(secret) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000 - now % 1000)
+    // the countdown ticks every second, but only while the page is on screen
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(secret, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1000 - now % 1000)
+            }
         }
     }
-    val code = remember(secret, now / 1000) { Totp.code(secret, now) }
+    // the code only changes at a period boundary: no HMAC every second, the countdown follows now
+    val code = remember(secret, now / periodMs) { Totp.code(secret, now) }
+    val secondsLeft = (periodMs / 1000 - now / 1000 % (periodMs / 1000)).toInt()
     SectionCard(label) {
         if (code == null) {
             Text(L.privateSpace.item.totpInvalid, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
@@ -628,12 +638,12 @@ private fun TotpView(label: String, secret: String, onCopy: (String) -> Unit) {
                 Text(grouped, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
                 Box(contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(
-                        progress = { code.secondsLeft / code.period.toFloat() },
+                        progress = { secondsLeft / code.period.toFloat() },
                         modifier = Modifier.size(34.dp),
                         strokeWidth = 3.dp,
-                        color = if (code.secondsLeft <= 5) Color(0xFFEF4444) else ClaudeTerracotta
+                        color = if (secondsLeft <= 5) Color(0xFFEF4444) else ClaudeTerracotta
                     )
-                    Text("${code.secondsLeft}", fontSize = 11.sp)
+                    Text("$secondsLeft", fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(6.dp))
                 IconButton(onClick = { onCopy(code.code) }) {

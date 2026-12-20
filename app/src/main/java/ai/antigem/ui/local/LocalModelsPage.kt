@@ -41,6 +41,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -114,12 +117,15 @@ fun LocalModelsPage(onModelsChanged: () -> Unit = {}) {
     }
 
     LaunchedEffect(Unit) { onModelsChanged() }
-    // faster while something downloads
-    LaunchedEffect(refreshTick) {
-        while (true) {
-            reload()
-            val busy = status?.runtime?.download?.running == true || status?.models?.any { it.download?.running == true } == true
-            delay(if (busy) 1_000 else 6_000)
+    // faster while something downloads; the loop pauses while the page is hidden
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(refreshTick, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                reload()
+                val busy = status?.runtime?.download?.running == true || status?.models?.any { it.download?.running == true } == true
+                delay(if (busy) 1_000 else 6_000)
+            }
         }
     }
 

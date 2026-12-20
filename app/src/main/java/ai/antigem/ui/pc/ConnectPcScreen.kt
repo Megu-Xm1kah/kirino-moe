@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.pc.PcConnect
 import ai.antigem.data.pc.PcConnect.PairedPc
 import ai.antigem.theme.QuotaGreen
@@ -46,12 +49,16 @@ private val PcAccent: Color get() = ai.antigem.theme.AppColors.accentTeal
 @Composable
 private fun rememberReachability(pcs: List<PairedPc>): Map<String, Boolean?> {
     var state by remember { mutableStateOf<Map<String, Boolean?>>(emptyMap()) }
-    LaunchedEffect(pcs.map { it.id to it.orderedAddresses() }) {
-        while (true) {
-            val next = mutableMapOf<String, Boolean?>()
-            for (pc in pcs) next[pc.id] = PcConnect.reachableAddress(pc, 1_200) != null
-            state = next
-            delay(10_000)
+    // the TCP probes only run while the page is on screen
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(pcs.map { it.id to it.orderedAddresses() }, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val next = mutableMapOf<String, Boolean?>()
+                for (pc in pcs) next[pc.id] = PcConnect.reachableAddress(pc, 1_200) != null
+                state = next
+                delay(10_000)
+            }
         }
     }
     return state

@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.adb.AdbConnectManager
 import ai.antigem.data.androiddev.AndroidDevManager
 import ai.antigem.data.androiddev.AndroidDevManager.Component
@@ -53,16 +56,20 @@ fun AndroidDevScreen(
     onOpenAdbConnect: () -> Unit,
 ) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
+    // the poll only runs while the page is on screen (composition survives the app going to the background)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         AndroidDevManager.init(context)
         AdbConnectManager.init(context)
         AdbConnectManager.refresh(quiet = true)
         AndroidDevManager.refresh()
         AndroidDevManager.checkForUpdate()
-        // The terminal (or an agent) changes things while the user is away; keep the page live
-        while (true) {
-            delay(2000)
-            if (!AndroidDevManager.state.value.busy) AndroidDevManager.refresh()
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // The terminal (or an agent) changes things while the user is away; keep the page live
+            while (true) {
+                delay(2000)
+                if (!AndroidDevManager.state.value.busy) AndroidDevManager.refresh()
+            }
         }
     }
     val state by AndroidDevManager.state.collectAsState()
