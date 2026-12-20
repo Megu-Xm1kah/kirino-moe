@@ -103,7 +103,9 @@ class TermuxRelocationTest {
         )
         for ((name, text) in scripts) {
             val f = File(out, name).apply { writeText(text) }
-            for (shell in listOf("sh", "bash")) {
+            // a bash script (shebang bash, the termux-api dispatcher uses arrays) is not valid sh by design
+            val shells = if (text.lineSequence().first().endsWith("/bash")) listOf("bash") else listOf("sh", "bash")
+            for (shell in shells) {
                 val p = ProcessBuilder(shell, "-n", f.absolutePath).redirectErrorStream(true).start()
                 val msg = p.inputStream.bufferedReader().readText()
                 assertEquals("$shell -n $name: $msg", 0, p.waitFor())
