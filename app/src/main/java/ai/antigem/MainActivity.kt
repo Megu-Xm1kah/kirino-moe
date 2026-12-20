@@ -349,8 +349,12 @@ class MainActivity : ComponentActivity() {
                 .collectAsState(initial = switcherPrefs.getOverviewPillPositionSync().second)
             val pageOverviewLayout by switcherPrefs.pageOverviewLayout
                 .collectAsState(initial = switcherPrefs.getPageOverviewLayoutSync())
-            // the page overview can be opened (from the switcher's tap or the overview pill): record the pages for it
+            // the page overview can be opened (from the switcher's tap or the overview pill)
             val pageOverviewInUse = switcherTapOpensOverview || overviewPillEnabled
+            // Its pictures are taken as a page is left (a copy of the screen), so pages cost nothing while they run;
+            // Android 7 has no window copy, so only there each page's drawing is recorded for it.
+            val pageSnapshotRecording = pageOverviewInUse &&
+                android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O
             // Where the chat's bottom input area starts (root px); read only inside the switcher, so updates don't
             // recompose this whole screen.
             val chatBottomAreaTop = remember { mutableStateOf<Float?>(null) }
@@ -578,7 +582,7 @@ class MainActivity : ComponentActivity() {
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
                                         .pageSnapshotSource(
                                             if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
-                                            pageOverviewInUse
+                                            pageSnapshotRecording
                                         )
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(
@@ -621,7 +625,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.IDE, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.IDE, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.IDE && !showPageOverview)
                                 ) {
@@ -656,7 +660,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.TERMINAL, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.TERMINAL, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.TERMINAL && !showPageOverview)
                                 ) {
@@ -687,7 +691,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.BROWSER, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.BROWSER, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.BROWSER && !showPageOverview)
                                 ) {
@@ -710,7 +714,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.NOTES, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.NOTES, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.NOTES && !showPageOverview)
                                 ) {
@@ -735,7 +739,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.FILES, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.FILES, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.FILES && !showPageOverview)
                                 ) {
@@ -846,7 +850,7 @@ class MainActivity : ComponentActivity() {
                                             translationX = if (isVisible) 0f else 20000f
                                         }
                                         // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(AppViewMode.RUN, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.RUN, pageSnapshotRecording)
                                         // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.RUN && !showPageOverview)
                                 ) {
@@ -898,7 +902,7 @@ class MainActivity : ComponentActivity() {
                                             translationY = teamsRise
                                             translationX = if (teamsVisible) 0f else 20000f
                                         }
-                                        .pageSnapshotSource(AppViewMode.TEAMS, pageOverviewInUse)
+                                        .pageSnapshotSource(AppViewMode.TEAMS, pageSnapshotRecording)
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.TEAMS && !showPageOverview)
                                 ) {
                                     if (hasEverOpenedTeams) {

@@ -148,8 +148,9 @@ val PageOverviewPillIcon: ImageVector get() = Icons.Outlined.AutoAwesomeMosaic
 /**
  * Pictures of the pages for the page overview. Hidden pages aren't drawn at all (they sit off screen), so a page is
  * pictured as it is left, and the shown one when the overview opens: "how it looked when you left", never live.
- * Each page's own drawing is recorded ([pageSnapshotSource]) and pictured from that, so the floating pills, the
- * switcher's panel and the overview, drawn over the pages, are never in it. Memory only, at a third of the screen size
+ * Android 8+ takes a copy of the screen then ([captureWindow]), so pages cost nothing while they run; Android 7 has no
+ * window copy, so there each page's own drawing is recorded ([pageSnapshotSource]) and pictured from that, keeping the
+ * floating pills, the switcher's panel and the overview out of it. Memory only, at a third of the screen size
  * (about 1 MB each).
  */
 object PageSnapshots {
@@ -165,9 +166,9 @@ object PageSnapshots {
     fun capture(activity: Activity, mode: AppViewMode) {
         // never pictured: its card shows just its icon and whether it is locked
         if (mode == AppViewMode.PRIVATE_SPACE) return
+        // Android 7 only (no window copy there): the page's own recorded drawing
         val layer = sources[mode]?.takeIf { !it.isReleased && it.size.width > 0 && it.size.height > 0 }
         if (layer == null) {
-            // the page hasn't been recorded yet (the overview was just turned on): a copy of the screen instead
             captureWindow(activity, mode)
             return
         }
@@ -200,7 +201,7 @@ object PageSnapshots {
         return small
     }
 
-    /** Fallback: a copy of the whole screen (with the pills on it). Android 8+. */
+    /** The picture on Android 8+: a copy of the whole screen (with the pills on it), at a third of its size. */
     private fun captureWindow(activity: Activity, mode: AppViewMode) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val window = activity.window ?: return
@@ -226,16 +227,17 @@ object PageSnapshots {
 
 /**
  * On a page's root (inside its show/hide layer): records the page's drawing for its picture in the page overview,
- * only while the overview is in use ([enabled]); otherwise it draws as before.
+ * only where the window copy isn't available (Android 7, [enabled] while the overview is in use); otherwise it draws
+ * as before.
  */
 @Composable
 fun Modifier.pageSnapshotSource(mode: AppViewMode, enabled: Boolean): Modifier {
+    if (!enabled) return this
     val layer = rememberGraphicsLayer()
     DisposableEffect(mode, layer) {
         PageSnapshots.sources[mode] = layer
         onDispose { if (PageSnapshots.sources[mode] === layer) PageSnapshots.sources.remove(mode) }
     }
-    if (!enabled) return this
     return this.drawWithContent {
         layer.record { this@drawWithContent.drawContent() }
         drawLayer(layer)
