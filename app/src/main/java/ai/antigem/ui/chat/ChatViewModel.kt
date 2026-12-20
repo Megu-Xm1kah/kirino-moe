@@ -185,7 +185,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         client = ai.antigem.data.agent.opencode.OpenCodeBridgeClient(remote = true, remotePrefs = dshPrefs),
         toolPreviews = true,
         onRemoteChatCreated = { id -> dshPrefs.addBoxOpenCodeId(id) },
-        onRemoteChatDeleted = { id -> dshPrefs.removeBoxOpenCodeId(id) }
+        onRemoteChatDeleted = { id ->
+            chatRegistry.forget(id)
+            dshPrefs.removeBoxOpenCodeId(id)
+        }
     )
     val remoteCodexBackend = ai.antigem.data.agent.codex.CodexChatBackend(
         application, viewModelScope, store, codexPrefs,
@@ -193,8 +196,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         toolPreviews = true,
         onRemoteChatCreated = { newId, oldId ->
             if (oldId != null && oldId != newId) {
-                // the registry's Remapped event moves the Box pin (and anything else keyed by the chat id)
-                if (chatRegistry.remap(oldId, newId, AgentKind.CODEX, ai.antigem.data.agent.ChatHost.BOX) == null) {
+                // the registry's Remapped event moves the Box pin (and anything else keyed by the chat id);
+                // when the moved handle is not a Box one the event cannot do it, so the pin moves here
+                val moved = chatRegistry.remap(oldId, newId, AgentKind.CODEX, ai.antigem.data.agent.ChatHost.BOX)
+                if (moved == null || moved.host != ai.antigem.data.agent.ChatHost.BOX || moved.agent != AgentKind.CODEX) {
                     dshPrefs.addBoxCodexId(newId)
                     dshPrefs.removeBoxCodexId(oldId)
                 }
@@ -202,7 +207,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 dshPrefs.addBoxCodexId(newId)
             }
         },
-        onRemoteChatDeleted = { id -> dshPrefs.removeBoxCodexId(id) }
+        onRemoteChatDeleted = { id ->
+            chatRegistry.forget(id)
+            dshPrefs.removeBoxCodexId(id)
+        }
     )
 
     /**

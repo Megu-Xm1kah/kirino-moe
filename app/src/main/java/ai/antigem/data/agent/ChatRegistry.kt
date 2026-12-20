@@ -3,6 +3,7 @@ package ai.antigem.data.agent
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.Conversation
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +67,8 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
     /** Ids that must not come back from a stale list (a remapped-away id) while a list still has them. */
     private val tombstones = HashSet<String>()
     private val listeners = LinkedHashSet<ChatRegistryListener>()
+    /** The list collector of each registered backend, cancelled when a registration is replaced. */
+    private val collectors = HashMap<Pair<AgentKind, ChatHost>, Job>()
 
     private val _chats = MutableStateFlow<Map<String, ChatHandle>>(emptyMap())
     /** Snapshot of the chat index (explicit handles win over listed ones). */
@@ -76,8 +79,16 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
      * followed and indexed from now on.
      */
     fun register(backend: AgentChatBackend, agent: AgentKind, host: ChatHost = ChatHost.PHONE) {
-        synchronized(lock) { backends[agent to host] = backend }
-        scope?.launch { backend.conversations.collect { index(backend, agent, host, it) } }
+        val key = agent to host
+        var previous: Job? = null
+        synchronized(lock) {
+            backends[key] = backend
+            previous = collectors.remove(key)
+        }
+        // one collector per (agent, host): a re-registration replaces it instead of orphaning it
+        previous?.cancel()
+        val job = scope?.launch { backend.conversations.collect { index(backend, agent, host, it) } }
+        if (job != null) synchronized(lock) { collectors[key] = job }
     }
 
     /** The registered backend of [agent] on [host], if any. */
@@ -118,6 +129,18 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
     }
 
     /**
+     * Drops chat [id] silently: a backend deleted it on its side, so it is not a chat the user deleted in
+     * the app and no Deleted event is sent. Clears both an indexed and an explicit handle.
+     */
+    fun forget(id: String) {
+        synchronized(lock) {
+            val fromExplicit = explicit.remove(id)
+            val fromIndexed = indexed.remove(id)
+            if (fromExplicit != null || fromIndexed != null) publishLocked()
+        }
+    }
+
+    /**
      * Moves chat [oldId] to [newId] and tells the listeners. [agent] and [host] describe the chat when
      * neither id is indexed yet (a just-created chat adopting its session id); an indexed handle wins.
      */
@@ -134,11 +157,12 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
                 val existingExplicit = explicit.remove(oldId)
                 val existingIndexed = indexed.remove(oldId)
                 val existing = existingExplicit ?: existingIndexed
-                moved = existing?.copy(id = newId)
-                    ?: agent?.let { a ->
-                        val h = host ?: ChatHost.PHONE
-                        backends[a to h]?.let { backend -> ChatHandle(newId, backend, a, h) }
-                    }
+                moved = existing?.let { h ->
+                    h.copy(id = newId, conversation = h.conversation?.copy(id = newId))
+                } ?: agent?.let { a ->
+                    val h = host ?: ChatHost.PHONE
+                    backends[a to h]?.let { backend -> ChatHandle(newId, backend, a, h) }
+                }
                 val target = moved
                 if (target != null && existing != null) {
                     if (fromExplicit) explicit[newId] = target else indexed[newId] = target
@@ -178,9 +202,18 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
                 if (id.isBlank() || id in tombstones) continue
                 indexed[id] = ChatHandle(id, backend, conversation.agent, host, conversation)
             }
-            // this backend no longer lists these: a list refresh is not a delete, so no event is sent
-            val stale = indexed.values.filter { it.backend === backend && it.id !in ids }.map { it.id }
-            for (id in stale) indexed.remove(id)
+            // this backend no longer lists these: hand them to a backend that still does, or drop them
+            // silently (a list refresh is not a delete, and a duplicate id may still live elsewhere)
+            val dropped = indexed.values.filter { it.backend === backend && it.id !in ids }.toList()
+            for (handle in dropped) {
+                val ownerKey = listed.entries.firstOrNull { (_, ownerIds) -> handle.id in ownerIds }?.key
+                val owner = ownerKey?.let { backends[it] }
+                if (ownerKey != null && owner != null) {
+                    indexed[handle.id] = handle.copy(backend = owner, host = ownerKey.second)
+                } else {
+                    indexed.remove(handle.id)
+                }
+            }
             publishLocked()
         }
     }
