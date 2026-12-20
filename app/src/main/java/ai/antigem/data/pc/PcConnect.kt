@@ -8,6 +8,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.preferences.SecretAtRest
 import ai.antigem.data.ssh.SshSessionFactory
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
@@ -146,12 +147,12 @@ object PcConnect {
     }
 
     private fun readPcs(p: SharedPreferences): List<PairedPc> = runCatching {
-        val arr = JSONArray(p.getString(KEY_PCS, "[]"))
+        val arr = JSONArray(SecretAtRest.read(p, KEY_PCS, "[]"))
         (0 until arr.length()).mapNotNull { PairedPc.fromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
     private fun writePcs(list: List<PairedPc>) {
-        prefs()?.edit()?.putString(KEY_PCS, JSONArray(list.map { it.toJson() }).toString())?.commit()
+        prefs()?.edit()?.putString(KEY_PCS, SecretAtRest.encrypt(JSONArray(list.map { it.toJson() }).toString()))?.commit()
         _pcs.value = list
     }
 
@@ -163,7 +164,7 @@ object PcConnect {
         if (!p.getBoolean(KEY_ENABLED, false)) return null
         val id = p.getString(KEY_ACTIVE, null)?.takeIf { it.isNotBlank() } ?: return null
         val pc = readPcs(p).firstOrNull { it.id == id } ?: return null
-        val key = p.getString(KEY_CLIENT_PRIVATE, null)?.takeIf { it.isNotBlank() } ?: return null
+        val key = SecretAtRest.read(p, KEY_CLIENT_PRIVATE).takeIf { it.isNotBlank() } ?: return null
         return overrideFor(pc, key)
     }
 
@@ -251,16 +252,16 @@ object PcConnect {
     @Synchronized
     fun clientKey(): Pair<String, String> {
         val p = prefs() ?: throw IllegalStateException("App not ready")
-        val priv = p.getString(KEY_CLIENT_PRIVATE, null)
+        val priv = SecretAtRest.read(p, KEY_CLIENT_PRIVATE).takeIf { it.isNotBlank() }
         val pub = p.getString(KEY_CLIENT_PUBLIC, null)
-        if (!priv.isNullOrBlank() && !pub.isNullOrBlank()) return priv to pub
+        if (priv != null && !pub.isNullOrBlank()) return priv to pub
         val kp = KeyPair.genKeyPair(JSch(), KeyPair.ECDSA, 256)
         try {
             val privOut = ByteArrayOutputStream().also { kp.writePrivateKey(it) }
             val pubOut = ByteArrayOutputStream().also { kp.writePublicKey(it, "antigem-phone:${phoneId()}") }
             val newPriv = privOut.toString("UTF-8").trim()
             val newPub = pubOut.toString("UTF-8").trim()
-            p.edit().putString(KEY_CLIENT_PRIVATE, newPriv).putString(KEY_CLIENT_PUBLIC, newPub).commit()
+            p.edit().putString(KEY_CLIENT_PRIVATE, SecretAtRest.encrypt(newPriv)).putString(KEY_CLIENT_PUBLIC, newPub).commit()
             return newPriv to newPub
         } finally {
             kp.dispose()

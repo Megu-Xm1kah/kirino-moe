@@ -128,10 +128,10 @@ internal fun ChrootFoldersEditor(user: String, binds: List<ChrootBind>, onChange
             Text(L.settings.chrootFoldersEditor.n1TheFolderOnThePhone, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AssistChip(onClick = { choose(home, "/home/$user/antigem_home") }, label = { Text(L.settings.chrootFoldersEditor.antigemHome) })
-                AssistChip(onClick = { choose("/storage/emulated/0/Download") }, label = { Text(L.common.download) })
-                AssistChip(onClick = { choose("/storage/emulated/0/Documents") }, label = { Text(L.settings.chrootFoldersEditor.documents) })
-                AssistChip(onClick = { choose("/storage/emulated/0/DCIM") }, label = { Text(L.settings.chrootFoldersEditor.dcim) })
-                AssistChip(onClick = { choose("/storage/emulated/0/Pictures") }, label = { Text(L.settings.chrootFoldersEditor.pictures) })
+                AssistChip(onClick = { choose("${StoragePaths.primary}/Download") }, label = { Text(L.common.download) })
+                AssistChip(onClick = { choose("${StoragePaths.primary}/Documents") }, label = { Text(L.settings.chrootFoldersEditor.documents) })
+                AssistChip(onClick = { choose("${StoragePaths.primary}/DCIM") }, label = { Text(L.settings.chrootFoldersEditor.dcim) })
+                AssistChip(onClick = { choose("${StoragePaths.primary}/Pictures") }, label = { Text(L.settings.chrootFoldersEditor.pictures) })
                 AssistChip(onClick = { picker.launch(null) }, label = { Text(L.settings.chrootFoldersEditor.browse) },
                     leadingIcon = { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(16.dp)) })
             }

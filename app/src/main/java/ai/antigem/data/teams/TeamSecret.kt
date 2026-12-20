@@ -1,6 +1,7 @@
 package ai.antigem.data.teams
 
 import android.content.Context
+import ai.antigem.data.preferences.SecretAtRest
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
@@ -21,10 +22,10 @@ object TeamSecret {
     fun init(context: Context) {
         if (secret != null) return
         val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val saved = sp.getString(KEY, null)
-        secret = if (saved != null && saved.length == 64) hexToBytes(saved) else {
+        val saved = SecretAtRest.read(sp, KEY)
+        secret = if (saved.length == 64) hexToBytes(saved) else {
             val b = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            sp.edit().putString(KEY, b.toHex()).apply()
+            sp.edit().putString(KEY, SecretAtRest.encrypt(b.toHex())).apply()
             b
         }
     }

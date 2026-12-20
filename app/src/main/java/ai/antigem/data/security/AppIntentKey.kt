@@ -2,6 +2,7 @@ package ai.antigem.data.security
 
 import android.content.Context
 import android.content.Intent
+import ai.antigem.data.preferences.SecretAtRest
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
@@ -36,7 +37,7 @@ object AppIntentKey {
     internal fun key(context: Context): String {
         cachedKey?.let { return it }
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val k = p.getString(KEY, null) ?: newKey().also { p.edit().putString(KEY, it).commit() }
+        val k = SecretAtRest.read(p, KEY).ifEmpty { newKey().also { p.edit().putString(KEY, SecretAtRest.encrypt(it)).commit() } }
         cachedKey = k
         return k
     }
@@ -45,7 +46,7 @@ object AppIntentKey {
     @Synchronized
     fun rotate(context: Context) {
         val k = newKey()
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, k).commit()
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, SecretAtRest.encrypt(k)).commit()
         cachedKey = k
     }
 

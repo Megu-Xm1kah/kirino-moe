@@ -159,7 +159,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     /** fx: its provider, permission mode and bridge status. */
     FX({ "fx" }, { L.settings.dialog.fxSubtitle }),
     /** The bridge's unified provider registry and the ACP harnesses it knows. */
-    UNIFIED_REGISTRY({ "Providers & Harnesses" }, { "Shared model providers and the ACP CLIs this bridge knows" }),
+    UNIFIED_REGISTRY({ L.settings.dialog.providersHarnesses }, { L.settings.dialog.providersHarnessesSubtitle }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),
     AGENT_MEMORY({ L.settings.dialog.agentMemoryHistory }, { L.settings.dialog.memoriesEveryAgentKeepsAcrossChats }),
@@ -324,7 +324,7 @@ fun SettingsDialog(
     pluginActionErrorMessage: String? = null,
     onClearPluginStatus: () -> Unit = {},
     floatingSwitcherOrientation: String = "VERTICAL",
-    floatingSwitcherItems: List<String> = listOf("chat", "ide", "terminal", "browser", "notes", "files"),
+    floatingSwitcherItems: List<String> = AuthPreferences.DEFAULT_FLOATING_SWITCHER_ITEMS,
     floatingSwitcherAutoCollapseSec: Int = 0,
     onSetFloatingSwitcherOrientation: (String) -> Unit = {},
     floatingSwitcherHandleIcon: String = "grid",
@@ -332,7 +332,7 @@ fun SettingsDialog(
     onSetFloatingSwitcherItems: (List<String>) -> Unit = {},
     onSetFloatingSwitcherAutoCollapseSec: (Int) -> Unit = {},
     onResetFloatingSwitcherPosition: () -> Unit = {},
-    chatHeaderItems: List<String> = listOf("newchat", "core"),
+    chatHeaderItems: List<String> = AuthPreferences.DEFAULT_CHAT_HEADER_ITEMS,
     onSetChatHeaderItems: (List<String>) -> Unit = {},
     commandAutoExecutionPolicy: String = "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
     commandSandboxEnabled: Boolean = false,
@@ -2446,7 +2446,7 @@ private fun AppearanceSubScreen(
                         ).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        (1..6).forEach { n ->
+                        (1..10).forEach { n ->
                             val isSelected = groupStepsMin == n
                             Surface(
                                 modifier = Modifier

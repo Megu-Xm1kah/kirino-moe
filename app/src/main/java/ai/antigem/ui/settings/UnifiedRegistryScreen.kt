@@ -60,7 +60,9 @@ import ai.antigem.data.agent.providers.UnifiedProviderDraft
 import ai.antigem.data.agent.providers.UnifiedRegistryClient
 import ai.antigem.data.agent.providers.unifiedProviderError
 import ai.antigem.data.agent.providers.unifiedSameEndpoint
+import ai.antigem.i18n.L
 import ai.antigem.theme.AppColors
+import ai.antigem.ui.settings.search.searchableSetting
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -111,9 +113,9 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Providers & Harnesses", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(L.settings.dialog.providersHarnesses, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
-            "One provider registry every harness shares, and the ACP CLIs this bridge knows.",
+            L.settings.dialog.providersHarnessesSubtitle,
             fontSize = 12.5.sp, lineHeight = 17.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
         )
@@ -121,19 +123,19 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
         if (loading) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text("Reading the bridge…", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                Text(L.settings.unifiedRegistry.readingTheBridge, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         }
         loadError?.let { message ->
             RegistryCard(border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)) {
                 Text(message, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { load() }) { Text("Retry") }
+                TextButton(onClick = { load() }) { Text(L.common.retry) }
             }
         }
         actionError?.let { message ->
             RegistryCard(border = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)) {
                 Text(message, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { actionError = null }) { Text("Dismiss") }
+                TextButton(onClick = { actionError = null }) { Text(L.common.dismiss) }
             }
         }
         notice?.let { message ->
@@ -144,18 +146,21 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
             }
         }
 
-        SectionHeader("Providers", providers.size) {
-            TextButton(onClick = { editing = null; editorOpen = true }) {
+        SectionHeader(L.settings.unifiedRegistry.providers, providers.size) {
+            TextButton(
+                onClick = { editing = null; editorOpen = true },
+                modifier = Modifier.searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.common.add)
+            ) {
                 Icon(Icons.Outlined.Add, null, Modifier.size(17.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Add")
+                Text(L.common.add)
             }
         }
         if (!loading && providers.isEmpty() && loadError == null) {
             RegistryCard {
-                Text("No providers yet.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(L.settings.unifiedRegistry.noProvidersYet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Add one to let every harness use the same models and keys.",
+                    L.settings.unifiedRegistry.noProvidersHint,
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 )
             }
@@ -169,16 +174,19 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
         }
 
         Spacer(Modifier.height(4.dp))
-        SectionHeader("ACP harnesses", harnesses.size) {
-            IconButton(onClick = { load() }, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.Refresh, "Refresh", Modifier.size(18.dp))
+        SectionHeader(L.settings.unifiedRegistry.acpHarnesses, harnesses.size) {
+            IconButton(
+                onClick = { load() },
+                modifier = Modifier.size(32.dp).searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.common.refresh)
+            ) {
+                Icon(Icons.Outlined.Refresh, L.common.refresh, Modifier.size(18.dp))
             }
         }
         if (!loading && harnesses.isEmpty() && loadError == null) {
             RegistryCard {
-                Text("No ACP harnesses configured.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(L.settings.unifiedRegistry.noHarnesses, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Harnesses come from the bridge's harnesses.json.",
+                    L.settings.unifiedRegistry.harnessesHint,
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 )
             }
@@ -191,7 +199,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                         Text(harness.id, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                     }
                     RegistryBadge(
-                        if (harness.installed) "Installed" else "Not installed",
+                        if (harness.installed) L.common.installed else L.common.notInstalled,
                         if (harness.installed) AppColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     )
                 }
@@ -206,7 +214,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
             onDismiss = { editorOpen = false },
             onSaved = {
                 editorOpen = false
-                notice = "Saved."
+                notice = L.settings.unifiedRegistry.saved
                 load()
             }
         )
@@ -215,19 +223,19 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
     deleting?.let { provider ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete ${provider.label.ifBlank { provider.id }}?") },
-            text = { Text("Every harness using this provider stops seeing it.") },
+            title = { Text(L.settings.unifiedRegistry.deleteProvider(provider.label.ifBlank { provider.id })) },
+            text = { Text(L.settings.unifiedRegistry.deleteProviderHint) },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
                         client.deleteProvider(provider.id)
-                            .onSuccess { actionError = null; notice = "Deleted."; load() }
-                            .onFailure { actionError = it.message ?: "Could not delete the provider." }
+                            .onSuccess { actionError = null; notice = L.settings.unifiedRegistry.deleted; load() }
+                            .onFailure { actionError = it.message ?: L.settings.unifiedRegistry.couldNotDelete }
                     }
-                }) { Text("Delete") }
+                }) { Text(L.common.delete) }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(L.common.cancel) } }
         )
     }
 }
@@ -298,14 +306,14 @@ private fun ProviderCard(provider: UnifiedProvider, onEdit: () -> Unit, onDelete
                 Text(provider.id, fontSize = 11.sp, color = onSurface.copy(alpha = 0.5f))
             }
             RegistryBadge(
-                if (provider.hasKey) "Key" else "No key",
+                if (provider.hasKey) L.settings.unifiedRegistry.hasKey else L.settings.unifiedRegistry.noKey,
                 if (provider.hasKey) AppColors.success else AppColors.warning
             )
             IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.Edit, "Edit provider", Modifier.size(17.dp), tint = onSurface.copy(alpha = 0.6f))
+                Icon(Icons.Outlined.Edit, L.settings.unifiedRegistry.editProvider, Modifier.size(17.dp), tint = onSurface.copy(alpha = 0.6f))
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.DeleteOutline, "Delete provider", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f))
+                Icon(Icons.Outlined.DeleteOutline, L.settings.unifiedRegistry.deleteProviderAction, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f))
             }
         }
         if (provider.baseUrl.isNotBlank()) {
@@ -363,66 +371,67 @@ private fun ProviderEditorSheet(
                 Icon(Icons.Outlined.Hub, null, Modifier.size(20.dp), tint = AppColors.accentTeal)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (provider == null) "Add provider" else "Edit provider",
+                    if (provider == null) L.settings.unifiedRegistry.addProvider else L.settings.unifiedRegistry.editProvider,
                     fontSize = 17.sp, fontWeight = FontWeight.Bold
                 )
             }
             OutlinedTextField(
                 value = id, onValueChange = { id = it; formError = null },
-                label = { Text("ID") }, singleLine = true,
+                label = { Text(L.settings.unifiedRegistry.providerId) }, singleLine = true,
                 enabled = provider == null,
-                supportingText = { Text("Letters, digits, '.', '_' or '-' (it is the config key).", fontSize = 10.5.sp) },
-                modifier = Modifier.fillMaxWidth()
+                supportingText = { Text(L.settings.unifiedRegistry.providerIdHint, fontSize = 10.5.sp) },
+                modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.settings.unifiedRegistry.providerId)
             )
             OutlinedTextField(
                 value = label, onValueChange = { label = it; formError = null },
-                label = { Text("Label") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                label = { Text(L.settings.unifiedRegistry.label) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.settings.unifiedRegistry.label)
             )
             OutlinedTextField(
                 value = baseUrl, onValueChange = { baseUrl = it; formError = null },
-                label = { Text("Base URL") }, singleLine = true,
-                placeholder = { Text("https://api.example.com/v1") },
-                modifier = Modifier.fillMaxWidth()
+                label = { Text(L.settings.unifiedRegistry.baseUrl) }, singleLine = true,
+                placeholder = { Text(L.settings.unifiedRegistry.baseUrlPlaceholder) },
+                modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.settings.unifiedRegistry.baseUrl)
             )
             OutlinedTextField(
                 value = models, onValueChange = { models = it; formError = null },
-                label = { Text("Models (comma-separated)") }, minLines = 2, maxLines = 4,
-                modifier = Modifier.fillMaxWidth()
+                label = { Text(L.settings.unifiedRegistry.models) }, minLines = 2, maxLines = 4,
+                modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.settings.unifiedRegistry.models)
             )
             OutlinedTextField(
                 value = apiKey, onValueChange = { apiKey = it },
-                label = { Text("API key") }, singleLine = true,
+                label = { Text(L.common.apiKey) }, singleLine = true,
                 placeholder = {
                     Text(
                         when {
-                            provider == null -> "Optional"
-                            endpointChanged -> "Required: the base URL changed"
-                            else -> "Leave blank to keep the saved key"
+                            provider == null -> L.common.optional
+                            endpointChanged -> L.settings.unifiedRegistry.keyRequired
+                            else -> L.settings.unifiedRegistry.keyKeep
                         }
                     )
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.common.apiKey)
             )
             if (endpointChanged) {
                 Text(
-                    "Changing the base URL clears the saved API key unless you enter a replacement here.",
+                    L.settings.unifiedRegistry.keyEndpointChanged,
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.error
                 )
             }
             Text(
-                "Sent once to the bridge; it is never shown again.",
+                L.settings.unifiedRegistry.keySentOnce,
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
             )
             formError?.let { message ->
                 Text(message, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { if (!saving) onDismiss() }) { Text("Cancel") }
+                TextButton(onClick = { if (!saving) onDismiss() }) { Text(L.common.cancel) }
                 Button(
                     enabled = !saving,
+                    modifier = Modifier.searchableSetting(SettingsSection.UNIFIED_REGISTRY, L.common.save),
                     onClick = {
                         val draft = UnifiedProviderDraft(
                             id = id,
@@ -442,13 +451,13 @@ private fun ProviderEditorSheet(
                                     onSaved()
                                 }
                                 .onFailure {
-                                    formError = it.message ?: "Could not save the provider."
+                                    formError = it.message ?: L.settings.unifiedRegistry.couldNotSave
                                     saving = false
                                 }
                         }
                     }
                 ) {
-                    if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Save")
+                    if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text(L.common.save)
                 }
             }
         }

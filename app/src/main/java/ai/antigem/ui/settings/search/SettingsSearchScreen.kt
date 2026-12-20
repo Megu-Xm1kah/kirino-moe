@@ -165,6 +165,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.LOCAL -> Icons.Outlined.Memory to ai.antigem.ui.components.LocalAccent
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo
         SettingsSection.MEMBERS -> Icons.Outlined.People to c.accentPink
+        SettingsSection.UNIFIED_REGISTRY -> Icons.Outlined.Hub to c.accentTeal
         SettingsSection.MCP -> Icons.Outlined.Hub to c.accentTeal
         SettingsSection.SKILLS_PLUGINS -> Icons.Outlined.Extension to c.accentAlt
         SettingsSection.COMMANDS -> Icons.Outlined.Security to c.warning

@@ -1,6 +1,7 @@
 package ai.antigem.data.remote
 
 import android.content.Context
+import ai.antigem.data.preferences.SecretAtRest
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -42,14 +43,17 @@ internal object KirinoMcpAccess {
     fun credential(context: Context, profile: Profile): String {
         val store = prefs(context)
         val key = "${profile.route}_key"
-        return store.getString(key, null) ?: (UUID.randomUUID().toString() + UUID.randomUUID().toString()).also {
-            store.edit().putString(key, it).apply()
+        return SecretAtRest.read(store, key).ifEmpty {
+            (UUID.randomUUID().toString() + UUID.randomUUID().toString()).also {
+                store.edit().putString(key, SecretAtRest.encrypt(it)).apply()
+            }
         }
     }
 
     fun authenticates(context: Context, profile: Profile, supplied: String?): Boolean {
-        val expected = prefs(context).getString("${profile.route}_key", null) ?: return false
-        return supplied != null && MessageDigest.isEqual(expected.toByteArray(), supplied.toByteArray())
+        val expected = SecretAtRest.read(prefs(context), "${profile.route}_key")
+        if (expected.isEmpty() || supplied == null) return false
+        return MessageDigest.isEqual(expected.toByteArray(), supplied.toByteArray())
     }
 
     fun allowed(context: Context, profile: Profile): Set<String> =

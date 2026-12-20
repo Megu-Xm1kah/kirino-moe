@@ -85,13 +85,13 @@ internal class HubWebSocket(hubHttpUrl: String, private val client: OkHttpClient
             }
         }
 
-        /** "http://127.0.0.1:1239" → "ws://127.0.0.1:1239/connect-websocket" ("https" → "wss"). */
+        /** "http://127.0.0.1:1239" → "ws://127.0.0.1:1239/connect-websocket" ("https" → "wss", a bare host → "wss"). */
         fun socketUrlOf(hubHttpUrl: String): String {
             val base = hubHttpUrl.trimEnd('/')
             val ws = when {
                 base.startsWith("https://", ignoreCase = true) -> "wss://" + base.substring(8)
                 base.startsWith("http://", ignoreCase = true) -> "ws://" + base.substring(7)
-                else -> "ws://$base"
+                else -> "wss://$base"
             }
             return "$ws/connect-websocket"
         }

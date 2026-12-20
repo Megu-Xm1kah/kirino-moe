@@ -1,6 +1,10 @@
 package ai.antigem.data.preferences
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -12,6 +16,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /** The app context for [AuthPreferences.rebuildSettings]: set by every AuthPreferences before its first read. */
 @Volatile
@@ -162,6 +171,9 @@ class AuthPreferences(private val context: Context) {
         private const val TOKEN_CHARSET = "0123456789abcdefghijklmnopqrstuvwxyz"
         private val secureRandom = java.security.SecureRandom()
 
+        /** One plain-text DataStore secret is migrated per process (see the init). */
+        private val secretMigration = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun generateRandomToken(): String {
             val sb = StringBuilder(TOKEN_LENGTH)
             for (i in 0 until TOKEN_LENGTH) {
@@ -169,6 +181,15 @@ class AuthPreferences(private val context: Context) {
             }
             return sb.toString()
         }
+
+        /**
+         * The floating switcher's items until the user picks their own (see [AuthPreferences.floatingSwitcherItems] and
+         * [AuthPreferences.getFloatingSwitcherItemsSync]): the saved default plus the items added over time.
+         */
+        val DEFAULT_FLOATING_SWITCHER_ITEMS = listOf("chat", "ide", "terminal", "browser", "notes", "files", "private", "teams")
+
+        /** The chat header's shortcuts until the user picks them: "newchat" is saved, "core" joined later on by default. */
+        val DEFAULT_CHAT_HEADER_ITEMS = listOf("newchat", "core")
 
         /**
          * Connect to PC: while a paired PC is in use, the connection settings below come from it (Server mode through an
@@ -304,8 +325,9 @@ class AuthPreferences(private val context: Context) {
             set(value) { storedSshKeyPassphrase = value }
 
         /**
-         * Turns what the user typed into a base URL: `a.xyz.com` -> `http://a.xyz.com:<defaultPort>`,
-         * `https://a.xyz.com` stays on 443, `1.2.3.4:9000` -> `http://1.2.3.4:9000`, a trailing path is kept
+         * Turns what the user typed into a base URL: `a.xyz.com` -> `https://a.xyz.com:<defaultPort>` (a loopback host
+         * stays `http://127.0.0.1:<defaultPort>`, the phone's own bridge), `https://a.xyz.com` stays on 443,
+         * `1.2.3.4:9000` keeps its port with https, `http://1.2.3.4:9000` stays plain http, a trailing path is kept
          * (reverse proxy under a sub path) and a trailing slash dropped. Returns null when it is not a usable address.
          */
         fun normalizeServerUrl(raw: String, defaultPort: Int): String? {
@@ -315,9 +337,10 @@ class AuthPreferences(private val context: Context) {
             if (text.contains("://") && !hasScheme) return null
             if (!hasScheme) text = "http://$text"
             val uri = try { java.net.URI(text) } catch (_: Exception) { return null }
-            val scheme = uri.scheme?.lowercase() ?: return null
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
             if (uri.userInfo != null) return null
+            // no scheme typed: a remote server is TLS, only this phone's own bridge speaks plain http
+            val scheme = if (hasScheme) uri.scheme?.lowercase() ?: return null else if (isLoopbackHost(host)) "http" else "https"
             val portPart = when {
                 uri.port > 0 -> ":${uri.port}"
                 !hasScheme -> ":$defaultPort"
@@ -366,9 +389,9 @@ class AuthPreferences(private val context: Context) {
         }
 
         fun toWsUrl(httpUrl: String): String = when {
-            httpUrl.startsWith("https://") -> httpUrl.replaceFirst("https://", "wss://")
-            httpUrl.startsWith("http://") -> httpUrl.replaceFirst("http://", "ws://")
-            else -> "ws://$httpUrl"
+            httpUrl.startsWith("https://", ignoreCase = true) -> "wss://" + httpUrl.substring(8)
+            httpUrl.startsWith("http://", ignoreCase = true) -> "ws://" + httpUrl.substring(7)
+            else -> "wss://$httpUrl"
         }
 
         // ---- The settings file found damaged (see the corruption handler at the top of this file) ----
@@ -443,8 +466,8 @@ class AuthPreferences(private val context: Context) {
 
         currentRemoteMode = syncPrefs.getBoolean("remote_mode", false)
         currentRemoteTunnel = syncPrefs.getBoolean("remote_tunnel", false)
-        currentSshPrivateKey = syncPrefs.getString("ssh_private_key", "") ?: ""
-        currentSshKeyPassphrase = syncPrefs.getString("ssh_key_passphrase", "") ?: ""
+        currentSshPrivateKey = SecretAtRest.read(syncPrefs, "ssh_private_key")
+        currentSshKeyPassphrase = SecretAtRest.read(syncPrefs, "ssh_key_passphrase")
 
         var token = syncPrefs.getString("security_token", null)
         if (token.isNullOrBlank() || token.length != TOKEN_LENGTH) {
@@ -453,10 +476,22 @@ class AuthPreferences(private val context: Context) {
         }
         currentSecurityToken = token
         currentEdgeHeaderName = syncPrefs.getString("edge_header_name", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_EDGE_HEADER_NAME
-        currentEdgeHeaderValue = syncPrefs.getString("edge_header_value", "") ?: ""
+        currentEdgeHeaderValue = SecretAtRest.read(syncPrefs, "edge_header_value")
         // the PC in use (Connect to PC), unless one is set already: its address and token may have been refreshed since
         val pc = runCatching { ai.antigem.data.pc.PcConnect.loadOverride(syncPrefs) }.getOrNull()
         if (pc == null || pcOverride?.pcId != pc.pcId) pcOverride = pc
+        // the SSH password is a DataStore value: rewrite an old plain one encrypted once per process, in the background
+        if (secretMigration.compareAndSet(false, true)) {
+            Thread {
+                runCatching {
+                    kotlinx.coroutines.runBlocking {
+                        context.dataStore.edit { prefs ->
+                            prefs[TERMUX_SSH_PASS]?.let { if (!SecretAtRest.isEncrypted(it)) prefs[TERMUX_SSH_PASS] = SecretAtRest.encrypt(it) }
+                        }
+                    }
+                }
+            }.apply { name = "secret-migration"; isDaemon = true }.start()
+        }
     }
 
     /** The user closed the "settings were reset" notice: not shown again. */
@@ -470,7 +505,7 @@ class AuthPreferences(private val context: Context) {
     fun saveEdgeHeaderSync(name: String, value: String) {
         currentEdgeHeaderName = name.trim().ifBlank { DEFAULT_EDGE_HEADER_NAME }
         currentEdgeHeaderValue = value.trim()
-        syncPrefs.edit().putString("edge_header_name", currentEdgeHeaderName).putString("edge_header_value", currentEdgeHeaderValue).commit()
+        syncPrefs.edit().putString("edge_header_name", currentEdgeHeaderName).putString("edge_header_value", SecretAtRest.encrypt(currentEdgeHeaderValue)).commit()
     }
 
     val groupChatsByWorkspace: Flow<Boolean> = context.dataStore.data.map { it[GROUP_CHATS_BY_WORKSPACE] ?: false }
@@ -658,7 +693,7 @@ class AuthPreferences(private val context: Context) {
     val termuxSshHost: Flow<String> = context.dataStore.data.map { pcOverride?.host ?: it[TERMUX_SSH_HOST] ?: "127.0.0.1" }
     val termuxSshPort: Flow<Int> = context.dataStore.data.map { pcOverride?.sshPort ?: it[TERMUX_SSH_PORT]?.toIntOrNull() ?: 8022 }
     val termuxSshUser: Flow<String> = context.dataStore.data.map { pcOverride?.user ?: it[TERMUX_SSH_USER] ?: "root" }
-    val termuxSshPass: Flow<String> = context.dataStore.data.map { if (pcOverride != null) "" else it[TERMUX_SSH_PASS] ?: "root" }
+    val termuxSshPass: Flow<String> = context.dataStore.data.map { if (pcOverride != null) "" else SecretAtRest.decrypt(it[TERMUX_SSH_PASS]) ?: "root" }
     val isTerminalToolEnabled: Flow<Boolean> = context.dataStore.data.map { it[IS_TERMINAL_TOOL_ENABLED] ?: false }
     val isAutoExecuteTerminal: Flow<Boolean> = context.dataStore.data.map { it[AUTO_EXECUTE_TERMINAL] ?: true }
 
@@ -757,7 +792,7 @@ class AuthPreferences(private val context: Context) {
             prefs[TERMUX_SSH_HOST] = host
             prefs[TERMUX_SSH_PORT] = port.toString()
             prefs[TERMUX_SSH_USER] = user
-            prefs[TERMUX_SSH_PASS] = pass
+            prefs[TERMUX_SSH_PASS] = SecretAtRest.encrypt(pass)
             prefs[IS_TERMINAL_TOOL_ENABLED] = enabled
             prefs[AUTO_EXECUTE_TERMINAL] = autoExecute
         }
@@ -780,7 +815,7 @@ class AuthPreferences(private val context: Context) {
             prefs[TERMUX_SSH_HOST] = host
             prefs[TERMUX_SSH_PORT] = port.toString()
             prefs[TERMUX_SSH_USER] = user
-            prefs[TERMUX_SSH_PASS] = pass
+            prefs[TERMUX_SSH_PASS] = SecretAtRest.encrypt(pass)
         }
     }
 
@@ -922,10 +957,31 @@ class AuthPreferences(private val context: Context) {
         syncPrefs.edit().putString("port_forwards_json", arr.toString()).commit()
     }
 
+    /** Fields of a saved profile that hold secrets: encrypted inside `profiles_json`, decrypted when it is read. */
+    private val profileSecretFields = listOf("sshPass", "sshKey", "sshPassphrase", "edgeValue")
+
     /** Named connection profiles the user saved by hand ("remote" = server mode, otherwise local). Stored as JSON on the phone. */
     fun listProfiles(remote: Boolean): List<org.json.JSONObject> = runCatching {
         val arr = org.json.JSONArray(syncPrefs.getString("profiles_json", "[]"))
+        // profiles saved before secrets were encrypted: rewrite them encrypted once, in place
+        var migrated = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            profileSecretFields.forEach { field ->
+                val value = o.optString(field, "")
+                if (value.isNotEmpty() && !SecretAtRest.isEncrypted(value)) {
+                    o.put(field, SecretAtRest.encrypt(value))
+                    migrated = true
+                }
+            }
+        }
+        if (migrated) syncPrefs.edit().putString("profiles_json", arr.toString()).apply()
         (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.optBoolean("remote") == remote }
+            .map { saved ->
+                org.json.JSONObject(saved.toString()).apply {
+                    profileSecretFields.forEach { field -> if (has(field)) put(field, SecretAtRest.decrypt(optString(field)) ?: "") }
+                }
+            }
     }.getOrDefault(emptyList())
 
     fun saveProfile(remote: Boolean, name: String, data: org.json.JSONObject) {
@@ -935,7 +991,9 @@ class AuthPreferences(private val context: Context) {
             val o = arr.getJSONObject(i)
             if (!(o.optBoolean("remote") == remote && o.optString("name") == name)) out.put(o)
         }
-        out.put(data.put("name", name).put("remote", remote))
+        val stored = org.json.JSONObject(data.toString())
+        profileSecretFields.forEach { field -> if (stored.has(field)) stored.put(field, SecretAtRest.encrypt(stored.optString(field))) }
+        out.put(stored.put("name", name).put("remote", remote))
         syncPrefs.edit().putString("profiles_json", out.toString()).apply()
     }
 
@@ -953,8 +1011,8 @@ class AuthPreferences(private val context: Context) {
         currentSshPrivateKey = privateKey.trim()
         currentSshKeyPassphrase = passphrase
         syncPrefs.edit()
-            .putString("ssh_private_key", currentSshPrivateKey)
-            .putString("ssh_key_passphrase", passphrase)
+            .putString("ssh_private_key", SecretAtRest.encrypt(currentSshPrivateKey))
+            .putString("ssh_key_passphrase", SecretAtRest.encrypt(passphrase))
             .commit()
     }
 
@@ -1612,6 +1670,81 @@ class AuthPreferences(private val context: Context) {
             prefs.remove(REFRESH_TOKEN)
             prefs.remove(EXPIRES_AT)
             prefs.remove(USER_EMAIL)
+        }
+    }
+}
+
+/**
+ * A secret in a prefs file, encrypted with AES-GCM under a key that lives in AndroidKeyStore (the TEE): the file
+ * alone is useless. A value saved before this is plain text; it is read as it is and rewritten encrypted on the
+ * first read. Nothing here throws: when the Keystore key is gone (a backup restored on another phone, a phone
+ * without one) an encrypted value reads as the caller's default and stays untouched, and a value that cannot be
+ * encrypted is saved as it is rather than lost.
+ */
+internal object SecretAtRest {
+    private const val KEYSTORE = "AndroidKeyStore"
+    private const val ALIAS = "antigem_secret_at_rest"
+    private const val PREFIX = "enc:v1:"
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
+    fun isEncrypted(value: String?): Boolean = value?.startsWith(PREFIX) == true
+
+    /** [value] encrypted, or [value] itself when no Keystore key can be made (the secret is never lost). */
+    fun encrypt(value: String): String {
+        if (value.isEmpty()) return value
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key(create = true) ?: error("No Keystore key"))
+            val iv = cipher.iv
+            check(iv.size == IV_BYTES)
+            PREFIX + Base64.encodeToString(iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        }.getOrDefault(value)
+    }
+
+    /** The plain text of [value] (a plain value comes back as it is), or null when it cannot be decrypted. */
+    fun decrypt(value: String?): String? {
+        if (value == null || !isEncrypted(value)) return value
+        return runCatching {
+            val bytes = Base64.decode(value.removePrefix(PREFIX), Base64.NO_WRAP)
+            require(bytes.size > IV_BYTES)
+            val key = key(create = false) ?: return@runCatching null
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
+            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    /** Reads a secret from [prefs]; a legacy plain value is migrated (the plain copy replaced) on this read. */
+    fun read(prefs: SharedPreferences, key: String, def: String = ""): String {
+        val raw = prefs.getString(key, null) ?: return def
+        if (!isEncrypted(raw)) {
+            val encrypted = encrypt(raw)
+            if (encrypted != raw) runCatching { prefs.edit().putString(key, encrypted).apply() }
+            return raw
+        }
+        return decrypt(raw) ?: def
+    }
+
+    private fun key(create: Boolean): SecretKey? {
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            (store.getKey(ALIAS, null) as? SecretKey)?.let { cachedKey = it; return it }
+            if (!create) return null
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            return generator.generateKey().also { cachedKey = it }
         }
     }
 }

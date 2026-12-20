@@ -1,6 +1,7 @@
 package ai.antigem.data.remote
 
 import android.content.Context
+import ai.antigem.data.preferences.SecretAtRest
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -26,10 +27,10 @@ object LocalServerAuth {
         synchronized(this) {
             cached?.let { return it }
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val key = prefs.getString(KEY, null)?.takeIf { it.isNotBlank() } ?: run {
+            val key = SecretAtRest.read(prefs, KEY).takeIf { it.isNotBlank() } ?: run {
                 val legacy = if (isFreshInstall(context)) "" else androidId(context)
                 legacy.takeIf { it.length > 5 } ?: randomKey()
-            }.also { prefs.edit().putString(KEY, it).commit() }
+            }.also { prefs.edit().putString(KEY, SecretAtRest.encrypt(it)).commit() }
             cached = key
             return key
         }
@@ -38,7 +39,7 @@ object LocalServerAuth {
     /** Replaces the key with a new random one and returns it. */
     fun rotate(context: Context): String = synchronized(this) {
         val key = randomKey()
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, key).commit()
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, SecretAtRest.encrypt(key)).commit()
         cached = key
         key
     }
