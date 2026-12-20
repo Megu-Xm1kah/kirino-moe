@@ -300,12 +300,13 @@ object PhoneSource : ExplorerSource {
         val hits = mutableListOf<ExplorerEntry>()
         var truncated = false
         runCatching {
+            val seen = HashSet<String>()
+            // a folder symlink pointing back up would make the search loop forever
             val all = root.walkTopDown()
                 .onEnter { d -> d == root || includeHidden || !d.name.startsWith(".") }
-                .drop(1)
-            // a folder symlink pointing back up would make the search loop forever
-            val seen = HashSet<String>()
-            for (f in all.onEnter { d -> seen.add(runCatching { d.canonicalPath }.getOrElse { d.absolutePath }) }) {
+                .onEnter { d -> seen.add(runCatching { d.canonicalPath }.getOrElse { d.absolutePath }) }
+            for (f in all) {
+                if (f == root) continue
                 coroutineContext.ensureActive()
                 if (hits.size >= 500) { truncated = true; break }
                 if ((includeHidden || !f.name.startsWith(".")) && f.name.contains(q, ignoreCase = true)) hits += entryOf(f)
