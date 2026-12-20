@@ -150,17 +150,19 @@ class DshChatBackend(
     private val _pendingApprovals = MutableStateFlow<List<DshPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */
     val pendingApprovals: StateFlow<List<DshPending>> = _pendingApprovals.asStateFlow()
+    // kept beside _pendingApprovals: that list leaves ordinary questions out, so it cannot tell one from an approval
+    private val _pendingQuestion = MutableStateFlow(false)
 
     /**
      * The chat on screen as one state: a pending approval wins (a plan review is approved in the panel, though it is a
      * question), then a question, then the running turn ([isCurrentChatActivelyRunning]).
      */
     override val activity: StateFlow<ChatActivity> =
-        combine(_isStreaming, _pendingApprovals) { streaming, pending ->
+        combine(_isStreaming, _pendingApprovals, _pendingQuestion) { streaming, pending, question ->
             ChatActivity.of(
                 streaming,
                 approval = pending.any { !it.isQuestion || it.isPlanReview },
-                question = pending.any { it.isQuestion }
+                question = question
             )
         }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
@@ -388,6 +390,7 @@ class DshChatBackend(
         _isStreaming.value = false
         _isLoadingConversation.value = false
         _pendingApprovals.value = emptyList()
+        _pendingQuestion.value = false
         _queuedMessages.value = emptyList()
         backendScope.launch(worker) {
             switchTo(null)
@@ -770,6 +773,7 @@ class DshChatBackend(
         _isLoadingConversation.value = false
         _isStreaming.value = false
         _pendingApprovals.value = emptyList()
+        _pendingQuestion.value = false
         _queuedMessages.value = emptyList()
         backendScope.launch(worker) {
             switchTo(id)
@@ -805,6 +809,7 @@ class DshChatBackend(
         _conversationError.value = null
         _isLoadingConversation.value = true
         _pendingApprovals.value = emptyList()
+        _pendingQuestion.value = false
         _queuedMessages.value = emptyList()
         // a chat opened again shows its last snapshot at once; the network refresh updates it in place
         _messages.value = CloudSnapshotCache.get(snapshotKey(hostKey(), id))?.messages.orEmpty()
@@ -1724,6 +1729,7 @@ class DshChatBackend(
         // stale-while-revalidate: the next open of this chat draws this at once (an empty answer drops it)
         CloudSnapshotCache.putAuthoritative(snapshotKey(scope.boxKey, id), list)
         _pendingApprovals.value = approvals
+        _pendingQuestion.value = question != null
         _isStreaming.value = transcript.isTurnActive
         publishQueue()
     }

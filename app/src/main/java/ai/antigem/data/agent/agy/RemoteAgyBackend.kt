@@ -21,6 +21,7 @@ import ai.antigem.data.agent.str
 import ai.antigem.data.remote.HostFileUri
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -34,8 +35,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -455,6 +459,24 @@ class RemoteAgyBackend(
     val permissions: StateFlow<List<AgyRemotePermission>> = _permissions.asStateFlow()
     private val _pendingApprovals = MutableStateFlow<List<PendingToolApproval>>(emptyList())
     val pendingApprovals: StateFlow<List<PendingToolApproval>> = _pendingApprovals.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending approval or question wins, then the running stream ([isStreaming]).
+     * The question is an ask_choice step waiting in the messages, as in the hub backend.
+     */
+    override val activity: StateFlow<ChatActivity> = combine(
+        _isStreaming,
+        _pendingApprovals,
+        _messages
+    ) { streaming, approvals, msgs ->
+        val question = msgs.any { m ->
+            m.toolCalls.any {
+                it.toolType == ToolType.ASK_CHOICE &&
+                    (it.status == "AWAITING_CHOICE" || it.status == "PENDING_APPROVAL")
+            }
+        }
+        ChatActivity.of(streaming, approval = approvals.isNotEmpty(), question = question)
+    }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     // ---- worker state
     private val worker = Dispatchers.Default.limitedParallelism(1)

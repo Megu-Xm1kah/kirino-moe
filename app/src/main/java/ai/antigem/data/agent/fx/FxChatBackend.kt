@@ -547,13 +547,13 @@ class FxChatBackend(
     val pendingPermissions: StateFlow<List<FxPendingPermission>> = _pendingPermissions.asStateFlow()
 
     /**
-     * The chat on screen as one state: a pending permission wins, then the running turn
-     * ([isCurrentChatActivelyRunning], the same flag as [isStreaming]). fx's ACP permissions carry no question kind,
-     * so a question reads as WAITING_APPROVAL while one is pending.
+     * The chat on screen as one state: a pending permission of that chat wins (the list holds every chat's), then the
+     * running turn ([isCurrentChatActivelyRunning], the same flag as [isStreaming]). fx's ACP permissions carry no
+     * question kind, so a question reads as WAITING_APPROVAL while one is pending.
      */
     override val activity: StateFlow<ChatActivity> =
-        combine(_isStreaming, _pendingPermissions) { streaming, pending ->
-            ChatActivity.of(streaming, approval = pending.isNotEmpty())
+        combine(_isStreaming, _pendingPermissions, currentConversation) { streaming, pending, chat ->
+            ChatActivity.of(streaming, approval = pending.any { it.sessionId == chat?.id })
         }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
