@@ -15,9 +15,9 @@ import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteBaseUrl
 import ai.antigem.data.agent.dsh.dshRemoteUrl
 import ai.antigem.data.agent.dsh.dshRouteParts
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.obj
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.data.remote.HostFileUri
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel

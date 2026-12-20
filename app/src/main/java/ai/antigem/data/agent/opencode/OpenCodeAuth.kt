@@ -1,5 +1,11 @@
 package ai.antigem.data.agent.opencode
 
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.bool
+import ai.antigem.data.agent.long
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

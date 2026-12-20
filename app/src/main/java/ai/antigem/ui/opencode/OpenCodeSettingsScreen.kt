@@ -88,10 +88,10 @@ import ai.antigem.data.agent.opencode.OpenCodeCustomModel
 import ai.antigem.data.agent.opencode.OpenCodeCustomProvider
 import ai.antigem.data.agent.opencode.OpenCodePreferences
 import ai.antigem.data.agent.opencode.OpenCodeState
-import ai.antigem.data.agent.opencode.a
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.obj
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType

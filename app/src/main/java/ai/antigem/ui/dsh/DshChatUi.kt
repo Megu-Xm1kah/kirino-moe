@@ -84,7 +84,7 @@ import ai.antigem.data.agent.dsh.DshPending
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.DshState
 import ai.antigem.data.agent.dsh.DshTranscript
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.str
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatMessage

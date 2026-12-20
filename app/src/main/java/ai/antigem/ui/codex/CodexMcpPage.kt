@@ -54,9 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.codex.CodexChatBackend
-import ai.antigem.data.agent.opencode.a
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.str
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.theme.GeminiPurple

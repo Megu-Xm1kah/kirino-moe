@@ -72,9 +72,9 @@ import ai.antigem.data.agent.codex.CodexContextReading
 import ai.antigem.data.agent.codex.CodexPending
 import ai.antigem.data.agent.codex.CodexPreferences
 import ai.antigem.data.agent.codex.CodexTranscript
-import ai.antigem.data.agent.opencode.a
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.str
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.ui.agents.AgentSheetHeader

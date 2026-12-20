@@ -1,10 +1,10 @@
 package ai.antigem.data.agent.fx
 
-import ai.antigem.data.agent.opencode.a
-import ai.antigem.data.agent.opencode.long
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.obj
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.long
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.data.remote.HostFileUri
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage

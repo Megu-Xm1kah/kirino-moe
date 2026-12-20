@@ -6,10 +6,10 @@ import ai.antigem.BuildConfig
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.dsh.DshPreferences
-import ai.antigem.data.agent.opencode.a
-import ai.antigem.data.agent.opencode.o
-import ai.antigem.data.agent.opencode.obj
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.remote.HostFileUri
 import ai.antigem.data.remote.SlashCommandItem

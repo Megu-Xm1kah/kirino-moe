@@ -2,6 +2,11 @@ package ai.antigem.data.agent.opencode
 
 import ai.antigem.ui.chat.ChatPerf
 import ai.antigem.data.agent.CloudHttpPool
+import ai.antigem.data.agent.a
+import ai.antigem.data.agent.bool
+import ai.antigem.data.agent.o
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
 import ai.antigem.data.agent.dsh.dshRemoteBaseUrl

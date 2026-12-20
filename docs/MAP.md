@@ -43,7 +43,6 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 
 ### App shell and shared code
 - `.` · `MainActivity.kt` Mounts Compose and handles Android entry intents.
-- `data` · `DataRepository.kt` Provides the shared repository scaffold used by the sample main screen.
 - `data/app` · `KirinoAppMcp.kt` Exposes the app itself as MCP tools: where it is, page switching, Settings pages, going back, waiting, app state.
 - `data/app` · `AppUiState.kt` Publishes the live UI flags app_mcp reads: the window in front, the page overview.
 - `domain` · `chat/TrajectoryEngine.kt` Holds the chat and model packages.
@@ -52,8 +51,6 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 - `i18n` · `I18n.kt` Resolves localized strings at runtime.
 - `theme` · `ThemeManager.kt` Loads and applies app themes.
 - `crash` · `CrashHandler.kt` Collects crash reports before CrashActivity displays them.
-- `ui` · `main/MainScreen.kt` Groups Compose screens and shared components.
-- `ui/main` · `MainScreen.kt` Contains the sample list screen and its state model.
 - `ui/settings` · `SettingsDialog.kt` Routes settings pages and owns the main menu.
 - `ui/settings` · `KirinoMcpPicker.kt` Shows tool coverage and per-tool access for the unified Kirino connection.
 - `ui/settings` · `IndividualKirinoServers.kt` Folds the built-in single-server Kirino presets into one collapsible row.
@@ -77,6 +74,7 @@ Paths here are relative to `app/src/main/java/ai/antigem/`. Some parent folders 
 
 ### Agents, chat, and remote connections
 - `data/agent` · `AgentChatBackend.kt` Defines the chat adapter contract.
+- `data/agent` · `Json.kt` Provides the shared JSON accessors used by agent transcripts and bridge clients.
 - `data/agent` · `CloudHttpPool.kt` Shares one OkHttp connection pool and dispatcher across the Cloud clients.
 - `data/agent` · `CloudSnapshotCache.kt` Keeps recent Cloud chat messages so an opened chat draws them at once (LRU).
 - `data/agent/agy` · `AgyChatBackend.kt` Runs AGY chat and handles local, hub, and cloud state.
@@ -249,7 +247,7 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 - `app/src/main/java/ai/antigem/MainActivity.kt` (1,429)
 - `app/src/main/java/ai/antigem/ui/claude/ClaudeSettingsScreen.kt` (1,397)
 - `app/src/main/java/ai/antigem/ui/browser/mcp/BrowserMcp.kt` (1,359)
-- `app/src/main/java/ai/antigem/data/agent/opencode/OpenCodeTranscript.kt` (1,329)
+- `app/src/main/java/ai/antigem/data/agent/opencode/OpenCodeTranscript.kt` (1,324)
 - `agy_ide_bridge/pkg/dsh/dsh_test.go` (1,278)
 - `app/src/main/java/ai/antigem/ui/dsh/DshPluginsPage.kt` (1,248)
 - `app/build.gradle.kts` (1,224)
@@ -320,5 +318,4 @@ Paths are relative to the repository. Counts cover source, build scripts, and ch
 - Agent transcript conversion and turn handling are split across separate implementations. Compare `data/agent/{claude,codex,dsh,opencode}/*Transcript.kt` and the corresponding `*ChatBackend.kt` files before fixing behavior shared by agents.
 - The current rebrand touches 101 files. Search both Kirino and AntiGem when tracing labels or integrations. The install ID is `kirino.moe` and the Kotlin namespace is `ai.antigem`.
 - `ui/settings/UpdateSettingsScreen.kt` was deleted. `data/updater/UpdateCheckWorker.kt` still mentions Settings > Updates, and About in `ui/settings/SettingsDialog.kt` still offers a manual check. In release builds the disabled check returns no update.
-- `ui/main/MainScreen.kt` and `MainScreenViewModel.kt` appear to be unused sample scaffolding. The launcher routes directly to the app UI from `MainActivity.kt`.
 - `i18n/LanguageRepo.kt` points at `Megu-Xm1kah/kirino-moe_languages`, which does not exist yet.

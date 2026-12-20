@@ -1,7 +1,7 @@
 package ai.antigem.data.agent.codex
 
-import ai.antigem.data.agent.opencode.obj
-import ai.antigem.data.agent.opencode.str
+import ai.antigem.data.agent.obj
+import ai.antigem.data.agent.str
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import kotlinx.serialization.json.JsonArray
