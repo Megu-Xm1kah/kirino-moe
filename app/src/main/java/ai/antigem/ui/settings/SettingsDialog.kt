@@ -3055,6 +3055,19 @@ private fun ChatHeaderIconsCard(
     onSetHidden: (Boolean) -> Unit,
     onSetLabels: (Map<String, String>) -> Unit
 ) {
+    fun defaultLabel(itemId: String): String = when (itemId) {
+        "newchat" -> L.settings.dialog.newChat
+        "ide" -> L.settings.dialog.ideCodeEditor
+        "terminal" -> L.common.terminal
+        "browser" -> L.settings.dialog.webBrowser
+        "notes" -> L.common.notesToDos
+        "files" -> L.settings.dialog.filesFileExplorer
+        "run" -> L.settings.dialog.runBuildRunCommands
+        "more" -> L.settings.dialog.chatMenuHeaderItem
+        // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
+        "core" -> "Core panel"
+        else -> itemId
+    }
     var renaming by remember { mutableStateOf<String?>(null) }
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -3086,19 +3099,6 @@ private fun ChatHeaderIconsCard(
             val allAvailable = listOf("newchat", "ide", "terminal", "browser", "notes", "files", "run", "more", "core")
             val currentItems = items.filter { it in allAvailable }
             val availableItems = allAvailable.filterNot { currentItems.contains(it) }
-            fun defaultLabel(itemId: String): String = when (itemId) {
-                "newchat" -> L.settings.dialog.newChat
-                "ide" -> L.settings.dialog.ideCodeEditor
-                "terminal" -> L.common.terminal
-                "browser" -> L.settings.dialog.webBrowser
-                "notes" -> L.common.notesToDos
-                "files" -> L.settings.dialog.filesFileExplorer
-                "run" -> L.settings.dialog.runBuildRunCommands
-                "more" -> L.settings.dialog.chatMenuHeaderItem
-                // The panel's own name: no L text yet (the card's search tag carries "core panel" as a keyword).
-                "core" -> "Core panel"
-                else -> itemId
-            }
             fun itemLabel(itemId: String): String = labels[itemId]?.takeIf { it.isNotBlank() } ?: defaultLabel(itemId)
             fun itemIcon(itemId: String): ImageVector = when (itemId) {
                 "newchat" -> Icons.Outlined.AddComment

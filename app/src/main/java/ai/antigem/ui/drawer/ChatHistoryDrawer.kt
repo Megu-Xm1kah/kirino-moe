@@ -33,7 +33,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -181,7 +180,7 @@ object DrawerTreeExpansion {
     var showAllChildren by mutableStateOf(setOf<String>())
 }
 
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatHistoryDrawer(
     conversations: List<Conversation>,
@@ -1689,7 +1688,7 @@ fun ChatHistoryDrawer(
                                 )
                             }
                             if (!groupByWorkspace) chatSections.forEachIndexed { sectionIndex, (section, sectionChats) ->
-                                stickyHeader(key = "sec_${section.name}") {
+                                item(key = "sec_${section.name}", contentType = "section") {
                                     DateSectionHeader(section, first = sectionIndex == 0)
                                 }
                                 val visibleTree =
