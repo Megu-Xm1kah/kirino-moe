@@ -8,6 +8,8 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.ContextCompat
 import ai.antigem.data.agent.ChatSessionStore
@@ -43,6 +45,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -227,6 +230,38 @@ object JarvisController {
     @Volatile private var wakeChangedAt = 0L
     /** Quiet mode: the reply counts as "speaking" until then (the card shows it, follow-ups still work). */
     @Volatile private var quietUntil = 0L
+
+    /** The spoken replies (Android's own TTS engine), made on first use; null until then or without an engine. */
+    @Volatile private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
+    @Volatile private var ttsConfigured = false
+    private val ttsLock = Any()
+    /** The utterance being said (its end clears the "speaking" window instead of waiting for the estimate). */
+    @Volatile private var ttsCurrent = ""
+    /** Utterances waited on (ask), completed by the engine's progress listener. */
+    private val ttsDone = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val ttsListener = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {}
+        override fun onDone(utteranceId: String?) {
+            utteranceId?.let {
+                ttsDone.remove(it)?.complete(Unit)
+                if (it == ttsCurrent) quietUntil = 0L
+            }
+        }
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) {
+            utteranceId?.let {
+                ttsDone.remove(it)?.complete(Unit)
+                if (it == ttsCurrent) quietUntil = 0L
+            }
+        }
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            utteranceId?.let {
+                ttsDone.remove(it)?.complete(Unit)
+                if (it == ttsCurrent) quietUntil = 0L
+            }
+        }
+    }
 
     /** [sendPhrase]: the send phrase that ended the sentence and was cut off (the model is told, in case it belonged to the request). */
     private data class Outgoing(val text: String, val origin: Origin? = null, val event: Boolean = false, val sendPhrase: String? = null)
@@ -1209,7 +1244,12 @@ object JarvisController {
      */
     private suspend fun handleLocalCommand(text: String, @Suppress("UNUSED_PARAMETER") origin: Origin): Boolean {
         val P = JarvisPreferences
-        fun said(pref: JarvisPreferences.Pref<String>) = false
+        // "Okay, stop!" and "okay stop" are the same phrase; an empty setting never matches
+        fun norm(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        fun said(pref: JarvisPreferences.Pref<String>): Boolean {
+            val phrase = norm(pref.value)
+            return phrase.isNotEmpty() && norm(text) == phrase
+        }
         when {
             said(P.cmdStop) -> {
                 stopEverything()
@@ -2042,12 +2082,64 @@ object JarvisController {
         // "chat only": nothing is said (it is still in the log)
         if (t.isEmpty() || !JarvisPreferences.voiceAssistant.value) return
         _said.value = t
+        val dur = (1800L + t.length * 55L).coerceAtMost(9000L)
         if (JarvisPreferences.quietMode.value) {
-            val dur = (1800L + t.length * 55L).coerceAtMost(9000L)
             quietUntil = System.currentTimeMillis() + dur
             cue(3)
             if (wait) delay(minOf(dur, 1200L))
             return
+        }
+        // the Android engine says it; without one the card still shows it and "speaking" ends on the estimate
+        val engine = withContext(Dispatchers.IO) { ensureTts() }
+        if (engine == null || !ttsReady) {
+            quietUntil = System.currentTimeMillis() + dur
+            if (wait) delay(minOf(dur, 1200L))
+            return
+        }
+        configureTts(engine)
+        val id = "jarvis_" + System.currentTimeMillis()
+        ttsCurrent = id
+        quietUntil = System.currentTimeMillis() + dur
+        val done = if (wait) CompletableDeferred<Unit>().also { ttsDone[id] = it } else null
+        val started = runCatching {
+            engine.setSpeechRate(JarvisPreferences.ttsRate.value)
+            engine.setPitch(JarvisPreferences.ttsPitch.value)
+            engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
+        }.getOrDefault(false)
+        if (!started) {
+            ttsDone.remove(id)
+            return
+        }
+        if (done != null) {
+            // the listener ends the "speaking" window on the engine's done (the estimate still bounds a silent engine)
+            withTimeoutOrNull(30_000L) { done.await() }
+        }
+    }
+
+    /** The TTS engine, made once; null when the phone has none (or it failed to start). */
+    private fun ensureTts(): TextToSpeech? {
+        synchronized(ttsLock) {
+            tts?.let { return it }
+            val engine = runCatching {
+                TextToSpeech(app) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+            }.getOrNull() ?: return null
+            engine.setOnUtteranceProgressListener(ttsListener)
+            tts = engine
+            return engine
+        }
+    }
+
+    /** Language, voice, rate and pitch from Settings → Jarvis (language/voice once, rate/pitch on every reply). */
+    private fun configureTts(engine: TextToSpeech) {
+        if (ttsConfigured) return
+        runCatching {
+            val locale = JarvisPreferences.ttsLanguage.value.takeIf { it.isNotBlank() }
+                ?.let { java.util.Locale.forLanguageTag(it) } ?: java.util.Locale.getDefault()
+            engine.setLanguage(locale)
+            JarvisPreferences.ttsVoice.value.takeIf { it.isNotBlank() }?.let { name ->
+                engine.voices?.firstOrNull { it.name == name }?.let { engine.setVoice(it) }
+            }
+            ttsConfigured = true
         }
     }
 

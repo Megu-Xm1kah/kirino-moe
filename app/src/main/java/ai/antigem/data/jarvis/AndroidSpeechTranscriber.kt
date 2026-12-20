@@ -119,7 +119,7 @@ class AndroidSpeechTranscriber(
                     if (t.isNotBlank()) onFinal(t)
                     main.postDelayed({ listen() }, 250)
                 }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> main.postDelayed({ begin() }, 600)
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> main.postDelayed({ if (active) begin() }, 600)
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     active = false
                     this@AndroidSpeechTranscriber.onError("Microphone permission is missing.")

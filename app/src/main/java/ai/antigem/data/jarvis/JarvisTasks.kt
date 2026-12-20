@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -776,9 +777,13 @@ object JarvisTasks {
     // ------------------------------------------------------------------ list and storage
 
     private fun put(task: Task) {
-        val list = _tasks.value
-        val changed = list.firstOrNull { it.id == task.id } != task
-        _tasks.value = (listOf(task) + list.filter { it.id != task.id }).sortedByDescending { it.createdAt }.take(KEEP)
+        // atomic read-modify-write: the check loop, send/reply and the UI all put tasks (a stale copy used to
+        // resurrect STARTING over a just-set DONE+result, or drop a new task)
+        var changed = false
+        _tasks.update { list ->
+            changed = list.firstOrNull { it.id == task.id } != task
+            (listOf(task) + list.filter { it.id != task.id }).sortedByDescending { it.createdAt }.take(KEEP)
+        }
         _anyActive.value = _tasks.value.any { it.active }
         if (changed) save()
     }

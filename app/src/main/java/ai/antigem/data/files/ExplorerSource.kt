@@ -242,7 +242,9 @@ object PhoneSource : ExplorerSource {
             ZipOutputStream(out.outputStream().buffered()).use { zip ->
                 for (s in sources) {
                     val root = resolve(s)
-                    for (f in root.walkTopDown()) {
+                    // a folder symlink pointing back up would otherwise recurse forever (and fill the zip)
+                    val seen = HashSet<String>()
+                    for (f in root.walkTopDown().onEnter { d -> seen.add(runCatching { d.canonicalPath }.getOrElse { d.absolutePath }) }) {
                         coroutineContext.ensureActive()
                         val rel = root.name + f.absolutePath.removePrefix(root.absolutePath).let { if (f.isDirectory) "$it/" else it }
                         zip.putNextEntry(ZipEntry(rel))
@@ -298,8 +300,12 @@ object PhoneSource : ExplorerSource {
         val hits = mutableListOf<ExplorerEntry>()
         var truncated = false
         runCatching {
-            val all = root.walkTopDown().onEnter { d -> d == root || includeHidden || !d.name.startsWith(".") }.drop(1)
-            for (f in all) {
+            val all = root.walkTopDown()
+                .onEnter { d -> d == root || includeHidden || !d.name.startsWith(".") }
+                .drop(1)
+            // a folder symlink pointing back up would make the search loop forever
+            val seen = HashSet<String>()
+            for (f in all.onEnter { d -> seen.add(runCatching { d.canonicalPath }.getOrElse { d.absolutePath }) }) {
                 coroutineContext.ensureActive()
                 if (hits.size >= 500) { truncated = true; break }
                 if ((includeHidden || !f.name.startsWith(".")) && f.name.contains(q, ignoreCase = true)) hits += entryOf(f)

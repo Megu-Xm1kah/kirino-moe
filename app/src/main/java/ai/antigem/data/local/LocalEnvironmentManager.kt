@@ -17,6 +17,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -60,6 +62,39 @@ sealed class BootstrapSource {
     object BaseMinimum : BootstrapSource()
     data class DirectUrl(val url: String) : BootstrapSource()
     data class LocalZipUri(val uri: android.net.Uri) : BootstrapSource()
+}
+
+/**
+ * Counts the bytes an archive really writes while it is unpacked. The pre-install space check trusts a ZIP's declared
+ * entry sizes, which a crafted archive can understate: this aborts once the install writes more than it planned for.
+ */
+private class UnpackBudget(private val limit: Long) {
+    var written = 0L
+        private set
+
+    fun count(n: Int) {
+        written += n
+        if (written > limit) {
+            throw UnpackLimitExceeded("The archive expands past its expected size ($written > $limit bytes): install stopped")
+        }
+    }
+}
+
+/** The archive wrote more than the install planned for: the whole extraction stops (it is not a per-file error). */
+private class UnpackLimitExceeded(message: String) : java.io.IOException(message)
+
+/** [InputStream.copyTo] that charges every written byte to [budget]. */
+private fun InputStream.copyToCounting(out: OutputStream, budget: UnpackBudget): Long {
+    val buf = ByteArray(1 shl 16)
+    var total = 0L
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        budget.count(n)
+        total += n
+    }
+    return total
 }
 
 object LocalEnvironmentManager {
@@ -121,6 +156,8 @@ object LocalEnvironmentManager {
     val installerLogs: StateFlow<List<String>> = _installerLogs.asStateFlow()
 
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** One install/reset at a time: two entry points must not delete and unpack the same environment concurrently. */
+    private val installMutex = Mutex()
 
     private fun setupInstallNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -752,8 +789,19 @@ object LocalEnvironmentManager {
         info
     }
 
-    private fun resolveBootstrapUrls(arch: String): List<String> {
-        val urls = mutableListOf<String>()
+    /**
+     * The bootstrap mirrors to try, each with the sha256 GitHub publishes for that asset (null when unknown: the
+     * fallback tags are built without an API answer). A download that differs is refused like the rootfs one.
+     */
+    private fun resolveBootstrapUrls(arch: String): List<Pair<String, String?>> {
+        val urls = mutableListOf<Pair<String, String?>>()
+
+        fun add(name: String, downloadUrl: String, digest: String) {
+            if (name != "bootstrap-$arch.zip" || downloadUrl.isBlank()) return
+            if (urls.any { it.first == downloadUrl }) return
+            val sha = digest.removePrefix("sha256:").takeIf { it.matches(Regex("^[0-9a-fA-F]{64}$")) }
+            urls.add(downloadUrl to sha)
+        }
 
         // 1. Query GitHub API for latest release assets dynamically
         try {
@@ -772,11 +820,7 @@ object LocalEnvironmentManager {
                         if (assets != null) {
                             for (i in 0 until assets.length()) {
                                 val asset = assets.getJSONObject(i)
-                                val name = asset.optString("name", "")
-                                val downloadUrl = asset.optString("browser_download_url", "")
-                                if (name == "bootstrap-$arch.zip" && downloadUrl.isNotBlank()) {
-                                    urls.add(downloadUrl)
-                                }
+                                add(asset.optString("name", ""), asset.optString("browser_download_url", ""), asset.optString("digest", ""))
                             }
                         }
                     }
@@ -805,11 +849,7 @@ object LocalEnvironmentManager {
                                 val assets = releaseObj.optJSONArray("assets") ?: continue
                                 for (i in 0 until assets.length()) {
                                     val asset = assets.getJSONObject(i)
-                                    val name = asset.optString("name", "")
-                                    val downloadUrl = asset.optString("browser_download_url", "")
-                                    if (name == "bootstrap-$arch.zip" && downloadUrl.isNotBlank() && !urls.contains(downloadUrl)) {
-                                        urls.add(downloadUrl)
-                                    }
+                                    add(asset.optString("name", ""), asset.optString("browser_download_url", ""), asset.optString("digest", ""))
                                 }
                             }
                         }
@@ -832,8 +872,9 @@ object LocalEnvironmentManager {
         for (tag in fallbackTags) {
             val encodedTag = tag.replace("+", "%2B")
             val fallbackUrl = "https://github.com/termux/termux-packages/releases/download/$encodedTag/bootstrap-$arch.zip"
-            if (!urls.contains(fallbackUrl)) {
-                urls.add(fallbackUrl)
+            // no API answer here, so no published digest: the structural check still applies
+            if (urls.none { it.first == fallbackUrl }) {
+                urls.add(fallbackUrl to null)
             }
         }
 
@@ -1021,7 +1062,8 @@ object LocalEnvironmentManager {
                     val downloadUrls = resolveBootstrapUrls(arch)
                     Log.d(TAG, "Resolved ${downloadUrls.size} candidate bootstrap download URLs for $arch")
 
-                    for ((index, url) in downloadUrls.withIndex()) {
+                    for ((index, candidate) in downloadUrls.withIndex()) {
+                        val (url, expectedSha) = candidate
                         try {
                             Log.d(TAG, "Trying download mirror [${index + 1}/${downloadUrls.size}]: $url")
                             _installerState.value = LocalInstallerState.Downloading(
@@ -1056,12 +1098,14 @@ object LocalEnvironmentManager {
                                 val startTime = System.currentTimeMillis()
 
                                 val buffer = ByteArray(64 * 1024)
+                                val digest = java.security.MessageDigest.getInstance("SHA-256")
                                 FileOutputStream(tempZipFile).use { outStream ->
                                     body.byteStream().use { inStream ->
                                         var read: Int
                                         var lastUpdate = System.currentTimeMillis()
                                         while (inStream.read(buffer).also { read = it } != -1) {
                                             outStream.write(buffer, 0, read)
+                                            digest.update(buffer, 0, read)
                                             bytesReadTotal += read
 
                                             val now = System.currentTimeMillis()
@@ -1087,7 +1131,12 @@ object LocalEnvironmentManager {
                                 }
 
                                 finalDownloadedSize = tempZipFile.length()
-                                if (finalDownloadedSize >= MIN_BOOTSTRAP_SIZE_BYTES && validateArchiveIntegrity(tempZipFile)) {
+                                val gotSha = digest.digest().joinToString("") { "%02x".format(it) }
+                                if (expectedSha != null && !gotSha.equals(expectedSha, ignoreCase = true)) {
+                                    Log.w(TAG, "Bootstrap sha256 mismatch from $url: $gotSha (expected $expectedSha)")
+                                    tempZipFile.delete()
+                                } else if (finalDownloadedSize >= MIN_BOOTSTRAP_SIZE_BYTES && validateArchiveIntegrity(tempZipFile)) {
+                                    if (expectedSha == null) Log.w(TAG, "No published sha256 for $url: only the archive structure was checked")
                                     downloadSucceeded = true
                                 } else {
                                     tempZipFile.delete()
@@ -1360,6 +1409,8 @@ object LocalEnvironmentManager {
                 java.util.zip.ZipFile(archiveToExtract).use { z -> z.entries().asSequence().sumOf { it.size.coerceAtLeast(0L) } }
             }.getOrDefault(0L)
             val unpackBytes = if (unpackedZipBytes > 0) unpackedZipBytes else (archiveToExtract.length() * UNPACK_RATIO).toLong()
+            // the same budget the space check planned with: extraction stops there instead of filling the phone
+            val unpackBudget = UnpackBudget(unpackBytes + StorageSpace.MARGIN_BYTES)
             StorageSpace.shortage(appContext.filesDir, unpackBytes + StorageSpace.MARGIN_BYTES, ENV_LABEL, reclaimable = oldEnvBytes)?.let { shortage ->
                 archiveToExtract.delete()
                 log("❌ $shortage")
@@ -1393,7 +1444,7 @@ object LocalEnvironmentManager {
 
             if (isDebsOnlyArchive) {
                 log("Unpacking DEB packages from archive into ${prefixDir.absolutePath}...")
-                extractDebsArchive(archiveToExtract, prefixDir, appContext) { count, total, pkgName ->
+                extractDebsArchive(archiveToExtract, prefixDir, appContext, unpackBudget) { count, total, pkgName ->
                     val fraction = (count.toFloat() / total.toFloat()).coerceIn(0.05f, 0.95f)
                     _installerState.value = LocalInstallerState.Extracting(
                         extractedFilesCount = count,
@@ -1458,7 +1509,7 @@ object LocalEnvironmentManager {
                                     }
                                     try {
                                         FileOutputStream(targetFile).use { fos ->
-                                            tarIn.copyTo(fos)
+                                            tarIn.copyToCounting(fos, unpackBudget)
                                         }
                                         val unixMode = entry.mode and 511
                                         val isExecutableDir = targetFile.parentFile?.name in listOf("bin", "libexec", "applets", "sbin")
@@ -1473,7 +1524,7 @@ object LocalEnvironmentManager {
                                             try { Os.chmod(targetFile.absolutePath, if (unixMode != 0) unixMode or 420 else 420) } catch (_: Exception) {}
                                         }
                                     } catch (e: Exception) {
-                                        if (StorageSpace.isOutOfSpace(e)) throw e
+                                        if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                                         Log.w(TAG, "Error extracting $rawName to ${targetFile.absolutePath}: ${e.message}")
                                     }
                                 }
@@ -1582,7 +1633,7 @@ object LocalEnvironmentManager {
                                 try {
                                     zip.getInputStream(entry).use { inStream ->
                                         FileOutputStream(targetFile).use { fos ->
-                                            inStream.copyTo(fos)
+                                            inStream.copyToCounting(fos, unpackBudget)
                                         }
                                     }
 
@@ -1604,7 +1655,7 @@ object LocalEnvironmentManager {
                                         targetFile.setWritable(true, true)
                                     }
                                 } catch (e: Exception) {
-                                    if (StorageSpace.isOutOfSpace(e)) throw e
+                                    if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                                     Log.w(TAG, "Non-fatal error extracting ${rawName} to ${targetFile.absolutePath}: ${e.message}")
                                 }
                             }
@@ -2112,6 +2163,7 @@ object LocalEnvironmentManager {
         archiveFile: File,
         prefixDir: File,
         appContext: Context,
+        budget: UnpackBudget,
         onProgress: (Int, Int, String) -> Unit
     ) {
         val cacheDir = File(appContext.cacheDir, "deb_extract_tmp")
@@ -2197,9 +2249,10 @@ object LocalEnvironmentManager {
             for (debFile in debFiles) {
                 try {
                     val pkgName = debFile.name.substringBefore("_")
-                    extractSingleDebFile(debFile, prefixDir, dpkgStatusFile, appContext)
+                    extractSingleDebFile(debFile, prefixDir, dpkgStatusFile, appContext, budget)
                     log("✓ Extracted package ($extractedCount/$totalDebs): $pkgName")
                 } catch (e: Exception) {
+                    if (e is UnpackLimitExceeded) throw e
                     log("⚠ Failed extracting deb ${debFile.name}: ${e.message}")
                 }
                 extractedCount++
@@ -2211,7 +2264,7 @@ object LocalEnvironmentManager {
         }
     }
 
-    private fun extractSingleDebFile(debFile: File, prefixDir: File, dpkgStatusFile: File, appContext: Context) {
+    private fun extractSingleDebFile(debFile: File, prefixDir: File, dpkgStatusFile: File, appContext: Context, budget: UnpackBudget) {
         val tempDebDir = File(appContext.cacheDir, "deb_tmp_${Math.abs(debFile.name.hashCode())}")
         if (tempDebDir.exists()) tempDebDir.deleteRecursively()
         tempDebDir.mkdirs()
@@ -2285,7 +2338,7 @@ object LocalEnvironmentManager {
                             } else {
                                 targetFile.parentFile?.mkdirs()
                                 FileOutputStream(targetFile).use { fos ->
-                                    tarIn.copyTo(fos)
+                                    tarIn.copyToCounting(fos, budget)
                                 }
                                 val isExec = targetFile.parentFile?.name in listOf("bin", "libexec", "applets", "sbin") ||
                                         targetFile.absolutePath.contains("/bin/") ||
@@ -2595,24 +2648,43 @@ All files created here persist inside the application.
         return@withContext try {
             val process = processBuilder.start()
             val outputBuilder = StringBuilder()
+            var timedOut = false
 
-            val reader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                outputBuilder.append(line).append("\n")
-                onOutputLine?.invoke(line!!)
+            // The deadline runs while the output is read, not after: a hung child (or a daemon that inherited
+            // stdout) would otherwise block the read until EOF and the timeout would never fire.
+            coroutineScope {
+                val watchdog = launch {
+                    delay(TimeUnit.SECONDS.toMillis(timeoutSeconds))
+                    timedOut = true
+                    process.destroyForciblyCompat()
+                    // a child holding the pipe would keep the reader waiting on a dead process
+                    runCatching { process.inputStream.close() }
+                }
+                try {
+                    val reader = BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8))
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        outputBuilder.append(line).append("\n")
+                        onOutputLine?.invoke(line!!)
+                    }
+                } finally {
+                    watchdog.cancel()
+                }
             }
 
-            val exited = process.waitForCompat(timeoutSeconds, TimeUnit.SECONDS)
             val durationMs = System.currentTimeMillis() - startTime
-
-            if (!exited) {
+            if (timedOut) {
                 process.destroyForciblyCompat()
                 outputBuilder.append("\n[Process timed out after ${timeoutSeconds}s]")
                 LocalCommandResult(exitCode = 124, output = outputBuilder.toString().trim(), durationMs = durationMs)
             } else {
-                val exitCode = process.exitValue()
-                LocalCommandResult(exitCode = exitCode, output = outputBuilder.toString().trim(), durationMs = durationMs)
+                val exited = process.waitForCompat(5, TimeUnit.SECONDS)
+                if (!exited) process.destroyForciblyCompat()
+                LocalCommandResult(
+                    exitCode = if (exited) process.exitValue() else 124,
+                    output = outputBuilder.toString().trim(),
+                    durationMs = durationMs
+                )
             }
         } catch (e: Exception) {
             val durationMs = System.currentTimeMillis() - startTime
@@ -2868,7 +2940,9 @@ All files created here persist inside the application.
         source: BootstrapSource = BootstrapSource.Auto
     ): Job {
         return managerScope.launch {
-            installLocalEnvironment(context, authPreferences, source)
+            installMutex.withLock {
+                installLocalEnvironment(context, authPreferences, source)
+            }
         }
     }
 
@@ -2883,7 +2957,9 @@ All files created here persist inside the application.
         onComplete: (() -> Unit)? = null
     ): Job {
         return managerScope.launch {
-            resetEnvironment(context)
+            installMutex.withLock {
+                resetEnvironment(context)
+            }
             onComplete?.invoke()
         }
     }

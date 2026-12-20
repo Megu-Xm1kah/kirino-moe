@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,14 +128,18 @@ fun GitSourceControlView(
         }
     }
 
-    // Auto-detection: smart debounced background observer while Git tab is open (every 3 seconds)
-    LaunchedEffect(activeProject?.path) {
-        while (true) {
-            delay(3000)
-            val projPath = activeProject?.path ?: continue
-            val freshStatus = GitApiClient.getStatus(projPath)
-            if (freshStatus != null && freshStatus != status) {
-                status = freshStatus
+    // Auto-detection: smart debounced background observer while Git tab is open (every 3 seconds).
+    // Paused when the app is not started: composition stays alive in the background.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(activeProject?.path, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(3000)
+                val projPath = activeProject?.path ?: continue
+                val freshStatus = GitApiClient.getStatus(projPath)
+                if (freshStatus != null && freshStatus != status) {
+                    status = freshStatus
+                }
             }
         }
     }

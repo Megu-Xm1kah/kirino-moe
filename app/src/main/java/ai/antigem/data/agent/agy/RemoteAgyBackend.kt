@@ -961,7 +961,12 @@ class RemoteAgyBackend(
                     }
                     .onFailure { e ->
                         failures++
-                        if (failures == 3) _conversationError.value = e.message
+                        if (failures >= 3) {
+                            _conversationError.value = e.message
+                            // the box may be unreachable: a stuck streaming flag would refuse sends and Stop
+                            // until it answers again
+                            _isStreaming.value = false
+                        }
                     }
                 delay(if (_isStreaming.value) 1_000L else 15_000L)
             }
@@ -1068,9 +1073,19 @@ class RemoteAgyBackend(
     }
 
     override fun stopStreaming() {
-        val id = attachedId?.takeIf { !isDraft(it) } ?: return
+        val id = attachedId?.takeIf { !isDraft(it) }
+        if (id == null) {
+            // nothing attached (the box went away mid-send): Stop still has to unlock the chat
+            _isStreaming.value = false
+            return
+        }
         backendScope.launch {
-            client.cancel(id).onFailure { _conversationError.value = it.message }
+            client.cancel(id).onFailure {
+                _conversationError.value = it.message
+                // the box never confirmed the cancel: don't keep the chat locked on a dead turn
+                _isStreaming.value = false
+                _messages.value = _messages.value.map { m -> if (m.isStreaming) m.copy(isStreaming = false) else m }
+            }
         }
     }
 

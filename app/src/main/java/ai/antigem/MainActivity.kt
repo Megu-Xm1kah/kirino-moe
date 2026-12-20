@@ -137,7 +137,8 @@ class MainActivity : ComponentActivity() {
         ai.antigem.data.daemon.IdeDaemonManager.init(this)
         ai.antigem.ui.browser.BrowserSessionManager.instance.init(this)
         ai.antigem.data.local.LocalTerminalBridge.instance.init(this)
-        ai.antigem.data.notes.NotesRepository.init(this)
+        // notes are read and JSON-parsed from disk: off the main thread, the screen observes the empty state first
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { ai.antigem.data.notes.NotesRepository.init(applicationContext) }
         ai.antigem.data.files.ExplorerPrefs.init(this)
         // temporary video / attachment / share copies left from earlier runs
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { ai.antigem.data.files.CacheJanitor.trimAll(applicationContext, force = true) }

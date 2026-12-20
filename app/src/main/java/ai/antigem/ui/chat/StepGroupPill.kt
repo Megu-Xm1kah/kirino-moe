@@ -34,6 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -193,10 +196,14 @@ private fun liveStepLabel(steps: List<ChatFeedItem.AssistantBlock>): String? {
 @Composable
 private fun WorkingClock(startedAt: Long, style: TextStyle) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(startedAt) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1_000L - (now - startedAt).mod(1_000L))
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // the ticker pauses with the screen (a composed list keeps running after onStop otherwise)
+    LaunchedEffect(startedAt, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1_000L - (now - startedAt).mod(1_000L))
+            }
         }
     }
     Text(L.chat.stepGroupPill.workingElapsed(elapsed(now - startedAt)), style = style, maxLines = 1)

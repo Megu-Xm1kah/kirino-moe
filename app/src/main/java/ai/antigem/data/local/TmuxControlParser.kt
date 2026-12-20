@@ -70,7 +70,11 @@ class TmuxControlParser(
                 }
                 processRawLine(lineBytes)
             } else {
-                rawLineBuffer.write(b.toInt() and 0xFF)
+                // a stream with no newline (binary output) must not grow the buffer until OOM: keep the first
+                // MAX_BUFFER_BYTES of the line and drop the rest
+                if (rawLineBuffer.size() < MAX_BUFFER_BYTES) {
+                    rawLineBuffer.write(b.toInt() and 0xFF)
+                }
             }
         }
     }
@@ -214,10 +218,14 @@ class TmuxControlParser(
         }
 
         if (inCommandBlock) {
-            if (commandOutputBytes.size() > 0) {
-                commandOutputBytes.write('\n'.code)
+            // a command block whose %end never arrives must not hold the whole stream in memory
+            if (commandOutputBytes.size() < MAX_BUFFER_BYTES) {
+                if (commandOutputBytes.size() > 0) {
+                    commandOutputBytes.write('\n'.code)
+                }
+                val room = MAX_BUFFER_BYTES - commandOutputBytes.size()
+                commandOutputBytes.write(line, startIndex, minOf(len, room))
             }
-            commandOutputBytes.write(line, startIndex, len)
         } else {
             val eventStr = String(line, startIndex, len, Charsets.UTF_8)
             onUnhandledEvent?.invoke(eventStr)
@@ -225,6 +233,9 @@ class TmuxControlParser(
     }
 
     companion object {
+        /** Cap of the line and command-block buffers: an unterminated block or newline-free stream stays bounded. */
+        private const val MAX_BUFFER_BYTES = 1 shl 20
+
         /**
          * Decodes tmux -CC octal escapes (\nnn and \134) into exact binary bytes.
          * Pure byte manipulation prevents any UTF-8 decoding corruption.

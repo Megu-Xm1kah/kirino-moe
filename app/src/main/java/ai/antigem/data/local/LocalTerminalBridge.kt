@@ -54,6 +54,8 @@ class LocalTerminalBridge private constructor() {
 
     companion object {
         private const val TAG = "LocalTerminalBridge"
+        /** Records kept per session: a long session would otherwise grow forever (only the last one is shown). */
+        private const val MAX_EXECUTIONS_PER_SESSION = 100
         val instance: LocalTerminalBridge by lazy { LocalTerminalBridge() }
 
         private val ANSI_REGEX = Regex("\u001B\\[[;?0-9]*[a-zA-Z]|\u001B\\][^\u0007]*\u0007|\u001B[()][A-Z0-9]")
@@ -71,6 +73,8 @@ class LocalTerminalBridge private constructor() {
      */
     fun listSessions(): List<TerminalSessionInfo> {
         val sessions = LocalTerminalManager.sessions.value
+        // closed sessions keep no history
+        sessionExecutions.keys.retainAll(sessions.mapTo(HashSet()) { it.id })
         return sessions.map { s ->
             val lastExec = sessionExecutions[s.id]?.lastOrNull()
             TerminalSessionInfo(
@@ -126,7 +130,9 @@ class LocalTerminalBridge private constructor() {
                 startLineOffset = transcriptLines,
                 isRunning = true
             )
-            sessionExecutions.computeIfAbsent(session.id) { mutableListOf() }.add(record)
+            val records = sessionExecutions.computeIfAbsent(session.id) { java.util.concurrent.CopyOnWriteArrayList() }
+            records.add(record)
+            while (records.size > MAX_EXECUTIONS_PER_SESSION) records.removeAt(0)
 
             val payload = if (appendEnter && !command.endsWith("\n") && !command.endsWith("\r")) {
                 "$command\n"

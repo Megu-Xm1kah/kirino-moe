@@ -25,6 +25,15 @@ object TaskEngine {
     private val c get() = TeamCore
     private val failsInRow = ConcurrentHashMap<String, Int>()
 
+    /** Serializes settling (and reporting) of tasks: sibling turns can finish at the same moment. */
+    private val settleLock = Any()
+
+    /** Report groups already reported ("root|parent|requester|place") and when, bounded: a second sibling
+     *  settling at the same moment must not post the same report again, while a reworked task still reports. */
+    private val reportedGroups = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 500
+    }
+
     data class NewTask(
         val requester: String,
         val requesterSession: String?,
@@ -74,9 +83,14 @@ object TaskEngine {
         val inRoot = root?.let { r -> c.db.tasks("rootId = ?", arrayOf(r)).size } ?: 0
         guard(ownerM.id, n.requester, parent, ancestorsOf(parent), inRoot)?.let { error(it) }
         // the same brief to the same member under one parent: the task that exists (a routine's runs are each their own)
-        if (n.routineId == null) c.db.tasks("owner = ? AND status != ?", arrayOf(ownerM.id, TaskStatus.CANCELLED)).firstOrNull {
-            it.parent == n.parent && it.requester == n.requester && it.brief.trim().equals(n.brief.trim(), true)
-        }?.let { return@runCatching it }
+        if (n.routineId == null) {
+            // only open tasks: a done/failed one with the same brief is not "the same task" for a new request
+            val open = TaskStatus.SETTLED.toList()
+            val marks = open.joinToString(",") { "?" }
+            c.db.tasks("owner = ? AND status NOT IN ($marks)", arrayOf(ownerM.id) + open.toTypedArray()).firstOrNull {
+                it.parent == n.parent && it.requester == n.requester && it.brief.trim().equals(n.brief.trim(), true)
+            }?.let { return@runCatching it }
+        }
         val needs = n.needs.mapNotNull { k -> (k.trim().removePrefix("#").toIntOrNull()?.let { c.db.taskByNum(it) } ?: c.db.task(k.trim()))?.id }
         val reviewer = n.reviewer?.takeIf { it.isNotBlank() }?.let { r -> c.member(r.removePrefix("@"))?.id }?.takeIf { it != ownerM.id }
         val id = "k_" + UUID.randomUUID().toString().replace("-", "").take(10)
@@ -175,26 +189,35 @@ object TaskEngine {
         failsInRow[t.rootId] = fails
         if (fails >= MAX_FAILS_IN_ROW) stopTree(t.rootId, "$MAX_FAILS_IN_ROW tasks failed in a row")
         c.db.tasks("status = ?", arrayOf(TaskStatus.TODO)).filter { t.id in it.needs }.forEach { dispatchIfReady(it) }
-        val siblings = c.db.tasks().filter { it.parent == t.parent && it.requester == t.requester && it.requesterSession == t.requesterSession && it.rootId == t.rootId }
-        if (siblings.any { !it.settled }) return
-        val report = reportOf(siblings.sortedBy { it.num })
-        if (t.requester == "user") {
-            val chat = t.cardChat ?: siblings.firstNotNullOfOrNull { it.cardChat }
-            if (chat != null) {
-                val seq = c.db.addLine(ChatLine(chatId = chat, speaker = "core", text = report, taskRef = t.id, level = 2))
-                c.db.chat(chat)?.let { ai.antigem.data.teams.attention.TeamNotifier.onCore(it, "Task #${t.num}", report, seq) }
+        // Two sibling turns can settle at the same moment and each would post a report: one at a time, and
+        // only the first for a group.
+        synchronized(settleLock) {
+            val siblings = c.db.tasks().filter { it.parent == t.parent && it.requester == t.requester && it.requesterSession == t.requesterSession && it.rootId == t.rootId }
+            if (siblings.any { !it.settled }) return
+            val groupKey = "${t.rootId}|${t.parent}|${t.requester}|${t.requesterSession}"
+            val nowMs = System.currentTimeMillis()
+            val last = reportedGroups[groupKey]
+            if (last != null && nowMs - last < 10_000L) return
+            reportedGroups[groupKey] = nowMs
+            val report = reportOf(siblings.sortedBy { it.num })
+            if (t.requester == "user") {
+                val chat = t.cardChat ?: siblings.firstNotNullOfOrNull { it.cardChat }
+                if (chat != null) {
+                    val seq = c.db.addLine(ChatLine(chatId = chat, speaker = "core", text = report, taskRef = t.id, level = 2))
+                    c.db.chat(chat)?.let { ai.antigem.data.teams.attention.TeamNotifier.onCore(it, "Task #${t.num}", report, seq) }
+                }
+                c.bump()
+                return
             }
-            c.bump()
-            return
+            val row = t.requesterSession?.let { c.db.session(it) }
+            val letter = Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.requester, kind = "report", from = "core", text = report,
+                priority = 3, rootId = t.rootId,
+                taskId = if (row?.place == Place.TASK) row.taskId else null,
+                chatId = if (row?.place == Place.CHAT || row?.place == Place.SIDE) row.chatId else null,
+                replyToSession = row?.id)
+            c.post(letter)
+            Scheduler.kick()
         }
-        val row = t.requesterSession?.let { c.db.session(it) }
-        val letter = Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.requester, kind = "report", from = "core", text = report,
-            priority = 3, rootId = t.rootId,
-            taskId = if (row?.place == Place.TASK) row.taskId else null,
-            chatId = if (row?.place == Place.CHAT || row?.place == Place.SIDE) row.chatId else null,
-            replyToSession = row?.id)
-        c.post(letter)
-        Scheduler.kick()
     }
 
     /** "Report on #12 … · done · reviewed …": what the app saw first, then the owner's own words, labelled as such. */

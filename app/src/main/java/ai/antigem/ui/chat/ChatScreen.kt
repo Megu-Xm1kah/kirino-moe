@@ -195,6 +195,31 @@ private fun FollowTail(
 /** How often the chat screen takes message updates while the newest message is off screen (see [pacedMessages]). */
 private const val MESSAGE_PACE_MS = 250L
 
+/** Cap of a Markdown document loaded for the viewer (a multi-MB file would stall the UI and can OOM). */
+private const val MAX_MARKDOWN_PREVIEW_CHARS = 2 * 1024 * 1024
+
+/**
+ * Reads a Markdown file for the viewer off the main thread, capped: [fallback] (the bridge's read, or the
+ * already loaded text) when the file is missing or unreadable.
+ */
+private suspend fun readMarkdownPreview(path: String, fallback: suspend () -> String = { "" }): String =
+    withContext(Dispatchers.IO) {
+        val f = File(path)
+        if (!f.exists()) return@withContext fallback()
+        runCatching {
+            f.reader().use { r ->
+                val sb = StringBuilder()
+                val buf = CharArray(64 * 1024)
+                while (sb.length < MAX_MARKDOWN_PREVIEW_CHARS) {
+                    val n = r.read(buf)
+                    if (n < 0) break
+                    sb.append(buf, 0, minOf(n, MAX_MARKDOWN_PREVIEW_CHARS - sb.length))
+                }
+                if (r.read() >= 0) sb.append("\n\n… (preview truncated at 2 MB)") else sb
+            }.toString()
+        }.getOrElse { fallback() }
+    }
+
 /**
  * The messages for the chat screen. While [slow] (no row of the newest message is on screen: the user reads older
  * messages while a reply may be streaming), updates are passed on at most every [MESSAGE_PACE_MS], always the newest
@@ -2271,12 +2296,7 @@ fun ChatScreen(
     // tapped paths that are not Markdown: text opens in the IDE, anything else (video, PDF, archive…) asks which app
     val previewMarkdownFile: (String) -> Unit = { mdPath ->
         scope.launch {
-            val content = try {
-                val f = File(mdPath)
-                if (f.exists()) f.readText() else (IdeApiClient.readFile(mdPath) ?: "")
-            } catch (e: Exception) {
-                IdeApiClient.readFile(mdPath) ?: ""
-            }
+            val content = readMarkdownPreview(mdPath) { IdeApiClient.readFile(mdPath) ?: "" }
             activeMarkdownDoc = mdPath to content
         }
     }
@@ -2316,12 +2336,7 @@ fun ChatScreen(
                     val isMd = cleanPath.endsWith(".md", ignoreCase = true) || cleanPath.endsWith(".markdown", ignoreCase = true)
                     if (isMd) {
                         scope.launch {
-                            val content = try {
-                                val f = File(cleanPath)
-                                if (f.exists()) f.readText() else (IdeApiClient.readFile(cleanPath) ?: "")
-                            } catch (e: Exception) {
-                                IdeApiClient.readFile(cleanPath) ?: ""
-                            }
+                            val content = readMarkdownPreview(cleanPath) { IdeApiClient.readFile(cleanPath) ?: "" }
                             activeMarkdownDoc = cleanPath to content
                         }
                     } else {
@@ -5208,7 +5223,7 @@ fun ChatScreen(
             onOpenInIde = { path ->
                 activeMarkdownDoc = null
                 scope.launch {
-                    val content = try { File(path).readText() } catch (e: Exception) { docContent }
+                    val content = readMarkdownPreview(path) { docContent }
                     IdeDaemonManager.openOrSelectTab(path, File(path).name, content)
                     onNavigateToIde()
                 }
@@ -5225,7 +5240,7 @@ fun ChatScreen(
             onOpenInIde = { path ->
                 viewModel.dismissIncomingMarkdownPreview()
                 scope.launch {
-                    val content = try { File(path).readText() } catch (e: Exception) { docContent }
+                    val content = readMarkdownPreview(path) { docContent }
                     IdeDaemonManager.openOrSelectTab(path, File(path).name, content)
                     onNavigateToIde()
                 }
@@ -5269,7 +5284,7 @@ fun ChatScreen(
             onOpenMarkdownViewer = { filePath ->
                 activeFileDetailsPath = null
                 scope.launch {
-                    val content = try { File(filePath).readText() } catch (e: Exception) { IdeApiClient.readFile(filePath) ?: "" }
+                    val content = readMarkdownPreview(filePath) { IdeApiClient.readFile(filePath) ?: "" }
                     activeMarkdownDoc = filePath to content
                 }
             }

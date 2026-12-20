@@ -62,6 +62,7 @@ import ai.antigem.ui.chat.ChatViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -279,12 +280,15 @@ fun IdeScreen(
     }
 
     // While the IDE is shown, the open file is checked every 3 s with a stat (size and change time, no download) and
-    // read again only when one of them moved. Switching tabs does not restart the loop.
-    LaunchedEffect(isVisible) {
+    // read again only when one of them moved. Switching tabs does not restart the loop; it pauses in the background.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isVisible, lifecycleOwner) {
         if (isVisible) {
-            while (true) {
-                checkActiveTabOnDisk()?.let { autoUpdateNotification = it }
-                delay(3000)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    checkActiveTabOnDisk()?.let { autoUpdateNotification = it }
+                    delay(3000)
+                }
             }
         }
     }
@@ -298,7 +302,6 @@ fun IdeScreen(
     }
 
     // Recheck connection and reload file tree when app is brought to foreground
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -335,13 +338,15 @@ fun IdeScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     // The tree's shown folders are checked every 3 s only while the sidebar is open (an unchanged folder costs the
-    // bridge one stat), and right away when it opens.
+    // bridge one stat), and right away when it opens; paused in the background.
     val sidebarOpen = drawerState.targetValue == DrawerValue.Open
-    LaunchedEffect(isVisible, sidebarOpen) {
+    LaunchedEffect(isVisible, sidebarOpen, lifecycleOwner) {
         if (isVisible && sidebarOpen) {
-            while (true) {
-                fileTree.refreshVisible()
-                delay(3000)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    fileTree.refreshVisible()
+                    delay(3000)
+                }
             }
         }
     }

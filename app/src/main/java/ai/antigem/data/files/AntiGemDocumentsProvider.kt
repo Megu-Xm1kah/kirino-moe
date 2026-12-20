@@ -685,7 +685,15 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
     private fun localFile(rel: String): File {
         val home = homeDir(ctx())
         if (!home.isDirectory) throw FileNotFoundException("Kirino's environment is not set up")
-        return if (rel.isEmpty()) home else File(home, rel)
+        if (rel.isEmpty()) return home
+        val file = File(home, rel)
+        // the picker only serves the home folder: a symlink inside it must not lead anywhere else
+        val canonicalHome = try { home.canonicalFile } catch (e: java.io.IOException) { throw FileNotFoundException("Bad path: $rel") }
+        val canonical = try { file.canonicalFile } catch (e: java.io.IOException) { throw FileNotFoundException("Bad path: $rel") }
+        if (canonical != canonicalHome && !canonical.path.startsWith(canonicalHome.path + File.separator)) {
+            throw FileNotFoundException("Not found: $rel")
+        }
+        return file
     }
 
     private fun join(rel: String, name: String) = if (rel.isEmpty()) name else "$rel/$name"

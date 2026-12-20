@@ -38,6 +38,9 @@ import ai.antigem.data.x11.X11DesktopManager.Task
 import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.components.bouncyVerticalScroll
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
@@ -50,10 +53,16 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
         X11DesktopManager.init(context)
         AdbConnectManager.init(context)
         AdbConnectManager.refresh(quiet = true)
-        // The installer, the uninstaller and the terminal change things while the user is away; keep them live
-        while (true) {
-            if (X11DesktopManager.state.value.task == null) X11DesktopManager.refresh()
-            delay(1500)
+    }
+    // The installer, the uninstaller and the terminal change things while the user is away; keep them live
+    // only while the screen is started (composition survives the app going to the background).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                if (X11DesktopManager.state.value.task == null) X11DesktopManager.refresh()
+                delay(1500)
+            }
         }
     }
     val state by X11DesktopManager.state.collectAsState()

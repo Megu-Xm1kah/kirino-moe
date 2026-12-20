@@ -1509,10 +1509,12 @@ class AgyChatBackend(
                                         _isLoadingConversation.value = false
                                         _isReconnecting.value = false
 
-                                        val isRunning = trajectoryEngine.isRunning
-                                        val isWaiting = trajectoryEngine.isWaitingInteraction
+                                        // read under the engine's lock: a frame may be changing it on another thread
+                                        val (isRunning, isWaiting, fullyIdle) = engineLock.withLock {
+                                            Triple(trajectoryEngine.isRunning, trajectoryEngine.isWaitingInteraction, trajectoryEngine.fullyIdle)
+                                        }
                                         _isStreaming.value = isRunning && !isWaiting
-                                        _streamRun.value = StreamRunState(conversationId, isRunning, trajectoryEngine.fullyIdle)
+                                        _streamRun.value = StreamRunState(conversationId, isRunning, fullyIdle)
                                         _optimisticSend.value?.let { o ->
                                             // the sent message started (loop running) or already finished (its step is there)
                                             if (o.conversationId == conversationId && (isRunning || trajectoryEngine.hasSeenClientTag(o.tag))) {
@@ -1598,7 +1600,7 @@ class AgyChatBackend(
                             if (isPromptInFlight || _isStreaming.value) {
                                 isPromptInFlight = false
                                 _isStreaming.value = false
-                                trajectoryEngine.cancelRunning()
+                                applyToEngine(conversationId) { trajectoryEngine.cancelRunning(); true }
                                 markLastAssistantMessageDisconnected()
                             }
                         }
@@ -1627,7 +1629,7 @@ class AgyChatBackend(
                         if (isPromptInFlight || _isStreaming.value) {
                             isPromptInFlight = false
                             _isStreaming.value = false
-                            trajectoryEngine.cancelRunning()
+                            applyToEngine(conversationId) { trajectoryEngine.cancelRunning(); true }
                             markLastAssistantMessageDisconnected()
                         }
                     }
@@ -1995,7 +1997,8 @@ class AgyChatBackend(
         )
 
         var updatedConv = conv
-        val isFirstUserMsg = _messages.value.none { it.role == MessageRole.USER }
+        // the loaded window may start inside a reply: stepCount says whether this chat already had turns
+        val isFirstUserMsg = updatedConv.stepCount == 0 && _messages.value.none { it.role == MessageRole.USER }
         val isGenericTitle = updatedConv.title == "New Chat" || updatedConv.title == "Antigravity Chat" || updatedConv.title.isBlank()
         if (isGenericTitle || isFirstUserMsg) {
             val firstLine = ai.antigem.data.remote.PromptExpansion.collapse(finalPrompt).trim().lines().firstOrNull { it.isNotBlank() } ?: L.agent.agyChatBackend.chat
@@ -2177,6 +2180,18 @@ class AgyChatBackend(
         hiddenQueuedIds.add(id)
         refreshQueuedMessages(conv.id)
         backendScope.launch(Dispatchers.IO) {
+            // The daemon delivers a NEXT_INVOCATION prompt itself: deleting the queue entry first means a failed
+            // delete cannot leave it in the queue to be delivered a second time.
+            val del = agyHubClient.deleteAgentMessage(conv.id, id)
+            if (del.isFailure) {
+                withContext(Dispatchers.Main) {
+                    clearOptimisticSend()
+                    hiddenQueuedIds.remove(id)
+                    refreshQueuedMessages(conv.id)
+                    android.widget.Toast.makeText(application, L.agent.agyChatBackend.couldntSendTheQueuedMessageValue(del.exceptionOrNull()?.message), android.widget.Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
             val (modelEnum, thinkingBudget, policy) = promptSettings()
             val res = agyHubClient.sendUserPrompt(
                 cascadeId = conv.id,
@@ -2190,9 +2205,7 @@ class AgyChatBackend(
                 rawMedia = entry.media,
                 cloud = conv.isCloud
             )
-            if (res.isSuccess) {
-                agyHubClient.deleteAgentMessage(conv.id, id).onFailure { Log.w("ChatViewModel", "deleteAgentMessage: ${it.message}") }
-            } else {
+            if (res.isFailure) {
                 withContext(Dispatchers.Main) {
                     clearOptimisticSend()
                     hiddenQueuedIds.remove(id)
@@ -2611,7 +2624,7 @@ class AgyChatBackend(
                             isPromptInFlight = false
                             _isStreaming.value = false
                             hasSeenTurnActivity = false
-                            trajectoryEngine.cancelRunning()
+                            applyToEngine(conv.id) { trajectoryEngine.cancelRunning(); true }
                             updateAssistantMessage(
                                 msgId = assistantMsgId,
                                 content = formattedErr,
@@ -2737,7 +2750,7 @@ class AgyChatBackend(
                         isPromptInFlight = false
                         _isStreaming.value = false
                         hasSeenTurnActivity = false
-                        trajectoryEngine.cancelRunning()
+                        applyToEngine(conv.id) { trajectoryEngine.cancelRunning(); true }
                         updateAssistantMessage(
                             msgId = assistantMsgId,
                             content = formattedErr,
@@ -2764,7 +2777,7 @@ class AgyChatBackend(
                     isPromptInFlight = false
                     _isStreaming.value = false
                     hasSeenTurnActivity = false
-                    trajectoryEngine.cancelRunning()
+                    applyToEngine(conv.id) { trajectoryEngine.cancelRunning(); true }
                     updateAssistantMessage(
                         msgId = assistantMsgId,
                         content = formattedErr,
@@ -2867,6 +2880,9 @@ class AgyChatBackend(
         if (conv != null && _compacting.value?.conversationId == conv.id) _compacting.value = null
 
         if (conv != null) {
+            // a queued local message the daemon dropped on cancel would otherwise stay in the card forever
+            localQueued[conv.id]?.let { synchronized(it) { it.clear() } }
+            refreshQueuedMessages(conv.id)
             backendScope.launch {
                 val hubUrl = AuthPreferences.currentHubUrl
                 agyHubClient.cancelCascadeInvocation(conv.id, hubUrl)
@@ -3508,6 +3524,8 @@ class AgyChatBackend(
      */
     override fun loadOlder() {
         val id = activeStreamConversationId ?: return
+        // never restream while a turn runs: it cancels the stream and force-resets the engine under it
+        if (_isStreaming.value || _streamRun.value?.loopRunning == true) return
         if (!hasOlderHistory(id)) return
         restreamPage(id, (stepsWanted[id] ?: OPEN_STEPS) + OLDER_STEPS)
     }
@@ -3521,6 +3539,7 @@ class AgyChatBackend(
     /** Streams the chat on screen again with its newest [steps] steps, the engine starting over (see [loadOlder]). */
     private fun restreamPage(id: String, steps: Int) {
         if (loadingOlder || isPromptInFlight || _optimisticSend.value != null) return
+        if (_isStreaming.value || _streamRun.value?.loopRunning == true) return
         loadingOlder = true
         stepsWanted[id] = steps
         backendScope.launch(Dispatchers.Main) {

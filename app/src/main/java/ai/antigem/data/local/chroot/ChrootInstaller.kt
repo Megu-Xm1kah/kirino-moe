@@ -284,6 +284,14 @@ object ChrootInstaller {
         }
         response.use { resp ->
             if (!resp.isSuccessful) throw InstallError(L.local.chrootInstaller.downloadFailedHttpCodeForUrl(resp.code, url))
+            // OkHttp follows redirects: the scheme of the typed URL is not the one the body came over. A plain
+            // http:// answer is only taken when the archive's hash is pinned (else it is swapped in transit).
+            val finalUrl = resp.request.url.toString()
+            if (!finalUrl.startsWith("https://", ignoreCase = true) &&
+                (sha == null || url.startsWith("https://", ignoreCase = true))
+            ) {
+                throw InstallError("The download was redirected to an insecure address: $finalUrl")
+            }
             val body = resp.body ?: throw InstallError(L.local.chrootInstaller.downloadFailedEmptyAnswer)
             val total = body.contentLength()
             var read = 0L
@@ -331,7 +339,8 @@ object ChrootInstaller {
 
     private fun httpText(url: String): String? = try {
         http.newCall(Request.Builder().url(url).header("User-Agent", "AntiGem-Chroot").build()).execute().use {
-            if (it.isSuccessful) it.body?.string() else null
+            // a redirect to http would let the network rewrite the checksums themselves
+            if (it.isSuccessful && it.request.url.toString().startsWith("https://", ignoreCase = true)) it.body?.string() else null
         }
     } catch (_: Exception) {
         null

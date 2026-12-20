@@ -75,42 +75,49 @@ fun IdeExecutionRunnerSheet(
     val remoteRun = ai.antigem.data.preferences.AuthPreferences.remoteShell
     val runSessionName = remember(sessionKey) { "antigem-run-" + UUID.randomUUID().toString().take(8) }
 
-    val ptySession = remember(sessionKey) {
-        val displayCmd = request.command
-        val escapedCmd = displayCmd.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
-        val wrappedCmd = "echo -e \"\\033[1;32m▶ $escapedCmd\\033[0m\"; $displayCmd"
-        if (remoteRun) {
-            val prefs = ai.antigem.data.preferences.AuthPreferences(context)
-            val (host, port, user, pass) = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                listOf(
+    // The session is made off the main thread (DataStore reads, the shell setup files and the process itself):
+    // composing the run sheet must never block a frame. A loading state shows until it exists.
+    val builtSession by produceState<LocalPtySession?>(initialValue = null, sessionKey) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val displayCmd = request.command
+            val escapedCmd = displayCmd.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+            val wrappedCmd = "echo -e \"\\033[1;32m▶ $escapedCmd\\033[0m\"; $displayCmd"
+            if (remoteRun) {
+                val prefs = ai.antigem.data.preferences.AuthPreferences(context)
+                val (host, port, user, pass) = listOf(
                     prefs.termuxSshHost.first(), prefs.termuxSshPort.first().toString(),
                     prefs.termuxSshUser.first(), prefs.termuxSshPass.first()
                 )
+                val dir = request.workingDir?.takeIf { it.isNotBlank() }
+                val cdPart = if (dir != null) "cd '" + dir.replace("'", "'\\''") + "' 2>/dev/null; " else ""
+                LocalPtySession(
+                    id = "ide_run_${UUID.randomUUID()}",
+                    initialTitle = request.profileName,
+                    context = context,
+                    isSsh = true,
+                    sshHost = host,
+                    sshPort = port.toIntOrNull() ?: 22,
+                    sshUser = user,
+                    sshPass = pass,
+                    tmuxSessionName = runSessionName,
+                    initialCommand = cdPart + wrappedCmd
+                )
+            } else {
+                LocalPtySession(
+                    id = "ide_run_${UUID.randomUUID()}",
+                    initialTitle = request.profileName,
+                    context = context,
+                    forceShell = "bash",
+                    initialWorkingDir = request.workingDir,
+                    initialCommand = wrappedCmd
+                )
             }
-            val dir = request.workingDir?.takeIf { it.isNotBlank() }
-            val cdPart = if (dir != null) "cd '" + dir.replace("'", "'\\''") + "' 2>/dev/null; " else ""
-            LocalPtySession(
-                id = "ide_run_${UUID.randomUUID()}",
-                initialTitle = request.profileName,
-                context = context,
-                isSsh = true,
-                sshHost = host,
-                sshPort = port.toIntOrNull() ?: 22,
-                sshUser = user,
-                sshPass = pass,
-                tmuxSessionName = runSessionName,
-                initialCommand = cdPart + wrappedCmd
-            )
-        } else {
-            LocalPtySession(
-                id = "ide_run_${UUID.randomUUID()}",
-                initialTitle = request.profileName,
-                context = context,
-                forceShell = "bash",
-                initialWorkingDir = request.workingDir,
-                initialCommand = wrappedCmd
-            )
         }
+    }
+    val ptySession = builtSession
+    if (ptySession == null) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
     }
 
     val isExited by ptySession.isExited.collectAsState()

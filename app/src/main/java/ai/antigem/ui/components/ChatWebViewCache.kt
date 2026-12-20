@@ -252,14 +252,16 @@ class ChatWebViewCache(context: Context) {
         const val TAG = "AGWebKeep"
 
         fun dlog(msg: String) {
-            Log.d(TAG, msg)
+            if (ai.antigem.BuildConfig.DEBUG) Log.d(TAG, msg)
         }
 
-        fun wvId(o: Any): String = Integer.toHexString(System.identityHashCode(o))
+        /** Identity of [o] for the log lines; nothing is built in a release build. */
+        fun wvId(o: Any): String = if (ai.antigem.BuildConfig.DEBUG) Integer.toHexString(System.identityHashCode(o)) else ""
 
         fun wvInfo(v: View): String =
-            "view=${wvId(v)} ${v.width}x${v.height} attached=${v.isAttachedToWindow} shown=${v.isShown} " +
-                "parent=${v.parent?.let { it.javaClass.simpleName + "@" + wvId(it) }} tag=${(v.tag as? String)?.take(24)}"
+            if (!ai.antigem.BuildConfig.DEBUG) "" else
+                "view=${wvId(v)} ${v.width}x${v.height} attached=${v.isAttachedToWindow} shown=${v.isShown} " +
+                    "parent=${v.parent?.let { it.javaClass.simpleName + "@" + wvId(it) }} tag=${(v.tag as? String)?.take(24)}"
 
         /** Logs every attach / detach / resize of [v]. */
         fun watch(v: View) {

@@ -1838,6 +1838,8 @@ class FxChatBackend(
                 send(updated, text, attachments)
             } finally {
                 synchronized(lock) { sending.remove(target) }
+                // send's own finally could not drain while this claim was held
+                drainQueue(target)
             }
         }
     }
@@ -1907,11 +1909,24 @@ class FxChatBackend(
     }
 
     private fun drainQueue(sessionId: String) {
-        val next = synchronized(lock) { queues[sessionId]?.removeFirstOrNull() }
+        // Claim the session before launching, like sendNow does: in that window a user send would otherwise
+        // start a second concurrent session/prompt on the same ACP session.
+        val next = synchronized(lock) {
+            if (sessionId in running || sessionId in sending) return
+            queues[sessionId]?.removeFirstOrNull()?.also { sending.add(sessionId) }
+        }
         publishQueue()
         if (next == null) return
         val conv = conversationOf(sessionId)
-        backendScope.launch { send(conv, next.text, next.attachments) }
+        backendScope.launch {
+            try {
+                send(conv, next.text, next.attachments)
+            } finally {
+                synchronized(lock) { sending.remove(sessionId) }
+                // send's own finally could not drain while the claim was held: do it now
+                drainQueue(sessionId)
+            }
+        }
     }
 
     private suspend fun promptBlocks(text: String, attachments: List<ChatAttachment>, persona: String? = null): List<JsonObject> {

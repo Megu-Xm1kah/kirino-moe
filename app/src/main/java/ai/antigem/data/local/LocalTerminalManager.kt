@@ -311,9 +311,53 @@ class LocalPtySession(
         }
     }
 
+    @Volatile
     private var isInitialHistoryRestored = false
     private var isHistoryRequested = false
     private val earlyOutputBuffer = java.io.ByteArrayOutputStream()
+
+    // PTY output is applied by one Main loop, not one coroutine per chunk: a fast stream (build logs, yes) would
+    // queue thousands of them and jank the UI. Chunks collect in a buffer and are appended in batches.
+    private val outputLock = Any()
+    private val pendingOutput = java.io.ByteArrayOutputStream()
+    private var pendingClear = false
+    private var outputLoopRunning = false
+
+    private fun enqueueOutput(data: ByteArray, clearFirst: Boolean = false) {
+        synchronized(outputLock) {
+            if (clearFirst) {
+                pendingOutput.reset()
+                pendingClear = true
+            }
+            if (data.isNotEmpty()) pendingOutput.write(data)
+            if (outputLoopRunning) return
+            outputLoopRunning = true
+        }
+        sessionScope.launch(Dispatchers.Main) {
+            while (true) {
+                val chunk: ByteArray
+                val clear: Boolean
+                synchronized(outputLock) {
+                    if (pendingOutput.size() == 0 && !pendingClear) {
+                        outputLoopRunning = false
+                        return@launch
+                    }
+                    chunk = pendingOutput.toByteArray()
+                    pendingOutput.reset()
+                    clear = pendingClear
+                    pendingClear = false
+                }
+                if (clear) {
+                    try {
+                        terminalSession.emulator?.screen?.clearTranscript()
+                    } catch (_: Exception) {
+                    }
+                }
+                if (chunk.isNotEmpty()) terminalSession.emulator?.append(chunk, chunk.size)
+                notifyTextChanged()
+            }
+        }
+    }
 
     private fun requestInitialHistory() {
         if (isHistoryRequested || !tmuxParser.isControlModeActive) return
@@ -335,21 +379,20 @@ class LocalPtySession(
             }
             // Fallback: if capture-pane response doesn't arrive within 1.5s, unblock live stream
             delay(1500)
-            if (!isInitialHistoryRestored) {
-                Log.w(TAG, "[$id] Fallback: capture-pane response timed out, unblocking early buffer")
-                isInitialHistoryRestored = true
-                val buffered = synchronized(earlyOutputBuffer) {
+            val buffered = synchronized(earlyOutputBuffer) {
+                if (isInitialHistoryRestored) {
+                    null
+                } else {
+                    Log.w(TAG, "[$id] Fallback: capture-pane response timed out, unblocking early buffer")
+                    isInitialHistoryRestored = true
                     val b = earlyOutputBuffer.toByteArray()
                     earlyOutputBuffer.reset()
                     b
                 }
-                if (buffered.isNotEmpty()) {
-                    Log.d(TAG, "[$id] Flushing early buffered output: ${buffered.size} bytes")
-                    sessionScope.launch(Dispatchers.Main) {
-                        terminalSession.emulator?.append(buffered, buffered.size)
-                        notifyTextChanged()
-                    }
-                }
+            }
+            if (buffered != null && buffered.isNotEmpty()) {
+                Log.d(TAG, "[$id] Flushing early buffered output: ${buffered.size} bytes")
+                enqueueOutput(buffered)
             }
         }
     }
@@ -437,12 +480,14 @@ class LocalPtySession(
 
     private val tmuxParser: TmuxControlParser = TmuxControlParser(
         onPaneOutput = { paneId, data ->
-            val preview =
-                String(data.take(60).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n").replace("\r", "\\r")
-            Log.d(
-                TAG,
-                "[$id] onPaneOutput: paneId=$paneId (assigned=$assignedPaneId, histRestored=$isInitialHistoryRestored, bytes=${data.size}) -> \"$preview\""
-            )
+            if (ai.antigem.BuildConfig.DEBUG) {
+                val preview =
+                    String(data.take(60).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n").replace("\r", "\\r")
+                Log.d(
+                    TAG,
+                    "[$id] onPaneOutput: paneId=$paneId (assigned=$assignedPaneId, histRestored=$isInitialHistoryRestored, bytes=${data.size}) -> \"$preview\""
+                )
+            }
 
             val targetPane = assignedPaneId
             if (targetPane != null && paneId.trim() != targetPane.trim()) {
@@ -454,25 +499,18 @@ class LocalPtySession(
                 Log.d(TAG, "[$id] Auto-assigned initial primary paneId=$assignedPaneId from output")
             }
             if (paneId == assignedPaneId && data.isNotEmpty()) {
-                if (!isInitialHistoryRestored) {
-                    Log.d(TAG, "[$id] Buffering ${data.size} bytes into earlyOutputBuffer")
-                    synchronized(earlyOutputBuffer) {
+                // the flag and the buffer it guards are checked together: no byte is buffered after the flush
+                val restored = synchronized(earlyOutputBuffer) {
+                    if (!isInitialHistoryRestored) {
+                        Log.d(TAG, "[$id] Buffering ${data.size} bytes into earlyOutputBuffer")
                         earlyOutputBuffer.write(data)
                     }
-                    return@TmuxControlParser
+                    isInitialHistoryRestored
                 }
+                if (!restored) return@TmuxControlParser
                 val hasClear = containsClearScreenSequence(data)
-                sessionScope.launch(Dispatchers.Main) {
-                    if (hasClear) {
-                        try {
-                            Log.d(TAG, "[$id] Clear screen sequence detected, clearing transcript")
-                            terminalSession.emulator?.screen?.clearTranscript()
-                        } catch (_: Exception) {
-                        }
-                    }
-                    terminalSession.emulator?.append(data, data.size)
-                    notifyTextChanged()
-                }
+                if (hasClear) Log.d(TAG, "[$id] Clear screen sequence detected, clearing transcript")
+                enqueueOutput(data, clearFirst = hasClear)
                 if (hasClear && isSsh) {
                     sessionScope.launch(Dispatchers.IO) {
                         synchronized(sshWriteLock) {
@@ -493,13 +531,12 @@ class LocalPtySession(
         onRawFallbackOutput = { data, offset, length ->
             if (!tmuxParser.isControlModeActive) {
                 val chunk = data.copyOfRange(offset, offset + length)
-                val preview =
-                    String(chunk.take(60).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n").replace("\r", "\\r")
-                Log.d(TAG, "[$id] FALLBACK -> EMULATOR: len=${chunk.size} -> \"$preview\"")
-                sessionScope.launch(Dispatchers.Main) {
-                    terminalSession.emulator?.append(chunk, chunk.size)
-                    notifyTextChanged()
+                if (ai.antigem.BuildConfig.DEBUG) {
+                    val preview =
+                        String(chunk.take(60).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n").replace("\r", "\\r")
+                    Log.d(TAG, "[$id] FALLBACK -> EMULATOR: len=${chunk.size} -> \"$preview\"")
                 }
+                enqueueOutput(chunk)
             }
         },
         onControlModeStarted = {
@@ -572,30 +609,20 @@ class LocalPtySession(
                         Log.d(TAG, "[$id] Bound session to pane $assignedPaneId from command response")
                     }
                 } else if (!isInitialHistoryRestored) {
-                    isInitialHistoryRestored = true
                     val formatted = normalizeHistoryNewlines(data)
-                    val formattedPreview =
-                        String(formatted.take(80).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n")
-                            .replace("\r", "\\r")
-                    Log.d(TAG, "[$id] Restoring initial history (${formatted.size} bytes): \"$formattedPreview\"")
+                    if (ai.antigem.BuildConfig.DEBUG) {
+                        val formattedPreview =
+                            String(formatted.take(80).toByteArray(), Charsets.ISO_8859_1).replace("\n", "\\n")
+                                .replace("\r", "\\r")
+                        Log.d(TAG, "[$id] Restoring initial history (${formatted.size} bytes): \"$formattedPreview\"")
+                    }
                     // capture-pane is the authoritative snapshot of the pane; discard earlyOutputBuffer
                     synchronized(earlyOutputBuffer) {
+                        isInitialHistoryRestored = true
                         earlyOutputBuffer.reset()
                     }
-                    sessionScope.launch(Dispatchers.Main) {
-                        try {
-                            terminalSession.emulator?.screen?.clearTranscript()
-                        } catch (_: Exception) {
-                        }
-                        if (isAlternateScreenActive) {
-                            val enableAlt = "\u001b[?1049h".toByteArray(Charsets.UTF_8)
-                            terminalSession.emulator?.append(enableAlt, enableAlt.size)
-                        }
-                        if (formatted.isNotEmpty()) {
-                            terminalSession.emulator?.append(formatted, formatted.size)
-                        }
-                        notifyTextChanged()
-                    }
+                    val alt = if (isAlternateScreenActive) "\u001b[?1049h".toByteArray(Charsets.UTF_8) else ByteArray(0)
+                    enqueueOutput(alt + formatted, clearFirst = true)
                 }
             }
         },
@@ -961,11 +988,7 @@ class LocalPtySession(
 
     private fun writeToEmulator(text: String) {
         try {
-            val bytes = text.toByteArray(Charsets.UTF_8)
-            sessionScope.launch(Dispatchers.Main) {
-                terminalSession.emulator?.append(bytes, bytes.size)
-                notifyTextChanged()
-            }
+            enqueueOutput(text.toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
         }
     }

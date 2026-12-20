@@ -67,6 +67,28 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
         }
         // v8: a line knows how long the member's turn took (the step card's "Worked 7m 17s")
         if (oldVersion < 8) db.execSQL("ALTER TABLE lines ADD COLUMN durationMs INTEGER")
+        // v9: task numbers are unique (parallel scheduler turns handed two tasks the same #N)
+        if (oldVersion < 9) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            // renumber duplicates already written by the race before the unique index can be made
+            val seen = HashSet<Int>()
+            val duplicates = ArrayList<String>()
+            var max = 0
+            db.rawQuery("SELECT id, num FROM tasks ORDER BY num, createdAt", null).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0)
+                    val num = c.getInt(1)
+                    if (num > max) max = num
+                    if (!seen.add(num)) duplicates.add(id)
+                }
+            }
+            for (id in duplicates) {
+                max++
+                db.execSQL("UPDATE tasks SET num = ? WHERE id = ?", arrayOf<Any>(max, id))
+            }
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS tasks_num ON tasks(num)")
+            db.execSQL("INSERT OR REPLACE INTO counters(name, value) VALUES('taskNum', ?)", arrayOf<Any>(max))
+        }
     }
 
     // ------------------------------------------------------------------ sessions
@@ -275,7 +297,24 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
             generateSequence { if (c.moveToNext()) taskOf(c) else null }.toList()
         }
 
-    fun nextTaskNum(): Int = readableDatabase.rawQuery("SELECT MAX(num) FROM tasks", null).use { c -> if (c.moveToNext()) c.getInt(0) + 1 else 1 }
+    /**
+     * The next task number, reserved in a transaction: two scheduler turns creating a task at the same moment get
+     * different ones (#N appears in reports, cards and "task=#N" tool calls, so it must identify one task).
+     */
+    fun nextTaskNum(): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val reserved = db.rawQuery("SELECT value FROM counters WHERE name = 'taskNum'", null).use { c -> if (c.moveToNext()) c.getInt(0) else 0 }
+            val existing = db.rawQuery("SELECT MAX(num) FROM tasks", null).use { c -> if (c.moveToNext()) c.getInt(0) else 0 }
+            val next = maxOf(reserved, existing) + 1
+            db.execSQL("INSERT OR REPLACE INTO counters(name, value) VALUES('taskNum', ?)", arrayOf<Any>(next))
+            db.setTransactionSuccessful()
+            return next
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     private fun taskOf(c: Cursor) = ai.antigem.data.teams.TeamTask(
         id = c.str("id"), num = c.int("num"), title = c.str("title"), brief = c.str("brief"), doneWhen = c.strOrNull("doneWhen"),
@@ -514,7 +553,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
     private fun Cursor.long(col: String): Long = getLong(getColumnIndexOrThrow(col))
 
     companion object {
-        const val VERSION = 8
+        const val VERSION = 9
 
         val SCHEMA_V1 = listOf(
             """CREATE TABLE chats (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT, memberIds TEXT NOT NULL, hostId TEXT,

@@ -630,11 +630,23 @@ fun FileExplorer(
                 imageView = e
             }
         } else if (e.kind == FileKind.MARKDOWN) {
+            // same 2 MB cap as the cloud text viewer: a huge .md file must not be read whole
+            val cap = 2L * 1024 * 1024
+            if (e.size > cap) {
+                snack("File too large to preview (>2 MB); use Open externally")
+                return
+            }
             scope.launch {
                 busy = "Opening ${e.name}…"
                 val content = when (side) {
-                    ExplorerSide.PHONE -> runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { java.io.File(e.path).readText() } }.getOrNull()
-                    ExplorerSide.CLOUD -> downloadCloud(e)?.let { f -> runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.readText() } }.getOrNull() }
+                    ExplorerSide.PHONE -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { java.io.File(e.path).takeIf { it.length() <= cap }?.readText() }.getOrNull()
+                    }
+                    ExplorerSide.CLOUD -> downloadCloud(e)?.let { f ->
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { f.takeIf { it.length() <= cap }?.readText() }.getOrNull()
+                        }
+                    }
                     ExplorerSide.BRIDGE -> IdeApiClient.readFile(e.path)
                 }
                 busy = null

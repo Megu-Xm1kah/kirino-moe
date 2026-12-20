@@ -1,5 +1,7 @@
 package ai.antigem.data.local.chroot
 
+import ai.antigem.data.local.destroyForciblyCompat
+import ai.antigem.data.local.isAliveCompat
 import ai.antigem.data.local.waitForCompat
 import ai.antigem.data.preferences.AuthPreferences
 import android.content.Context
@@ -328,8 +330,13 @@ object ChrootManager {
         }
         val finished = process.waitForCompat(timeoutMs, TimeUnit.MILLISECONDS)
         if (!finished) {
-            process.destroy()
-            tOut.join(1000); tErr.join(1000)
+            // TERM may be ignored (su and chrootctl often do): force it, then close the pipes so the reader
+            // threads see EOF instead of being left on a live process
+            process.destroyForciblyCompat()
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
+            runCatching { process.outputStream.close() }
+            tOut.join(3000); tErr.join(3000)
             return@withContext SuResult(-2, out.toList(), (err.toString() + "\ntimed out").trim())
         }
         tOut.join(3000); tErr.join(3000)
@@ -340,13 +347,26 @@ object ChrootManager {
 
     /** Asks the root manager (the first time it shows its prompt). */
     suspend fun checkRoot(): Boolean = withContext(Dispatchers.IO) {
+        val p = try {
+            ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
+        } catch (_: Exception) {
+            return@withContext false
+        }
         try {
-            val p = ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
-            val text = withTimeoutOrNull(60_000L) { p.inputStream.bufferedReader().readText() }
-            p.waitForCompat(5, TimeUnit.SECONDS)
+            // su has nothing to read: closing its input also lets a stuck prompt exit
+            runCatching { p.outputStream.close() }
+            // the stream is closed even when the timeout wins (a cancelled read alone leaves it open)
+            val text = p.inputStream.bufferedReader().use { r ->
+                withTimeoutOrNull(60_000L) { r.readText() }
+            }
+            // a su stuck on the root prompt never exits: kill it instead of leaving it alive
+            if (!p.waitForCompat(5, TimeUnit.SECONDS) || text == null) p.destroyForciblyCompat()
             text?.trim()?.lines()?.lastOrNull()?.trim() == "0"
         } catch (_: Exception) {
+            p.destroyForciblyCompat()
             false
+        } finally {
+            if (p.isAliveCompat) p.destroyForciblyCompat()
         }
     }
 

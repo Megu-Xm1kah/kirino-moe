@@ -1941,9 +1941,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         agyBackend.artifacts, activeAgent, messages
     ) { agyArtifacts, agent, msgs ->
         if (agent == AgentKind.AGY) agyArtifacts else artifactsOf(msgs)
-    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, agyBackend.artifacts.value)
+    }.flowOn(Dispatchers.IO)
+        // every streamed token re-emits the messages: the drawer is the only reader, so it must not rescan
+        // attachments while it is closed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), agyBackend.artifacts.value)
+
+    /** Last [artifactsOf] result and what it was made from (message ids + attachment list identities). */
+    private var artifactsMemoKey: List<Triple<String, Int, Int>> = emptyList()
+    private var artifactsMemo: List<ArtifactSnapshot> = emptyList()
 
     private fun artifactsOf(msgs: List<ChatMessage>): List<ArtifactSnapshot> {
+        // every streamed token re-emits the list: only the changed message has a new attachment list instance,
+        // so an unchanged one costs neither file IO nor base64 decoding
+        val key = msgs.map { Triple(it.id, it.attachments.size, System.identityHashCode(it.attachments)) }
+        if (key == artifactsMemoKey) return artifactsMemo
         val seen = HashSet<String>()
         val out = ArrayList<ArtifactSnapshot>()
         for (m in msgs) for (att in m.attachments) {
@@ -1961,6 +1972,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        artifactsMemoKey = key
+        artifactsMemo = out
         return out
     }
 
@@ -2467,9 +2480,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val mimeType = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
             val isImg = mimeType.startsWith("image/")
             val isAud = mimeType.startsWith("audio/")
-            val b64 = if (file.exists()) {
-                android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-            } else ""
+            // reading and base64-encoding a big file on Main would jank or OOM the app: do it on IO, and inline
+            // only a bounded file (the path still reaches the agent for the rest)
+            val size = withContext(Dispatchers.IO) { file.length() }
+            val b64 = withContext(Dispatchers.IO) {
+                if (file.exists() && size <= MAX_INLINE_ATTACHMENT_BYTES) {
+                    android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
+                } else ""
+            }
 
             val att = ai.antigem.domain.model.ChatAttachment(
                 id = "att_${System.currentTimeMillis()}_${(0..999).random()}",
@@ -2477,7 +2495,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 path = filePath,
                 isImage = isImg,
                 isAudio = isAud,
-                size = file.length(),
+                size = size,
                 mimeType = mimeType,
                 base64 = b64.ifBlank { null }
             )
@@ -3420,6 +3438,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         /** An image picked in Files on a remote bridge is downloaded to be shrunk only up to this size (else: path only). */
         const val MAX_IMAGE_DOWNLOAD_BYTES = 50L * 1024 * 1024
+
+        /** A project file is base64-inlined into the attachment only up to this size (its path always goes). */
+        const val MAX_INLINE_ATTACHMENT_BYTES = 20L * 1024 * 1024
 
         /** The launch Cloud auto-detect runs at most once per process (the floating window has its own view model). */
         val cloudAutoDetectStarted = java.util.concurrent.atomic.AtomicBoolean(false)
