@@ -1777,7 +1777,6 @@ fun ChatHistoryDrawer(
                             } else {
                                 grouped.forEach { (groupName, chats) ->
                                     val isExpanded = expandedGroups.contains(groupName)
-                                    val displayChats = if (isExpanded) chats else chats.take(5)
 
                                     item(key = "hdr_$groupName") {
                                         Row(
@@ -1846,6 +1845,7 @@ fun ChatHistoryDrawer(
                                         }
                                     }
 
+                                    val displayChats = if (isExpanded) chats else chats.take(5)
                                     val groupTree =
                                         buildVisibleChatTree(
                                             displayChats,
