@@ -1,10 +1,15 @@
 package ai.antigem.data.agent
 
+import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
+import ai.antigem.domain.model.QueuedMessage
+import ai.antigem.domain.model.ToolCall
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Chat lifecycle every agent backend (Antigravity, Claude Code) implements. */
@@ -70,7 +75,106 @@ interface AgentChatBackend {
      * its detail) was opened: read that one result in full and show it. Does nothing for an agent without previews.
      */
     fun requestToolDetail(toolCall: ai.antigem.domain.model.ToolCall) {}
+
+    // ------------------------------------------------------------------ live control surface
+    // What the long-lived consumers (JarvisDriver, JarvisTasks, ChatMcp) drive a chat with, whichever agent
+    // runs it. Every member has a default, so a backend adopts one at a time and keeps working meanwhile.
+
+    /** The models this backend offers now (empty: it lists none). */
+    val availableModels: StateFlow<List<AiModel>> get() = NO_MODELS
+
+    /** The model the next turn uses. */
+    val selectedModelId: StateFlow<String> get() = NO_MODEL
+
+    /** Picks the model of the next turn (a no-op for a backend that cannot switch). */
+    fun selectModel(modelId: String) {}
+
+    /** Whether this backend's chat is working on a turn right now (the default reads [isStreaming]). */
+    val isCurrentChatActivelyRunning: StateFlow<Boolean> get() = isStreaming
+
+    /** Whether the harness is in plan mode, where it has one. */
+    val planMode: StateFlow<Boolean> get() = NOT_PLAN_MODE
+
+    /** The chat's permission mode, where the harness has one. */
+    val permissionMode: StateFlow<String> get() = NO_MODE
+
+    /** Messages waiting for the running turn to end. */
+    val queuedMessages: StateFlow<List<QueuedMessage>> get() = NO_QUEUE
+
+    /** Starts (or resumes) the backend's connection. */
+    fun start() {}
+
+    /** Stops the backend and releases what it holds. */
+    fun stop() {}
+
+    /** Stops listening but keeps the backend (a kept chat reattaches later). */
+    fun detach() {}
+
+    /** Sends queued message [id] now, ahead of the rest. */
+    fun sendQueuedNow(id: String) {}
+
+    /** Drops queued message [id]. */
+    fun deleteQueued(id: String) {}
+
+    /** Allows the action a waiting approval asks about, once. */
+    fun approveTool(toolCall: ToolCall) {}
+
+    /** Rejects a waiting approval, with an optional reason for the agent. */
+    fun rejectTool(toolCall: ToolCall, reason: String? = null) {}
+
+    /** Answers a waiting choice question. */
+    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {}
+
+    /** Switches the chat to plan mode, where the harness has one. */
+    fun setPlanMode(on: Boolean) {}
+
+    /** Switches the chat's permission mode. */
+    fun setPermissionMode(mode: String) {}
+
+    /** Picks the reasoning effort of the selected model. */
+    fun selectEffort(effort: String) {}
+
+    /** Picks the reasoning effort ([level] null: the model's default). */
+    fun setEffort(level: String?) {}
+
+    /** The efforts [modelId] supports (empty: unknown or none). */
+    fun effortsOf(modelId: String): List<String> = emptyList()
+
+    /** Sets the workspace of a chat that has not started yet. */
+    fun setWorkspaceOfNewChat(path: String) {}
+
+    /**
+     * Creates the chat now and returns its session id, for a backend whose agent names the session on creation
+     * (a task or driver knows its id before the first turn). The default refuses: most agents name it later.
+     */
+    suspend fun createChatNow(projectPath: String? = null, modelId: String? = null): String =
+        error("${kind.name.lowercase()} cannot create a chat before its first turn")
+
+    /** Re-reads the agent's thread list (Codex). */
+    suspend fun refreshThreads() {}
+
+    /** Switches the model of chat [id] on a live backend. */
+    suspend fun switchModelOf(id: String, modelId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("${kind.name.lowercase()} cannot switch a chat's model"))
+
+    /** Compacts the chat's context now. */
+    fun compact() {}
+
+    /** Compacts the chat's context now (the name OpenCode uses). */
+    fun compactNow() {}
+
+    /** Renames chat [id]. */
+    fun renameConversation(id: String, title: String) {}
+
+    /** Archives or unarchives chat [id]. */
+    fun setArchived(id: String, archived: Boolean) {}
 }
+
+private val NO_MODELS: StateFlow<List<AiModel>> = MutableStateFlow(emptyList())
+private val NO_MODEL: StateFlow<String> = MutableStateFlow("")
+private val NO_QUEUE: StateFlow<List<QueuedMessage>> = MutableStateFlow(emptyList())
+private val NOT_PLAN_MODE: StateFlow<Boolean> = MutableStateFlow(false)
+private val NO_MODE: StateFlow<String> = MutableStateFlow("")
 
 /**
  * [streaming] as a [ChatActivity] (STREAMING while it streams, IDLE otherwise): the default [AgentChatBackend.activity]

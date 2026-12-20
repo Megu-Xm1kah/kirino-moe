@@ -142,7 +142,7 @@ class CodexChatBackend(
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
     /** A turn of the chat on screen is running (also while it waits for an approval). */
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _state = MutableStateFlow(CodexState.CHECKING)
     val state: StateFlow<CodexState> = _state.asStateFlow()
@@ -194,20 +194,20 @@ class CodexChatBackend(
     val loginError: StateFlow<String?> = _loginError.asStateFlow()
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     /** Reasoning efforts the selected model supports. */
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
     private val _effort = MutableStateFlow(prefs.effort.value)
     /** Reasoning effort of the chat on screen. */
     val effort: StateFlow<String> = _effort.asStateFlow()
-    val permissionMode: StateFlow<String> = prefs.permissionMode
+    override val permissionMode: StateFlow<String> = prefs.permissionMode
 
     private val _pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */
@@ -225,11 +225,11 @@ class CodexChatBackend(
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
     /** Messages queued in Codex for the chat on screen (they run after the current turn). */
-    val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
+    override val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
 
     private val _planMode = MutableStateFlow(false)
     /** Plan mode: Codex explores and proposes a plan (it may ask questions) instead of changing anything. */
-    val planMode: StateFlow<Boolean> = _planMode.asStateFlow()
+    override val planMode: StateFlow<Boolean> = _planMode.asStateFlow()
     private val _lastPlan = MutableStateFlow<String?>(null)
     /** The plan of the chat's newest finished turn (plan mode), offered for implementing. */
     val lastPlan: StateFlow<String?> = _lastPlan.asStateFlow()
@@ -390,7 +390,7 @@ class CodexChatBackend(
     // ------------------------------------------------------------------ lifecycle
 
     /** Codex is enabled: check the server, load account, models and chats, follow the event stream. */
-    fun start() {
+    override fun start() {
         if (loopJob?.isActive == true) return
         loopJob = backendScope.launch {
             refreshStatus()
@@ -428,7 +428,7 @@ class CodexChatBackend(
     }
 
     /** Codex was turned off: stop everything and forget its chats. */
-    fun stop() {
+    override fun stop() {
         loopJob?.cancel(); loopJob = null
         eventsJob?.cancel(); eventsJob = null
         detach()
@@ -437,7 +437,7 @@ class CodexChatBackend(
     }
 
     /** Leaves the chat on screen (another agent's chat opens). */
-    fun detach() {
+    override fun detach() {
         wantedId = null
         _isStreaming.value = false
         _isLoadingConversation.value = false
@@ -828,7 +828,7 @@ class CodexChatBackend(
 
     private fun createdSnapshot(): Set<String> = synchronized(created) { created.toSet() }
 
-    suspend fun refreshThreads() {
+    override suspend fun refreshThreads() {
         val gen = deleteGeneration.get()
         val base = listOf("cli", "vscode", "exec", "appServer")
         // subAgentThreadSpawn: agents a chat spawned, nested under it in the sidebar (review / compact threads stay out).
@@ -952,7 +952,7 @@ class CodexChatBackend(
     }
 
     /** The folder of the fresh chat (nothing sent yet). */
-    fun setWorkspaceOfNewChat(path: String) {
+    override fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.CODEX || conv.id in createdSnapshot() || path.isBlank()) return
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
@@ -1442,7 +1442,7 @@ class CodexChatBackend(
         }
     }
 
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         // a name the user or a caller chose: the automatic title never replaces it
         if (title.isBlank()) customTitles.remove(id) else customTitles[id] = title.trim()
         backendScope.launch {
@@ -1461,7 +1461,7 @@ class CodexChatBackend(
     }
 
     /** Archives / unarchives a chat. */
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         backendScope.launch {
             if (id !in createdSnapshot()) return@launch
             client.rpc(if (archived) "thread/archive" else "thread/unarchive", buildJsonObject { put("threadId", id) })
@@ -1483,7 +1483,7 @@ class CodexChatBackend(
 
     // ------------------------------------------------------------------ chat controls
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX }
         // the chat's thread runs on [from]: a model of another provider moves the chat (a copy of it) when the next
         // message is sent, which sends its whole history to the new provider. Asked first, like Claude Code's switch.
@@ -1532,22 +1532,22 @@ class CodexChatBackend(
     }
 
     /** Switches the model of any chat (open or not); applies to its next message. */
-    suspend fun switchModelOf(threadId: String, modelId: String): Result<Unit> =
+    override suspend fun switchModelOf(threadId: String, modelId: String): Result<Unit> =
         client.rpc("thread/settings/update", buildJsonObject { put("threadId", threadId); put("model", modelId) }).map { }
 
-    fun selectEffort(effort: String) {
+    override fun selectEffort(effort: String) {
         _effort.value = effort
         if (rememberChoices) prefs.setEffort(effort)
     }
 
     /** Reasoning efforts [modelId] supports (empty until the models are loaded). */
-    fun effortsOf(modelId: String): List<String> = modelEfforts[modelId].orEmpty()
+    override fun effortsOf(modelId: String): List<String> = modelEfforts[modelId].orEmpty()
 
     /** The effort [modelId] uses by default, null when not known. */
     fun defaultEffortOf(modelId: String): String? = modelDefaultEffort[modelId]?.takeIf { it.isNotBlank() }
 
     /** Plan mode on / off for the chat's next messages; saved for the thread, so an idle chat keeps it too. */
-    fun setPlanMode(on: Boolean) {
+    override fun setPlanMode(on: Boolean) {
         _planMode.value = on
         store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
             ?.let { prefs.setPlanModeOf(it, on) }
@@ -1567,7 +1567,7 @@ class CodexChatBackend(
     }
 
     /** Applies to the chat's next message (every turn carries the mode) and to new chats. */
-    fun setPermissionMode(mode: String) = prefs.setPermissionMode(mode)
+    override fun setPermissionMode(mode: String) = prefs.setPermissionMode(mode)
 
     // ------------------------------------------------------------------ commands, skills
 
@@ -1635,7 +1635,7 @@ class CodexChatBackend(
     }
 
     /** Summarizes the chat so far (Codex's /compact): frees the context window. */
-    fun compact() {
+    override fun compact() {
         val id = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX }?.id ?: return
         backendScope.launch(worker) {
             if (id !in createdSnapshot()) { _toasts.tryEmit("Nothing to compact yet."); return@launch }
@@ -1708,7 +1708,7 @@ class CodexChatBackend(
      * Starts a new chat and creates its thread right away (Jarvis and its tasks need the real id before the first
      * message). [projectPath] null = the active project.
      */
-    suspend fun createChatNow(projectPath: String? = null, modelId: String? = null): String {
+    override suspend fun createChatNow(projectPath: String?, modelId: String?): String {
         startNewChat()
         projectPath?.takeIf { it.isNotBlank() }?.let { setWorkspaceOfNewChat(it) }
         modelId?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
@@ -1892,8 +1892,8 @@ class CodexChatBackend(
         return r.isSuccess
     }
 
-    fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
-    fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
+    override fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
+    override fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
 
     private fun pendingForTool(toolCallId: String, action: (String) -> Unit) {
         backendScope.launch(worker) {
@@ -1901,7 +1901,7 @@ class CodexChatBackend(
         }
     }
 
-    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
+    override fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
             val p = pendingAll.values.firstOrNull { it.isQuestion && CodexTranscript.questionToolId(it.key) == toolCall.id }
             if (p != null) {
@@ -1983,7 +1983,7 @@ class CodexChatBackend(
     }
 
     /** "Send now": the queued message joins the running turn (Codex reads it at its next step) instead of waiting. */
-    fun sendQueuedNow(id: String) {
+    override fun sendQueuedNow(id: String) {
         backendScope.launch(worker) {
             val tid = attachedId ?: return@launch
             val turnId = transcript.activeTurnId
@@ -2008,7 +2008,7 @@ class CodexChatBackend(
         }
     }
 
-    fun deleteQueued(id: String) {
+    override fun deleteQueued(id: String) {
         backendScope.launch(worker) {
             val tid = attachedId ?: return@launch
             client.rpc("thread/queue/delete", buildJsonObject { put("threadId", tid); put("queuedSubmissionId", id) })

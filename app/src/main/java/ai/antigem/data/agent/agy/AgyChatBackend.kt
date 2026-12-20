@@ -105,7 +105,7 @@ class AgyChatBackend(
     override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(AiModel.DEFAULT_MODELS)
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
 
     init {
         // the usage pill under a reply names its model, as the "Switched to …" divider does
@@ -127,7 +127,7 @@ class AgyChatBackend(
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
 
     private val _selectedModelId = MutableStateFlow("")
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
 
     /** The model the user last picked (the saved default); new chats start on it. */
     @Volatile private var pickedModelId = ""
@@ -665,7 +665,7 @@ class AgyChatBackend(
     private val _optimisticSend = MutableStateFlow<OptimisticSend?>(null)
     private var optimisticTimeoutJob: Job? = null
 
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = combine(
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = combine(
         _conversations,
         _currentConversation,
         systemConnectionState,
@@ -717,7 +717,7 @@ class AgyChatBackend(
 
     // ---- queued messages (sent while the agent was working; the daemon delivers them when it is done)
     private val _queuedMessages = MutableStateFlow<List<ai.antigem.domain.model.QueuedMessage>>(emptyList())
-    val queuedMessages: StateFlow<List<ai.antigem.domain.model.QueuedMessage>> = _queuedMessages.asStateFlow()
+    override val queuedMessages: StateFlow<List<ai.antigem.domain.model.QueuedMessage>> = _queuedMessages.asStateFlow()
     // queued sends from this app the daemon's queue does not list yet: chat id → (client tag → entry)
     private val localQueued = java.util.concurrent.ConcurrentHashMap<String, LinkedHashMap<String, ai.antigem.domain.model.QueuedMessage>>()
     // server queue entries removed here, hidden until the daemon's queue drops them
@@ -748,7 +748,7 @@ class AgyChatBackend(
     @Volatile private var currentTrajectoryId: String = ""
 
     /** Starts hub monitoring, conversation sync and auth checks (formerly ChatViewModel.init). */
-    fun start() {
+    override fun start() {
         // 1. Hub status live monitoring via WebSocket
         backendScope.launch {
             while (currentCoroutineContext().isActive) {
@@ -1741,7 +1741,7 @@ class AgyChatBackend(
     }
 
     /** Renames a chat: the daemon stores the title in its annotations and the summaries stream pushes it back. */
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         val clean = title.trim().ifBlank { return }
         val oldTitle = _conversations.value.find { it.id == id }?.title
         _conversations.value = _conversations.value.map { if (it.id == id) it.copy(title = clean) else it }
@@ -1761,7 +1761,7 @@ class AgyChatBackend(
     }
 
     /** Archives / unarchives a chat: the daemon stores it in the chat's annotations and the summaries stream pushes it back. */
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         val before = _conversations.value.find { it.id == id }?.archived ?: return
         if (before == archived) return
         _conversations.value = _conversations.value.map { if (it.id == id) it.copy(archived = archived) else it }
@@ -1917,7 +1917,7 @@ class AgyChatBackend(
         else -> v
     }
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }?.let { chatModels[it.id] = modelId }
         _selectedModelId.value = modelId
         pickedModelId = modelId
@@ -2191,7 +2191,7 @@ class AgyChatBackend(
      * "Send now" on a queued message: it is sent again to run right away (interrupting the current work), then
      * removed from the queue (the hub web UI does the same).
      */
-    fun sendQueuedNow(id: String) {
+    override fun sendQueuedNow(id: String) {
         val conv = _currentConversation.value ?: return
         val entry = trajectoryEngine.queuedMessages().find { it.id == id } ?: return
         val clientMessageId = UUID.randomUUID().toString()
@@ -2236,7 +2236,7 @@ class AgyChatBackend(
     }
 
     /** "Delete" on a queued message: removes it from the daemon's queue. */
-    fun deleteQueued(id: String) {
+    override fun deleteQueued(id: String) {
         val conv = _currentConversation.value ?: return
         hiddenQueuedIds.add(id)
         refreshQueuedMessages(conv.id)
@@ -3503,7 +3503,7 @@ class AgyChatBackend(
     }
 
     /** Stops streaming the current AGY chat because another agent's chat is being opened. */
-    fun detach() {
+    override fun detach() {
         persistentStreamJob?.cancel()
         persistentStreamJob = null
         activeStreamConversationId = null

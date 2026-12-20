@@ -84,7 +84,7 @@ class ClaudeChatBackend(
 
     private val _isTurnActive = MutableStateFlow(false)
     /** A turn is in progress (including while waiting for an approval). */
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isTurnActive.asStateFlow()
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isTurnActive.asStateFlow()
 
     private val _isLoadingConversation = MutableStateFlow(false)
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
@@ -96,14 +96,14 @@ class ClaudeChatBackend(
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     /** The CLI's models; empty until they are loaded (no placeholder). */
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
 
     private val _modelsError = MutableStateFlow<String?>(null)
     /** Why the model list could not be loaded (null while loading or after success). */
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
 
     private val _selectedModelId = MutableStateFlow("default")
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
 
     private val _activeModel = MutableStateFlow<String?>(null)
     /** Resolved model id the session is actually using (from the CLI). */
@@ -125,7 +125,7 @@ class ClaudeChatBackend(
     val thinkingEnabled: StateFlow<Boolean> = _thinkingEnabled.asStateFlow()
 
     private val _permissionMode = MutableStateFlow(prefs.cachedDefaultMode())
-    val permissionMode: StateFlow<String> = _permissionMode.asStateFlow()
+    override val permissionMode: StateFlow<String> = _permissionMode.asStateFlow()
 
     private val _fastModeState = MutableStateFlow("off")
     val fastModeState: StateFlow<String> = _fastModeState.asStateFlow()
@@ -247,7 +247,7 @@ class ClaudeChatBackend(
     private val titleRefreshes = HashMap<String, Job>()
 
     /** Loads the session list and model info and keeps the list fresh (Claude Code is enabled). */
-    fun start() {
+    override fun start() {
         if (loopJob?.isActive == true) return
         prefs.cachedInfo()?.let { applyInfo(it) }
         loopJob = backendScope.launch {
@@ -263,7 +263,7 @@ class ClaudeChatBackend(
     }
 
     /** Claude Code was turned off: stop polling and forget its chats. */
-    fun stop() {
+    override fun stop() {
         loopJob?.cancel()
         loopJob = null
         detach()
@@ -296,7 +296,7 @@ class ClaudeChatBackend(
     }
 
     /** Sets the folder of the fresh chat that was just started (nothing sent yet), without changing the active project. */
-    fun setWorkspaceOfNewChat(path: String) {
+    override fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.CLAUDE || _messages.value.isNotEmpty() || path.isBlank()) return
         val uri = if (path.startsWith("file://")) path else "file://$path"
@@ -407,7 +407,7 @@ class ClaudeChatBackend(
 
     private val _queuedMessages = MutableStateFlow<List<ai.antigem.domain.model.QueuedMessage>>(emptyList())
     /** The open chat's messages waiting for Claude to finish (shown in the queued-messages card). */
-    val queuedMessages: StateFlow<List<ai.antigem.domain.model.QueuedMessage>> = _queuedMessages.asStateFlow()
+    override val queuedMessages: StateFlow<List<ai.antigem.domain.model.QueuedMessage>> = _queuedMessages.asStateFlow()
 
     private fun publishQueue() {
         val id = attachedId ?: store.currentConversation.value?.id
@@ -433,7 +433,7 @@ class ClaudeChatBackend(
     }
 
     /** "Send now": interrupts the current reply; the CLI then runs the queued messages. */
-    fun sendQueuedNow(@Suppress("UNUSED_PARAMETER") id: String) = stopStreaming()
+    override fun sendQueuedNow(@Suppress("UNUSED_PARAMETER") id: String) = stopStreaming()
 
     override fun stopStreaming() {
         backendScope.launch(worker) {
@@ -599,7 +599,7 @@ class ClaudeChatBackend(
         }
     }
 
-    fun detach() {
+    override fun detach() {
         _isStreaming.value = false
         _isTurnActive.value = false
         _isLoadingConversation.value = false
@@ -609,7 +609,7 @@ class ClaudeChatBackend(
 
     // ------------------------------------------------------------------ approvals, plans & questions
 
-    fun approveTool(toolCall: ToolCall) = respondTool(toolCall.id) { p ->
+    override fun approveTool(toolCall: ToolCall) = respondTool(toolCall.id) { p ->
         ClaudePermissionResult(behavior = "allow", updatedInput = p.input, toolUseID = p.toolUseId) to "RUNNING"
     }
 
@@ -624,7 +624,7 @@ class ClaudeChatBackend(
         ) to "RUNNING"
     }
 
-    fun rejectTool(toolCall: ToolCall, reason: String? = null) = rejectToolById(toolCall.id, reason)
+    override fun rejectTool(toolCall: ToolCall, reason: String?) = rejectToolById(toolCall.id, reason)
 
     fun rejectToolById(toolUseId: String, reason: String?, interrupt: Boolean = false) = respondTool(toolUseId) { p ->
         val message = reason?.takeIf { it.isNotBlank() } ?: "User rejected this tool call."
@@ -644,6 +644,12 @@ class ClaudeChatBackend(
         toolUseId,
         feedback.ifBlank { "The user wants you to keep planning. Revise the plan before calling ExitPlanMode again." }
     )
+
+    /** [AgentChatBackend.submitChoices]: the card summary is derived from the answers. */
+    override fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) =
+        submitChoices(toolCall, responses, responses.joinToString(" · ") { r ->
+            r.selectedOptionIds?.joinToString().orEmpty().ifBlank { r.writeInResponse.orEmpty() }
+        })
 
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>, summaryDisplay: String) {
         backendScope.launch(worker) {
@@ -685,7 +691,7 @@ class ClaudeChatBackend(
 
     // ------------------------------------------------------------------ chat controls
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         val previous = _selectedModelId.value
         if (providerOf(modelId) != providerOf(previous)) {
             // the endpoint is fixed when the process starts: another provider means a new process
@@ -783,7 +789,7 @@ class ClaudeChatBackend(
     }
 
     /** level: low | medium | high | xhigh | max, or null for the model default. */
-    fun setEffort(level: String?) {
+    override fun setEffort(level: String?) {
         val previous = _effort.value
         controlsTouched = true
         _effort.value = level
@@ -819,7 +825,7 @@ class ClaudeChatBackend(
     }
 
     /** default (Manual) | acceptEdits | plan | auto | dontAsk */
-    fun setPermissionMode(mode: String) {
+    override fun setPermissionMode(mode: String) {
         val previous = _permissionMode.value
         modeTouched = true
         _permissionMode.value = mode
@@ -1012,7 +1018,7 @@ class ClaudeChatBackend(
         return t.toChatMessages()
     }
 
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         val clean = title.trim()
         if (clean.isBlank()) { customTitles.remove(id); return }
         // a name the user or a caller chose: the automatic title never replaces it
@@ -1028,7 +1034,7 @@ class ClaudeChatBackend(
     }
 
     /** Archives / unarchives a chat on the bridge (a chat without a transcript yet cannot be archived). */
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         val before = _conversations.value.find { it.id == id }?.archived ?: return
         if (before == archived) return
         _conversations.value = _conversations.value.map { if (it.id == id) it.copy(archived = archived) else it }

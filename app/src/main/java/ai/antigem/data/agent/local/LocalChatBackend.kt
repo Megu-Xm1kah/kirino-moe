@@ -82,9 +82,9 @@ class LocalChatBackend(
     val status: StateFlow<LocalLlmStatus?> = _status.asStateFlow()
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     /** The downloaded models, for the model picker. */
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
 
@@ -115,17 +115,17 @@ class LocalChatBackend(
 
     // ------------------------------------------------------------------ lifecycle
 
-    fun start() {
+    override fun start() {
         reloadList()
         refreshModels()
     }
 
-    fun stop() {
+    override fun stop() {
         stopStreaming()
     }
 
     /** Leaves the chat on screen (another agent's chat opens). */
-    fun detach() {
+    override fun detach() {
         openId = null
         chat = null
         syncStreaming()
@@ -259,9 +259,9 @@ class LocalChatBackend(
         }
     }
 
-    fun renameConversation(id: String, title: String) = edit(id) { it.copy(title = title) }
+    override fun renameConversation(id: String, title: String) = edit(id) { it.copy(title = title) }
 
-    fun setArchived(id: String, archived: Boolean) = edit(id) { it.copy(archived = archived) }
+    override fun setArchived(id: String, archived: Boolean) = edit(id) { it.copy(archived = archived) }
 
     private fun edit(id: String, change: (LocalChat) -> LocalChat) {
         backendScope.launch(Dispatchers.IO) {
@@ -280,7 +280,7 @@ class LocalChatBackend(
     /** Messages of a chat that is not open (sidebar export / share). */
     suspend fun loadMessages(id: String): List<ChatMessage> = chats.load(id)?.messages?.map { it.toChatMessage(id) }.orEmpty()
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         prefs.setModel(modelId)
         val c = chat
@@ -416,7 +416,7 @@ class LocalChatBackend(
     }
 
     /** Summarizes the chat so far (Compact): the model then sees only the summary and what comes next. */
-    fun compact() {
+    override fun compact() {
         val c = chat ?: return
         if (streamingId != null) return
         streamingId = c.id

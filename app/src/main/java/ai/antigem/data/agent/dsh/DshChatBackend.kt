@@ -117,7 +117,7 @@ class DshChatBackend(
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
     /** A turn of the chat on screen is running (also while it waits for an answer). */
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _state = MutableStateFlow(DshState.CHECKING)
     val state: StateFlow<DshState> = _state.asStateFlow()
@@ -132,14 +132,14 @@ class DshChatBackend(
     /** Every provider's models as the running dsh lists them (empty until dsh ran once in this app session). */
     val models: StateFlow<List<DshModel>> = _models.asStateFlow()
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
     /** "provider/model" of the chat on screen (blank: dsh's default route). */
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     /** Reasoning efforts the selected model supports. */
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
@@ -168,11 +168,11 @@ class DshChatBackend(
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
     /** Messages written while the chat on screen was replying: sent one by one after it ("Send now": steered in). */
-    val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
+    override val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
 
     private val _planMode = MutableStateFlow(false)
     /** dsh's plan mode of the chat on screen (it plans and asks for a review before changing anything). */
-    val planMode: StateFlow<Boolean> = _planMode.asStateFlow()
+    override val planMode: StateFlow<Boolean> = _planMode.asStateFlow()
     private val _todos = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     /** The chat's newest todo list: (text, pending | in_progress | completed). */
     val todos: StateFlow<List<Pair<String, String>>> = _todos.asStateFlow()
@@ -273,7 +273,7 @@ class DshChatBackend(
     // ------------------------------------------------------------------ lifecycle
 
     /** dsh is enabled: check the server, read the chats, follow the event stream (dsh itself is not started). */
-    fun start() {
+    override fun start() {
         // the remote host's dsh may call this phone's MCP endpoints back over the relay (no-op when unconfigured)
         DshMcpRelayClient.syncConfig(application)
         if (autoConnectJob?.isActive != true) {
@@ -371,7 +371,7 @@ class DshChatBackend(
     }
 
     /** dsh was turned off: stop everything and forget its chats. */
-    fun stop() {
+    override fun stop() {
         explicitRequest = false
         autoConnectJob?.cancel(); autoConnectJob = null
         stopBackgroundLoops()
@@ -381,7 +381,7 @@ class DshChatBackend(
     }
 
     /** Leaves the chat on screen (another agent's chat opens). */
-    fun detach() {
+    override fun detach() {
         // leaving a DSH chat ends the explicit opt-in; with autoConnectCloud off, stop background
         // polling and socket reconnects so we don't keep pinging Cloud behind the user's back
         explicitRequest = false
@@ -674,7 +674,7 @@ class DshChatBackend(
         return (m?.displayName ?: DshPreferences.modelOf(modelId)) + if (providerName.isNotBlank()) " · $providerName" else ""
     }
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         if (rememberChoices) prefs.setModel(modelId)
         syncEfforts()
@@ -682,16 +682,19 @@ class DshChatBackend(
         store.currentConversation.value = conv.copy(modelId = modelId)
     }
 
-    fun selectEffort(effort: String) {
+    override fun selectEffort(effort: String) {
         _effort.value = effort
         if (rememberChoices) prefs.setEffort(effort)
     }
 
     /** Reasoning efforts [modelId] supports (empty until the models are loaded). */
-    fun effortsOf(modelId: String): List<String> = modelEfforts[modelId].orEmpty()
+    override fun effortsOf(modelId: String): List<String> = modelEfforts[modelId].orEmpty()
 
     /** The effort [modelId] uses by default, null when not known. */
     fun defaultEffortOf(modelId: String): String? = modelDefaultEffort[modelId]?.takeIf { it.isNotBlank() }
+
+    override suspend fun switchModelOf(id: String, modelId: String): Result<Unit> =
+        switchModelOf(id, modelId, effort = null)
 
     /** Switches the model of any chat (open or not); applies to its next message. */
     suspend fun switchModelOf(sessionId: String, modelId: String, effort: String? = null): Result<Unit> {
@@ -782,7 +785,7 @@ class DshChatBackend(
     }
 
     /** The folder of the fresh chat (nothing sent yet). */
-    fun setWorkspaceOfNewChat(path: String) {
+    override fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.DSH || conv.id in knownSnapshot() || path.isBlank()) return
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
@@ -1200,7 +1203,7 @@ class DshChatBackend(
         _toasts.tryEmit(L.agent.dshChatBackend.cantBeCopied)
     }
 
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         backendScope.launch {
             if (id !in knownSnapshot()) {
                 backendScope.launch(worker) {
@@ -1222,7 +1225,7 @@ class DshChatBackend(
     }
 
     /** Archives / unarchives a chat. */
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         backendScope.launch {
             if (id !in knownSnapshot()) return@launch
             client.archiveSession(id, archived)
@@ -1242,7 +1245,7 @@ class DshChatBackend(
     // ------------------------------------------------------------------ chat controls
 
     /** Plan mode on / off for the chat on screen (dsh's `/plan`, `/plan off`). */
-    fun setPlanMode(on: Boolean) {
+    override fun setPlanMode(on: Boolean) {
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.DSH } ?: return
         _planMode.value = on
         if (_status.value?.running != true) _toasts.tryEmit(L.agent.dshChatBackend.startingFirst)
@@ -1250,7 +1253,7 @@ class DshChatBackend(
     }
 
     /** Summarizes the chat so far (dsh's /compact): frees the context window. */
-    fun compact() {
+    override fun compact() {
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.DSH } ?: return
         backendScope.launch(worker) {
             if (conv.id !in knownSnapshot()) { _toasts.tryEmit(L.agent.dshChatBackend.nothingToCompactYet); return@launch }
@@ -1316,7 +1319,7 @@ class DshChatBackend(
      * Starts a new chat and creates it in dsh right away (Jarvis and its tasks need it before the first message).
      * [projectPath] null = the active project.
      */
-    suspend fun createChatNow(projectPath: String? = null, modelId: String? = null): String {
+    override suspend fun createChatNow(projectPath: String?, modelId: String?): String {
         startNewChat()
         projectPath?.takeIf { it.isNotBlank() }?.let { setWorkspaceOfNewChat(it) }
         modelId?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
@@ -1432,8 +1435,8 @@ class DshChatBackend(
         return r.isSuccess
     }
 
-    fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
-    fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
+    override fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
+    override fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
 
     private fun pendingForTool(toolCallId: String, action: (String) -> Unit) {
         backendScope.launch(worker) {
@@ -1442,7 +1445,7 @@ class DshChatBackend(
         }
     }
 
-    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
+    override fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
             val p = pendingAll.values.firstOrNull { it.isQuestion && DshTranscript.questionToolId(it.key) == toolCall.id } ?: return@launch
             val questions = p.params.a("questions").orEmpty().mapNotNull { it.obj() }
@@ -1484,7 +1487,7 @@ class DshChatBackend(
     }
 
     /** "Send now": the queued message is steered into the running reply (dsh reads it at its next step). */
-    fun sendQueuedNow(id: String) {
+    override fun sendQueuedNow(id: String) {
         backendScope.launch(worker) {
             val sid = attachedId ?: return@launch
             val q = queues[sid]?.firstOrNull { it.id == id } ?: return@launch
@@ -1495,7 +1498,7 @@ class DshChatBackend(
         }
     }
 
-    fun deleteQueued(id: String) {
+    override fun deleteQueued(id: String) {
         backendScope.launch(worker) {
             val sid = attachedId ?: return@launch
             queues[sid]?.removeAll { it.id == id }

@@ -125,7 +125,7 @@ class OpenCodeChatBackend(
     val isCompacting: StateFlow<Boolean> = _isCompacting.asStateFlow()
 
     /** A turn of the chat on screen is running (also while it waits for an approval). */
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _state = MutableStateFlow(OpenCodeState.CHECKING)
     val state: StateFlow<OpenCodeState> = _state.asStateFlow()
@@ -142,7 +142,7 @@ class OpenCodeChatBackend(
     val allModels: StateFlow<List<AiModel>> = _allModels.asStateFlow()
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
     /** The models in the picker: [allModels] minus the turned-off models and providers. */
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     /** OpenCode's default model ("provider/model"), from the last model refresh. */
     private var defaultModelId: String? = null
     val hiddenModels: StateFlow<Set<String>> = prefs.hiddenModels
@@ -153,7 +153,7 @@ class OpenCodeChatBackend(
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
     /** "provider/model" of the chat on screen (blank until OpenCode's default is known). */
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _providers = MutableStateFlow<List<OpenCodeProviderInfo>>(emptyList())
     val providers: StateFlow<List<OpenCodeProviderInfo>> = _providers.asStateFlow()
 
@@ -169,7 +169,7 @@ class OpenCodeChatBackend(
     private val _agent = MutableStateFlow(prefs.agent.value)
     /** Agent of the chat on screen (build / plan / …). */
     val agent: StateFlow<String> = _agent.asStateFlow()
-    val permissionMode: StateFlow<String> = prefs.permissionMode
+    override val permissionMode: StateFlow<String> = prefs.permissionMode
 
     private val _pendingPermissions = MutableStateFlow<List<OpenCodeTranscript.Permission>>(emptyList())
     val pendingPermissions: StateFlow<List<OpenCodeTranscript.Permission>> = _pendingPermissions.asStateFlow()
@@ -342,7 +342,7 @@ class OpenCodeChatBackend(
      * Compacts the chat on screen now (the context dialog's Compact Now): OpenCode summarizes the history and the
      * window frees up. It does not stop a running reply, so it is refused while a turn is active.
      */
-    fun compactNow() {
+    override fun compactNow() {
         val conv = currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
         backendScope.launch(worker) {
             if (transcripts[conv.id]?.isTurnActive == true) {
@@ -427,7 +427,7 @@ class OpenCodeChatBackend(
     // ------------------------------------------------------------------ lifecycle
 
     /** OpenCode is enabled: check the server, load models and chats, follow the event stream. */
-    fun start() {
+    override fun start() {
         if (loopJob?.isActive == true) return
         loopJob = backendScope.launch {
             refreshStatus()
@@ -463,7 +463,7 @@ class OpenCodeChatBackend(
     }
 
     /** OpenCode was turned off: stop everything and forget its chats. */
-    fun stop() {
+    override fun stop() {
         loopJob?.cancel(); loopJob = null
         eventsJob?.cancel(); eventsJob = null
         detach()
@@ -472,7 +472,7 @@ class OpenCodeChatBackend(
     }
 
     /** Leaves the chat on screen (another agent's chat opens). */
-    fun detach() {
+    override fun detach() {
         _isStreaming.value = false
         _isLoadingConversation.value = false
         _pendingPermissions.value = emptyList()
@@ -843,7 +843,7 @@ class OpenCodeChatBackend(
     }
 
     /** The folder of the fresh chat (nothing sent yet). */
-    fun setWorkspaceOfNewChat(path: String) {
+    override fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.OPENCODE || conv.id in createdSnapshot() || path.isBlank()) return
         store.currentConversation.value = conv.copy(workspaceUri = if (path.startsWith("file://")) path else "file://$path")
@@ -1326,7 +1326,7 @@ class OpenCodeChatBackend(
         store.currentConversation.value?.takeIf { it.id == sessionId }?.let { store.currentConversation.value = it.copy(title = title) }
     }
 
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         // a name the user or a caller chose: the automatic title never replaces it
         if (title.isBlank()) {
             customTitles.remove(id)
@@ -1351,7 +1351,7 @@ class OpenCodeChatBackend(
     }
 
     /** Archives / unarchives a chat (`PATCH /session/{id}` with `archived`); the session.(un)archived event refreshes the list. */
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         backendScope.launch {
             if (id !in createdSnapshot()) return@launch
             client.api("PATCH", "/session/$id", buildJsonObject { put("archived", archived) })
@@ -1382,7 +1382,7 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ chat controls
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         _selectedModelId.value = modelId
         _variant.value = rememberedVariant(modelId)
         if (rememberChoices) prefs.setModel(modelId)
@@ -1424,7 +1424,7 @@ class OpenCodeChatBackend(
     }
 
     /** Switches the model of any chat (open or not); applies to its next message. */
-    suspend fun switchModelOf(sessionId: String, modelId: String): Result<Unit> {
+    override suspend fun switchModelOf(sessionId: String, modelId: String): Result<Unit> {
         val ref = modelRefJson(modelId, rememberedVariant(modelId)) ?: return Result.failure(IllegalArgumentException("Not an OpenCode model id: $modelId"))
         return client.post("/session/$sessionId/model", buildJsonObject { put("model", ref) }).map { }
     }
@@ -1511,7 +1511,7 @@ class OpenCodeChatBackend(
         }
     }
 
-    fun setPermissionMode(mode: String) {
+    override fun setPermissionMode(mode: String) {
         prefs.setPermissionMode(mode)
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
         if (conv.id !in createdSnapshot()) return
@@ -1553,8 +1553,8 @@ class OpenCodeChatBackend(
         }
     }
 
-    fun approveTool(toolCall: ToolCall) = permissionForTool(toolCall.id) { replyPermission(it, "once") }
-    fun rejectTool(toolCall: ToolCall, reason: String?) = permissionForTool(toolCall.id) { replyPermission(it, "reject", reason) }
+    override fun approveTool(toolCall: ToolCall) = permissionForTool(toolCall.id) { replyPermission(it, "once") }
+    override fun rejectTool(toolCall: ToolCall, reason: String?) = permissionForTool(toolCall.id) { replyPermission(it, "reject", reason) }
 
     private fun permissionForTool(toolCallId: String, action: (String) -> Unit) {
         backendScope.launch(worker) {
@@ -1565,7 +1565,7 @@ class OpenCodeChatBackend(
         }
     }
 
-    fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
+    override fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
             val found = transcriptWithForm(toolCall.id) ?: return@launch
             val chatId = found.first

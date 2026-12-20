@@ -431,9 +431,9 @@ class RemoteAgyBackend(
 
     // ---- models
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(local.getString(KEY_MODEL, "").orEmpty())
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _modelsError = MutableStateFlow<String?>(null)
@@ -495,7 +495,7 @@ class RemoteAgyBackend(
     // ------------------------------------------------------------------ lifecycle
 
     /** AGY is enabled on the Cloud tab: check the host and keep its chat list fresh. */
-    fun start() {
+    override fun start() {
         // Auto-connect Cloud off: never dial the box in the background (it is also what keeps a
         // suspended box asleep); turning it back on restarts the loop, turning it off stops it.
         if (autoConnectJob?.isActive != true) {
@@ -530,7 +530,7 @@ class RemoteAgyBackend(
     }
 
     /** Stops this backend's loops and forgets the listed chats (the pinned ids stay for routing). */
-    fun stop() {
+    override fun stop() {
         autoConnectJob?.cancel(); autoConnectJob = null
         loopJob?.cancel(); loopJob = null
         detach()
@@ -542,7 +542,7 @@ class RemoteAgyBackend(
     }
 
     /** Leaves the chat on screen: stops polling it, and cancels a pending permission so no turn waits forever. */
-    fun detach() {
+    override fun detach() {
         pollJob?.cancel(); pollJob = null
         cancelPendingPermissions()
         boxScope.detach()
@@ -707,7 +707,7 @@ class RemoteAgyBackend(
     }
 
     /** The model picker's choice: remembered for new chats and applied to the open chat. */
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         if (modelId.isBlank()) return
         setModelValue(modelId)
         val id = attachedId?.takeIf { !isDraft(it) } ?: return
@@ -801,7 +801,7 @@ class RemoteAgyBackend(
     }
 
     /** The folder of the fresh chat (nothing sent yet): the Box workspace picked in the app. */
-    fun setWorkspaceOfNewChat(uri: String) {
+    override fun setWorkspaceOfNewChat(uri: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.AGY || uri.isBlank() || !isDraft(conv.id)) return
         store.currentConversation.value = conv.copy(workspaceUri = uri)
@@ -1130,7 +1130,7 @@ class RemoteAgyBackend(
     }
 
     /** AGY on the host has no rename endpoint: the title is kept here and shown over the bridge's. */
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         val t = title.trim()
         local.edit().putString(KEY_TITLE_PREFIX + id, t).apply()
         fun apply(c: Conversation): Conversation = if (c.id == id) c.copy(title = t.takeIf { it.isNotBlank() } ?: c.title) else c
@@ -1138,7 +1138,7 @@ class RemoteAgyBackend(
         store.currentConversation.value?.let { if (it.id == id) store.currentConversation.value = apply(it) }
     }
 
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         local.edit().putBoolean(KEY_ARCHIVED_PREFIX + id, archived).apply()
         fun apply(c: Conversation): Conversation = if (c.id == id) c.copy(archived = archived) else c
         _conversations.value = _conversations.value.map(::apply)

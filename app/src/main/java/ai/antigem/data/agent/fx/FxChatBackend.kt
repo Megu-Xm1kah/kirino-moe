@@ -367,7 +367,7 @@ class FxChatBackend(
     override val isLoadingConversation: StateFlow<Boolean> = _isLoadingConversation.asStateFlow()
 
     /** The chat on screen is replying (the same flag as [isStreaming]). */
-    val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
+    override val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     private val _state = MutableStateFlow(FxState.IDLE)
     val state: StateFlow<FxState> = _state.asStateFlow()
@@ -517,7 +517,7 @@ class FxChatBackend(
     val modeId: StateFlow<String> = _modeId.asStateFlow()
 
     private val _availableModels = MutableStateFlow<List<AiModel>>(emptyList())
-    val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
+    override val availableModels: StateFlow<List<AiModel>> = _availableModels.asStateFlow()
     /** The ACP model list as last advertised, before the provider's bridge models are merged in. */
     @Volatile private var rawAcpModels: List<AiModel> = emptyList()
     private val _isShowingDefaultModel = MutableStateFlow(false)
@@ -529,7 +529,7 @@ class FxChatBackend(
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
     private val _selectedModelId = MutableStateFlow(prefs.model.value)
-    val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+    override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
     private val _effort = MutableStateFlow(prefs.effort.value)
@@ -557,7 +557,7 @@ class FxChatBackend(
         }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
-    val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
+    override val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
@@ -617,6 +617,9 @@ class FxChatBackend(
 
     // ------------------------------------------------------------------ lifecycle
 
+    /** [AgentChatBackend.start]: a background start, not the user's explicit one. */
+    override fun start() = start(explicit = false)
+
     /**
      * fx is enabled. [explicit] is a user's Start: it may dial the Box even with auto-connect off.
      * Every background start (the default) respects auto-connect for a remote instance.
@@ -641,7 +644,7 @@ class FxChatBackend(
     }
 
     /** fx was turned off: close the process and forget its chats. */
-    fun stop() {
+    override fun stop() {
         started = false
         attachedId = null
         listJob?.cancel(); listJob = null
@@ -670,7 +673,7 @@ class FxChatBackend(
     }
 
     /** Leaves the chat on screen (another agent's chat opens); background turns keep their state. */
-    fun detach() {
+    override fun detach() {
         attachedId = null
         _isLoadingConversation.value = false
         _isStreaming.value = false
@@ -1099,13 +1102,16 @@ class FxChatBackend(
     }
 
     /** The folder of the fresh chat (nothing sent yet); a chat that exists keeps its own. */
-    fun setWorkspaceOfNewChat(path: String) {
+    override fun setWorkspaceOfNewChat(path: String) {
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.FX || path.isBlank() || !isLocalId(conv.id)) return
         // a remote fx runs on the Box: a phone path (or /) is never its workspace
         if (prefs.remote && isPhoneOnlyPath(HostFileUri.toPath(path))) return
         store.currentConversation.value = conv.copy(workspaceUri = HostFileUri.of(path))
     }
+
+    override suspend fun createChatNow(projectPath: String?, modelId: String?): String =
+        createChatNow(folder = projectPath, model = modelId, persona = "", servers = JsonArray(emptyList()))
 
     /**
      * Makes this backend's next chat in [folder] with [model], team [persona] and ACP MCP [servers], and returns
@@ -1688,7 +1694,7 @@ class FxChatBackend(
         }
     }
 
-    fun selectModel(modelId: String) {
+    override fun selectModel(modelId: String) {
         val id = modelId.trim()
         if (id.isEmpty()) return
         _selectedModelId.value = id
@@ -1706,7 +1712,7 @@ class FxChatBackend(
         }
     }
 
-    fun selectEffort(effort: String) {
+    override fun selectEffort(effort: String) {
         val value = FxPreferences.normalizeEffort(effort)
         val changed = _effort.value != value
         _effort.value = value
@@ -1772,6 +1778,9 @@ class FxChatBackend(
             }
         }
     }
+
+    override suspend fun switchModelOf(id: String, modelId: String): Result<Unit> =
+        switchModelOf(id, modelId, effort = null)
 
     /** Picks the model (and effort) of any chat; applies to its next message (or now, when it is open). */
     suspend fun switchModelOf(id: String, modelId: String, effort: String? = null): Result<Unit> = runCatching {
@@ -2052,7 +2061,7 @@ class FxChatBackend(
 
     // ------------------------------------------------------------------ queue
 
-    fun sendQueuedNow(id: String) {
+    override fun sendQueuedNow(id: String) {
         val sessionId = attachedId ?: return
         synchronized(lock) {
             val list = queues[sessionId] ?: return
@@ -2069,7 +2078,7 @@ class FxChatBackend(
         }
     }
 
-    fun deleteQueued(id: String) {
+    override fun deleteQueued(id: String) {
         val sessionId = attachedId ?: return
         synchronized(lock) { queues[sessionId]?.removeAll { it.id == id } }
         publishQueue()
@@ -2092,6 +2101,8 @@ class FxChatBackend(
         }
     }
 
+    override fun approveTool(toolCall: ToolCall) = approveTool(toolCall, expectedSessionId = null)
+
     /**
      * Allows the action once. [expectedSessionId] null answers the chat on screen; an id answers that exact
      * pending session even in the background. A request that only offers a permanent allow is left waiting
@@ -2106,6 +2117,9 @@ class FxChatBackend(
         answerPermission(toolCall.id, expectedSessionId) { p -> approveOptionOf(p.options) }
     }
 
+    override fun rejectTool(toolCall: ToolCall, reason: String?) =
+        rejectTool(toolCall, reason, expectedSessionId = null)
+
     fun rejectTool(toolCall: ToolCall, reason: String? = null, expectedSessionId: String? = null) {
         answerPermission(toolCall.id, expectedSessionId) { pending ->
             pending.options.firstOrNull { it.kind == "reject_once" }?.optionId
@@ -2113,6 +2127,9 @@ class FxChatBackend(
         }
         Log.d(TAG, "rejected ${toolCall.id}: ${reason.orEmpty()}")
     }
+
+    override fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) =
+        submitChoices(toolCall, responses, expectedSessionId = null)
 
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>, expectedSessionId: String? = null) {
         answerPermission(toolCall.id, expectedSessionId) { pending ->
@@ -2186,7 +2203,7 @@ class FxChatBackend(
         }
     }
 
-    fun renameConversation(id: String, title: String) {
+    override fun renameConversation(id: String, title: String) {
         val value = title.trim()
         synchronized(lock) {
             if (value.isBlank()) customTitles.remove(id) else customTitles[id] = value
@@ -2198,7 +2215,7 @@ class FxChatBackend(
         publishConversations()
     }
 
-    fun setArchived(id: String, archived: Boolean) {
+    override fun setArchived(id: String, archived: Boolean) {
         synchronized(lock) { if (archived) archivedIds.add(id) else archivedIds.remove(id) }
         publishConversations()
     }
