@@ -1,6 +1,7 @@
 package ai.antigem.data.agent
 
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -13,6 +14,13 @@ interface AgentChatBackend {
     val currentConversation: StateFlow<Conversation?>
     val messages: StateFlow<List<ChatMessage>>
     val isStreaming: StateFlow<Boolean>
+
+    /**
+     * What the chat on screen is doing, as one state: streaming, or waiting on a tool approval or a question
+     * ([ChatActivity]). A backend with approval/question state of its own overrides it; the default maps [isStreaming].
+     */
+    val activity: StateFlow<ChatActivity>
+        get() = StreamingChatActivity(isStreaming)
     val isLoadingConversation: StateFlow<Boolean>
     val conversationError: StateFlow<String?>
 
@@ -62,4 +70,25 @@ interface AgentChatBackend {
      * its detail) was opened: read that one result in full and show it. Does nothing for an agent without previews.
      */
     fun requestToolDetail(toolCall: ai.antigem.domain.model.ToolCall) {}
+}
+
+/**
+ * [streaming] as a [ChatActivity] (STREAMING while it streams, IDLE otherwise): the default [AgentChatBackend.activity]
+ * for a backend with no approval or question state to add. It maps the flow lazily, so it always reads its latest value.
+ */
+private class StreamingChatActivity(private val streaming: StateFlow<Boolean>) : StateFlow<ChatActivity> {
+    override val value: ChatActivity get() = if (streaming.value) ChatActivity.STREAMING else ChatActivity.IDLE
+    override val replayCache: List<ChatActivity> get() = listOf(value)
+
+    override suspend fun collect(collector: kotlinx.coroutines.flow.FlowCollector<ChatActivity>): Nothing {
+        var last: ChatActivity? = null
+        streaming.collect {
+            val now = if (it) ChatActivity.STREAMING else ChatActivity.IDLE
+            if (now != last) {
+                last = now
+                collector.emit(now)
+            }
+        }
+        throw IllegalStateException("A StateFlow never completes")
+    }
 }

@@ -74,8 +74,8 @@ object ChatCompletionMonitor {
                 val seen = HashSet<String>()
                 for (c in convs) {
                     seen += c.id
-                    // the same signal the sidebar's running dot uses
-                    val busy = (c.isRunning && (hubOnline || c.agent != AgentKind.AGY)) || (c.agent == AgentKind.AGY && hubOnline && c.notFullyIdle)
+                    // the same signal the sidebar's running dot uses, through the one activity state
+                    val busy = c.activity.isActive && (hubOnline || c.agent != AgentKind.AGY)
                     when {
                         busy -> {
                             busyState[c.id] = true

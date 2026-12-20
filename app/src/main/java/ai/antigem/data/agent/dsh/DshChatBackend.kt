@@ -17,6 +17,7 @@ import ai.antigem.data.agent.str
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -32,8 +33,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -146,6 +150,20 @@ class DshChatBackend(
     private val _pendingApprovals = MutableStateFlow<List<DshPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */
     val pendingApprovals: StateFlow<List<DshPending>> = _pendingApprovals.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending approval wins (a plan review is approved in the panel, though it is a
+     * question), then a question, then the running turn ([isCurrentChatActivelyRunning]).
+     */
+    override val activity: StateFlow<ChatActivity> =
+        combine(_isStreaming, _pendingApprovals) { streaming, pending ->
+            ChatActivity.of(
+                streaming,
+                approval = pending.any { !it.isQuestion || it.isPlanReview },
+                question = pending.any { it.isQuestion }
+            )
+        }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
+
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
     /** Messages written while the chat on screen was replying: sent one by one after it ("Send now": steered in). */
     val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()

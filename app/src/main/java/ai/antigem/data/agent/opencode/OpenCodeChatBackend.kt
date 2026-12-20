@@ -21,6 +21,7 @@ import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -36,8 +37,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,6 +173,16 @@ class OpenCodeChatBackend(
 
     private val _pendingPermissions = MutableStateFlow<List<OpenCodeTranscript.Permission>>(emptyList())
     val pendingPermissions: StateFlow<List<OpenCodeTranscript.Permission>> = _pendingPermissions.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending permission wins, then the running turn
+     * ([isCurrentChatActivelyRunning]). Question forms are shown in the chat and not in [pendingPermissions], so a
+     * question reads as STREAMING while the turn runs.
+     */
+    override val activity: StateFlow<ChatActivity> =
+        combine(_isStreaming, _pendingPermissions) { streaming, pending ->
+            ChatActivity.of(streaming, approval = pending.isNotEmpty())
+        }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     private val _notice = MutableStateFlow<String?>(null)
     /** Retry / compaction notice of the chat on screen. */

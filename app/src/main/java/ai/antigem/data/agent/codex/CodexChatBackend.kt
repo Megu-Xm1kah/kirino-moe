@@ -20,6 +20,7 @@ import ai.antigem.data.agent.str
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -211,6 +212,17 @@ class CodexChatBackend(
     private val _pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */
     val pendingApprovals: StateFlow<List<CodexPending>> = _pendingApprovals.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending request wins, then the running turn. [pendingApprovals] leaves
+     * questions out (they are shown in the chat and the turn stays active), so a question mostly reads as STREAMING;
+     * the `isQuestion` check only covers a backend that publishes them.
+     */
+    override val activity: StateFlow<ChatActivity> =
+        combine(_isStreaming, _pendingApprovals) { streaming, pending ->
+            ChatActivity.of(streaming, approval = pending.any { !it.isQuestion }, question = pending.any { it.isQuestion })
+        }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
+
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
     /** Messages queued in Codex for the chat on screen (they run after the current turn). */
     val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()

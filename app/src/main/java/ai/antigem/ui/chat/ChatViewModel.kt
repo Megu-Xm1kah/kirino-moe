@@ -16,6 +16,7 @@ import ai.antigem.data.remote.PromptExpansion
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.ArtifactSnapshot
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.Conversation
@@ -392,6 +393,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val routedAgyError = routedFlow(agyBackend.conversationError, remoteAgyBackend.conversationError)
     private val routedAgyRunning = routedFlow(agyBackend.isCurrentChatActivelyRunning, remoteAgyBackend.isStreaming)
     private val routedAgyPendingApprovals = routedFlow(agyBackend.pendingApprovals, remoteAgyBackend.pendingApprovals)
+
+    // one activity state per backend, routed like its other state: the chat on screen's agent answers [chatActivity]
+    private val routedAgyActivity = routedFlow(agyBackend.activity, remoteAgyBackend.activity)
+    private val routedOpenCodeActivity = routedFlow(openCodeBackend.activity, remoteOpenCodeBackend.activity)
+    private val routedCodexActivity = routedFlow(codexBackend.activity, remoteCodexBackend.activity)
+    private val routedFxActivity = routedFlow(fxBackend.activity, remoteFxBackend.activity)
 
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
     val activeAgent: StateFlow<AgentKind> = store.currentConversation
@@ -819,6 +826,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }.combine(voiceCallActive) { reasons, call -> if (call) listOf(L.chat.viewModel.aVoiceCallWithAntigravityIs) + reasons else reasons }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val isCurrentChatActivelyRunning = byAgent(routedAgyRunning, claudeBackend.isCurrentChatActivelyRunning, routedOpenCodeRunning, routedCodexRunning, localBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning, routedFxRunning)
+    /** The chat on screen as one state: streaming, or waiting on an approval or a question (see [ChatActivity]). */
+    val chatActivity: StateFlow<ChatActivity> = byAgent(routedAgyActivity, claudeBackend.activity, routedOpenCodeActivity, routedCodexActivity, localBackend.activity, dshBackend.activity, routedFxActivity)
     val isCurrentChatBackgroundActive = byAgent(agyBackend.isCurrentChatBackgroundActive, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse)
     val connectionState = agyBackend.connectionState
     fun refreshActiveInstances() = agyBackend.refreshActiveInstances()
@@ -2145,7 +2154,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun runningChatsInProject(path: String): Int {
         val open = store.currentConversation.value?.id
         return allConversations.value.count {
-            it.id != open && (it.isRunning || it.notFullyIdle) && ai.antigem.data.checkpoint.ProjectCheckpoints.pathOf(it.workspaceUri) == path
+            it.id != open && it.activity.isActive && ai.antigem.data.checkpoint.ProjectCheckpoints.pathOf(it.workspaceUri) == path
         }
     }
 

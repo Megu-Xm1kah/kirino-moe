@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.Conversation
@@ -678,6 +679,24 @@ class AgyChatBackend(
             ?: (convList.find { it.id == curId } ?: current).isRunning
     }.distinctUntilChanged()
     .stateIn(backendScope, SharingStarted.Eagerly, false)
+
+    /**
+     * The chat on screen as one state: a pending approval or question of its messages wins, then the running flag
+     * ([isCurrentChatActivelyRunning], hub connection included). Antigravity's questions are the ask_choice steps.
+     */
+    override val activity: StateFlow<ChatActivity> = combine(
+        isCurrentChatActivelyRunning,
+        pendingApprovals,
+        _messages
+    ) { running, approvals, msgs ->
+        val question = msgs.any { m ->
+            m.toolCalls.any {
+                it.toolType == ai.antigem.domain.model.ToolType.ASK_CHOICE &&
+                    (it.status == "AWAITING_CHOICE" || it.status == "PENDING_APPROVAL")
+            }
+        }
+        ChatActivity.of(running, approval = approvals.isNotEmpty(), question = question)
+    }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     val isCurrentChatBackgroundActive: StateFlow<Boolean> = combine(
         combine(_conversations, _currentConversation, ::Pair),

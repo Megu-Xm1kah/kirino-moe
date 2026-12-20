@@ -177,6 +177,30 @@ data class ChatAttachment(
     val reference: Boolean = false
 )
 
+/**
+ * What a chat is doing, as one state: the single answer to "is this chat working" that a backend's running flags, its
+ * approval and question waits and a conversation summary all map into (see AgentChatBackend.activity).
+ */
+enum class ChatActivity {
+    IDLE,
+    STREAMING,
+    WAITING_APPROVAL,
+    WAITING_QUESTION;
+
+    /** Not finished: streaming or waiting on the user. Running dots and completion alerts read this. */
+    val isActive: Boolean get() = this != IDLE
+
+    companion object {
+        /** The one state of these flags: an approval or a question wins over plain streaming. */
+        fun of(streaming: Boolean, approval: Boolean = false, question: Boolean = false): ChatActivity = when {
+            approval -> WAITING_APPROVAL
+            question -> WAITING_QUESTION
+            streaming -> STREAMING
+            else -> IDLE
+        }
+    }
+}
+
 @Serializable
 data class Conversation(
     val id: String = UUID.randomUUID().toString(),
@@ -206,6 +230,14 @@ data class Conversation(
     val readOnly: Boolean = false
 ) {
     val isCloud: Boolean get() = cloudProjectId != null
+
+    /**
+     * The [ChatActivity] this summary carries: running, or background work still going, reads as
+     * [ChatActivity.STREAMING]; else [ChatActivity.IDLE]. A summary has no approval/question detail, so those two
+     * never come from here.
+     */
+    val activity: ChatActivity
+        get() = if (isRunning || notFullyIdle) ChatActivity.STREAMING else ChatActivity.IDLE
 }
 
 /** A message sent while the agent was working, waiting to be delivered (shown in the queued-messages card). */

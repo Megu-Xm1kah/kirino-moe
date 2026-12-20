@@ -8,6 +8,7 @@ import ai.antigem.data.remote.SlashCommandItem
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -19,8 +20,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -190,6 +194,16 @@ class ClaudeChatBackend(
     private val _pendingPermissions = MutableStateFlow<List<ClaudeTranscript.PendingPermission>>(emptyList())
     /** Tool approvals and plan approvals waiting for the user (questions are answered on their card). */
     val pendingPermissions: StateFlow<List<ClaudeTranscript.PendingPermission>> = _pendingPermissions.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending permission wins, then the active turn ([isCurrentChatActivelyRunning],
+     * which already covers waiting for an approval). AskUserQuestion is answered on its card and not in
+     * [pendingPermissions], so a question reads as STREAMING while the turn runs.
+     */
+    override val activity: StateFlow<ChatActivity> =
+        combine(_isTurnActive, _pendingPermissions) { turn, pending ->
+            ChatActivity.of(turn, approval = pending.isNotEmpty())
+        }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     /** Called after a turn so plan usage can refresh. */
     var onTurnFinished: () -> Unit = {}

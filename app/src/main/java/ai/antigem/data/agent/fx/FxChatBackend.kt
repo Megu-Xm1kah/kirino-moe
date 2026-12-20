@@ -16,6 +16,7 @@ import ai.antigem.data.remote.SlashCommandItem
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatAttachment
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
@@ -544,6 +545,16 @@ class FxChatBackend(
     private val _pendingPermissions = MutableStateFlow<List<FxPendingPermission>>(emptyList())
     /** Permissions waiting for the user, across chats (each is also a card in its chat). */
     val pendingPermissions: StateFlow<List<FxPendingPermission>> = _pendingPermissions.asStateFlow()
+
+    /**
+     * The chat on screen as one state: a pending permission wins, then the running turn
+     * ([isCurrentChatActivelyRunning], the same flag as [isStreaming]). fx's ACP permissions carry no question kind,
+     * so a question reads as WAITING_APPROVAL while one is pending.
+     */
+    override val activity: StateFlow<ChatActivity> =
+        combine(_isStreaming, _pendingPermissions) { streaming, pending ->
+            ChatActivity.of(streaming, approval = pending.isNotEmpty())
+        }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
     val queuedMessages: StateFlow<List<QueuedMessage>> = _queuedMessages.asStateFlow()
