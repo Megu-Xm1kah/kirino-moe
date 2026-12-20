@@ -24,11 +24,8 @@ class ProtectedTextsTest {
             for (m in call.findAll(code)) {
                 calls++
                 val args = code.substring(m.range.last + 1, closingParen(code, m.range.last))
-                for (ref in reference.findAll(args)) {
-                    // L.x.y(...) is a formatted text, not a key of its own
-                    if (args.substring(ref.range.last + 1).trimStart().startsWith("(")) continue
-                    used += ref.value.removePrefix("L.")
-                }
+                // L.x.y(...) is a formatted text: its base key L.x.y is what ProtectedTexts holds
+                for (ref in reference.findAll(args)) used += ref.value.removePrefix("L.")
             }
         }
         assertTrue("no UserConfirm.ask call found", calls > 0)

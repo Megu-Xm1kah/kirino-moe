@@ -82,7 +82,11 @@ fun NotesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) { NotesRepository.init(context) }
+    var corrupt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        NotesRepository.init(context)
+        corrupt = NotesRepository.isCorrupt
+    }
     val notes by NotesRepository.notes.collectAsState()
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -185,6 +189,15 @@ fun NotesScreen(
             } else {
                 NotesList(
                     notes = notes,
+                    corrupt = corrupt,
+                    onRetryCorrupt = {
+                        if (NotesRepository.retryCorrupt()) corrupt = false
+                        else say(L.notes.screen.notesStillUnreadable)
+                    },
+                    onKeepBackup = {
+                        if (NotesRepository.resolveCorrupt()) corrupt = false
+                        else say(L.notes.screen.notesStillUnreadable)
+                    },
                     onClose = onClose,
                     onOpen = { openId = it.id },
                     onNew = { openNew(it) },
@@ -202,6 +215,9 @@ fun NotesScreen(
 @Composable
 private fun NotesList(
     notes: List<Note>,
+    corrupt: Boolean,
+    onRetryCorrupt: () -> Unit,
+    onKeepBackup: () -> Unit,
     onClose: () -> Unit,
     onOpen: (Note) -> Unit,
     onNew: (NoteKind) -> Unit,
@@ -298,6 +314,10 @@ private fun NotesList(
             }
         }
 
+        if (corrupt) {
+            CorruptBanner(onRetry = onRetryCorrupt, onKeepBackup = onKeepBackup)
+        }
+
         Box(Modifier.fillMaxSize()) {
             if (shown.isEmpty()) {
                 EmptyState(
@@ -363,6 +383,28 @@ private fun readNotesFile(context: Context, uri: Uri): String {
             check(out.size() <= MAX_IMPORT_BYTES) { "Too big for a notes file" }
         }
         out.toString("UTF-8")
+    }
+}
+
+/** Shown when notes.json could not be read: saving is off until the user retries or keeps the backup. */
+@Composable
+private fun CorruptBanner(onRetry: () -> Unit, onKeepBackup: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(L.notes.screen.notesFileUnreadable, fontSize = 14.sp)
+            Row(
+                Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(onClick = onRetry) { Text(L.notes.screen.retryReadingNotes) }
+                TextButton(onClick = onKeepBackup) { Text(L.notes.screen.keepBackupStartFresh) }
+            }
+        }
     }
 }
 

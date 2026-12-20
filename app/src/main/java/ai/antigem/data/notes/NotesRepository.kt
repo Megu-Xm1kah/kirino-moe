@@ -69,6 +69,10 @@ object NotesRepository {
     @Volatile
     private var corrupt = false
 
+    /** The verified copy of the unreadable notes.json (null: none could be made). */
+    @Volatile
+    private var corruptBackup: File? = null
+
     /** True while an unreadable notes.json is kept and no change is saved (see [resolveCorrupt]). */
     val isCorrupt: Boolean get() = corrupt
 
@@ -87,6 +91,7 @@ object NotesRepository {
                     val aside = File(dir, "notes.corrupt-${System.currentTimeMillis()}.json")
                     val kept = verifiedCopy(f, aside)
                     corrupt = true
+                    corruptBackup = aside.takeIf { kept }
                     if (kept) {
                         _notes.value = emptyList()
                         Log.w(TAG, "Could not read notes; kept a verified copy at ${aside.name}, starting empty (saving is off)", t)
@@ -120,14 +125,39 @@ object NotesRepository {
     }
 
     /**
-     * The user decided what to do with an unreadable notes.json (the backup made at startup stays next to
-     * it): lets the app save again. Returns false when there was nothing to resolve.
+     * The user's "retry" on an unreadable notes.json: parses it again. True when it read now (saving resumes);
+     * false keeps everything as it is (the file is still unreadable).
+     */
+    fun retryCorrupt(): Boolean {
+        synchronized(lock) {
+            val f = file ?: return false
+            if (!corrupt) return true
+            return try {
+                _notes.value = parse(f.readText())
+                corrupt = false
+                corruptBackup = null
+                Log.i(TAG, "Notes file read again: saving resumes")
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Notes file still unreadable", t)
+                false
+            }
+        }
+    }
+
+    /**
+     * The user chose "keep the backup and start fresh" for an unreadable notes.json: the verified backup stays
+     * next to it and what is in memory now is saved over it. Returns false when there is no verified backup
+     * (only [retryCorrupt] can help then) or nothing was corrupt.
      */
     fun resolveCorrupt(): Boolean {
         synchronized(lock) {
             if (!corrupt) return false
+            if (corruptBackup?.isFile != true) return false
             corrupt = false
         }
+        // the decision takes effect now: the in-memory notes replace the unreadable file
+        scheduleSave()
         return true
     }
 

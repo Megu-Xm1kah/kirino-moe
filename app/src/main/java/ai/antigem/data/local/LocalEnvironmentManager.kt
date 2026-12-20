@@ -938,7 +938,9 @@ object LocalEnvironmentManager {
                 else -> 0L
             }
             if (expectedArchive > 0) {
-                val total = expectedArchive + (expectedArchive * UNPACK_RATIO).toLong() + StorageSpace.MARGIN_BYTES
+                // the archive (downloaded, then kept in the cache while it is unpacked), the .debs copied out next
+                // to it (at most its own size again) and the new tree
+                val total = 2L * expectedArchive + (expectedArchive * UNPACK_RATIO).toLong() + StorageSpace.MARGIN_BYTES
                 val shortage = StorageSpace.shortage(appContext.filesDir, expectedArchive + StorageSpace.MARGIN_BYTES, ENV_LABEL)
                     ?: StorageSpace.shortage(appContext.filesDir, total, ENV_LABEL, reclaimable = oldEnvBytes)
                 if (shortage != null) {
@@ -1431,13 +1433,12 @@ object LocalEnvironmentManager {
                 java.util.zip.ZipFile(archiveToExtract).use { z -> z.entries().asSequence().sumOf { it.size.coerceAtLeast(0L) } }
             }.getOrDefault(0L)
             val unpackBytes = if (unpackedZipBytes > 0) unpackedZipBytes else (archiveToExtract.length() * UNPACK_RATIO).toLong()
-            // The same budget the space check planned with, plus room for the staged copies (the archive is first
-            // copied and unpacked into temp files, then the final tree is written): extraction stops there
-            // instead of filling the phone.
-            val unpackBudget = UnpackBudget(
-                unpackBytes + StorageSpace.MARGIN_BYTES + 3L * archiveToExtract.length()
-            )
-            StorageSpace.shortage(appContext.filesDir, unpackBytes + StorageSpace.MARGIN_BYTES, ENV_LABEL, reclaimable = oldEnvBytes)?.let { shortage ->
+            // The archive stays in the cache while it is unpacked and its .debs are copied out next to it (at most
+            // its own size again): the space check and the extraction budget use this same verified total.
+            val stagingBytes = 2L * archiveToExtract.length()
+            val neededBytes = unpackBytes + StorageSpace.MARGIN_BYTES + stagingBytes
+            val unpackBudget = UnpackBudget(neededBytes)
+            StorageSpace.shortage(appContext.filesDir, neededBytes, ENV_LABEL, reclaimable = oldEnvBytes)?.let { shortage ->
                 archiveToExtract.delete()
                 log("❌ $shortage")
                 return@withContext failInstall(appContext, shortage)
@@ -1841,12 +1842,16 @@ object LocalEnvironmentManager {
 
         } catch (e: Exception) {
             Log.e(TAG, "Failed to install local tools: ${e.message}", e)
-            if (StorageSpace.isOutOfSpace(e)) {
+            if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) {
                 // the archive and a half-unpacked environment would keep the phone full, and nothing resumes from them
                 File(appContext.cacheDir, "bootstrap-$arch-download.zip").delete()
                 File(appContext.cacheDir, "inner_bootstrap.zip").delete()
                 if (unpackStarted) prefixDir.deleteRecursively()
                 cleanupFailedInstall(appContext, authPreferences)
+                if (e is UnpackLimitExceeded) {
+                    log("❌ ${e.message}")
+                    return@withContext failInstall(appContext, L.local.environmentManager.theArchiveIsLargerThanExpected)
+                }
                 log("❌ Out of storage: ${e.message}")
                 return@withContext failInstall(appContext, StorageSpace.outOfSpaceMessage(ENV_LABEL))
             }

@@ -1217,6 +1217,8 @@ class FxChatBackend(
             chosenModel.remove(localId)?.let { chosenModel[sessionId] = it }
             teamContexts.remove(localId)?.let { teamContexts[sessionId] = it }
             if (personaSent.remove(localId)) personaSent.add(sessionId)
+            // the send claim follows the chat to its ACP id: a second send in the rename window must queue
+            if (sending.remove(localId)) sending.add(sessionId)
             if (attachedId == localId) attachedId = sessionId
             localConversations[sessionId] = conv.copy(id = sessionId, sessionId = sessionId)
             localConversations.remove(localId)
@@ -1827,10 +1829,12 @@ class FxChatBackend(
         val updated = conv.copy(title = title, updatedAt = now(), modelId = _selectedModelId.value)
         store.currentConversation.value = updated
         _conversationError.value = null
-        val target = attachedId ?: updated.id
-        // check and claim together: two senders must never both pass the check and start send() on one session
+        // check, claim and (when busy) queue in one atomic step: attachedId may be renamed by adoptSession
+        // between reading it and claiming, which would let a second sender start send() on the same session
         val claimed = synchronized(lock) {
+            val target = attachedId ?: updated.id
             if (target in running || target in sending) {
+                queues.getOrPut(target) { mutableListOf() }.add(FxQueued("fxq_" + UUID.randomUUID().toString(), text, attachments))
                 false
             } else {
                 sending.add(target)
@@ -1838,23 +1842,11 @@ class FxChatBackend(
             }
         }
         if (!claimed) {
-            queue(target, text, attachments)
+            publishQueue()
             return
         }
-        backendScope.launch {
-            try {
-                send(updated, text, attachments)
-            } finally {
-                synchronized(lock) { sending.remove(target) }
-                // send's own finally could not drain while this claim was held
-                drainQueue(target)
-            }
-        }
-    }
-
-    private fun queue(id: String, text: String, attachments: List<ChatAttachment>) {
-        synchronized(lock) { queues.getOrPut(id) { mutableListOf() }.add(FxQueued("fxq_" + UUID.randomUUID(), text, attachments)) }
-        publishQueue()
+        // the claim is released by send() itself (it knows the session's final id), so no wrapper may remove it
+        backendScope.launch { send(updated, text, attachments) }
     }
 
     /** Sends one prompt and folds its streamed updates in (on [backendScope]). */
@@ -1898,7 +1890,11 @@ class FxChatBackend(
             if (!promptShown) transcript.onLocalUser(text, attachments)
             transcript.addError("fx did not answer", e.message ?: "Unknown error")
         } finally {
-            synchronized(lock) { running.remove(sessionId) }
+            synchronized(lock) {
+                running.remove(sessionId)
+                // the claim may have moved to this id when a fresh chat was adopted
+                sending.remove(sessionId)
+            }
             cancelPermissions(sessionId)
             val forceDrain = synchronized(lock) { drainAfterStop.remove(sessionId) }
             publishRunning()
@@ -1926,15 +1922,8 @@ class FxChatBackend(
         publishQueue()
         if (next == null) return
         val conv = conversationOf(sessionId)
-        backendScope.launch {
-            try {
-                send(conv, next.text, next.attachments)
-            } finally {
-                synchronized(lock) { sending.remove(sessionId) }
-                // send's own finally could not drain while the claim was held: do it now
-                drainQueue(sessionId)
-            }
-        }
+        // the claim is released by send() itself (it knows the session's final id), so no wrapper may remove it
+        backendScope.launch { send(conv, next.text, next.attachments) }
     }
 
     private suspend fun promptBlocks(text: String, attachments: List<ChatAttachment>, persona: String? = null): List<JsonObject> {
