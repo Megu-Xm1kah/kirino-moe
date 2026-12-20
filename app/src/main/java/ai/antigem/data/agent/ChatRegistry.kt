@@ -181,28 +181,31 @@ class ChatRegistry(private val scope: CoroutineScope? = null) {
 
     /**
      * Drops chat [id] and tells the listeners. With [owner], only that owner's handle goes (the chat stays
-     * while another owner has it); without, every owner's. Returns the highest-precedence removed handle.
+     * while another owner has it, and Deleted is sent only when the last one is gone); without, every owner's
+     * handle goes and Deleted is always sent, even for an id the registry never indexed: the per-store
+     * cleanup on the other side of the event needs it for drafts and chats deleted before their first list.
+     * Returns the highest-precedence removed handle.
      */
     fun remove(id: String, owner: ChatOwner? = null): ChatHandle? {
         var handle: ChatHandle? = null
-        var gone = false
+        var deleted = false
         synchronized(lock) {
             if (owner == null) {
                 handle = bestLocked(id)
                 explicit.remove(id)
                 indexed.remove(id)
-                gone = handle != null
+                deleted = true
             } else {
                 val fromExplicit = explicit[id]?.remove(owner)
                 val fromIndexed = indexed[id]?.remove(owner)
                 handle = fromExplicit ?: fromIndexed
                 if (explicit[id].isNullOrEmpty()) explicit.remove(id)
                 if (indexed[id].isNullOrEmpty()) indexed.remove(id)
-                gone = explicit[id] == null && indexed[id] == null
+                deleted = explicit[id] == null && indexed[id] == null
             }
             publishLocked()
         }
-        if (gone) dispatch(ChatRegistryEvent.Deleted(id, handle))
+        if (deleted) dispatch(ChatRegistryEvent.Deleted(id, handle))
         return handle
     }
 
