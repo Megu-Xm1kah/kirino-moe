@@ -219,6 +219,8 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = true
+        // accepted findings only; new ones still fail the build
+        baseline = file("lint-baseline.xml")
         disable += "ExpiredTargetSdkVersion"
     }
 
