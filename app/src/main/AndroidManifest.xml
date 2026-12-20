@@ -8,10 +8,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- Legacy storage is only for Android 10 and older; Android 11+ uses MANAGE_EXTERNAL_STORAGE below -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <!-- No QUERY_ALL_PACKAGES: package visibility filtering only applies from targetSdk 30, and this app targets 28 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -55,8 +56,11 @@
         android:largeHeap="true"
         android:hasFragileUserData="true"
         android:manageSpaceActivity="ai.antigem.ui.settings.ManageSpaceActivity"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="s"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -172,7 +176,7 @@
 
         <activity
             android:name=".TerminalActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/anti_term_name"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
@@ -505,7 +509,7 @@
              data URI) and pushed pages (same task as their root) -->
         <activity
             android:name="ai.antigem.ui.miniapps.MiniAppsActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.AntiGem.MiniApp"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize" />
         <!-- "Get apps": the mini apps of AntiGem's GitHub catalog -->
@@ -627,7 +631,7 @@
         <!-- automation_mcp: the alarm of scheduled prompts and commands; rearmed after a reboot or a clock change -->
         <receiver
             android:name="ai.antigem.data.automation.AutomationAlarmReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -642,7 +646,7 @@
         <!-- Android drops alarms on reboot (and shifts them on clock / time-zone changes): set them again -->
         <receiver
             android:name="ai.antigem.data.miniapps.MiniAppBootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

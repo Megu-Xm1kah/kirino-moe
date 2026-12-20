@@ -12,6 +12,14 @@ import java.util.concurrent.Executors
  * writes update the copy at once and reach SQLite on a background thread.
  */
 class MiniAppKv(private val file: File) {
+    companion object {
+        /** Per-app caps: one mini app can't fill internal storage or the app's memory with localStorage. */
+        const val MAX_KEYS = 2_000
+        const val MAX_KEY_CHARS = 512
+        const val MAX_VALUE_CHARS = 1 shl 20 // 1 MiB
+        const val MAX_TOTAL_CHARS = 8 shl 20 // 8 MiB
+    }
+
     private val exec = Executors.newSingleThreadExecutor { Thread(it, "miniapp-kv").apply { isDaemon = true } }
     private val cache = LinkedHashMap<String, String>()
     @Volatile private var loaded = false
@@ -47,17 +55,42 @@ class MiniAppKv(private val file: File) {
         return synchronized(cache) { JSONObject(cache as Map<*, *>) }
     }
 
-    /** ops: [{op:"set",k,v} | {op:"del",k} | {op:"clear",prefix}] */
+    /**
+     * ops: [{op:"set",k,v} | {op:"del",k} | {op:"clear",prefix}]
+     *
+     * Quota: an oversized key/value, or one that would pass [MAX_TOTAL_CHARS] (or [MAX_KEYS]), is refused (not
+     * written, the old value stays) instead of growing the app's storage without bound.
+     */
     fun apply(ops: JSONArray) {
         load()
         val writes = ArrayList<Triple<String, String?, String?>>()
         synchronized(cache) {
+            var total = cache.entries.sumOf { it.key.length.toLong() + it.value.length }
             for (i in 0 until ops.length()) {
                 val o = ops.optJSONObject(i) ?: continue
                 when (o.optString("op")) {
-                    "set" -> { val k = o.optString("k"); val v = o.optString("v"); cache[k] = v; writes += Triple("set", k, v) }
-                    "del" -> { val k = o.optString("k"); cache.remove(k); writes += Triple("del", k, null) }
-                    "clear" -> { val prefix = o.optString("prefix"); cache.keys.removeAll { it.startsWith(prefix) }; writes += Triple("clear", prefix, null) }
+                    "set" -> {
+                        val k = o.optString("k")
+                        val v = o.optString("v")
+                        if (k.length > MAX_KEY_CHARS || v.length > MAX_VALUE_CHARS) continue
+                        val old = cache[k]
+                        val next = total - (old?.let { k.length + it.length } ?: 0) + k.length + v.length
+                        if (next > MAX_TOTAL_CHARS || (old == null && cache.size >= MAX_KEYS)) continue
+                        cache[k] = v
+                        total = next
+                        writes += Triple("set", k, v)
+                    }
+                    "del" -> {
+                        val k = o.optString("k")
+                        cache.remove(k)?.let { total -= k.length + it.length }
+                        writes += Triple("del", k, null)
+                    }
+                    "clear" -> {
+                        val prefix = o.optString("prefix")
+                        for ((k, v) in cache) if (k.startsWith(prefix)) total -= k.length + v.length
+                        cache.keys.removeAll { it.startsWith(prefix) }
+                        writes += Triple("clear", prefix, null)
+                    }
                 }
             }
         }

@@ -175,7 +175,10 @@ object MiniApps {
     fun parse(folder: File, m: JSONObject): MiniApp {
         val id = m.optString("id").trim()
         require(ID_RE.matches(id)) { "\"id\" must be letters, digits, '.', '_' or '-' (got \"$id\")" }
+        // entry is a path inside the app folder: no ".." or hidden segments, or the SPA fallback could aim at the
+        // app's private files (it falls back to index.html instead)
         val entry = m.optString("entry").ifBlank { "index.html" }.trimStart('/')
+            .takeIf { p -> p.split('/').none { it == ".." || it == "." || it.startsWith(".") } } ?: "index.html"
         val warnings = ArrayList<String>()
         val mcpAsk = LinkedHashMap<String, Set<String>?>()
         val perms = parsePermissions(m.opt("permissions"), warnings, mcpAsk)

@@ -41,6 +41,7 @@ import ai.antigem.data.miniapps.MiniAppDeviceStatus
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ai.antigem.data.miniapps.MiniAppError
 import ai.antigem.data.miniapps.MiniAppFs
+import ai.antigem.data.miniapps.MiniAppKv
 import ai.antigem.data.miniapps.MiniAppNet
 import ai.antigem.data.miniapps.MiniAppNotify
 import ai.antigem.data.miniapps.MiniAppPageHandle
@@ -256,7 +257,8 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
 
     private val csp = listOf(
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:",
+        // scripts only from the app itself (and blobs it made): this origin holds the native bridge
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
         "style-src 'self' 'unsafe-inline' https:",
         "img-src 'self' data: blob: https:",
         "font-src 'self' data: https:",
@@ -581,7 +583,21 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
             val o = ops.optJSONObject(i) ?: continue
             val area = o.optString("a")
             if (area == "ss") {
-                when (o.optString("op")) { "set" -> session[o.optString("k")] = o.optString("v"); "del" -> session.remove(o.optString("k")); "clear" -> session.clear() }
+                // same quota as the persistent store: sessionStorage lives in this process's memory
+                when (o.optString("op")) {
+                    "set" -> {
+                        val k = o.optString("k")
+                        val v = o.optString("v")
+                        val old = session[k]
+                        val total = session.entries.sumOf { it.key.length.toLong() + it.value.length }
+                        val next = total - (old?.let { k.length + it.length } ?: 0) + k.length + v.length
+                        if (k.length <= MiniAppKv.MAX_KEY_CHARS && v.length <= MiniAppKv.MAX_VALUE_CHARS &&
+                            next <= MiniAppKv.MAX_TOTAL_CHARS && (old != null || session.size < MiniAppKv.MAX_KEYS)
+                        ) session[k] = v
+                    }
+                    "del" -> session.remove(o.optString("k"))
+                    "clear" -> session.clear()
+                }
                 continue
             }
             val prefix = "$area:"

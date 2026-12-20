@@ -611,8 +611,7 @@ class BrowserSessionManager private constructor() {
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        // no longer on for good: only while browser_mcp or REA use DevTools (WebDebug); debug builds keep it on
-        if (ai.antigem.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        // DevTools stays off until something needs it: WebDebug turns it on for its holders only, never on sign-in pages
         loadShortcutsIfNeeded(context)
         // the Automation endpoint listens again if the user left it on (off the main thread; once)
         ai.antigem.ui.browser.mcp.CdpEndpoint.restore(context)
@@ -624,7 +623,8 @@ class BrowserSessionManager private constructor() {
 
     fun getTab(tabId: String?): BrowserTabSession? {
         if (tabId.isNullOrBlank()) return getActiveTab()
-        return tabs.find { it.id == tabId } ?: getActiveTab()
+        // an unknown id is not the active tab: callers act on the page they named, or report "Tab not found"
+        return tabs.find { it.id == tabId }
     }
 
     fun listTabsJson(): JSONArray {
@@ -669,6 +669,7 @@ class BrowserSessionManager private constructor() {
         val closing = tabs.toList()
         mainHandler.post {
             closing.forEach { tabToRemove ->
+                WebDebug.forgetSignIn(tabToRemove.id)
                 try {
                     // now, not posted again: the WebView is destroyed just below
                     restoreAutomationInput(tabToRemove.id)
@@ -695,6 +696,7 @@ class BrowserSessionManager private constructor() {
         tabToRemove.pendingDialog?.answer(false)
         tabToRemove.pendingDialog = null
         BrowserCdp.forget(tabId)
+        WebDebug.forgetSignIn(tabId)
         BrowserAgentIndicator.clear(tabId)
         BrowserAgentLock.forget(tabId)
         mainHandler.post {
@@ -857,7 +859,7 @@ class BrowserSessionManager private constructor() {
                     wv.loadUrl(effectiveUrl)
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "Fatal error loading URL: $effectiveUrl", e)
+                Log.e(TAG, "Fatal error loading URL: ${ai.antigem.data.debug.Troubleshoot.mask(effectiveUrl)}", e)
                 tab.cancelLoadingWatchdog(mainHandler)
                 tab.isLoading = false
                 tab.lastError = BrowserNetworkError(
@@ -1082,6 +1084,8 @@ class BrowserSessionManager private constructor() {
                         injectDesktopSpoofing(view, url)
                     }
                     setAutomationInput(tab, tab.aiBusy)
+                    // no WebView debugging while this tab shows a sign-in page (Google checks it)
+                    WebDebug.setSignIn(tab.id, BrowserIdentity.isGoogleSignInUrl(url.orEmpty()))
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {

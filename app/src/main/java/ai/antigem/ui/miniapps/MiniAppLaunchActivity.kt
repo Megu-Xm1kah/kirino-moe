@@ -22,6 +22,10 @@ class MiniAppLaunchActivity : Activity() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    /** True when Kirino itself launched this (shortcut / notification PendingIntent), not a browser or another app. */
+    @Suppress("DEPRECATION")
+    private fun fromOwnApp(): Boolean = launchedFromPackage == packageName
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // antigem-miniapp://app/<id>[/<path>][?query]: a deep link (also how shortcuts open apps)
@@ -41,8 +45,11 @@ class MiniAppLaunchActivity : Activity() {
                 MiniAppRuntime.deliverNotificationEvent(this, app, event, preferBackground = false)
             }
             if (link != null && link.pathSegments.size > 1) {
-                // a link into the app: it decides where to go (AntiGem.on('intent', …) with action "view")
-                val params = JSONObject().apply { link.queryParameterNames.forEach { put(it, link.getQueryParameter(it)) } }
+                // a link into the app: it decides where to go (AntiGem.on('intent', …) with action "view").
+                // Only Kirino's own shortcuts/notifications may pass query parameters: a browser or another app
+                // can send any antigem-miniapp:// link, so its parameters are dropped.
+                val own = fromOwnApp()
+                val params = JSONObject().apply { if (own) link.queryParameterNames.forEach { put(it, link.getQueryParameter(it)) } }
                 MiniAppRuntime.deliverIntent(app.id, JSONObject().put("action", "view").put("url", link.toString())
                     .put("path", link.pathSegments.drop(1).joinToString("/")).put("params", params).put("from", JSONObject().put("id", "link").put("name", "Link")))
             }

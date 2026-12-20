@@ -58,6 +58,9 @@ internal fun Timeout.copyTo(other: Timeout) {
     if (hasDeadline()) other.deadlineNanoTime(deadlineNanoTime()) else other.clearDeadline()
 }
 
+/** Replies that may queue for a slow stream reader before the call fails instead of growing memory without bound. */
+private const val RESPONSE_BUFFER = 128
+
 private fun error(socket: HubWebSocket, statusCode: Int, code: String?, message: String?): GrpcException =
     GrpcException(HubWebSocket.statusOf(statusCode, code), message ?: "HTTP $statusCode", null, socket.url)
 
@@ -203,8 +206,8 @@ private class WsStreamingCall<S : Any, R : Any>(
     override fun executeIn(scope: CoroutineScope): Pair<SendChannel<S>, ReceiveChannel<R>> {
         check(executed.compareAndSet(false, true)) { "already executed" }
         val requests = Channel<S>(1)
-        // the socket's reader thread must never wait on a slow reader: the replies queue up here instead
-        val responses = Channel<R>(Channel.UNLIMITED)
+        // the socket's reader thread must never wait on a slow reader: the replies queue here, up to RESPONSE_BUFFER
+        val responses = Channel<R>(RESPONSE_BUFFER)
         val timeoutMs = timeout.millisOrNull()
 
         job = scope.launch(Dispatchers.IO) {
@@ -229,7 +232,13 @@ private class WsStreamingCall<S : Any, R : Any>(
                 override fun onData(text: String, start: Int, end: Int) {
                     if (ended.get()) return
                     try {
-                        responses.trySend(HubProtoJson.decode(method.responseAdapter, text, start, end))
+                        val message = HubProtoJson.decode(method.responseAdapter, text, start, end)
+                        // a reader that stopped reading fails the call instead of buffering the whole stream in memory
+                        if (responses.trySend(message).isFailure) {
+                            if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                            finish(GrpcException(GrpcStatus.RESOURCE_EXHAUSTED,
+                                "the stream's reader is too slow ($RESPONSE_BUFFER replies waiting)", null, socket.url), 0, GrpcStatus.RESOURCE_EXHAUSTED)
+                        }
                     } catch (e: Throwable) {
                         if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
                         finish(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${e.message}", null, socket.url), 200, GrpcStatus.INTERNAL)

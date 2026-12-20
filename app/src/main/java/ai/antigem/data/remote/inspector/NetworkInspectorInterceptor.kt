@@ -158,8 +158,21 @@ class NetworkInspectorInterceptor(
         for (i in 0 until headers.size) {
             val name = headers.name(i)
             val value = headers.value(i)
-            map[name] = value
+            // captured before redaction would show logins in the inspector: never keep auth/cookie/edge values
+            map[name] = if (isSecretHeader(name)) REDACTED else ai.antigem.data.debug.Troubleshoot.mask(value)
         }
         return map
+    }
+
+    private fun isSecretHeader(name: String): Boolean {
+        val n = name.lowercase()
+        return n == "authorization" || n == "proxy-authorization" || n == "cookie" || n == "set-cookie" ||
+            n == "x-api-key" || n == "x-device-id" || n == "x-goog-api-key" ||
+            n.contains("token") || n.contains("secret") || n.contains("api-key") || n.contains("apikey") ||
+            n.endsWith("-key") // the configurable edge header (default X-AntiGem-Key)
+    }
+
+    private companion object {
+        const val REDACTED = "<redacted>"
     }
 }

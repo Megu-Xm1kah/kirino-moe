@@ -322,8 +322,9 @@ internal object CdpTabs {
  *   back with it. Sessions a page opens itself (workers) keep their ids and are routed to the same socket.
  * - Page.captureScreenshot of a tab that is not on screen (or that DevTools does not answer in time) is drawn by the
  *   WebView itself.
- * - Browser.getVersion is answered here; Storage.*, SystemInfo.* and a few Browser.* commands go to the WebView's
- *   browser socket, which is never asked for targets.
+ * - Browser.getVersion is answered here; the Storage quota query, SystemInfo.* and a few Browser.* commands go to
+ *   the WebView's browser socket, which is never asked for targets (cookie Storage calls are refused: the jar is
+ *   every account's, not only the browser's tabs).
  * Nothing of this runs until a client connects, and all of it stops when the client leaves.
  */
 internal class CdpBrowserMux(
@@ -352,6 +353,12 @@ internal class CdpBrowserMux(
             "Browser.crash", "Browser.crashGpuProcess", "Browser.executeBrowserCommand", "Target.exposeDevToolsProtocol",
             "Target.setRemoteLocations", "Target.sendMessageToTarget", "Target.attachToBrowserTarget", "Target.autoAttachRelated"
         )
+        /**
+         * Storage.* a browser client may use: only the quota query. Storage.getCookies would return the WebView's
+         * whole cookie jar (every signed-in account, not just this browser's tabs), and setCookies/clearCookies
+         * would change it for every account.
+         */
+        private val STORAGE_ALLOWED = setOf("Storage.getUsageAndQuota")
 
         private val live = CopyOnWriteArraySet<CdpBrowserMux>()
 
@@ -705,8 +712,12 @@ internal class CdpBrowserMux(
             }
             in REFUSED -> replyError(id, -32000, "'$method' is not available on Kirino's DevTools endpoint.")
             else -> {
-                if (method.startsWith("Storage.") || method.startsWith("SystemInfo.") || method in FORWARD) forward(msg, id)
-                else replyError(id, -32601, "'$method' wasn't found")
+                when {
+                    method in STORAGE_ALLOWED || method.startsWith("SystemInfo.") || method in FORWARD -> forward(msg, id)
+                    method.startsWith("Storage.") -> replyError(id, -32000,
+                        "'$method' is not available: the WebView's cookie jar holds every account, not only the browser's tabs.")
+                    else -> replyError(id, -32601, "'$method' wasn't found")
+                }
             }
         }
     }

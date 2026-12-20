@@ -40,6 +40,8 @@ internal object AutomationScheduler {
     private const val PREFS = "automation_jobs"
     private const val KEY = "jobs"
     private const val REQUEST = 7812
+    /** The only action of our own alarm (the receiver also gets the system's boot/time broadcasts). */
+    const val ACTION_ALARM = "ai.antigem.automation.ALARM"
     private const val MAX_JOBS = 50
     const val MIN_EVERY_MS = 60_000L
     /** How long a run may hold a job before another run may take it over (longer than a command's 5 min timeout). */
@@ -296,7 +298,7 @@ internal object AutomationScheduler {
     // ------------------------------------------------------------------ the alarm
 
     private fun pending(context: Context): PendingIntent = PendingIntent.getBroadcast(
-        context, REQUEST, Intent(context, AutomationAlarmReceiver::class.java),
+        context, REQUEST, Intent(context, AutomationAlarmReceiver::class.java).setAction(ACTION_ALARM),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
@@ -526,7 +528,9 @@ class AutomationAlarmReceiver : BroadcastReceiver() {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> AutomationScheduler.rearm(app)
-            else -> AutomationScheduler.scope.launch { AutomationScheduler.runDue(app) }
+            // our own alarm only: another app can't force a run with an explicit broadcast
+            AutomationScheduler.ACTION_ALARM -> AutomationScheduler.scope.launch { AutomationScheduler.runDue(app) }
+            else -> Unit
         }
     }
 }

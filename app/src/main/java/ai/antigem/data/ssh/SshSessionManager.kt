@@ -323,7 +323,7 @@ object SshSessionManager {
             return@withContext currentCmd
 
         } catch (e: Exception) {
-            Log.e(TAG, "[SSH] Execution error for command: $command", e)
+            Log.e(TAG, "[SSH] Execution error for command: ${ai.antigem.data.debug.Troubleshoot.mask(command)}", e)
             val duration = System.currentTimeMillis() - startTime
             currentCmd = currentCmd.copy(
                 output = (currentCmd.output + "\n\nError: ${e.localizedMessage}").trim(),

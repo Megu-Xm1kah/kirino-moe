@@ -4,11 +4,11 @@
   there with "Trust anchor for certification path not found". GitHub release downloads redirect to
   release-assets.githubusercontent.com, which uses a Let's Encrypt certificate (rootfs, updates, plugins). The app
   trusts the system roots plus the two ISRG roots it ships (res/raw). X2 is the root of Let's Encrypt's ECDSA chains.
-  cleartextTrafficPermitted: with this file the manifest's usesCleartextTraffic is ignored, so it is set here
-  (the local bridge and LAN servers are plain http).
+  cleartextTrafficPermitted: with this file the manifest's usesCleartextTraffic is ignored. Plain http is allowed
+  only where it is legitimate: the loopback local bridge (below). Everything else must be https.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="@raw/isrg_root_x1" />

@@ -52,8 +52,14 @@ class AndroidLocalBridgeServer private constructor() {
         const val MINI_APP_DEVELOPER_MCP_NAME = "mini_app_developer_mcp"
         private const val TAG = "AndroidBridgeServer"
         private const val MAX_HEADER_BYTES = 64 * 1024
-        /** Uploads arrive as base64 in JSON: allow large bodies, but not unbounded ones. */
-        private const val MAX_BODY_BYTES = 512L * 1024 * 1024
+        /** The usual MCP JSON-RPC body: prompts, tool arguments and small base64 blobs. */
+        private const val MAX_BODY_BYTES = 16L * 1024 * 1024
+        /** Uploads arrive as base64 in JSON: only files_mcp may send this much, but not unbounded either. */
+        private const val MAX_UPLOAD_BODY_BYTES = 512L * 1024 * 1024
+        /** How long a client gets to send its request head (and so its key) after connecting. */
+        private const val HEADER_TIMEOUT_MS = 10_000
+        /** Sockets served at once; more are closed at accept, so pre-auth clients can't grow threads without limit. */
+        private const val MAX_CONNECTIONS = 64
         /** Differs from the old com.termux build's port so both apps can run together. */
         val DEFAULT_PORT = ai.antigem.BuildConfig.BROWSER_MCP_PORT
         val instance: AndroidLocalBridgeServer by lazy { AndroidLocalBridgeServer() }
@@ -62,8 +68,10 @@ class AndroidLocalBridgeServer private constructor() {
     private var serverSocket: ServerSocket? = null
     private var isRunning = false
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // one thread per open request: Flow calls wait up to ~50 s each, so a fixed pool would make parallel calls queue
+    // one thread per open request: Flow calls wait up to ~50 s each, so a fixed pool would make parallel calls queue.
+    // The semaphore is the real bound: at most MAX_CONNECTIONS requests exist, however many sockets are offered.
     private val clientThreadPool = Executors.newCachedThreadPool()
+    private val connectionSlots = java.util.concurrent.Semaphore(MAX_CONNECTIONS)
     /** Times of the wrong-key requests in the last minute (see the key check in handleClient). */
     private val authFailures = ArrayDeque<Long>()
     private val AUTH_FAILURES_PER_MINUTE = 20
@@ -105,8 +113,22 @@ class AndroidLocalBridgeServer private constructor() {
 
                 while (isRunning && !serverSocket!!.isClosed) {
                     val client = serverSocket!!.accept()
-                    clientThreadPool.execute {
-                        handleClient(client)
+                    if (!connectionSlots.tryAcquire()) {
+                        // over the cap: refuse at once instead of queueing another thread for an unauthenticated socket
+                        runCatching { client.close() }
+                        continue
+                    }
+                    try {
+                        clientThreadPool.execute {
+                            try {
+                                handleClient(client)
+                            } finally {
+                                connectionSlots.release()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        connectionSlots.release()
+                        runCatching { client.close() }
                     }
                 }
             } catch (e: Exception) {
@@ -126,9 +148,6 @@ class AndroidLocalBridgeServer private constructor() {
         Log.i(TAG, "Bridge Server stopped")
     }
 
-    /** One HTTP/1.1 request; [body] is the raw body bytes decoded as UTF-8, [bytes] the raw body itself. */
-    private class HttpRequest(val method: String, val rawPath: String, val headers: Map<String, String>, val body: String, val bytes: ByteArray)
-
     /** Remembers whether anything was written, so a failure after a response never writes a second one. */
     private class TrackingOutputStream(private val out: OutputStream) : OutputStream() {
         @Volatile var used = false
@@ -138,15 +157,24 @@ class AndroidLocalBridgeServer private constructor() {
         override fun flush() = out.flush()
     }
 
+    /** The request line and headers of one request; the body is read later, after the key was checked. */
+    private class HttpHead(val method: String, val rawPath: String, val headers: Map<String, String>)
+
+    /** Thrown when a body is bigger than its route allows (answered with 413, not 500). */
+    private class BodyTooLarge(message: String) : java.io.IOException(message)
+
     /**
-     * Reads one request from the raw byte stream: the header block up to the blank line, then exactly
-     * Content-Length bytes (or a chunked body). Content-Length counts bytes, so the body must never be read as
-     * characters: a prompt with any non-ASCII character would otherwise wait for bytes that never come.
+     * Reads the header block up to the blank line (nothing of the body). Content-Length counts bytes, so the body
+     * must never be read as characters: a prompt with any non-ASCII character would otherwise wait for bytes that
+     * never come.
      */
-    private fun readRequest(input: InputStream): HttpRequest? {
+    private fun readHead(input: InputStream): HttpHead? {
         val head = ByteArrayOutputStream()
+        val startedAt = System.currentTimeMillis()
         while (true) {
             val b = input.read()
+            // a total deadline, not only the socket's per-read timeout: a dribbling client can't hold a worker
+            if (System.currentTimeMillis() - startedAt > HEADER_TIMEOUT_MS) throw java.io.IOException("request head took too long")
             if (b == -1) return null
             head.write(b)
             if (head.size() > MAX_HEADER_BYTES) throw java.io.IOException("request headers too large")
@@ -167,15 +195,17 @@ class AndroidLocalBridgeServer private constructor() {
             val colon = line.indexOf(':')
             if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
         }
-        val bodyBytes = when {
-            headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true -> readChunked(input)
-            else -> {
-                val length = headers["content-length"]?.toLongOrNull() ?: 0L
-                if (length > MAX_BODY_BYTES) throw java.io.IOException("request body too large ($length bytes)")
-                readExactly(input, length.toInt())
-            }
+        return HttpHead(requestLine[0].uppercase(), requestLine[1], headers)
+    }
+
+    /** Reads the body with this route's cap; only called once the request is authenticated. */
+    private fun readBody(input: InputStream, headers: Map<String, String>, maxBytes: Long): ByteArray = when {
+        headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true -> readChunked(input, maxBytes)
+        else -> {
+            val length = headers["content-length"]?.toLongOrNull() ?: 0L
+            if (length < 0 || length > maxBytes) throw BodyTooLarge("request body too large ($length bytes)")
+            readExactly(input, length.toInt())
         }
-        return HttpRequest(requestLine[0].uppercase(), requestLine[1], headers, String(bodyBytes, Charsets.UTF_8), bodyBytes)
     }
 
     private fun readExactly(input: InputStream, length: Int): ByteArray {
@@ -200,7 +230,7 @@ class AndroidLocalBridgeServer private constructor() {
         return line.toString(Charsets.US_ASCII.name())
     }
 
-    private fun readChunked(input: InputStream): ByteArray {
+    private fun readChunked(input: InputStream, maxBytes: Long): ByteArray {
         val body = ByteArrayOutputStream()
         while (true) {
             val size = readAsciiLine(input).substringBefore(';').trim().toLongOrNull(16)
@@ -210,34 +240,68 @@ class AndroidLocalBridgeServer private constructor() {
                 while (readAsciiLine(input).isNotEmpty()) Unit
                 break
             }
-            if (body.size() + size > MAX_BODY_BYTES) throw java.io.IOException("request body too large")
+            if (size < 0 || body.size() + size > maxBytes) throw BodyTooLarge("request body too large")
             body.write(readExactly(input, size.toInt()))
             readAsciiLine(input) // CRLF after the chunk
         }
         return body.toByteArray()
     }
 
+    /** Host header values this bridge answers to: only loopback (the server binds 127.0.0.1). */
+    private fun isLoopbackHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val name = when {
+            host.startsWith("[") -> host.substringAfter('[').substringBefore(']')
+            host.contains(':') -> host.substringBefore(':')
+            else -> host
+        }
+        return name.equals("127.0.0.1", ignoreCase = true) || name.equals("localhost", ignoreCase = true) || name == "::1"
+    }
+
+    /** Loggable form of a request path: team member tokens and query strings never reach logcat. */
+    private fun safePath(rawPath: String): String {
+        val path = rawPath.substringBefore('?')
+        return if (path.startsWith("/team/")) "/team/<member>" else path
+    }
+
+    /** The most body a route may send: only files_mcp (base64 uploads), direct or through a Kirino profile, needs more. */
+    private fun bodyLimit(path: String): Long =
+        if (path == "/files" || path.startsWith("/kirino/")) MAX_UPLOAD_BODY_BYTES else MAX_BODY_BYTES
+
     private fun handleClient(socket: Socket) {
-        var request: HttpRequest? = null
+        var head: HttpHead? = null
+        var bodyBytes = ByteArray(0)
         var output: TrackingOutputStream? = null
         try {
-            socket.soTimeout = 30000
+            // Short deadline until the key is in: a client that connects and sends nothing (or dribbles the head)
+            // is dropped instead of holding a worker for 30 s.
+            socket.soTimeout = HEADER_TIMEOUT_MS
             val input = java.io.BufferedInputStream(socket.getInputStream(), 64 * 1024)
             val out = TrackingOutputStream(java.io.BufferedOutputStream(socket.getOutputStream(), 64 * 1024))
             output = out
-            val req = readRequest(input) ?: return
-            request = req
+            val req = readHead(input) ?: return
+            head = req
 
             val method = req.method
             val rawPath = req.rawPath
             val path = rawPath.substringBefore("?")
             val queryString = if (rawPath.contains("?")) rawPath.substringAfter("?") else ""
             val headers = req.headers
-            val body = req.body
 
-            // Handle CORS preflight
+            // This app is the only caller (loopback), so any other Host name or any Origin is an attack:
+            // a web page POSTing to 127.0.0.1, or a DNS-rebinding name, is refused before anything else.
+            if (!isLoopbackHost(headers["host"])) {
+                sendResponse(out, 403, "application/json", JSONObject().put("error", "Forbidden: the bridge accepts loopback hosts only").toString())
+                return
+            }
+            if (headers.containsKey("origin")) {
+                sendResponse(out, 403, "application/json", JSONObject().put("error", "Forbidden: cross-origin requests are not accepted").toString())
+                return
+            }
+
+            // No CORS: the preflight is answered for local tools, but no origin is ever allowed.
             if (method == "OPTIONS") {
-                sendResponse(out, 200, "application/json", "{}")
+                sendResponse(out, 204, "application/json", "", allow = "GET, POST, OPTIONS")
                 return
             }
 
@@ -248,7 +312,7 @@ class AndroidLocalBridgeServer private constructor() {
                 KirinoMcpAccess.authenticates(ctx, kirinoProfile, headers[KirinoMcpAccess.TOKEN_HEADER.lowercase()])
             } else LocalServerAuth.matches(ctx, headers["x-device-id"])
             if (ctx == null || !authenticated) {
-                Log.w(TAG, "Blocked unauthorized request to $path (missing or invalid bridge credential)")
+                Log.w(TAG, "Blocked unauthorized request to ${safePath(rawPath)} (missing or invalid bridge credential)")
                 // every caller is 127.0.0.1, so the limit is for all of them together: after many wrong keys in a
                 // minute each further one waits, which makes guessing the key slow (right keys are never delayed)
                 val now = System.currentTimeMillis()
@@ -262,6 +326,17 @@ class AndroidLocalBridgeServer private constructor() {
                 sendResponse(out, 401, "application/json", JSONObject().put("error", "Unauthorized: Invalid or missing $credential").toString())
                 return
             }
+
+            // Authenticated: only now is the body read, capped by route, so an unauthenticated caller can't make
+            // the app allocate the upload limit.
+            socket.soTimeout = 30_000
+            bodyBytes = try {
+                readBody(input, headers, bodyLimit(path))
+            } catch (e: BodyTooLarge) {
+                sendResponse(out, 413, "application/json", JSONObject().put("error", e.message ?: "Request body too large").toString())
+                return
+            }
+            val body = String(bodyBytes, Charsets.UTF_8)
 
             // Route request
             runBlocking {
@@ -301,7 +376,7 @@ class AndroidLocalBridgeServer private constructor() {
                         handleTerminalRest(path.removePrefix("/api/terminal/"), method, body, queryString, out)
                     }
                     // the terminal's rish (Shizuku) and android-su (root): output streamed back, exit code fetched after
-                    path == "/api/device/exec" && method == "POST" -> ai.antigem.data.adb.DeviceAccess.serveExec(headers, req.bytes, input, out)
+                    path == "/api/device/exec" && method == "POST" -> ai.antigem.data.adb.DeviceAccess.serveExec(headers, bodyBytes, input, out)
                     path == "/api/device/exit" -> ai.antigem.data.adb.DeviceAccess.serveExit(queryString, out)
                     else -> {
                         sendResponse(out, 404, "application/json", "{\"error\": \"Not Found\"}")
@@ -309,15 +384,15 @@ class AndroidLocalBridgeServer private constructor() {
                 }
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "Error handling client request ${request?.method} ${request?.rawPath}", t)
+            Log.w(TAG, "Error handling client request ${head?.method} ${head?.rawPath?.let(::safePath)}", t)
             // never close a request without an answer: the client would only see "EOF"
             val out = output
-            val req = request
+            val req = head
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
                     if (KirinoMcpAccess.profileFor(path) != null || path == "/browser" || path == "/terminal" || path == "/notes" || path == "/jarvis" || path == "/app" || path == "/chat" || path == "/agents" || path == "/automation" || path == "/files" || path == "/theme" || path == "/mini_app_developer" || path == "/x11" || path == "/mcp" || path == "/team" || path.startsWith("/team/")) {
-                        val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
+                        val id = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
                         sendResponse(out, 500, "application/json", JSONObject().put("error", t.message ?: t.javaClass.simpleName).toString())
@@ -770,10 +845,13 @@ class AndroidLocalBridgeServer private constructor() {
         val statusText = when (statusCode) {
             200 -> "OK"
             202 -> "Accepted"
+            204 -> "No Content"
             400 -> "Bad Request"
             401 -> "Unauthorized"
+            403 -> "Forbidden"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
+            413 -> "Payload Too Large"
             500 -> "Internal Server Error"
             else -> "OK"
         }
@@ -782,9 +860,6 @@ class AndroidLocalBridgeServer private constructor() {
                 "Content-Length: ${bytes.size}\r\n" +
                 (allow?.let { "Allow: $it\r\n" } ?: "") +
                 extraHeaders.entries.joinToString("") { "${it.key}: ${it.value}\r\n" } +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-                "Access-Control-Allow-Headers: Content-Type, X-Device-Id\r\n" +
                 "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.UTF_8))
         out.write(bytes)

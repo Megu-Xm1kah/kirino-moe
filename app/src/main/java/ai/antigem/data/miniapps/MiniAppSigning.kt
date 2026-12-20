@@ -231,6 +231,27 @@ object MiniAppSigning {
     fun safePath(name: String): Boolean =
         name.isNotEmpty() && !name.startsWith("/") && !name.contains('\\') && name.split('/').none { it == ".." || it == "." }
 
+    /** The signature metadata is small JSON/base64: a tiny zip entry claiming gigabytes must not be read whole. */
+    private const val MAX_META_BYTES = 1L shl 20
+
+    private fun readCapped(z: ZipFile, name: String): ByteArray? {
+        val e = z.getEntry(name) ?: return null
+        if (e.size > MAX_META_BYTES) throw MiniAppError("SecurityError", "$name is too large")
+        z.getInputStream(e).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > MAX_META_BYTES) throw MiniAppError("SecurityError", "$name is too large")
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
     /**
      * Checks a package: signature over AGAPP.json, every file's hash, no missing or extra files, safe paths, and the
      * manifest inside agreeing with what was signed. Throws MiniAppError("SecurityError" / "DataError") otherwise.
@@ -238,7 +259,7 @@ object MiniAppSigning {
     fun verify(file: File): Verified {
         val zip = runCatching { ZipFile(file) }.getOrElse { throw MiniAppError("DataError", "Not an .agapp package (not a zip)") }
         zip.use { z ->
-            fun bytes(name: String) = z.getEntry(name)?.let { e -> z.getInputStream(e).use { it.readBytes() } }
+            fun bytes(name: String) = readCapped(z, name)
             val digestBytes = bytes(DIGEST) ?: throw MiniAppError("SecurityError", "Not signed: META-INF/AGAPP.json is missing")
             val cert = bytes(CERT)?.let { JSONObject(String(it)) } ?: throw MiniAppError("SecurityError", "Not signed: the certificate is missing")
             val sig = bytes(SIG)?.let { Base64.decode(String(it).trim(), Base64.DEFAULT) } ?: throw MiniAppError("SecurityError", "Not signed: the signature is missing")

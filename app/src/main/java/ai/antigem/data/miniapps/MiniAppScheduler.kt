@@ -516,6 +516,12 @@ class MiniAppAlarmReceiver : BroadcastReceiver() {
 /** Reboot, AntiGem update, clock or time-zone change: Android dropped (or shifted) the alarms, set them again. */
 class MiniAppBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // only the system's re-arm broadcasts: another app must not force overdue reminders/tasks to fire
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> Unit
+            else -> return
+        }
         val pending = goAsync()
         Thread {
             try { MiniAppScheduler.rearmAll(context.applicationContext) } catch (e: Exception) { Log.w("MiniAppScheduler", "rearm failed", e) } finally { pending.finish() }

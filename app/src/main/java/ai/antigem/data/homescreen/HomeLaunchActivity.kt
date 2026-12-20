@@ -45,10 +45,13 @@ class HomeLaunchActivity : Activity() {
                 if (!trusted) openApp(intent)
                 else startActivity(Intent(this, VoiceCallLaunchActivity::class.java).setAction(VoiceCallLauncher.ACTION_CALL))
             HomeLinks.Target.Jarvis -> openApp(intent)
+            // an unsigned link (another app, a web page) only opens the app: it never starts the terminal or a page
             HomeLinks.Target.TerminalWindow ->
-                startActivity(Intent(this, TerminalActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (trusted) startActivity(Intent(this, TerminalActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                else openApp(intent)
             HomeLinks.Target.MiniApps ->
-                startActivity(Intent(this, MiniAppsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (trusted) startActivity(Intent(this, MiniAppsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                else openApp(intent)
             HomeLinks.Target.FloatingChat -> if (trusted && appRunning()) openFloating() else openApp(intent)
             is HomeLinks.Target.Reply -> {
                 // the floating window shows the chat on screen: open this one first (the app opens it instead when it

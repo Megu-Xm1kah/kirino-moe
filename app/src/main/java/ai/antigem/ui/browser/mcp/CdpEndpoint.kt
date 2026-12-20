@@ -1,6 +1,7 @@
 package ai.antigem.ui.browser.mcp
 
 import android.content.Context
+import ai.antigem.data.preferences.SecretAtRest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,7 +14,8 @@ import kotlin.concurrent.thread
  * AntiGem's DevTools endpoint for Playwright, Puppeteer and other CDP clients (browser ⋮ menu → Automation endpoint):
  * http://127.0.0.1:9222/<token>/. It is served by the loopback DevTools bridge ([CdpBridge]); this object
  * keeps the user's choice (on or off, remembered across restarts) and the token every client must send (any app on
- * the phone can reach a loopback port).
+ * the phone can reach a loopback port). The token is also accepted as `Authorization: Bearer <token>`, for clients
+ * that do not put it in the URL; it is kept encrypted at rest ([SecretAtRest]).
  *
  * Cost while on and unused: one thread waiting for connections. The WebView's DevTools, which also lets adb and the
  * shell user inspect the app's WebViews, is switched on only while a client is connected.
@@ -38,10 +40,10 @@ object CdpEndpoint {
     fun load(context: Context) {
         if (loaded) return
         val prefs = prefs(context)
-        var token = prefs.getString(KEY_TOKEN, null).orEmpty()
+        var token = SecretAtRest.read(prefs, KEY_TOKEN)
         if (!TOKEN.matches(token)) {
             token = newTokenValue()
-            prefs.edit().putString(KEY_TOKEN, token).apply()
+            prefs.edit().putString(KEY_TOKEN, SecretAtRest.encrypt(token)).apply()
         }
         _state.value = State(prefs.getBoolean(KEY_ON, false), token)
         loaded = true
@@ -74,7 +76,7 @@ object CdpEndpoint {
         val app = context.applicationContext
         load(app)
         val token = newTokenValue()
-        prefs(app).edit().putString(KEY_TOKEN, token).apply()
+        prefs(app).edit().putString(KEY_TOKEN, SecretAtRest.encrypt(token)).apply()
         _state.update { it.copy(token = token) }
         thread(name = "cdp-endpoint-token", isDaemon = true) { CdpBridge.closeTokenClients() }
     }

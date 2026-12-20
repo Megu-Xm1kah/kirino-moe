@@ -8,6 +8,8 @@ import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
+import ai.antigem.i18n.L
+import kotlinx.coroutines.runBlocking
 import java.util.Base64
 import java.util.Properties
 
@@ -120,6 +122,10 @@ object SshSessionFactory {
     var lastChangedFingerprint: String? = null
         private set
 
+    /** "SHA256:…" of a host key blob (base64), the form ssh-keygen -lf prints. */
+    private fun fingerprint(keyBase64: String): String = "SHA256:" + Base64.getEncoder().withoutPadding()
+        .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(Base64.getDecoder().decode(keyBase64)))
+
     private class PinnedHostKeys(private val host: String, private val port: Int) : HostKeyRepository {
         private val prefs get() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         private val id = "$host:$port"
@@ -129,6 +135,23 @@ object SshSessionFactory {
             val presented = key?.let { Base64.getEncoder().encodeToString(it) } ?: return HostKeyRepository.NOT_INCLUDED
             val saved = store.getString(id, null)
             if (saved == null) {
+                val ctx = appContext ?: return HostKeyRepository.NOT_INCLUDED
+                // the user sees the fingerprint and decides; blocking here is fine, every SSH connect runs off the main thread
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return HostKeyRepository.NOT_INCLUDED
+                val fp = fingerprint(presented)
+                val approved = runBlocking {
+                    ai.antigem.data.security.UserConfirm.ask(
+                        ctx,
+                        L.settings.serversSettings.sshAccess,
+                        "$id\n$fp\n\n" + L.settings.serversSettings.theServersSshKeyIsPinned,
+                        // an existing protected text (ProtectedTexts): a language can't relabel the decision
+                        L.common.allow
+                    )
+                }
+                if (!approved) {
+                    Log.w(TAG, "Host key for $id was not approved")
+                    return HostKeyRepository.NOT_INCLUDED
+                }
                 store.edit().putString(id, "key|$presented").apply()
                 Log.i(TAG, "Pinned host key for $id")
                 return HostKeyRepository.OK
@@ -137,8 +160,7 @@ object SshSessionFactory {
             return if (savedKey == presented) HostKeyRepository.OK else {
                 Log.w(TAG, "Host key for $id CHANGED")
                 // shown in the error, so the user can compare it with the server's (ssh-keygen -lf …)
-                lastChangedFingerprint = "SHA256:" + Base64.getEncoder().withoutPadding()
-                    .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(Base64.getDecoder().decode(presented)))
+                lastChangedFingerprint = fingerprint(presented)
                 HostKeyRepository.CHANGED
             }
         }

@@ -26,6 +26,11 @@ import ai.antigem.i18n.L
  * own folder (data/inbox/…), text and links go along as they are; the app gets it as an `intent` event.
  */
 class MiniAppShareActivity : ComponentActivity() {
+    companion object {
+        /** A shared stream is copied into a mini app's inbox: cap it, any app can send one. */
+        private const val MAX_SHARED_BYTES = 100L * 1024 * 1024
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val type = intent.type ?: "*/*"
@@ -111,7 +116,25 @@ class MiniAppShareActivity : ComponentActivity() {
                     val dir = File(MiniApps.filesDir(this@MiniAppShareActivity, app.id), "inbox").also { it.mkdirs() }
                     var f = File(dir, name); var n = 1
                     while (f.exists()) f = File(dir, "${n++}-$name")
-                    contentResolver.openInputStream(uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
+                    try {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            f.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    total += n
+                                    if (total > MAX_SHARED_BYTES) throw java.io.IOException("shared file is over $MAX_SHARED_BYTES bytes")
+                                    out.write(buf, 0, n)
+                                }
+                            }
+                        } ?: throw java.io.IOException("cannot read the shared content")
+                    } catch (e: Exception) {
+                        // never leave a truncated file that looks like a complete share
+                        f.delete()
+                        throw e
+                    }
                     "data/inbox/${f.name}"
                 }.getOrNull()
             }
