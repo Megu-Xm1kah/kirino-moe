@@ -1828,11 +1828,19 @@ class FxChatBackend(
         store.currentConversation.value = updated
         _conversationError.value = null
         val target = attachedId ?: updated.id
-        if (synchronized(lock) { target in running || target in sending }) {
+        // check and claim together: two senders must never both pass the check and start send() on one session
+        val claimed = synchronized(lock) {
+            if (target in running || target in sending) {
+                false
+            } else {
+                sending.add(target)
+                true
+            }
+        }
+        if (!claimed) {
             queue(target, text, attachments)
             return
         }
-        synchronized(lock) { sending.add(target) }
         backendScope.launch {
             try {
                 send(updated, text, attachments)

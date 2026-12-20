@@ -97,6 +97,19 @@ private fun InputStream.copyToCounting(out: OutputStream, budget: UnpackBudget):
     return total
 }
 
+/** Reads at most [limit] bytes as UTF-8 text, each charged to [budget] (a small metadata file must stay small). */
+private fun InputStream.readTextCapped(limit: Int, budget: UnpackBudget): String {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8 * 1024)
+    while (out.size() < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+        budget.count(n)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
+
 object LocalEnvironmentManager {
 
     private const val TAG = "LocalEnvironmentManager"
@@ -1368,9 +1381,18 @@ object LocalEnvironmentManager {
                             val isInnerBootstrapZip = name.endsWith(".zip") && !name.contains('/')
                             if (isInnerBootstrapZip) {
                                 val innerFile = File(appContext.cacheDir, "inner_bootstrap.zip")
+                                // the rootfs budget can only be read from this archive once it is here: bound this
+                                // copy by what the phone can hold, so a bomb cannot fill it before that
+                                val free = StorageSpace.freeBytes(appContext.cacheDir)
+                                val innerLimit = if (free > 0) {
+                                    (free - StorageSpace.MARGIN_BYTES).coerceAtLeast(MIN_BOOTSTRAP_SIZE_BYTES)
+                                } else {
+                                    (HARDCODED_ROOTFS_SIZE_BYTES * UNPACK_RATIO).toLong() + StorageSpace.MARGIN_BYTES
+                                }
+                                val innerBudget = UnpackBudget(innerLimit)
                                 outerZip.getInputStream(entry).use { inStream ->
                                     FileOutputStream(innerFile).use { outStream ->
-                                        inStream.copyTo(outStream)
+                                        inStream.copyToCounting(outStream, innerBudget)
                                     }
                                 }
                                 innerZipFound = innerFile
@@ -1390,7 +1412,7 @@ object LocalEnvironmentManager {
                         }
                     }
                 } catch (e: Exception) {
-                    if (StorageSpace.isOutOfSpace(e)) throw e
+                    if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                     Log.w(TAG, "Error inspecting outer ZIP structure: ${e.message}")
                 }
             }
@@ -1409,8 +1431,12 @@ object LocalEnvironmentManager {
                 java.util.zip.ZipFile(archiveToExtract).use { z -> z.entries().asSequence().sumOf { it.size.coerceAtLeast(0L) } }
             }.getOrDefault(0L)
             val unpackBytes = if (unpackedZipBytes > 0) unpackedZipBytes else (archiveToExtract.length() * UNPACK_RATIO).toLong()
-            // the same budget the space check planned with: extraction stops there instead of filling the phone
-            val unpackBudget = UnpackBudget(unpackBytes + StorageSpace.MARGIN_BYTES)
+            // The same budget the space check planned with, plus room for the staged copies (the archive is first
+            // copied and unpacked into temp files, then the final tree is written): extraction stops there
+            // instead of filling the phone.
+            val unpackBudget = UnpackBudget(
+                unpackBytes + StorageSpace.MARGIN_BYTES + 3L * archiveToExtract.length()
+            )
             StorageSpace.shortage(appContext.filesDir, unpackBytes + StorageSpace.MARGIN_BYTES, ENV_LABEL, reclaimable = oldEnvBytes)?.let { shortage ->
                 archiveToExtract.delete()
                 log("❌ $shortage")
@@ -2186,7 +2212,7 @@ object LocalEnvironmentManager {
                             val target = File(cacheDir, "debs.tar.gz")
                             zip.getInputStream(entry).use { inStream ->
                                 FileOutputStream(target).use { outStream ->
-                                    inStream.copyTo(outStream)
+                                    inStream.copyToCounting(outStream, budget)
                                 }
                             }
                             debsTarGzFile = target
@@ -2196,13 +2222,14 @@ object LocalEnvironmentManager {
                             val target = File(cacheDir, name.substringAfterLast("/"))
                             zip.getInputStream(entry).use { inStream ->
                                 FileOutputStream(target).use { outStream ->
-                                    inStream.copyTo(outStream)
+                                    inStream.copyToCounting(outStream, budget)
                                 }
                             }
                         }
                     }
                 }
             } catch (e: Exception) {
+                if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                 log("Not a standard ZIP: ${e.message}")
             }
 
@@ -2220,13 +2247,14 @@ object LocalEnvironmentManager {
                                 val debName = entry.name.substringAfterLast("/")
                                 val destDeb = File(cacheDir, debName)
                                 FileOutputStream(destDeb).use { fos ->
-                                    tarIn.copyTo(fos)
+                                    tarIn.copyToCounting(fos, budget)
                                 }
                             }
                             entry = tarIn.nextEntry
                         }
                     }
                 } catch (e: Exception) {
+                    if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                     log("Error unpacking debs.tar.gz: ${e.message}")
                 }
             }
@@ -2252,7 +2280,7 @@ object LocalEnvironmentManager {
                     extractSingleDebFile(debFile, prefixDir, dpkgStatusFile, appContext, budget)
                     log("✓ Extracted package ($extractedCount/$totalDebs): $pkgName")
                 } catch (e: Exception) {
-                    if (e is UnpackLimitExceeded) throw e
+                    if (e is UnpackLimitExceeded || StorageSpace.isOutOfSpace(e)) throw e
                     log("⚠ Failed extracting deb ${debFile.name}: ${e.message}")
                 }
                 extractedCount++
@@ -2278,11 +2306,11 @@ object LocalEnvironmentManager {
                     val cleanName = arEntry.name.trim().removeSuffix("/")
                     if (cleanName.startsWith("data.tar")) {
                         val dest = File(tempDebDir, cleanName)
-                        FileOutputStream(dest).use { fos -> arIn.copyTo(fos) }
+                        FileOutputStream(dest).use { fos -> arIn.copyToCounting(fos, budget) }
                         dataTarFile = dest
                     } else if (cleanName.startsWith("control.tar")) {
                         val dest = File(tempDebDir, cleanName)
-                        FileOutputStream(dest).use { fos -> arIn.copyTo(fos) }
+                        FileOutputStream(dest).use { fos -> arIn.copyToCounting(fos, budget) }
                         controlTarFile = dest
                     }
                     arEntry = arIn.nextEntry
@@ -2367,7 +2395,7 @@ object LocalEnvironmentManager {
                     while (tarEntry != null) {
                         val cName = tarEntry.name.removePrefix("./")
                         if (cName == "control") {
-                            val controlText = tarIn.bufferedReader(Charsets.UTF_8).readText()
+                            val controlText = tarIn.readTextCapped(256 * 1024, budget)
                             if (controlText.isNotBlank()) {
                                 FileOutputStream(dpkgStatusFile, true).bufferedWriter().use { writer ->
                                     writer.write(controlText.trim())

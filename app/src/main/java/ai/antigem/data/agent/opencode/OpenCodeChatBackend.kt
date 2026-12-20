@@ -1456,19 +1456,37 @@ class OpenCodeChatBackend(
 
     fun selectAgent(agentId: String) {
         val previous = _agent.value
+        if (agentId == previous) return
         _agent.value = agentId
-        if (rememberChoices) prefs.setAgent(agentId)
-        val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
-        if (conv.id !in createdSnapshot()) return
+        val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }
+        if (conv == null || conv.id !in createdSnapshot()) {
+            // nothing live to switch: the choice is the default for the next chat
+            if (rememberChoices) prefs.setAgent(agentId)
+            return
+        }
         backendScope.launch {
             val switched = client.post("/session/${conv.id}/agent", buildJsonObject { put("agent", agentId) })
-                .onFailure {
-                    _toasts.tryEmit("Could not switch to $agentId: ${it.message}")
-                    // the switch never took: keep the shown agent and its permission rules as they were
-                    _agent.value = previous
-                }
-            if (switched.isFailure) return@launch
-            client.api("PATCH", "/session/${conv.id}", buildJsonObject { put("permissions", sessionRules(prefs.permissionMode.value, agentId) ?: JsonArray(emptyList())) })
+            if (switched.isFailure) {
+                _toasts.tryEmit("Could not switch to $agentId: ${switched.exceptionOrNull()?.message}")
+                // the switch never took: keep the shown agent and its permission rules as they were
+                _agent.value = previous
+                return@launch
+            }
+            val rules = client.api("PATCH", "/session/${conv.id}", buildJsonObject {
+                put("permissions", sessionRules(prefs.permissionMode.value, agentId) ?: JsonArray(emptyList()))
+            })
+            if (rules.isFailure) {
+                // half a switch is worse than none: put the agent back, on the screen and on the session
+                _agent.value = previous
+                val back = client.post("/session/${conv.id}/agent", buildJsonObject { put("agent", previous) })
+                val reason = rules.exceptionOrNull()?.message ?: "the permission update failed"
+                _toasts.tryEmit(
+                    "Could not switch to $agentId: " + if (back.isFailure) "$reason; putting the agent back also failed" else reason
+                )
+                return@launch
+            }
+            // saved only now: a failed switch must not become the default for the next chat
+            if (rememberChoices) prefs.setAgent(agentId)
         }
     }
 

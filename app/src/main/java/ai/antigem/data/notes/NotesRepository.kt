@@ -65,6 +65,13 @@ object NotesRepository {
     private var file: File? = null
     private var saveJob: Job? = null
 
+    /** notes.json could not be read: nothing is written over it until [resolveCorrupt] (the user decided). */
+    @Volatile
+    private var corrupt = false
+
+    /** True while an unreadable notes.json is kept and no change is saved (see [resolveCorrupt]). */
+    val isCorrupt: Boolean get() = corrupt
+
     fun init(context: Context) {
         if (file != null) return
         synchronized(lock) {
@@ -75,15 +82,53 @@ object NotesRepository {
                 try {
                     _notes.value = parse(f.readText())
                 } catch (t: Throwable) {
-                    // keep the unreadable file: a silent empty start followed by a save would replace it
+                    // never start empty over an unreadable file: a copy is made and verified first (a silent
+                    // empty start followed by a save would replace it), and saves stay off until the user decides
                     val aside = File(dir, "notes.corrupt-${System.currentTimeMillis()}.json")
-                    runCatching { f.copyTo(aside, overwrite = true) }
-                    Log.w(TAG, "Could not read notes; kept a copy at ${aside.name}, starting empty", t)
-                    _notes.value = emptyList()
+                    val kept = verifiedCopy(f, aside)
+                    corrupt = true
+                    if (kept) {
+                        _notes.value = emptyList()
+                        Log.w(TAG, "Could not read notes; kept a verified copy at ${aside.name}, starting empty (saving is off)", t)
+                    } else {
+                        Log.e(TAG, "Could not read notes and could not keep a verified copy: not saving over it", t)
+                    }
                 }
             }
             file = f
         }
+    }
+
+    /** A copy of [from] at [to], checked byte for byte (streamed: the bad file may be large). */
+    private fun verifiedCopy(from: File, to: File): Boolean = runCatching {
+        from.copyTo(to, overwrite = true)
+        to.length() == from.length() &&
+            java.security.MessageDigest.isEqual(sha256(from), sha256(to))
+    }.getOrDefault(false)
+
+    private fun sha256(f: File): ByteArray {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().buffered().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest()
+    }
+
+    /**
+     * The user decided what to do with an unreadable notes.json (the backup made at startup stays next to
+     * it): lets the app save again. Returns false when there was nothing to resolve.
+     */
+    fun resolveCorrupt(): Boolean {
+        synchronized(lock) {
+            if (!corrupt) return false
+            corrupt = false
+        }
+        return true
     }
 
     // ---------------- reads ----------------
@@ -176,6 +221,8 @@ object NotesRepository {
 
     private fun scheduleSave() {
         synchronized(lock) {
+            // the unreadable file is kept: a change must not be written over it before the user decides
+            if (corrupt) return
             saveJob?.cancel()
             saveJob = scope.launch {
                 delay(SAVE_DELAY_MS)
@@ -185,9 +232,11 @@ object NotesRepository {
     }
 
     private fun saveNow() {
+        if (corrupt) return
         val f = file ?: return
         // one save at a time, and a unique temp file: an older snapshot can never overwrite a newer one
         synchronized(saveLock) {
+            if (corrupt) return
             val json = synchronized(lock) { serialize(_notes.value) }
             runCatching {
                 val tmp = File(f.parentFile, "notes.json.${System.nanoTime()}.tmp")

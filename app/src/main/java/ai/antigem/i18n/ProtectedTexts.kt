@@ -34,6 +34,7 @@ object ProtectedTexts {
         "browser.extensionManager.nameIsInFolderAndYou",
         "browser.extensionManager.turnOn",
         "browser.extensionManager.turnOnName",
+        "browser.sessionManager.continueToThisSite",
         "browser.sessionManager.openInAnotherApp",
         "browser.sessionManager.thePageWantsToOpenThis",
         "chat.viewModel.importChat",
@@ -135,6 +136,9 @@ object ProtectedTexts {
         "opencode.chatUi.alwaysAllowValue",
         "opencode.chatUi.opencodeRemembersThisForTheProject",
         "opencode.chatUi.tellOpencodeWhatToDoInstead",
+        // SSH host-key approval (SshSessionFactory): the title and warning around the SHA-256 fingerprint
+        "settings.serversSettings.sshAccess",
+        "settings.serversSettings.theServersSshKeyIsPinned",
         // Private Space: what is deleted or replaced for good, and the recovery key warning
         "privateSpace.backup.merge",
         "privateSpace.backup.mergeHint",
