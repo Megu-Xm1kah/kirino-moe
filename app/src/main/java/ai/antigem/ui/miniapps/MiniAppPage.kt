@@ -1,16 +1,13 @@
 package ai.antigem.ui.miniapps
 
 import android.annotation.SuppressLint
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -33,21 +30,18 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import ai.antigem.data.miniapps.MiniApp
+import ai.antigem.data.miniapps.MiniAppApiContext
+import ai.antigem.data.miniapps.MiniAppBackgroundRun
 import ai.antigem.data.miniapps.MiniAppConsole
-import ai.antigem.data.miniapps.MiniAppCookies
-import ai.antigem.data.miniapps.MiniAppScheduler
-import ai.antigem.data.miniapps.MiniAppIntents
-import ai.antigem.data.miniapps.MiniAppDeviceStatus
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ai.antigem.data.miniapps.MiniAppError
 import ai.antigem.data.miniapps.MiniAppFs
-import ai.antigem.data.miniapps.MiniAppKv
+import ai.antigem.data.miniapps.MiniAppMediaItem
+import ai.antigem.data.miniapps.MiniAppNativeApi
 import ai.antigem.data.miniapps.MiniAppNet
-import ai.antigem.data.miniapps.MiniAppNotify
 import ai.antigem.data.miniapps.MiniAppPageHandle
-import ai.antigem.data.miniapps.MiniAppMcpAccess
 import ai.antigem.data.miniapps.MiniAppPermissions
 import ai.antigem.data.miniapps.MiniAppRuntime
+import ai.antigem.data.miniapps.MiniAppSheetItem
 import ai.antigem.data.miniapps.MiniApps
 import ai.antigem.theme.ThemeManager
 import ai.antigem.ui.browser.ErudaHelper
@@ -57,8 +51,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -66,33 +58,39 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 import java.util.UUID
-import kotlin.coroutines.resume
 import ai.antigem.i18n.L
 
 /**
- * One page of a mini app: a WebView that only renders. Everything else goes through [handle]:
+ * One page of a mini app: a WebView that only renders. Everything else goes through the native API registry
+ * ([MiniAppNativeApi]):
  *  - files of the app are served from disk on the app's own https origin (no server), with the SDK injected first
  *  - a strict CSP: the page itself can only connect to its own origin, so all networking goes through native code
  *  - JS ⇄ native messages over a WebMessageListener (origin-locked), replies matched by id, events pushed back
  */
 @SuppressLint("SetJavaScriptEnabled")
 /** A background task run in this page: [onDone] gets (ok, error) when the app's handler finishes. */
-class BackgroundTask(val name: String, val reason: String, val runId: String, val data: String? = null, val onDone: (Boolean, String) -> Unit)
+class BackgroundTask(val name: String, val reason: String, override val runId: String, val data: String? = null, val onDone: (Boolean, String) -> Unit) : MiniAppBackgroundRun {
+    override fun done(ok: Boolean, error: String) = onDone(ok, error)
+}
 
-class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path: String, private val task: BackgroundTask? = null) : MiniAppPageHandle {
+class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path: String, private val task: BackgroundTask? = null) : MiniAppPageHandle, MiniAppApiContext {
     override val pageId: String = UUID.randomUUID().toString()
-    var app: MiniApp = app
+    override var app: MiniApp = app
         private set
     override val appId: String get() = app.id
     override val isForeground: Boolean get() = !destroyed && task == null && host.isForeground
+    override val isDark: Boolean get() = host.isDark
     /** The page has loaded (its scripts ran): events can be delivered. */
     @Volatile private var ready = false
 
     private val ctx: Context = host.context.applicationContext
+    override val context: Context get() = ctx
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = Handler(Looper.getMainLooper())
     /** sessionStorage of this page: survives reloads, dies with the page (like a browser tab). */
-    private val session = LinkedHashMap<String, String>()
+    override val session: MutableMap<String, String> = LinkedHashMap()
+    override val backgroundRun: MiniAppBackgroundRun? get() = task
+    override val mcpTools: MutableMap<String, JSONArray> = HashMap()
     private var mainProxy: JavaScriptReplyProxy? = null
     private var legacy = false
     @Volatile private var devtools = false
@@ -170,7 +168,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         if (task == null && !host.isPushed) app.warnings.forEach { log("warn", "manifest.json: $it") }
     }
 
-    fun reload() = webView.reload()
+    override fun reload() = webView.reload()
 
     override val isBackgroundTask: Boolean get() = task != null
 
@@ -212,7 +210,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         MiniAppRuntime.takePendingEvents(app.id).forEach { MiniAppRuntime.broadcast(app.id, it.optString("ev"), it.optJSONObject("d")) }
     }
 
-    fun log(level: String, message: String) = MiniAppConsole.add(ctx, app.id, level, message, "runtime")
+    override fun log(level: String, message: String) = MiniAppConsole.add(ctx, app.id, level, message, "runtime")
 
     override fun onFilesChanged(cssOnly: Boolean, manifestChanged: Boolean) = onMain {
         if (destroyed || task != null) return@onMain
@@ -220,7 +218,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         if (cssOnly) { emit("hotcss", null); log("info", "↻ CSS updated") } else { log("info", "↻ Reloaded: files changed"); webView.reload() }
     }
 
-    fun openDevtools() {
+    override fun openDevtools() {
         devtools = true
         ErudaHelper.inject(webView, true)
     }
@@ -431,17 +429,10 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
     }
 
     /** Every declared permission's state, plus "storage" for all storage folders together (so query('storage') works). */
-    private fun parseDate(t: String): Long? = listOf(
-        "yyyy-MM-dd'T'HH:mm:ss.SSSX", "yyyy-MM-dd'T'HH:mm:ssX", "yyyy-MM-dd'T'HH:mmX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd",
-        "EEE, dd MMM yyyy HH:mm:ss zzz", "EEE MMM dd yyyy HH:mm:ss 'GMT'Z",
-    ).firstNotNullOfOrNull { f -> runCatching { java.text.SimpleDateFormat(f, java.util.Locale.US).apply { isLenient = false }.parse(t.substringBefore(" (")) }.getOrNull()?.time }
-
-    private fun permsJson() = JSONObject().apply {
+    override fun permsJson() = JSONObject().apply {
         MiniAppPermissions.all(ctx, app).forEach { (k, v) -> put(k, v.js) }
         if (!has("storage")) MiniAppPermissions.state(ctx, app, "storage").takeIf { it != MiniAppPermissions.State.UNDECLARED }?.let { put("storage", it.js) }
     }
-
-    fun pushPermissions() = emit("perms", permsJson())
 
     // ---------------------------------------------------------------- messages
 
@@ -455,7 +446,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         val params = msg.optJSONObject("p") ?: JSONObject()
         if (method == "hello") { if (id != null) reply(JSONObject().put("i", id).put("r", JSONObject.NULL).toString()); return }
         scope.launch {
-            val result = try { Result.success(handle(method, params)) } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+            val result = try { Result.success(MiniAppNativeApi.call(this@MiniAppPage, method, params)) } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
             if (id == null) {
                 result.exceptionOrNull()?.let { log("error", "$method: ${it.message}") }
                 return@launch
@@ -472,362 +463,53 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
         }
     }
 
-    private fun require(name: String) = MiniAppPermissions.require(ctx, app, name)
+    // ---------------------------------------------------------------- the native API's context
 
-    private suspend fun handle(m: String, p: JSONObject): Any? = when (m) {
-        // ---- storage
-        "kv" -> { kv(p); null }
-        "idb.exec" -> suspendCancellableCoroutine { c -> MiniAppRuntime.state(ctx, app.id).idb.exec(pageId, p) { r -> if (c.isActive) c.resumeWith(r) } }
-        // ---- network
-        "net.fetch" -> suspendCancellableCoroutine<Any?> { c -> MiniAppNet.fetch(ctx, app, pageId, p) { r -> if (c.isActive) c.resumeWith(r) } }
-        "net.abort" -> { MiniAppNet.abort(p.optString("rid")); null }
-        "net.drop" -> { MiniAppNet.cancelStream(p.optString("sid")); null }
-        "ws.open" -> { MiniAppNet.wsOpen(ctx, app, pageId, p) { emit("ws", it) }; null }
-        "ws.send" -> { MiniAppNet.wsSend(pageId, p); null }
-        "ws.close" -> { MiniAppNet.wsClose(pageId, p); null }
-        // ---- files
-        "fs.read", "fs.write", "fs.list", "fs.stat", "fs.exists", "fs.mkdir", "fs.delete", "fs.move" -> withContext(Dispatchers.IO) { MiniAppFs.call(ctx, app, m, p) }
-        "fs.pickFolder" -> pickFolder()
-        "fs.folders" -> withContext(Dispatchers.IO) { MiniAppFs.folders(ctx, app) }
-        "fs.forgetFolder" -> { MiniAppPermissions.removePickedFolder(ctx, app, p.optString("path").ifBlank { null }); pushPermissions(); null }
-        "fs.pick" -> {
-            val uris = host.pickFiles(p.optString("accept").ifBlank { "*/*" }, p.optBoolean("multiple"))
-            withContext(Dispatchers.IO) { MiniAppFs.importUris(ctx, app, uris) }
-        }
-        // ---- permissions
-        "perm.all" -> permsJson()
-        "perm.request" -> host.requestPermission(app, p.optString("name")).js
-        // ---- native UI
-        "ui.toast" -> { host.toast(p.optString("text"), p.optBoolean("long")); null }
-        "ui.alert" -> { host.showDialog(NativeDialog.Alert(p.optString("title"), p.optString("message"), p.optString("ok").ifBlank { "OK" })); null }
-        "ui.confirm" -> host.showDialog(NativeDialog.Confirm(p.optString("title"), p.optString("message"), p.optString("ok").ifBlank { "OK" }, p.optString("cancel").ifBlank { L.common.cancel }, p.optBoolean("destructive"))) == true
-        "ui.prompt" -> host.showDialog(NativeDialog.Prompt(p.optString("title"), p.optString("message"), p.optString("value"), p.optString("placeholder"), p.optString("ok").ifBlank { "OK" }, p.optString("cancel").ifBlank { L.common.cancel })) ?: JSONObject.NULL
-        "ui.sheet" -> {
-            val items = p.optJSONArray("items")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { NativeDialog.SheetItem(it.optString("id"), it.optString("label"), it.optString("icon"), it.optBoolean("destructive")) } }.orEmpty()
-            host.showDialog(NativeDialog.Sheet(p.optString("title"), items)) ?: JSONObject.NULL
-        }
-        "ui.date" -> host.pickDate(p.optString("value"), p.optString("title")) ?: JSONObject.NULL
-        "ui.time" -> host.pickTime(p.optString("value")) ?: JSONObject.NULL
-        "intent.send" -> sendIntent(p)
-        "device.status" -> JSONObject().put("network", MiniAppDeviceStatus.network(ctx)).put("battery", MiniAppDeviceStatus.battery(ctx))
-        "ui.viewMedia" -> {
-            val items = withContext(Dispatchers.IO) { mediaItems(p.optJSONArray("items") ?: throw MiniAppError("TypeError", "\"items\" is required")) }
-            if (items.isEmpty()) throw MiniAppError("TypeError", "Nothing to show")
-            JSONObject().put("index", host.showDialog(NativeDialog.MediaViewer(items, p.optInt("index"))) as? Int ?: 0)
-        }
-        "ui.statusBar" -> { host.setStatusBar(p.optString("color")); null }
-        // ---- device
-        "device.haptic" -> { haptic(p.optString("kind")); null }
-        "device.share" -> { share(p); null }
-        "device.copy" -> {
-            // only right after a tap, or with the clipboard permission: a page or background task that fills the
-            // clipboard on its own can plant a command the user pastes into the terminal later
-            if (!touch.recent() && MiniAppPermissions.state(ctx, app, "clipboard") != MiniAppPermissions.State.GRANTED) {
-                throw MiniAppError("NotAllowedError", "device.copy needs a tap by the user right before it (or the clipboard permission)")
-            }
-            // too big for the clipboard: the user sees the error and the page's promise is rejected
-            if (!ai.antigem.data.clipboard.SafeClipboard.copy(ctx, app.name, p.optString("text"))) {
-                throw MiniAppError("DataError", "device.copy: the text could not be copied (at most ${ai.antigem.data.clipboard.SafeClipboard.MAX_CHARS} characters)")
-            }
-            null
-        }
-        "device.paste" -> {
-            require("clipboard")
-            // a secret copied from Private Space is never handed to a mini app
-            clipboard().primaryClip?.takeIf { it.itemCount > 0 && !ai.antigem.data.privatespace.PrivateSpace.isPrivateClip(it.description) }
-                ?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-        }
-        "device.openUrl" -> { openUrl(p.optString("url")); null }
-        "device.info" -> JSONObject().put("manufacturer", Build.MANUFACTURER).put("model", Build.MODEL).put("android", Build.VERSION.RELEASE)
-            .put("sdk", Build.VERSION.SDK_INT).put("dark", host.isDark).put("locale", Locale.getDefault().toLanguageTag())
-        // ---- notifications
-        "notify.show" -> { require("notifications"); withContext(Dispatchers.IO) { MiniAppNotify.show(ctx, app, p) } }
-        "notify.channel" -> { require("notifications"); withContext(Dispatchers.IO) { MiniAppNotify.createChannel(ctx, app, p) } }
-        "notify.deleteChannel" -> { MiniAppNotify.deleteChannel(ctx, app, p.optString("id")); null }
-        "notify.active" -> withContext(Dispatchers.IO) { MiniAppNotify.active(ctx, app.id) }
-        "notify.dismiss" -> { MiniAppNotify.cancel(ctx, app.id, p.optString("id").ifBlank { null }); null }
-        "notify.schedule" -> { require("notifications"); withContext(Dispatchers.IO) { MiniAppScheduler.scheduleReminder(ctx, app, p) } }
-        "notify.list" -> withContext(Dispatchers.IO) { MiniAppScheduler.listReminders(ctx, app.id) }
-        "notify.cancel" -> { withContext(Dispatchers.IO) { MiniAppScheduler.cancelReminder(ctx, app.id, p.optString("id").ifBlank { p.optString("tag") }) }; null }
-        "notify.cancelAll" -> { withContext(Dispatchers.IO) { MiniAppScheduler.cancelReminder(ctx, app.id, null) }; null }
-        // ---- cookies (the app's own jar; only for hosts it may reach)
-        "cookies.list", "cookies.set", "cookies.import", "cookies.delete", "cookies.clear" -> withContext(Dispatchers.IO) { cookies(m, p) }
-        // ---- background tasks
-        "bg.register" -> { require("background"); withContext(Dispatchers.IO) { MiniAppScheduler.registerTask(ctx, app, p.optString("name"), p.optJSONObject("opts") ?: JSONObject()) } }
-        "bg.list" -> withContext(Dispatchers.IO) { MiniAppScheduler.listTasks(ctx, app.id) }
-        "bg.cancel" -> { withContext(Dispatchers.IO) { MiniAppScheduler.cancelTask(ctx, app.id, p.optString("name").ifBlank { null }) }; null }
-        "bg.run" -> {
-            require("background")
-            if (app.backgroundScript == null) throw MiniAppError("InvalidStateError", "The manifest has no \"background\" script")
-            MiniAppScheduler.runNow(ctx, app.id, p.optString("name"), "manual"); null
-        }
-        "bg.done" -> { if (task != null && p.optString("runId") == task.runId) task.onDone(p.optBoolean("ok"), p.optString("error")); null }
-        // ---- navigation
-        "nav.push" -> { host.push(p.optString("path")); null }
-        "nav.back" -> { host.closePage(); null }
-        "nav.close" -> { host.closeApp(); null }
-        // ---- AntiGem MCP tools
-        "mcp.list", "mcp.call" -> mcp(m, p)
-        // ---- dev
-        "dev.console" -> { host.showConsole(); null }
-        "dev.devtools" -> { openDevtools(); null }
-        "app.reload" -> { webView.reload(); null }
-        else -> throw MiniAppError("NotSupportedError", "Unknown method $m")
+    override fun broadcast(event: String, data: Any?) = MiniAppRuntime.broadcast(app.id, event, data, except = this)
+
+    override fun recentTouch(): Boolean = touch.recent()
+
+    override fun performHaptic(feedback: Int) {
+        webView.performHapticFeedback(feedback)
     }
 
-    /** ops: [{a: "l" (localStorage) | "s" (AntiGem.storage) | "ss" (sessionStorage), op: set|del|clear, k, v}] */
-    private fun kv(p: JSONObject) {
-        val ops = p.optJSONArray("ops") ?: return
-        val shared = JSONArray()
-        for (i in 0 until ops.length()) {
-            val o = ops.optJSONObject(i) ?: continue
-            val area = o.optString("a")
-            if (area == "ss") {
-                // same quota as the persistent store: sessionStorage lives in this process's memory
-                when (o.optString("op")) {
-                    "set" -> {
-                        val k = o.optString("k")
-                        val v = o.optString("v")
-                        val old = session[k]
-                        val total = session.entries.sumOf { it.key.length.toLong() + it.value.length }
-                        val next = total - (old?.let { k.length + it.length } ?: 0) + k.length + v.length
-                        if (k.length <= MiniAppKv.MAX_KEY_CHARS && v.length <= MiniAppKv.MAX_VALUE_CHARS &&
-                            next <= MiniAppKv.MAX_TOTAL_CHARS && (old != null || session.size < MiniAppKv.MAX_KEYS)
-                        ) session[k] = v
-                    }
-                    "del" -> session.remove(o.optString("k"))
-                    "clear" -> session.clear()
-                }
-                continue
-            }
-            val prefix = "$area:"
-            shared.put(when (o.optString("op")) {
-                "set" -> JSONObject().put("op", "set").put("k", prefix + o.optString("k")).put("v", o.optString("v"))
-                "del" -> JSONObject().put("op", "del").put("k", prefix + o.optString("k"))
-                else -> JSONObject().put("op", "clear").put("prefix", prefix)
-            })
-        }
-        if (shared.length() == 0) return
-        MiniAppRuntime.state(ctx, app.id).kv.apply(shared)
-        // other pages of this app keep their copies in sync (and fire `storage` events)
-        MiniAppRuntime.broadcast(app.id, "kv", JSONObject().put("ops", ops), except = this)
+    override suspend fun requestPermission(name: String) = host.requestPermission(app, name)
+    override suspend fun androidPermissions(perms: Array<String>) = host.androidPermissions(perms)
+    override suspend fun pickFiles(accept: String, multiple: Boolean) = host.pickFiles(accept, multiple)
+    override suspend fun pickFolder(title: String) = host.pickFolder(title)
+    override suspend fun pickDate(value: String, title: String) = host.pickDate(value, title)
+    override suspend fun pickTime(value: String) = host.pickTime(value)
+
+    override fun toast(text: String, long: Boolean) = host.toast(text, long)
+    override fun setStatusBar(color: String) = host.setStatusBar(color)
+    override fun push(path: String) = host.push(path)
+    override fun closePage() = host.closePage()
+    override fun closeApp() = host.closeApp()
+    override fun showConsole() = host.showConsole()
+    override fun startActivity(intent: Intent) = host.startActivity(intent)
+    override fun shareFile(file: File, type: String) = MiniAppPackages.share(host.context, file, type)
+    override fun launchMiniApp(appId: String) = MiniAppActivity.launch(host.context, appId)
+
+    override suspend fun showAlert(title: String, message: String, ok: String) {
+        host.showDialog(NativeDialog.Alert(title, message, ok))
     }
 
-    /**
-     * AntiGem.intent.send: the user picks which app gets it (mini apps that declared they accept it, or Android's
-     * own share sheet). A file goes along as a one-day read grant for that file only.
-     */
-    private suspend fun sendIntent(p: JSONObject): Any? {
-        val action = p.optString("action").ifBlank { "share" }.take(40)
-        val file = p.optString("path").takeIf { it.isNotBlank() }?.let { path ->
-            withContext(Dispatchers.IO) { MiniAppPermissions.resolve(ctx, app, path, MiniAppPermissions.Need.READ) }
-                .also { if (!it.isFile) throw MiniAppError("NotFoundError", "No such file: $path") }
-        }
-        val url = p.optString("url").takeIf { it.isNotBlank() }
-        val text = p.optString("text").takeIf { it.isNotBlank() }
-        val type = p.optString("type").ifBlank { file?.let { MiniAppNet.guessMime(it.name) } ?: if (url != null) "text/uri-list" else "text/plain" }
-        val targets = withContext(Dispatchers.IO) { MiniAppIntents.targets(ctx, action, type) }.filter { it.id != app.id }
-        val android = action in setOf("share", "view", "open") && (file != null || text != null || url != null)
-        val items = targets.map { NativeDialog.SheetItem(it.id, it.name, if (it.signed) "▣" else "◇", false) } +
-            (if (android) listOf(NativeDialog.SheetItem("__android__", L.miniapps.miniApp.otherApps, "📤", false)) else emptyList())
-        if (items.isEmpty()) throw MiniAppError("NotFoundError", "No app accepts \"$action\" for $type")
-        val title = when (action) { "share" -> L.miniapps.miniApp.shareWith; "open", "view" -> L.miniapps.miniApp.openWith; "edit" -> L.miniapps.miniApp.editWith; else -> L.miniapps.miniApp.actionWith(action.replaceFirstChar { it.uppercase() }) }
-        val pick = host.showDialog(NativeDialog.Sheet(title, items)) as? String ?: return JSONObject.NULL
-        if (pick == "__android__") {
-            when {
-                file != null -> ai.antigem.ui.miniapps.MiniAppPackages.share(host.context, file, type)
-                action != "share" && url != null -> openUrl(url)
-                else -> host.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, listOfNotNull(text, url).joinToString("\n")).putExtra(Intent.EXTRA_SUBJECT, p.optString("title")), title))
-            }
-            return JSONObject().put("to", "android")
-        }
-        val target = targets.first { it.id == pick }
-        val intent = JSONObject().put("action", action).put("type", type)
-            .put("from", JSONObject().put("id", app.id).put("name", app.name).put("signed", app.signed))
-        text?.let { intent.put("text", it) }; url?.let { intent.put("url", it) }
-        p.optString("title").takeIf { it.isNotBlank() }?.let { intent.put("title", it) }
-        p.optJSONObject("data")?.let { intent.put("data", it) }
-        if (file != null) { MiniAppPermissions.grantFile(ctx, target, file); intent.put("path", file.path) }
-        MiniAppRuntime.deliverIntent(target.id, intent)
-        MiniAppActivity.launch(host.context, target.id)
-        return JSONObject().put("to", target.id)
-    }
+    override suspend fun showConfirm(title: String, message: String, ok: String, cancel: String, destructive: Boolean): Boolean =
+        host.showDialog(NativeDialog.Confirm(title, message, ok, cancel, destructive)) == true
 
-    /** Items for the native viewer: paths are permission-checked like AntiGem.fs, URLs like the network layer. */
-    private fun mediaItems(a: JSONArray): List<MediaItem> = (0 until minOf(a.length(), 5000)).mapNotNull { i ->
-        val o = a.opt(i)
-        val src = (if (o is JSONObject) o.optString("src") else o?.toString()).orEmpty().trim()
-        if (src.isEmpty()) return@mapNotNull null
-        val type = (o as? JSONObject)?.optString("type").orEmpty()
-        val title = (o as? JSONObject)?.optString("title").orEmpty().ifBlank { src.substringAfterLast('/').substringBefore('?') }
-        val video = type == "video" || type != "image" && MiniAppNet.guessMime(src.substringBefore('?')).startsWith("video/")
-        when {
-            src.startsWith("https://") || src.startsWith("http://") -> {
-                val url = src.toHttpUrlOrNull() ?: return@mapNotNull null
-                MiniAppPermissions.checkNetwork(ctx, app, url.host, url.port)?.let { throw MiniAppError("NotAllowedError", "$src: $it") }
-                // the native viewer loads it itself: a name that points to this phone needs the localhost permission too
-                val local = runCatching { java.net.InetAddress.getAllByName(url.host).any { MiniAppNet.isLocalAddress(it) } }.getOrDefault(false)
-                if (local) MiniAppPermissions.checkLoopback(ctx, app, url.port)?.let { throw MiniAppError("NotAllowedError", "$src: $it") }
-                MediaItem(null, src, video, title)
-            }
-            src == "data" || src.startsWith("data/") || src.startsWith("app:") || src.startsWith("~/") || src.startsWith("/") ->
-                MediaItem(MiniAppPermissions.resolve(ctx, app, src, MiniAppPermissions.Need.READ), null, video, title)
-            else -> {
-                // a file of the app itself (for an installed app, only the one that was signed)
-                val root = app.folder.canonicalFile
-                val f = File(root, src).canonicalFile
-                if (!f.path.startsWith(root.path + File.separator)) throw MiniAppError("NotAllowedError", "$src is outside the app")
-                if (app.signed && !ai.antigem.data.miniapps.MiniAppInstaller.isIntact(ctx, app, f.path.removePrefix(root.path + File.separator), f))
-                    throw MiniAppError("SecurityError", "$src doesn't match the app's signature")
-                MediaItem(f, null, video, title)
-            }
-        }
-    }
+    override suspend fun showPrompt(title: String, message: String, value: String, placeholder: String, ok: String, cancel: String): Any? =
+        host.showDialog(NativeDialog.Prompt(title, message, value, placeholder, ok, cancel))
 
-    /** AntiGem.fs.pickFolder: the user chooses a folder in AntiGem's file explorer; the app gets the manifest's "pick" access to it. */
-    private suspend fun pickFolder(): Any? {
-        val access = app.storagePick ?: throw MiniAppError("NotAllowedError", "The manifest doesn't allow picking folders (permissions.storage.pick)")
-        val folder = host.pickFolder(L.miniapps.miniApp.chooseAFolderForName(app.name)) ?: return JSONObject.NULL
-        if (!folder.isDirectory) throw MiniAppError("NotFoundError", "Not a folder: ${folder.path}")
-        if (MiniAppPermissions.isProtected(ctx, folder)) throw MiniAppError("NotAllowedError", "${folder.path} is protected")
-        // a whole storage root or home: the typed confirmation, as for "all files"
-        if (MiniAppPermissions.isBroadFolder(ctx, folder) && host.showDialog(NativeDialog.TypedConfirm(app, "picked:${folder.path}")) != true)
-            throw MiniAppError("NotAllowedError", "Access to ${folder.path} was not confirmed")
-        MiniAppPermissions.addPickedFolder(ctx, app, folder)
-        pushPermissions()
-        return JSONObject().put("path", folder.path).put("access", access)
-    }
+    override suspend fun showSheet(title: String, items: List<MiniAppSheetItem>): Any? =
+        host.showDialog(NativeDialog.Sheet(title, items.map { NativeDialog.SheetItem(it.id, it.label, it.icon, it.destructive) }))
 
-    private fun cookieUrl(p: JSONObject): okhttp3.HttpUrl? = p.optString("url").takeIf { it.isNotBlank() }?.let { u ->
-        val url = u.toHttpUrlOrNull() ?: throw MiniAppError("TypeError", "Invalid URL: $u")
-        MiniAppPermissions.checkNetwork(ctx, app, url.host, url.port)?.let { throw MiniAppError("NotAllowedError", "Cookies for ${url.host}: $it") }
-        url
-    }
+    override suspend fun showMediaViewer(items: List<MiniAppMediaItem>, index: Int): Int? =
+        host.showDialog(NativeDialog.MediaViewer(items.map { MediaItem(it.file, it.url, it.video, it.title) }, index)) as? Int
 
-    private fun cookies(m: String, p: JSONObject): Any? {
-        val jar = MiniAppNet.cookies(ctx, app.id)
-        val url = cookieUrl(p)
-        val now = System.currentTimeMillis()
-        fun expiry(): Long = when {
-            p.has("maxAge") -> now + p.optLong("maxAge") * 1000
-            p.has("expires") -> when (val e = p.opt("expires")) {
-                is Number -> e.toLong()
-                // a Date that arrived as text (e.g. from a worker), or an ISO / HTTP date
-                else -> e.toString().trim().let { t -> t.toLongOrNull() ?: parseDate(t) }
-                    ?: throw MiniAppError("TypeError", "\"expires\" must be a Date or epoch ms (got $e)")
-            }
-            else -> now + MiniAppCookies.DEFAULT_DAYS * 86_400_000L
-        }
-        return when (m) {
-            "cookies.list" -> jar.toJson(if (url != null) jar.forRequest(url) else jar.all())
-            "cookies.set" -> {
-                url ?: throw MiniAppError("TypeError", "\"url\" is required")
-                val b = runCatching {
-                    okhttp3.Cookie.Builder().name(p.getString("name")).value(p.optString("value")).path(p.optString("path").ifBlank { "/" }).expiresAt(expiry())
-                }.getOrElse { throw MiniAppError("TypeError", "Bad cookie: ${it.message}") }
-                val domain = p.optString("domain").trimStart('.')
-                if (domain.isNotEmpty()) {
-                    if (url.host != domain && !url.host.endsWith(".$domain")) throw MiniAppError("NotAllowedError", "$domain doesn't match ${url.host}")
-                    b.domain(domain)
-                } else b.hostOnlyDomain(url.host)
-                if (p.optBoolean("secure")) b.secure()
-                if (p.optBoolean("httpOnly")) b.httpOnly()
-                val c = b.build()
-                jar.save(listOf(c)); jar.toJson(listOf(c)).optJSONObject(0)
-            }
-            "cookies.import" -> {
-                // a "Cookie:" header copied from a browser: "a=1; b=2"
-                url ?: throw MiniAppError("TypeError", "\"url\" is required")
-                val until = now + (if (p.has("days")) p.optLong("days") else MiniAppCookies.DEFAULT_DAYS.toLong()) * 86_400_000L
-                val list = p.optString("header").removePrefix("Cookie:").split(';').mapNotNull { part ->
-                    val k = part.substringBefore('=').trim(); val v = part.substringAfter('=', "").trim()
-                    if (k.isEmpty()) null else runCatching { okhttp3.Cookie.Builder().name(k).value(v).hostOnlyDomain(url.host).path("/").expiresAt(until).build() }.getOrNull()
-                }
-                jar.save(list); list.size
-            }
-            "cookies.delete" -> jar.delete(url?.host, p.optString("name").ifBlank { null }, p.optString("path").ifBlank { null })
-            else -> jar.delete(url?.host, null)
-        }
-    }
+    override suspend fun showMcpCall(server: String, tool: String, description: String, args: String): Any? =
+        host.showDialog(NativeDialog.McpCall(app, server, tool, description, args))
 
-    /** Each server's tools, once per page: the checks need their names and read-only hints. */
-    private val mcpTools = HashMap<String, JSONArray>()
-
-    private suspend fun mcpRaw(server: String, list: Boolean, tool: String = "", args: JSONObject = JSONObject()): Any? {
-        val req = JSONObject().put("jsonrpc", "2.0").put("id", 1)
-            .put("method", if (list) "tools/list" else "tools/call")
-            .put("params", if (list) JSONObject() else JSONObject().put("name", tool).put("arguments", args))
-        val res = withContext(Dispatchers.IO) { ai.antigem.data.remote.AndroidLocalBridgeServer.instance.callMcpInProcess(ctx, server, req) }
-            ?: throw MiniAppError("NotFoundError", "No MCP server named $server")
-        res.optJSONObject("error")?.let { throw MiniAppError("OperationError", it.optString("message")) }
-        val result = res.optJSONObject("result") ?: JSONObject()
-        return if (list) result.optJSONArray("tools") ?: JSONArray() else result
-    }
-
-    /**
-     * AntiGem.mcp: only what the manifest declared and the user allowed (the whole server, its read-only tools, or
-     * single tools), and, where asked for, the user's OK before each call.
-     */
-    private suspend fun mcp(m: String, p: JSONObject): Any? {
-        val server = p.optString("server").trim()
-        if (server in MiniAppMcpAccess.BLOCKED) throw MiniAppError("NotAllowedError", "$server can't be used by mini apps")
-        if (!MiniAppMcpAccess.declaresServer(app, server)) throw MiniAppError("NotAllowedError", "\"$server\" isn't in the manifest's mcp permissions")
-        val all = mcpTools[server] ?: (mcpRaw(server, list = true) as? JSONArray ?: JSONArray()).also { mcpTools[server] = it }
-        if (m == "mcp.list") return MiniAppMcpAccess.allowedTools(ctx, app, server, all)
-        val tool = p.optString("tool").trim()
-        val def = (0 until all.length()).mapNotNull { all.optJSONObject(it) }.firstOrNull { it.optString("name") == tool }
-            ?: throw MiniAppError("NotFoundError", "$server has no tool \"$tool\"")
-        val perm = MiniAppMcpAccess.permissionFor(app, server, tool)
-            ?: throw MiniAppError("NotAllowedError", "\"$tool\" of $server isn't in the manifest (declare it: \"mcp\": {\"$server\": [\"$tool\"]})")
-        var state = MiniAppPermissions.state(ctx, app, perm)
-        if (state == MiniAppPermissions.State.PROMPT) state = host.requestPermission(app, perm)
-        if (state != MiniAppPermissions.State.GRANTED) throw MiniAppError("NotAllowedError", "\"$perm\" permission is ${state.js}")
-        if (!MiniAppMcpAccess.allows(ctx, app, server, def)) throw MiniAppError("NotAllowedError", "$tool changes things: ${app.name} may only use $server's read-only tools")
-        val args = p.optJSONObject("args") ?: JSONObject()
-        if (MiniAppMcpAccess.asks(ctx, app, server, tool)) {
-            val answer = runCatching { host.showDialog(NativeDialog.McpCall(app, server, tool, def.optString("description"), args.toString(2))) }
-                .getOrElse { throw MiniAppError("NotAllowedError", "$tool needs your OK before each call, which a background task can't ask for (App info → Ask before each call)") }
-            when (answer) {
-                "always" -> MiniAppMcpAccess.allowAlways(ctx, app, server, tool)
-                "once" -> {}
-                else -> throw MiniAppError("NotAllowedError", "The user didn't allow $tool")
-            }
-        }
-        return mcpRaw(server, list = false, tool = tool, args = args)
-    }
-
-    private fun haptic(kind: String) {
-        val c = when (kind) {
-            "medium" -> HapticFeedbackConstants.VIRTUAL_KEY
-            "heavy" -> HapticFeedbackConstants.LONG_PRESS
-            "selection" -> HapticFeedbackConstants.CLOCK_TICK
-            "success" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
-            "warning", "error" -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
-            else -> HapticFeedbackConstants.KEYBOARD_TAP
-        }
-        webView.performHapticFeedback(c)
-    }
-
-    private fun share(p: JSONObject) {
-        val text = listOf(p.optString("text"), p.optString("url")).filter { it.isNotBlank() }.joinToString("\n")
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        p.optString("title").takeIf { it.isNotBlank() }?.let { send.putExtra(Intent.EXTRA_SUBJECT, it) }
-        host.startActivity(Intent.createChooser(send, p.optString("title").ifBlank { null }))
-    }
-
-    private fun clipboard() = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-
-    /** Opening a link hands data to the outside world: apps without the network permission ask the user first. */
-    private suspend fun openUrl(url: String) {
-        val uri = Uri.parse(url)
-        if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto", "tel")) throw MiniAppError("TypeError", "Only http(s), mailto and tel links")
-        if (!MiniAppPermissions.isGranted(ctx, app, "network")) {
-            val ok = host.showDialog(NativeDialog.Confirm(L.miniapps.miniApp.openLink, L.miniapps.miniApp.nameWantsToOpenUrl(app.name, url), L.common.open, L.common.cancel, false)) == true
-            if (!ok) throw MiniAppError("NotAllowedError", "The user did not open the link")
-        }
-        host.startActivity(Intent(Intent.ACTION_VIEW, uri))
-    }
+    override suspend fun typedConfirm(name: String): Boolean = host.showDialog(NativeDialog.TypedConfirm(app, name)) == true
 
     // ---------------------------------------------------------------- clients
 
@@ -839,7 +521,7 @@ class MiniAppPage(private val host: MiniAppHost, app: MiniApp, override val path
             if (u.scheme == "https" && u.host == app.host) return false
             // leaving the app: only a tap on a link may do it, and it opens outside
             if (request.isForMainFrame && request.hasGesture()) {
-                scope.launch { runCatching { openUrl(u.toString()) }.onFailure { log("warn", "Did not open $u: ${it.message}") } }
+                scope.launch { runCatching { MiniAppNativeApi.openUrl(this@MiniAppPage, u.toString()) }.onFailure { log("warn", "Did not open $u: ${it.message}") } }
             } else log("warn", "Blocked navigation to $u")
             return true
         }
