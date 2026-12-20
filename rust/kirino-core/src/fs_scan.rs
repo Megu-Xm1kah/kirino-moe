@@ -70,6 +70,10 @@ pub fn modified_ms(metadata: &fs::Metadata) -> i64 {
 
 /// Lists one directory: ignored folders are skipped, directories come first, then by name (case-insensitive),
 /// at most `max_entries` entries. Errors (missing directory, permission denied) are returned, not panicked.
+///
+/// Symlinks are reported as links, never as their targets: the directory entry's metadata does not follow
+/// them, so a link to a folder has `is_dir = false` and the link's own size and mtime. `ExplorerSource.kt`
+/// detects symlinks itself and falls back to `File` metadata (which follows them) for those entries.
 pub fn list_dir(path: &Path, max_entries: usize) -> std::io::Result<Vec<Entry>> {
     let cap = max_entries.min(MAX_ENTRIES);
     let mut entries = Vec::new();
@@ -113,7 +117,8 @@ fn sort_entries(entries: &mut [Entry]) {
 }
 
 /// Walks `root` recursively, skipping ignored folders, at most `max_entries` entries.
-/// Symbolic links are not followed. Unreadable entries are skipped.
+/// Symbolic links are not followed (the root included) and a link is reported as a link: `is_dir = false`
+/// with its own size, so a link cycle cannot recurse. Unreadable entries are skipped.
 pub fn walk(root: &Path, max_entries: usize) -> Vec<Entry> {
     let cap = max_entries.min(MAX_ENTRIES);
     let mut entries = Vec::new();
@@ -375,6 +380,19 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(walk(&link, 100).is_empty());
         fs::remove_dir_all(link.parent().unwrap()).unwrap();
+        fs::remove_dir_all(target).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_dir_reports_a_symlink_as_a_link() {
+        let dir = temp_dir("listlink");
+        let target = temp_dir("listlink-target");
+        std::os::unix::fs::symlink(&target, dir.join("link")).unwrap();
+        let entries = list_dir(&dir, 100).unwrap();
+        let link = entries.iter().find(|entry| entry.name == "link").unwrap();
+        assert!(!link.is_dir);
+        fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(target).unwrap();
     }
 

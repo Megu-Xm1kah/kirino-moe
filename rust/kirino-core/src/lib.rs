@@ -48,6 +48,24 @@ use std::ptr;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+/// Upper bound on a text payload, in UTF-16 units, copied into Rust for parsing or highlighting.
+/// Larger inputs return null and the Kotlin implementation handles them: a failed native allocation
+/// aborts the process instead of unwinding, so the copy must stay bounded. A UTF-16 unit is at most
+/// 3 UTF-8 bytes, so the Rust string stays below 12 MiB.
+const MAX_TEXT_CHARS: usize = 4 * 1024 * 1024;
+
+/// Whether the JVM string fits [`MAX_TEXT_CHARS`], read without copying it into Rust.
+fn text_fits(env: &mut JNIEnv<'_>, input: &JString<'_>) -> bool {
+    match env.call_method(input, "length", "()I", &[]) {
+        Ok(length) => length
+            .i()
+            .ok()
+            .and_then(|length| usize::try_from(length).ok())
+            .is_some_and(|length| length <= MAX_TEXT_CHARS),
+        Err(_) => false,
+    }
+}
+
 /// `NativeMarkdown.nativeParseBlocks(input: String): ByteArray?`
 ///
 /// Parses and encodes the blocks. Any failure (bad input, a panic, an allocation error in the JNI copy) returns
@@ -60,6 +78,9 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeMarkdown_nativePars
 ) -> jbyteArray {
     // A panic must never unwind into the JVM: catch it and report null.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        if !text_fits(&mut env, &input) {
+            return ptr::null_mut();
+        }
         let text: String = match env.get_string(&input) {
             Ok(text) => text.into(),
             Err(_) => return ptr::null_mut(),
@@ -79,6 +100,9 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeMarkdown_nativePars
     input: JString<'_>,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        if !text_fits(&mut env, &input) {
+            return ptr::null_mut();
+        }
         let text: String = match env.get_string(&input) {
             Ok(text) => text.into(),
             Err(_) => return ptr::null_mut(),
@@ -92,6 +116,9 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeMarkdown_nativePars
 // ---------------------------------------------------------------------------------------------------------------
 // The syntax highlighter's handles: one incremental engine per open editor, created by Kotlin and destroyed by it
 // ---------------------------------------------------------------------------------------------------------------
+
+/// How many highlighter engines may exist at once; the Kotlin LRU keeps at most this many sessions.
+const MAX_HIGHLIGHT_HANDLES: usize = 8;
 
 fn highlighters() -> &'static Mutex<HashMap<i64, highlight::Highlighter>> {
     static HIGHLIGHTERS: OnceLock<Mutex<HashMap<i64, highlight::Highlighter>>> = OnceLock::new();
@@ -119,8 +146,12 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeHighlight_nativeCre
             Ok(text) => text.into(),
             Err(_) => return 0,
         };
+        let mut engines = lock_highlighters();
+        if engines.len() >= MAX_HIGHLIGHT_HANDLES {
+            return 0;
+        }
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-        lock_highlighters().insert(handle, highlight::Highlighter::new(&ext));
+        engines.insert(handle, highlight::Highlighter::new(&ext));
         handle
     }));
     outcome.unwrap_or(0)
@@ -135,6 +166,9 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeHighlight_nativeUpd
     text: JString<'_>,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        if !text_fits(&mut env, &text) {
+            return ptr::null_mut();
+        }
         let text: String = match env.get_string(&text) {
             Ok(text) => text.into(),
             Err(_) => return ptr::null_mut(),
@@ -833,6 +867,11 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeHa
     input: JByteArray<'_>,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        // the same ceiling as a checkpoint: refuse before copying the array into Rust
+        match env.get_array_length(&input) {
+            Ok(length) if length >= 0 && length as usize <= checkpoint::MAX_DECOMPRESSED => {}
+            _ => return ptr::null_mut(),
+        }
         let bytes = match env.convert_byte_array(&input) {
             Ok(bytes) => bytes,
             Err(_) => return ptr::null_mut(),
@@ -891,6 +930,11 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeCo
     input: JByteArray<'_>,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        // compress rejects this size anyway: refuse before copying the array into Rust
+        match env.get_array_length(&input) {
+            Ok(length) if length >= 0 && length as usize <= checkpoint::MAX_DECOMPRESSED => {}
+            _ => return ptr::null_mut(),
+        }
         let bytes = match env.convert_byte_array(&input) {
             Ok(bytes) => bytes,
             Err(_) => return ptr::null_mut(),
@@ -912,6 +956,13 @@ pub extern "system" fn Java_ai_antigem_data_nativecore_NativeCheckpoint_nativeDe
     max_size: jint,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        // a block that decompresses to at most MAX_DECOMPRESSED bytes is at most this long
+        let input_cap = checkpoint::HEADER_LEN
+            + lz4_flex::block::get_maximum_output_size(checkpoint::MAX_DECOMPRESSED);
+        match env.get_array_length(&input) {
+            Ok(length) if length >= 0 && length as usize <= input_cap => {}
+            _ => return ptr::null_mut(),
+        }
         let bytes = match env.convert_byte_array(&input) {
             Ok(bytes) => bytes,
             Err(_) => return ptr::null_mut(),

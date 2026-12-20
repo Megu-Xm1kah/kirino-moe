@@ -43,11 +43,15 @@ object NativeHighlight {
     @JvmStatic
     private external fun nativeDestroy(handle: Long)
 
-    private class Session(val ext: String, var handle: Long) : AutoCloseable {
+    private class Session(val ext: String, @Volatile var handle: Long) : AutoCloseable {
         override fun close() {
-            val h = handle
-            handle = 0L
-            if (h != 0L) runCatching { nativeDestroy(h) }
+            // The session monitor also guards nativeUpdate: an eviction can never destroy the engine
+            // between a caller's handle read and its use.
+            synchronized(this) {
+                val h = handle
+                handle = 0L
+                if (h != 0L) runCatching { nativeDestroy(h) }
+            }
         }
     }
 

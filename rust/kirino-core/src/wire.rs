@@ -134,12 +134,15 @@ fn tool_kind_from(code: u8) -> Option<ToolRefKind> {
 
 struct Writer {
     buf: Vec<u8>,
+    /// Set when a length does not fit its `u32` prefix; [`encode_blocks`] then returns no payload.
+    overflowed: bool,
 }
 
 impl Writer {
     fn new() -> Self {
         Writer {
             buf: Vec::with_capacity(256),
+            overflowed: false,
         }
     }
 
@@ -164,8 +167,14 @@ impl Writer {
     }
 
     fn string(&mut self, value: &str) {
-        self.u32(value.len() as u32);
-        self.buf.extend_from_slice(value.as_bytes());
+        match u32::try_from(value.len()) {
+            Ok(len) => {
+                self.u32(len);
+                self.buf.extend_from_slice(value.as_bytes());
+            }
+            // never truncate a length prefix: the payload would decode as a different string
+            Err(_) => self.overflowed = true,
+        }
     }
 
     fn opt_string(&mut self, value: Option<&str>) {
@@ -362,6 +371,11 @@ pub fn encode_blocks(blocks: &[RawBlock]) -> Vec<u8> {
     writer.u32(blocks.len() as u32);
     for block in blocks {
         encode_block(&mut writer, block);
+    }
+    // A string above 4 GiB cannot be length-prefixed: return no payload (the decoder rejects it) rather
+    // than a stream with a truncated length.
+    if writer.overflowed {
+        return Vec::new();
     }
     writer.buf
 }

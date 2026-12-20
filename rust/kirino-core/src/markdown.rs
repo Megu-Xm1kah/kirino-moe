@@ -14,9 +14,12 @@ use std::sync::OnceLock;
 // Regexes (the Kotlin ones, translated: Java's \s and \d are ASCII, so @W@ / @D@ stand for those classes)
 // ---------------------------------------------------------------------------------------------------------------
 
-const JWS: &str = r"\s";
-const JWC: &str = r"\s";
-const JD: &str = r"\d";
+// Java's \s and \d are ASCII without UNICODE_CHARACTER_CLASS, so Unicode matching is disabled here:
+// NBSP and non-ASCII digits must classify exactly like MarkdownContent.kt. @WC@ lands inside a character
+// class, where a (?-u:...) group is not allowed, so it is the explicit ASCII whitespace set instead.
+const JWS: &str = r"(?-u:\s)";
+const JWC: &str = r" \t\n\x0B\x0C\r";
+const JD: &str = r"(?-u:\d)";
 
 /// `<details>` trailing text is parsed recursively; a line of hundreds of tags would exhaust the stack.
 const MAX_DETAILS_DEPTH: usize = 32;
@@ -28,7 +31,9 @@ fn rx(pattern: &str) -> Regex {
         .replace("@WC@", JWC)
         .replace("@W@", JWS)
         .replace("@D@", JD);
-    Regex::new(&pattern).unwrap_or_else(|e| panic!("bad regex {pattern}: {e}"))
+    // A bad static pattern is a programming error, but it must not abort the process (and a panic inside the
+    // OnceLock would repeat on every call): fall back to a regex that never matches.
+    Regex::new(&pattern).unwrap_or_else(|_| Regex::new(r"[^\s\S]").expect("fallback regex is valid"))
 }
 
 macro_rules! lazy_re {
@@ -115,8 +120,8 @@ lazy_re!(numbered_line, r"^@D@+\.@W@+.*");
 lazy_re!(numbered_parts, r"^(@D@+\.)@W@+(.*)");
 
 // Footnotes and details.
-lazy_re!(footnote_def, r"^\[\^([^\]@W@]+)\]:@W@?(.*)$");
-lazy_re!(footnote_ref, r"\[\^([^\]@W@]+)\]");
+lazy_re!(footnote_def, r"^\[\^([^\]@WC@]+)\]:@W@?(.*)$");
+lazy_re!(footnote_ref, r"\[\^([^\]@WC@]+)\]");
 lazy_re!(details_open_tag, r"(?i)^@W@*<details(@W@[^>]*)?>");
 lazy_re!(details_tag, r"(?i)<(/?)details(@W@[^>]*)?>");
 lazy_re!(details_open_attr, r"(?i)(^|@W@)open(@W@|=|$)");
@@ -571,8 +576,10 @@ fn original_offset(map: &[(usize, usize)], masked_offset: usize) -> usize {
 }
 
 /// The `<details>` block opening at `lines[start]`, the line after it and text that followed `</details>`.
-pub fn parse_details_at(lines: &[&str], start: usize) -> DetailsParse {
-    let open = details_open_tag().captures(lines[start]);
+/// None when `start` is past the end of `lines`.
+pub fn parse_details_at(lines: &[&str], start: usize) -> Option<DetailsParse> {
+    let first = lines.get(start)?;
+    let open = details_open_tag().captures(first);
     let default_open = open
         .as_ref()
         .and_then(|c| c.get(1))
@@ -584,8 +591,8 @@ pub fn parse_details_at(lines: &[&str], start: usize) -> DetailsParse {
     let mut trailing = String::new();
     let mut i = start;
     let mut segment = match open {
-        Some(c) => lines[start][c.get(0).unwrap().end()..].to_string(),
-        None => lines[start].to_string(),
+        Some(c) => first[c.get(0).unwrap().end()..].to_string(),
+        None => first.to_string(),
     };
     loop {
         let fence = fence_length(&segment);
@@ -649,7 +656,7 @@ pub fn parse_details_at(lines: &[&str], start: usize) -> DetailsParse {
     } else {
         summary.to_string()
     };
-    DetailsParse {
+    Some(DetailsParse {
         block: RawBlock::Details {
             summary,
             body: ktrim(&body).to_string(),
@@ -657,7 +664,7 @@ pub fn parse_details_at(lines: &[&str], start: usize) -> DetailsParse {
         },
         next: i,
         trailing,
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1266,7 +1273,10 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
 
         // <details> and <summary> collapsible sections (nested ones stay in the body)
         if details_open_tag().is_match(line) {
-            let details = parse_details_at(&lines, i);
+            let Some(details) = parse_details_at(&lines, i) else {
+                i += 1;
+                continue;
+            };
             result.push(details.block);
             i = details.next;
             if !is_kblank(&details.trailing) {
@@ -2385,28 +2395,34 @@ mod tests {
     }
 
     #[test]
-    fn unicode_digits_and_whitespace_match_android_pattern() {
-        // Android's ICU-backed java.util.regex treats \d and \s as Unicode classes.
-        assert_eq!(
-            parse("١. Item"),
-            vec![RawBlock::Numbered {
-                number: "١.".into(),
-                text: "Item".into()
-            }]
-        );
+    fn digits_and_whitespace_are_ascii_like_java() {
+        // java.util.regex without UNICODE_CHARACTER_CLASS: \d is [0-9] and \s is ASCII whitespace.
+        assert_eq!(parse("١. Item"), vec![RawBlock::Paragraph("١. Item".into())]);
         assert_eq!(
             parse("1.\u{00A0}Item"),
-            vec![RawBlock::Numbered {
-                number: "1.".into(),
-                text: "Item".into()
-            }]
+            vec![RawBlock::Paragraph("1.\u{00A0}Item".into())]
         );
         assert_eq!(
             parse("#\u{00A0}Title"),
-            vec![RawBlock::Header {
-                level: 1,
-                text: "Title".into()
+            vec![RawBlock::Paragraph("#\u{00A0}Title".into())]
+        );
+        assert_eq!(
+            parse("- [x]\u{00A0}done"),
+            vec![RawBlock::Bullet {
+                indent: 0,
+                text: "[x]\u{00A0}done".into()
             }]
         );
+    }
+
+    #[test]
+    fn details_at_out_of_bounds_is_none() {
+        assert!(parse_details_at(&[], 0).is_none());
+        assert!(parse_details_at(&["<details>"], 1).is_none());
+    }
+
+    #[test]
+    fn a_bad_static_regex_falls_back_to_never_matching() {
+        assert!(!rx("(").is_match("anything ( at all"));
     }
 }

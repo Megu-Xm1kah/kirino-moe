@@ -84,9 +84,10 @@ struct RawSpan {
 /// Tokenizes inline Markdown, returning UTF-16 spans in source order (non-overlapping).
 pub fn tokenize_inline(text: &str) -> Vec<InlineSpan> {
     let mut raw = Vec::new();
+    let links = markdown_links(text);
     let mut i = 0;
     while i < text.len() {
-        match match_at(text, i) {
+        match match_at(text, i, &links) {
             Some((kind, end)) => {
                 raw.push(RawSpan {
                     kind,
@@ -209,23 +210,41 @@ fn valid_link_url(url: &str) -> bool {
 }
 
 /// `\[(.*?)\]\((url)\)`: the first `](` whose URL is valid (the non-greedy title can expand to a later one).
-fn match_markdown_link(text: &str, start: usize) -> Option<usize> {
+fn match_markdown_link(text: &str, start: usize, links: &[(usize, usize)]) -> Option<usize> {
     if text.as_bytes()[start] != b'[' {
         return None;
     }
-    let mut search = start + 1;
+    // (close bracket, end after the paren) for every candidate with a valid URL, in text order.
+    let first = links.partition_point(|&(close, _)| close < start + 1);
+    links.get(first).map(|&(_, end)| end)
+}
+
+/// The `](` candidates of [text] whose URL passes [`valid_link_url`], as `(close bracket, end offset)`.
+/// Built once per tokenize call: rescanning the rest of the text at every `[` was quadratic.
+fn markdown_links(text: &str) -> Vec<(usize, usize)> {
+    let mut links = Vec::new();
+    let bytes = text.as_bytes();
+    let mut search = 0;
+    // The first ')' after a candidate is also the first one after every later candidate: sweep once.
+    let mut paren = 0;
     while let Some(rel) = text[search..].find("](") {
         let close = search + rel;
         let url_start = close + 2;
-        if let Some(paren) = text[url_start..].find(')') {
-            let url_end = url_start + paren;
-            if valid_link_url(&text[url_start..url_end]) {
-                return Some(url_end + 1);
-            }
+        if paren < url_start {
+            paren = url_start;
+        }
+        while paren < bytes.len() && bytes[paren] != b')' {
+            paren += 1;
+        }
+        if paren >= bytes.len() {
+            break;
+        }
+        if valid_link_url(&text[url_start..paren]) {
+            links.push((close, paren + 1));
         }
         search = close + 2;
     }
-    None
+    links
 }
 
 /// `<a\s+href=["'](url)["']\s*>(.*?)</a>`.
@@ -472,9 +491,9 @@ fn match_tilde(text: &str, start: usize) -> Option<usize> {
 }
 
 /// Tries the pattern's alternatives at [i], in their order.
-fn match_at(text: &str, i: usize) -> Option<(InlineKind, usize)> {
+fn match_at(text: &str, i: usize, links: &[(usize, usize)]) -> Option<(InlineKind, usize)> {
     match text.as_bytes()[i] {
-        b'[' => match_markdown_link(text, i).map(|end| (InlineKind::Link, end)),
+        b'[' => match_markdown_link(text, i, links).map(|end| (InlineKind::Link, end)),
         b'<' => match_html_link(text, i)
             .map(|end| (InlineKind::HtmlLink, end))
             .or_else(|| {
@@ -582,6 +601,17 @@ mod tests {
             kinds("<a href=\"https://e.com\">t</a>"),
             vec![(InlineKind::HtmlLink, 0, 29)]
         );
+    }
+
+    #[test]
+    fn a_link_skips_invalid_candidates_without_rescanning() {
+        // The first "](" has an invalid URL, so the title expands to the second one.
+        assert_eq!(
+            kinds("[a](not a url) [b](https://e.com)"),
+            vec![(InlineKind::Link, 0, 33)]
+        );
+        // A long run of unmatched "[" must stay linear (the scan used to restart at every "[").
+        assert!(kinds(&"[".repeat(100_000)).is_empty());
     }
 
     #[test]

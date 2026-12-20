@@ -10,7 +10,7 @@
 
 use std::fs;
 use std::io::{Error, ErrorKind, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
@@ -53,7 +53,8 @@ pub fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
 /// a walk error or more files than the cap is an error, never a hash of a partial tree.
 pub fn hash_directory(root: &Path, max_entries: usize) -> std::io::Result<[u8; 32]> {
     let cap = max_entries.min(MAX_ENTRIES);
-    let mut files: Vec<(String, u64)> = Vec::new();
+    // The real relative path (to open the file) next to the display string (stable manifest digest) and size.
+    let mut files: Vec<(PathBuf, String, u64)> = Vec::new();
     let walker = WalkDir::new(root)
         .follow_links(false)
         .follow_root_links(false)
@@ -77,22 +78,23 @@ pub fn hash_directory(root: &Path, max_entries: usize) -> std::io::Result<[u8; 3
         if files.len() >= cap {
             return Err(Error::new(ErrorKind::Other, "directory entry cap reached"));
         }
-        let relative = item
+        let path = item
             .path()
             .strip_prefix(root)
             .unwrap_or(item.path())
+            .to_path_buf();
+        let relative = path
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        files.push((relative, metadata.len()));
+        files.push((path, relative, metadata.len()));
     }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
     let mut hasher = blake3::Hasher::new();
-    for (relative, size) in &files {
-        let path = root.join(relative);
-        let content = hash_file(&path)?;
+    for (path, relative, size) in &files {
+        let content = hash_file(&root.join(path))?;
         hasher.update(&(relative.len() as u32).to_le_bytes());
         hasher.update(relative.as_bytes());
         hasher.update(&size.to_le_bytes());
@@ -238,6 +240,20 @@ mod tests {
         }
         fs::create_dir_all(&deep).unwrap();
         assert!(hash_directory(&dir, 1000).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn directory_manifest_hashes_non_utf8_names() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let dir = temp_dir("nonutf8");
+        let name = OsString::from_vec(b"bad-\xFF-name.txt".to_vec());
+        fs::write(dir.join(&name), b"content").unwrap();
+        // the lossy display path is not the real path: hashing succeeds only when the PathBuf is kept
+        let first = hash_directory(&dir, 100).unwrap();
+        assert_eq!(first, hash_directory(&dir, 100).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 
