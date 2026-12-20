@@ -835,24 +835,40 @@ func (m *HubManager) Start() error {
 	startTime := time.Now()
 	timeout := 5 * time.Minute
 
-	for time.Since(startTime) < timeout {
-		if !m.IsRunning() {
+	// exitError turns a hub exit seen during startup into its error; nil when it was our own Stop.
+	exitError := func(err error) error {
+		m.mu.Lock()
+		stopping := m.stopping
+		m.mu.Unlock()
+		if stopping {
 			return nil
 		}
+		if err == nil {
+			err = errors.New("process exited")
+		}
+		fmt.Printf("\r\033[K \033[31m[✗]\033[0m AGY Hub process terminated: %v\n", err)
+		m.dumpRecentLogs()
+		m.setStatus(HubStatusError, fmt.Sprintf("Process exited: %v", err))
+		return fmt.Errorf("agy hub process exited unexpectedly: %w", err)
+	}
 
+	for time.Since(startTime) < timeout {
 		select {
 		case err := <-processExited:
+			return exitError(err)
+		default:
+		}
+		if !m.IsRunning() {
+			// The supervisor clears isRunning and sets lastExitErr under m.mu before it
+			// queues the exit on processExited: read the error under the same lock so a
+			// hub that crashed during startup is not reported as success.
 			m.mu.Lock()
-			stopping := m.stopping
+			lastErr, stopping := m.lastExitErr, m.stopping
 			m.mu.Unlock()
-			if stopping {
+			if stopping || lastErr == "" || lastErr == "exited normally" {
 				return nil
 			}
-			fmt.Printf("\r\033[K \033[31m[✗]\033[0m AGY Hub process terminated: %v\n", err)
-			m.dumpRecentLogs()
-			m.setStatus(HubStatusError, fmt.Sprintf("Process exited: %v", err))
-			return fmt.Errorf("agy hub process exited unexpectedly: %w", err)
-		default:
+			return exitError(errors.New(lastErr))
 		}
 
 		if m.isHubReady() {

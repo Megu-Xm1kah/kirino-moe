@@ -819,14 +819,6 @@ func main() {
 		}
 	}
 
-	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server error: %v", err)
-		}
-	}()
-
-	fmt.Printf(" \033[32m🚀 antiGem IDE Server running at http://%s:%s\033[0m\n\n", cfg.Bind, cfg.Port)
-
 	// Determine if AGY Hub should be started
 	shouldStartHub := false
 	if !skipHub {
@@ -875,6 +867,16 @@ func main() {
 	if !skipHub {
 		hubMgr.StartContinuousMonitor()
 	}
+
+	// Everything the handlers read is wired now: serve after it, never before (a request
+	// arriving earlier would race with these assignments).
+	go func() {
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("Server error: %v", err)
+		}
+	}()
+
+	fmt.Printf(" \033[32m🚀 antiGem IDE Server running at http://%s:%s\033[0m\n\n", cfg.Bind, cfg.Port)
 
 	if shouldStartHub && hubMgr.StoppedByUser() {
 		fmt.Println(" \033[33m[!] AGY Hub was stopped by the user: staying stopped until Start.\033[0m")

@@ -88,6 +88,20 @@ func (c *client) send(f frame) {
 	}
 }
 
+// queueLocked is send for a caller that holds the session lock: it must never wait on a full
+// channel forever, because a writeLoop that already died would then wedge the whole session.
+func (c *client) queueLocked(f frame) bool {
+	select {
+	case c.out <- f:
+		return true
+	case <-c.done:
+		return false
+	case <-time.After(writeWait):
+		c.close()
+		return false
+	}
+}
+
 // Session is one shell.
 type Session struct {
 	ID      string
@@ -364,17 +378,31 @@ func WSHandler(w http.ResponseWriter, r *http.Request) {
 		"type": "ready", "id": s.ID, "pid": s.p.Pid(), "shell": s.Shell, "cwd": s.Cwd,
 		"created": created, "exited": s.exited, "exitCode": s.exitCode,
 	})
-	c.out <- frame{data: ready}
+	initial := []frame{{data: ready}}
 	if !created && len(s.buf) > 0 {
-		c.out <- frame{binary: true, data: append([]byte(nil), s.buf...)}
+		initial = append(initial, frame{binary: true, data: append([]byte(nil), s.buf...)})
 	}
 	if s.exited {
 		msg, _ := json.Marshal(map[string]any{"type": "exit", "code": s.exitCode})
-		c.out <- frame{data: msg}
+		initial = append(initial, frame{data: msg})
 	}
-	s.clients[c] = struct{}{}
+	// queued before the client joins s.clients, so the ready/replay/exit frames stay first
+	// (and queueLocked never blocks on the empty channel of a new client)
+	ok := true
+	for _, f := range initial {
+		if ok = c.queueLocked(f); !ok {
+			break
+		}
+	}
+	if ok {
+		s.clients[c] = struct{}{}
+	}
 	exited := s.exited
 	s.mu.Unlock()
+	if !ok {
+		c.close()
+		return
+	}
 	if !created && !exited {
 		// this page's size from now on
 		_ = s.p.Resize(cols, rows)
@@ -435,15 +463,30 @@ func writeLoop(c *client) {
 			}
 			if err := c.conn.WriteMessage(kind, f.data); err != nil {
 				c.close()
+				drain(c)
 				return
 			}
 		case <-ping.C:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				c.close()
+				drain(c)
 				return
 			}
 		case <-c.done:
+			drain(c)
+			return
+		}
+	}
+}
+
+// drain drops the frames still queued for a client that is gone, so nothing waits on a channel
+// nobody will read again.
+func drain(c *client) {
+	for {
+		select {
+		case <-c.out:
+		default:
 			return
 		}
 	}

@@ -57,16 +57,35 @@ func previewMessages(body []byte) []byte {
 	return out
 }
 
+// maxPreviewBody is the most a message list may weigh before the preview gives up: it is passed
+// through untouched instead of being read, decoded and re-encoded in memory.
+const maxPreviewBody = 16 << 20
+
+// readCloser pairs a reconstructed reader with the original body's Close.
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
 // previewResponse cuts a message list answer passing through the proxy (only a plain, successful JSON answer).
 func previewResponse(resp *http.Response) error {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
 		return nil
 	}
-	raw, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	if resp.ContentLength > maxPreviewBody {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxPreviewBody+1))
 	if err != nil {
+		resp.Body.Close()
 		return err
 	}
+	if len(raw) > maxPreviewBody {
+		// too big to preview: what was read plus the rest of the stream goes out untouched
+		resp.Body = readCloser{io.MultiReader(bytes.NewReader(raw), resp.Body), resp.Body}
+		return nil
+	}
+	resp.Body.Close()
 	out := previewMessages(raw)
 	resp.Body = io.NopCloser(bytes.NewReader(out))
 	resp.ContentLength = int64(len(out))

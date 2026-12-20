@@ -2,6 +2,8 @@ package opencode
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -41,5 +43,27 @@ func TestPreviewMessages(t *testing.T) {
 	}
 	if !messageListPath.MatchString("/session/ses_1/message") || messageListPath.MatchString("/session/ses_1/message/msg_1") {
 		t.Fatal("path match")
+	}
+}
+
+func TestPreviewResponsePassesHugeBodyThrough(t *testing.T) {
+	body := strings.Repeat("x", maxPreviewBody+10)
+	for _, contentLength := range []int64{int64(len(body)), -1} {
+		resp := &http.Response{
+			StatusCode:    http.StatusOK,
+			Header:        http.Header{},
+			Body:          io.NopCloser(strings.NewReader(body)),
+			ContentLength: contentLength,
+		}
+		if err := previewResponse(resp); err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != body {
+			t.Fatalf("contentLength %d: body changed (%d bytes instead of %d)", contentLength, len(got), len(body))
+		}
 	}
 }

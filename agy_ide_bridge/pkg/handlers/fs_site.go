@@ -40,13 +40,25 @@ func (h *Handler) FsSiteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	root := fsResolve(h, q.Get("root"))
-	if root == "/" || root == fsHome(h) {
+	refuseRoot := func() {
 		fsFail(w, http.StatusForbidden, "a page's folder can't be / or home: put the page in its own folder")
+	}
+	if root == "/" || root == fsHome(h) {
+		refuseRoot()
 		return
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		fsFail(w, http.StatusNotFound, "folder not found")
+		return
+	}
+	// the check above is lexical: a symlink folder can still resolve to / or home
+	home := fsHome(h)
+	if realHome, err := filepath.EvalSymlinks(home); err == nil {
+		home = realHome
+	}
+	if realRoot == "/" || realRoot == home {
+		refuseRoot()
 		return
 	}
 	if st, err := os.Stat(realRoot); err != nil || !st.IsDir() {

@@ -28,7 +28,8 @@ func killHubTree(cmd *exec.Cmd, pid, pgid int) {
 	}
 	_ = cmd.Process.Kill()
 	_ = exec.Command("pkill", "-9", "-P", fmt.Sprintf("%d", pid)).Run()
-	if !OnlyOwnHub {
-		_ = exec.Command("pkill", "-9", "-f", `agy(\.va39)? --hub`).Run()
+	if !OnlyOwnHub && pgid > 0 {
+		// only inside the hub's own process group: another window's (or another bridge's) agy hub must never be hit
+		_ = exec.Command("pkill", "-9", "-g", fmt.Sprintf("%d", pgid), "-f", `agy(\.va39)? --hub`).Run()
 	}
 }

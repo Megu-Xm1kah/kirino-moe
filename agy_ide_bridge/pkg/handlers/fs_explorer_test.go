@@ -193,3 +193,83 @@ func TestFsNewRenameUploadRaw(t *testing.T) {
 		t.Fatalf("search wrong: %v", found)
 	}
 }
+
+func TestFsExtractRefusesSymlinkedTarget(t *testing.T) {
+	h, dir := fsTestHandler(t)
+	outside := filepath.Join(dir, "outside")
+	target := filepath.Join(dir, "target")
+	for _, d := range []string{outside, target} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(target, "docs")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	zp := filepath.Join(dir, "evil.zip")
+	f, _ := os.Create(zp)
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("docs/evil.txt")
+	w.Write([]byte("x"))
+	zw.Close()
+	f.Close()
+
+	res := fsCall(t, h.FsExtractHandler, "POST", "/", fsExtractReq{Path: zp, TargetDir: target, Overwrite: true})
+	if res["success"] != false {
+		t.Fatalf("a symlinked parent must be refused: %v", res)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "evil.txt")); err == nil {
+		t.Fatal("entry escaped through the symlink")
+	}
+}
+
+func TestFsExtractSizeLimits(t *testing.T) {
+	_, dir := fsTestHandler(t)
+	zp := filepath.Join(dir, "big.zip")
+	f, _ := os.Create(zp)
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("big.txt")
+	w.Write(bytes.Repeat([]byte("a"), 100))
+	zw.Close()
+	f.Close()
+
+	rootDir := filepath.Join(dir, "out")
+	if err := os.MkdirAll(rootDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	newExtractor := func(maxFile, maxTotal int64) *fsExtractor {
+		return &fsExtractor{root: root, rootPath: rootDir, overwrite: true, maxFile: maxFile, maxTotal: maxTotal}
+	}
+	if err := newExtractor(10, 1<<20).zip(zp); err == nil {
+		t.Fatal("per-file limit not enforced")
+	}
+	if err := newExtractor(1<<20, 20).zip(zp); err == nil {
+		t.Fatal("total limit not enforced")
+	}
+	if err := newExtractor(1000, 1000).zip(zp); err != nil {
+		t.Fatalf("within the limits it must extract: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(rootDir, "big.txt")); len(b) != 100 {
+		t.Fatalf("extracted %d bytes", len(b))
+	}
+}
+
+func TestFsSiteRefusesSymlinkedRoot(t *testing.T) {
+	h, dir := fsTestHandler(t)
+	home := filepath.Join(dir, "home")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/?root="+url.QueryEscape(link), nil)
+	rec := httptest.NewRecorder()
+	h.FsSiteHandler(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("a symlink to home must be refused, got %d", rec.Code)
+	}
+}

@@ -728,29 +728,86 @@ func fsArchiveKind(name string) (kind string, stem string) {
 	return "", name
 }
 
+// Extraction is bounded per entry and in total, so a zip/tar bomb cannot fill the disk.
+const (
+	maxExtractFileBytes  int64 = 1 << 30 // 1 GiB per entry
+	maxExtractTotalBytes int64 = 4 << 30 // 4 GiB per archive
+)
+
 type fsExtractor struct {
-	root      string
+	root      *os.Root
+	rootPath  string
 	overwrite bool
 	count     int
+	total     int64
+	maxFile   int64
+	maxTotal  int64
 }
 
+// target returns the entry's path relative to the extraction root. Every write goes through
+// x.root (os.Root), so a symlink inside the folder can never redirect an entry outside it.
 func (x *fsExtractor) target(name string) (string, error) {
 	name = strings.TrimLeft(filepath.FromSlash(name), string(filepath.Separator))
-	dst := filepath.Join(x.root, name)
-	if !fsIsWithin(x.root, dst) {
+	dst := filepath.Join(x.rootPath, name)
+	if !fsIsWithin(x.rootPath, dst) {
 		return "", fmt.Errorf("unsafe path in archive: %s", name)
 	}
-	return dst, nil
+	rel, err := filepath.Rel(x.rootPath, dst)
+	if err != nil || rel == "." {
+		return "", fmt.Errorf("unsafe path in archive: %s", name)
+	}
+	return rel, nil
 }
 
-func (x *fsExtractor) writeFile(dst string, mode fs.FileMode, rd io.Reader) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+// unique returns rel with " (n)" before its extension, the first name not in the root.
+func (x *fsExtractor) unique(rel string) string {
+	dir, base := filepath.Split(rel)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for i := 1; i < 10000; i++ {
+		cand := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
+		if _, err := x.root.Lstat(cand); os.IsNotExist(err) {
+			return cand
+		}
+	}
+	return filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, time.Now().UnixNano(), ext))
+}
+
+// remaining is the budget left for the next entry: the per-entry cap, narrowed by the archive total.
+func (x *fsExtractor) remaining() int64 {
+	budget := x.maxTotal - x.total
+	if budget > x.maxFile {
+		budget = x.maxFile
+	}
+	return budget
+}
+
+// copyLimited copies rd into f, stopping once this entry (maxFile) or the whole extraction
+// (maxTotal) would be exceeded.
+func (x *fsExtractor) copyLimited(f io.Writer, rd io.Reader) error {
+	budget := x.remaining()
+	if budget <= 0 {
+		return errors.New("archive is too large to extract")
+	}
+	n, err := io.Copy(f, io.LimitReader(rd, budget+1))
+	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(dst); err == nil {
+	if n > budget {
+		return errors.New("archive is too large to extract")
+	}
+	x.total += n
+	return nil
+}
+
+func (x *fsExtractor) writeFile(rel string, mode fs.FileMode, rd io.Reader) error {
+	if err := x.root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+		return err
+	}
+	if _, err := x.root.Lstat(rel); err == nil {
 		if !x.overwrite {
-			dst = fsUniquePath(dst)
-		} else if err := os.RemoveAll(dst); err != nil {
+			rel = x.unique(rel)
+		} else if err := x.root.RemoveAll(rel); err != nil {
 			return err
 		}
 	}
@@ -758,11 +815,11 @@ func (x *fsExtractor) writeFile(dst string, mode fs.FileMode, rd io.Reader) erro
 	if perm == 0 {
 		perm = 0644
 	}
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0600)
+	f, err := x.root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, rd); err != nil {
+	if err := x.copyLimited(f, rd); err != nil {
 		f.Close()
 		return err
 	}
@@ -777,12 +834,12 @@ func (x *fsExtractor) zip(path string) error {
 	}
 	defer zr.Close()
 	for _, f := range zr.File {
-		dst, err := x.target(f.Name)
+		rel, err := x.target(f.Name)
 		if err != nil {
 			return err
 		}
 		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
-			if err := os.MkdirAll(dst, 0755); err != nil {
+			if err := x.root.MkdirAll(rel, 0755); err != nil {
 				return err
 			}
 			continue
@@ -790,11 +847,14 @@ func (x *fsExtractor) zip(path string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			continue // links inside archives could point outside the folder
 		}
+		if int64(f.UncompressedSize64) > x.remaining() {
+			return errors.New("archive is too large to extract")
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		err = x.writeFile(dst, f.Mode(), rc)
+		err = x.writeFile(rel, f.Mode(), rc)
 		rc.Close()
 		if err != nil {
 			return err
@@ -813,17 +873,20 @@ func (x *fsExtractor) tar(rd io.Reader) error {
 		if err != nil {
 			return err
 		}
-		dst, err := x.target(hdr.Name)
+		rel, err := x.target(hdr.Name)
 		if err != nil {
 			return err
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(dst, 0755); err != nil {
+			if err := x.root.MkdirAll(rel, 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := x.writeFile(dst, fs.FileMode(hdr.Mode), tr); err != nil {
+			if hdr.Size > x.remaining() {
+				return errors.New("archive is too large to extract")
+			}
+			if err := x.writeFile(rel, fs.FileMode(hdr.Mode), tr); err != nil {
 				return err
 			}
 		}
@@ -858,9 +921,17 @@ func (h *Handler) FsExtractHandler(w http.ResponseWriter, r *http.Request) {
 		fsFail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	x := &fsExtractor{root: targetDir, overwrite: req.Overwrite}
+	root, err := os.OpenRoot(targetDir)
+	if err != nil {
+		fsFail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer root.Close()
+	x := &fsExtractor{
+		root: root, rootPath: targetDir, overwrite: req.Overwrite,
+		maxFile: maxExtractFileBytes, maxTotal: maxExtractTotalBytes,
+	}
 
-	var err error
 	switch kind {
 	case "zip":
 		err = x.zip(src)
@@ -882,12 +953,18 @@ func (h *Handler) FsExtractHandler(w http.ResponseWriter, r *http.Request) {
 				err = x.tar(bzip2.NewReader(f))
 			case "gz":
 				var gz *gzip.Reader
+				var rel string
 				if gz, err = gzip.NewReader(f); err == nil {
-					err = x.writeFile(filepath.Join(targetDir, stem), 0644, gz)
+					if rel, err = x.target(stem); err == nil {
+						err = x.writeFile(rel, 0644, gz)
+					}
 					gz.Close()
 				}
 			case "bz2":
-				err = x.writeFile(filepath.Join(targetDir, stem), 0644, bzip2.NewReader(f))
+				var rel string
+				if rel, err = x.target(stem); err == nil {
+					err = x.writeFile(rel, 0644, bzip2.NewReader(f))
+				}
 			}
 		}
 	}

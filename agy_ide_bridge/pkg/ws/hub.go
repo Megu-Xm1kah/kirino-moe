@@ -7,11 +7,16 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 
 	"gemini-server/pkg/config"
 )
+
+// writeWait bounds one WebSocket write: a client that stopped reading is dropped instead of
+// blocking every broadcast (and shutdown's Close) forever.
+const writeWait = 10 * time.Second
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: checkOrigin,
@@ -38,6 +43,7 @@ type ClientConn struct {
 func (c *ClientConn) SendJSON(v interface{}) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 	return c.ws.WriteJSON(v)
 }
 
@@ -63,11 +69,30 @@ func NewHub(cfg *config.Config) *Hub {
 }
 
 func (h *Hub) Broadcast(msg interface{}) {
+	for _, client := range h.clientList() {
+		if err := client.SendJSON(msg); err != nil {
+			h.drop(client)
+		}
+	}
+}
+
+// clientList copies the clients under the read lock; the writes happen outside it.
+func (h *Hub) clientList() []*ClientConn {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	clients := make([]*ClientConn, 0, len(h.clients))
 	for client := range h.clients {
-		_ = client.SendJSON(msg)
+		clients = append(clients, client)
 	}
+	return clients
+}
+
+// drop disconnects a client that stopped reading (its write deadline passed).
+func (h *Hub) drop(client *ClientConn) {
+	_ = client.ws.Close()
+	h.mu.Lock()
+	delete(h.clients, client)
+	h.mu.Unlock()
 }
 
 // hubStatusMessage is the hub_status message; the CSRF value only for a client that asked for it.
@@ -87,10 +112,10 @@ func hubStatusMessage(status, port, csrfToken, errorMsg string, logs []string, w
 }
 
 func (h *Hub) BroadcastHubStatus(status string, port string, csrfToken string, errorMsg string, logs []string, stoppedByUser bool) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for client := range h.clients {
-		_ = client.SendJSON(hubStatusMessage(status, port, csrfToken, errorMsg, logs, client.wantsCSRF, stoppedByUser))
+	for _, client := range h.clientList() {
+		if err := client.SendJSON(hubStatusMessage(status, port, csrfToken, errorMsg, logs, client.wantsCSRF, stoppedByUser)); err != nil {
+			h.drop(client)
+		}
 	}
 }
 
