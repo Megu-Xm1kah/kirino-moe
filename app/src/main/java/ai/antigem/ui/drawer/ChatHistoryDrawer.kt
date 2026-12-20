@@ -247,14 +247,20 @@ fun ChatHistoryDrawer(
     var showProfileDialog by remember { mutableStateOf(false) }
     var showSigningInProgressDialog by remember { mutableStateOf(false) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
-    var conversationToDelete by remember { mutableStateOf<Conversation?>(null) }
     var isInitialGracePeriod by remember { mutableStateOf(true) }
+    // batch selection (empty = not selecting), the pending batch confirmation, and the Trash view
+    var selectedChatIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var batchTrash by remember { mutableStateOf<List<Conversation>?>(null) }
+    var showTrash by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(3500)
         isInitialGracePeriod = false
     }
     val context = LocalContext.current
+    remember { ai.antigem.data.preferences.TrashedChats.init(context) }
+    val trashedEntries by ai.antigem.data.preferences.TrashedChats.entries.collectAsState()
+    val trashedIds = remember(trashedEntries) { trashedEntries.map { it.id }.toSet() }
     // the Ubuntu chroot in use: the Exit dialog asks whether it stops too (preset from its exit setting)
     val chrootInUse = remember(showExitConfirmDialog) { ai.antigem.data.local.chroot.ChrootManager.isActiveNow() }
     var stopChrootOnExit by remember(showExitConfirmDialog) {
@@ -323,20 +329,43 @@ fun ChatHistoryDrawer(
     if (!jarvisEnabled && filterState.jarvis) filterState.jarvis = false
     val jarvisIds = remember(jarvisConversations) { jarvisConversations.map { it.id }.toSet() }
     // archived chats, sub-agent chats included when a parent up the chain is archived (they move with it)
-    val archivedIds = remember(conversations, jarvisConversations) {
+    val archivedIds = remember(conversations, jarvisConversations, summonedLinks) {
         val byId = (conversations + jarvisConversations).associateBy { it.id }
         fun isArchived(c: Conversation): Boolean {
             var cur: Conversation? = c
             var hops = 0
             while (cur != null && hops++ < 32) {
                 if (cur.archived) return true
-                val p = cur.parentConversationId
-                if (p == null || p == cur.id) return false
+                // the same parent the tree nests under: the agent's own, else a summon edge
+                val p = cur.parentConversationId?.takeIf { it != cur.id && it in byId }
+                    ?: summonedLinks[cur.id]?.takeIf { it != cur.id && it in byId }
+                if (p == null) return false
                 cur = byId[p]
             }
             return false
         }
         byId.values.filter(::isArchived).map { it.id }.toSet()
+    }
+    // Trashed chats, and everything below a trashed one (the trash stores the tree's root)
+    val trashedHiddenIds = remember(conversations, jarvisConversations, trashedIds, summonedLinks) {
+        if (trashedIds.isEmpty()) emptySet()
+        else {
+            val byId = (conversations + jarvisConversations).associateBy { it.id }
+            fun isTrashed(c: Conversation): Boolean {
+                var cur: Conversation? = c
+                var hops = 0
+                while (cur != null && hops++ < 32) {
+                    if (cur.id in trashedIds) return true
+                    // the same parent the tree nests under: the agent's own, else a summon edge
+                    val p = cur.parentConversationId?.takeIf { it != cur.id && it in byId }
+                        ?: summonedLinks[cur.id]?.takeIf { it != cur.id && it in byId }
+                    if (p == null) return false
+                    cur = byId[p]
+                }
+                return false
+            }
+            byId.values.filter(::isTrashed).map { it.id }.toSet()
+        }
     }
     // Cloud chats live on the remote box: DSH always does, Box OpenCode/Codex/fx chats do too.
     fun isCloudConv(c: Conversation): Boolean =
@@ -344,10 +373,11 @@ fun ChatHistoryDrawer(
     // The Teams tab renders its own tree, not the filtered conversation list: suspend the cloud
     // filter there (no filtering, no banner, no active tint) so it can't silently do nothing.
     val effectiveCloudOnly = showCloudOnly && !filterState.teams
-    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, effectiveCloudOnly, boxOpenCodeIds, boxCodexIds, boxFxIds) {
+    val filtered = remember(conversations, jarvisConversations, searchQuery, filterState.agent, filterState.jarvis, filterState.teams, showArchived, archivedIds, trashedHiddenIds, effectiveCloudOnly, boxOpenCodeIds, boxCodexIds, boxFxIds) {
         val byAgent = (if (filterState.jarvis) jarvisConversations
         else if (filterState.teams) emptyList()
         else filterState.agent?.let { a -> conversations.filter { it.agent == a } } ?: conversations)
+            .filter { it.id !in trashedHiddenIds }
             .filter { (it.id in archivedIds) == showArchived }
             .filter { !effectiveCloudOnly || isCloudConv(it) }
         if (searchQuery.isBlank()) byAgent
@@ -367,6 +397,13 @@ fun ChatHistoryDrawer(
                 if (parent != null) put(id, parent)
             }
         }
+    }
+    // the whole forest from one side or the other: the trash and the selection walk these
+    val childrenByParent = remember(effectiveParentById) {
+        effectiveParentById.entries.groupBy({ it.value }, { it.key })
+    }
+    val allChatsById = remember(conversations, jarvisConversations) {
+        (conversations + jarvisConversations).associateBy { it.id }
     }
 
     // Every chat above a waiting one: a collapsed parent shows a dot, so a waiting child is never hidden.
@@ -461,6 +498,142 @@ fun ChatHistoryDrawer(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    // ---------------- batch selection and the Trash ----------------
+    /** A chat and everything below it: selecting a parent covers its workers, at any depth. */
+    fun descendantIds(rootId: String): Set<String> {
+        val out = mutableSetOf<String>()
+        fun walk(id: String) {
+            if (!out.add(id)) return
+            childrenByParent[id]?.forEach { walk(it) }
+        }
+        walk(rootId)
+        return out
+    }
+    /** This chat or something below it is running: its tree is kept when trashing. */
+    fun subtreeRunning(rootId: String): Boolean =
+        descendantIds(rootId).any { allChatsById[it]?.isRunning == true }
+    /** What to store for a trashed selection: each tree's root, once. */
+    fun trashRoots(chats: List<Conversation>): List<Conversation> {
+        val ids = chats.map { it.id }.toSet()
+        return chats.filter { effectiveParentById[it.id] !in ids }
+    }
+    fun toggleSelected(conv: Conversation) {
+        val ids = descendantIds(conv.id)
+        selectedChatIds = if (conv.id in selectedChatIds) {
+            // a child's deselect also releases its selected ancestors, or the root would hide it again
+            val ancestors = mutableSetOf<String>()
+            var p = effectiveParentById[conv.id]
+            var hops = 0
+            while (p != null && hops++ < 32 && ancestors.add(p)) p = effectiveParentById[p]
+            (selectedChatIds - ids) - ancestors
+        } else selectedChatIds + ids
+    }
+    val selectionActive = selectedChatIds.isNotEmpty()
+    val selectableIds = remember(filtered) {
+        filtered.filter { conversationHasActions(it) }.map { it.id }.toSet()
+    }
+    val selectedChats = remember(selectedChatIds, allChatsById) {
+        selectedChatIds.mapNotNull { allChatsById[it] }
+    }
+    val snackbarHostState = ai.antigem.ui.components.LocalSnackbarHostState.current
+
+    /** Really deletes trashed trees (children first) and drops their entries. Unknown chats stay in the Trash. */
+    fun deleteForever(entries: List<ai.antigem.data.preferences.TrashedChats.Entry>) {
+        val removed = mutableSetOf<String>()
+        entries.forEach { entry ->
+            if (entry.id !in allChatsById) return@forEach
+            val tree = descendantIds(entry.id)
+            // a descendant with its own entry must not survive as a ghost row
+            removed += tree
+            tree.forEach { ai.antigem.data.preferences.PinnedChats.setPinned(it, false) }
+            (tree - entry.id).forEach { id -> runCatching { onDeleteConversation(id) } }
+            runCatching { onDeleteConversation(entry.id) }
+        }
+        ai.antigem.data.preferences.TrashedChats.remove(removed)
+    }
+
+    /** Moves chats to the Trash and offers one Undo. A tree with running work is kept. */
+    fun trashChats(chats: List<Conversation>) {
+        if (chats.isEmpty()) return
+        val deletable = chats.filterNot { subtreeRunning(it.id) }
+        val keptTrees = trashRoots(chats.filter { subtreeRunning(it.id) })
+        if (deletable.isEmpty()) {
+            AppToastHelper.showToast(L.drawer.chatHistoryDrawer.runningChatsKept(keptTrees.size), ChatToastType.INFO)
+            return
+        }
+        val roots = trashRoots(deletable)
+        val rootIds = roots.map { it.id }.toSet()
+        val hiddenNow = roots.flatMap { descendantIds(it.id) }.toSet()
+        val now = System.currentTimeMillis()
+        ai.antigem.data.preferences.TrashedChats.trash(
+            roots.map {
+                ai.antigem.data.preferences.TrashedChats.Entry(
+                    id = it.id,
+                    title = it.title,
+                    agent = it.agent.name,
+                    deletedAt = now
+                )
+            }
+        )
+        // the open chat cannot stay on screen once it is hidden from the list
+        if (currentConversationId != null && currentConversationId in hiddenNow) {
+            val next = filtered.firstOrNull { it.id !in hiddenNow }?.id
+            if (next != null) onSelectConversation(next) else onNewChat()
+        }
+        val kept = keptTrees.size
+        val message = if (kept > 0) L.drawer.chatHistoryDrawer.movedToTrashKept(deletable.size, kept)
+            else L.drawer.chatHistoryDrawer.movedToTrash(deletable.size)
+        scope.launch {
+            val host = snackbarHostState
+            if (host == null) {
+                AppToastHelper.showToast(message, ChatToastType.INFO)
+                return@launch
+            }
+            val result = host.showSnackbar(
+                message = message,
+                actionLabel = L.common.undo,
+                withDismissAction = true,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                ai.antigem.data.preferences.TrashedChats.remove(rootIds)
+            }
+        }
+    }
+    fun archiveSelected() {
+        val archive = claudeActions?.archive ?: return
+        val ids = selectedChatIds
+        // archiving a parent already moves its children; archiving each child too would strand them on unarchive
+        val roots = ids.filter { effectiveParentById[it] !in ids }
+        roots.forEach { archive(it, true) }
+        selectedChatIds = emptySet()
+        AppToastHelper.showToast(L.drawer.chatHistoryDrawer.archivedCount(roots.size), ChatToastType.SUCCESS)
+    }
+    fun pinSelected() {
+        val ids = selectedChatIds.filter { effectiveParentById[it] == null }
+        ids.forEach { ai.antigem.data.preferences.PinnedChats.setPinned(it, true) }
+        selectedChatIds = emptySet()
+        if (ids.isNotEmpty()) {
+            AppToastHelper.showToast(L.drawer.chatHistoryDrawer.pinnedCount(ids.size), ChatToastType.SUCCESS)
+        }
+    }
+
+    // a closed drawer drops the transient selection and leaves the Trash view
+    LaunchedEffect(isOpen) {
+        if (!isOpen) {
+            selectedChatIds = emptySet()
+            batchTrash = null
+            showTrash = false
+        }
+    }
+    // 7-day retention: expired entries are really deleted once the drawer opens and the list is in
+    LaunchedEffect(isOpen, hasReceivedInitialSync) {
+        if (!isOpen || !hasReceivedInitialSync) return@LaunchedEffect
+        val expired = ai.antigem.data.preferences.TrashedChats.expired().filter { it.id in allChatsById }
+        if (expired.isEmpty()) return@LaunchedEffect
+        deleteForever(expired)
+    }
 
     // Ensure selected conversation is visible, or scroll to very top if on a new chat
     LaunchedEffect(isOpen, currentConversationId, filtered.isEmpty()) {
@@ -803,8 +976,19 @@ fun ChatHistoryDrawer(
         )
     }
 
-    conversationToDelete?.let { target ->
-        DeleteChatDialog(target, onDismiss = { conversationToDelete = null }, onDelete = onDeleteConversation)
+    batchTrash?.let { chats ->
+        val roots = trashRoots(chats)
+        BatchTrashDialog(
+            chatCount = chats.size,
+            subChatCount = chats.size - roots.size,
+            runningCount = trashRoots(chats.filter { subtreeRunning(it.id) }).size,
+            onDismiss = { batchTrash = null },
+            onConfirm = {
+                batchTrash = null
+                selectedChatIds = emptySet()
+                trashChats(chats)
+            }
+        )
     }
 
     // the theme's wallpaper in the sidebar too (TEST, see ThemeExtras): drawn behind a see-through sheet, cut to its
@@ -824,6 +1008,20 @@ fun ChatHistoryDrawer(
                 // the same line as the chat's 52dp top bar title and icons
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 6.dp)
         ) {
+            if (selectionActive) {
+                SelectionHeader(
+                    count = selectedChatIds.size,
+                    selectAllCount = selectableIds.size,
+                    allSelected = selectableIds.isNotEmpty() && selectedChatIds.containsAll(selectableIds),
+                    onClose = { selectedChatIds = emptySet() },
+                    onSelectAll = {
+                        if (selectableIds.isNotEmpty()) {
+                            selectedChatIds = if (selectedChatIds.containsAll(selectableIds)) emptySet()
+                            else selectedChatIds + selectableIds
+                        }
+                    }
+                )
+            } else {
             // ---------------- header: brand on the left; exit, new chat and the ⋮ menu on the right ----------------
             // (search, workspace grouping and the archive are in the ⋮ menu)
             Row(
@@ -882,7 +1080,7 @@ fun ChatHistoryDrawer(
                 // ⋮: search, workspace grouping, archive, cloud chats. Tinted while grouping, the archive or the cloud filter is on
                 Box {
                     var headerMenu by remember { mutableStateOf(false) }
-                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived || effectiveCloudOnly) { headerMenu = true }
+                    HeaderIcon(Icons.Default.MoreVert, L.common.options, active = groupByWorkspace || showArchived || effectiveCloudOnly || showTrash) { headerMenu = true }
                     DropdownMenu(
                         expanded = headerMenu,
                         onDismissRequest = { headerMenu = false },
@@ -930,9 +1128,15 @@ fun ChatHistoryDrawer(
                             L.drawer.chatHistoryDrawer.filterTabs,
                             active = filterWrap || filterOrder.isNotEmpty()
                         ) { showFilterDialog = true }
+                        MenuItem(
+                            Icons.Default.Delete,
+                            L.drawer.chatHistoryDrawer.trash,
+                            active = showTrash
+                        ) { showTrash = !showTrash }
                     }
                 }
             }
+            } // end of the non-selecting header
 
             // ---------------- search field: only after Search in the header's ⋮ menu ----------------
             val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -940,7 +1144,7 @@ fun ChatHistoryDrawer(
                 if (isSearchActive) runCatching { delay(120); searchFocus.requestFocus() }
             }
             AnimatedVisibility(
-                visible = isSearchActive || searchQuery.isNotBlank(),
+                visible = !showTrash && (isSearchActive || searchQuery.isNotBlank()),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -1033,7 +1237,7 @@ fun ChatHistoryDrawer(
 
             // result count + shortcut to the deep search while filtering
             AnimatedVisibility(
-                visible = searchQuery.isNotBlank(),
+                visible = !showTrash && searchQuery.isNotBlank(),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -1065,7 +1269,7 @@ fun ChatHistoryDrawer(
             // breathing room between the header and the list
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (showFilterBar) {
+            if (showFilterBar && !showTrash) {
                 val shownFilterKeys = orderedFilterKeys(filterPills.map { it.first }, filterOrder)
 
                 @Composable
@@ -1173,7 +1377,7 @@ fun ChatHistoryDrawer(
             )
 
             // archive view: say so, or the list looks like chats went missing
-            if (showArchived) {
+            if (showArchived && !showTrash) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1208,7 +1412,7 @@ fun ChatHistoryDrawer(
 
             // cloud chats view: say so (like the archive view above), or the list looks trimmed.
             // Suspended on the Teams tab (effectiveCloudOnly), so no zero-count banner over the Teams tree.
-            if (effectiveCloudOnly) {
+            if (effectiveCloudOnly && !showTrash) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1242,7 +1446,7 @@ fun ChatHistoryDrawer(
             }
 
             // the Jarvis tab: start a Jarvis text chat (a command center that leads teams of agents)
-            if (jarvisEnabled && filterState.jarvis && onNewJarvisChat != null && !showArchived) {
+            if (jarvisEnabled && filterState.jarvis && onNewJarvisChat != null && !showArchived && !showTrash) {
                 JarvisNewChatRow(agents = visibleAgents, onNew = onNewJarvisChat)
             }
 
@@ -1254,6 +1458,7 @@ fun ChatHistoryDrawer(
 
             Crossfade(
                 targetState = when {
+                    showTrash -> "trash"
                     isEngineConnecting -> "engine_warming"
                     showSkeleton -> "loading"
                     !errorMessage.isNullOrBlank() && conversations.isEmpty() -> "error"
@@ -1266,6 +1471,29 @@ fun ChatHistoryDrawer(
                     .fillMaxWidth()
             ) { state ->
                 when (state) {
+                    "trash" -> {
+                        val known = (conversations + jarvisConversations).map { it.id }.toSet()
+                        TrashDrawerContent(
+                            entries = trashedEntries,
+                            onRestore = { entry ->
+                                ai.antigem.data.preferences.TrashedChats.remove(setOf(entry.id))
+                                AppToastHelper.showToast(L.drawer.chatHistoryDrawer.chatRestored, ChatToastType.SUCCESS)
+                            },
+                            onDeleteForever = { entry ->
+                                if (entry.id in known) {
+                                    deleteForever(listOf(entry))
+                                } else {
+                                    AppToastHelper.showToast(L.drawer.chatHistoryDrawer.chatNotLoadedYet, ChatToastType.INFO)
+                                }
+                            },
+                            onEmptyTrash = {
+                                deleteForever(trashedEntries.filter { it.id in known })
+                            },
+                            onBack = { showTrash = false },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     "engine_warming" -> {
                         DrawerEngineWarmingUpView()
                     }
@@ -1404,7 +1632,7 @@ fun ChatHistoryDrawer(
                                             ?: conv.title else conv.title,
                                         subagents = item.subagents,
                                         isSubagentsExpanded = item.isExpanded,
-                                        onToggleSubagents = if (item.subagents.isNotEmpty()) {
+                                        onToggleSubagents = if (item.subagents.isNotEmpty() && !selectionActive) {
                                             {
                                                 expandedParentIds =
                                                     if (item.isExpanded) expandedParentIds - conv.id else expandedParentIds + conv.id
@@ -1418,7 +1646,11 @@ fun ChatHistoryDrawer(
                                             onSelectConversation(conv.id)
                                         },
                                         onForkConversation = onForkConversation,
-                                        onRequestDelete = { conversationToDelete = it },
+                                        onRequestDelete = { trashChats(listOf(it)) },
+                                        selectionMode = selectionActive,
+                                        isActionSelected = conv.id in selectedChatIds,
+                                        onSelectToggle = { toggleSelected(conv) },
+                                        onEnterSelection = { selectedChatIds = descendantIds(conv.id) },
                                         isPinned = item.depth == 0 && conv.id in pinnedIds, isCloudChat = isCloudConv(conv),
                                         onTogglePin = if (item.depth == 0) {
                                             { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
@@ -1555,7 +1787,7 @@ fun ChatHistoryDrawer(
                                                 ?: conv.title else conv.title,
                                             subagents = item.subagents,
                                             isSubagentsExpanded = item.isExpanded,
-                                            onToggleSubagents = if (item.subagents.isNotEmpty()) {
+                                            onToggleSubagents = if (item.subagents.isNotEmpty() && !selectionActive) {
                                                 {
                                                     expandedParentIds =
                                                         if (item.isExpanded) expandedParentIds - conv.id else expandedParentIds + conv.id
@@ -1569,7 +1801,11 @@ fun ChatHistoryDrawer(
                                                 onSelectConversation(conv.id)
                                             },
                                             onForkConversation = onForkConversation,
-                                            onRequestDelete = { conversationToDelete = it },
+                                            onRequestDelete = { trashChats(listOf(it)) },
+                                            selectionMode = selectionActive,
+                                            isActionSelected = conv.id in selectedChatIds,
+                                            onSelectToggle = { toggleSelected(conv) },
+                                            onEnterSelection = { selectedChatIds = descendantIds(conv.id) },
                                             isPinned = item.depth == 0 && conv.id in pinnedIds, isCloudChat = isCloudConv(conv),
                                             onTogglePin = if (item.depth == 0) {
                                                 { ai.antigem.data.preferences.PinnedChats.setPinned(conv.id, conv.id !in pinnedIds) }
@@ -1622,7 +1858,14 @@ fun ChatHistoryDrawer(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
             )
 
-            // Bottom Bar: Settings (Left) & Profile/Login (Right)
+            // Bottom Bar: batch actions while selecting, else Settings (Left) & Profile/Login (Right)
+            if (selectionActive) {
+                SelectionActionRow(
+                    onDelete = { batchTrash = selectedChats },
+                    onArchive = { archiveSelected() },
+                    onPin = { pinSelected() }
+                )
+            } else {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1848,6 +2091,7 @@ fun ChatHistoryDrawer(
                     }
                 }
             }
+            } // end of the non-selecting bottom bar
 
             if (showProfileDialog) {
                 ProfileDetailDialog(
@@ -1859,7 +2103,7 @@ fun ChatHistoryDrawer(
 
             if (showFullSearchDialog) {
                 SearchChatsDialog(
-                    conversations = conversations,
+                    conversations = conversations.filter { it.id !in trashedHiddenIds },
                     currentConversationId = currentConversationId,
                     onSelectConversation = onSelectConversation,
                     onDismiss = { showFullSearchDialog = false }
@@ -1921,7 +2165,7 @@ private fun PendingBadge(pending: List<ai.antigem.data.attention.AttentionHub.It
     }
 }
 
-private fun formatRelativeTime(timestampMillis: Long): String {
+internal fun formatRelativeTime(timestampMillis: Long): String {
     if (timestampMillis <= 0L) return ""
     val now = System.currentTimeMillis()
     val diff = (now - timestampMillis).coerceAtLeast(0L)
@@ -2255,7 +2499,10 @@ private fun MoreChildrenRow(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
 @Composable
 private fun ChatHistoryItemRow(
     conv: Conversation,
@@ -2272,7 +2519,7 @@ private fun ChatHistoryItemRow(
     isCrossHarness: Boolean = false,
     /** All chats underneath, at any depth, for the pill. */
     descendantCount: Int = 0,
-    /** Running chats underneath: the pill reads "running/total" when there are any. */
+    /** Running chats underneath: the count pill shows a green dot while there are any. */
     runningDescendantCount: Int = 0,
     /** Waiting on the user in this chat (from the attention feed): a question or an approval. */
     pending: List<ai.antigem.data.attention.AttentionHub.Item> = emptyList(),
@@ -2294,7 +2541,12 @@ private fun ChatHistoryItemRow(
     isCloudChat: Boolean = false,
     /** Pins / unpins from the ⋮ menu; null (sub-agent rows) hides the item. */
     onTogglePin: (() -> Unit)? = null,
-    claudeActions: ClaudeDrawerActions? = null
+    claudeActions: ClaudeDrawerActions? = null,
+    /** Batch selection: the row's tap toggles it and the leading mark becomes a checkbox. */
+    selectionMode: Boolean = false,
+    isActionSelected: Boolean = false,
+    onSelectToggle: () -> Unit = {},
+    onEnterSelection: () -> Unit = {}
 ) {
     val isSubagent = depth > 0 || hiddenAncestors > 0
     // one fixed step per nesting level: a grandchild's title always sits right of its parent's
@@ -2313,6 +2565,65 @@ private fun ChatHistoryItemRow(
     val member = if (isSubagent || isJarvis) null else ai.antigem.data.teams.TeamCore.memberOfListedChat(conv.id)
     // Reddit-style thread rails: a line per ancestor level, the nearest one elbowed into this row
     val railColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (isSelected) 0.35f else 0.16f)
+    // swipe: right pins, left archives. The row snaps back, the list updates from the action.
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { it != SwipeToDismissBoxValue.Settled }
+    )
+    LaunchedEffect(dismissState.currentValue) {
+        when (dismissState.currentValue) {
+            SwipeToDismissBoxValue.EndToStart -> {
+                val archive = claudeActions?.archive
+                if (archive != null) {
+                    archive(conv.id, true)
+                    AppToastHelper.showToast(L.drawer.chatHistoryDrawer.chatArchived, ChatToastType.SUCCESS)
+                }
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.StartToEnd -> {
+                if (onTogglePin != null) {
+                    onTogglePin()
+                }
+                dismissState.reset()
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = onTogglePin != null && !selectionMode,
+        enableDismissFromEndToStart = claudeActions != null && !selectionMode,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                val isArchive = direction == SwipeToDismissBoxValue.EndToStart
+                val bg = if (isArchive) MaterialTheme.colorScheme.surfaceVariant
+                    else ClaudeTerracotta.copy(alpha = 0.16f)
+                val tint = if (isArchive) MaterialTheme.colorScheme.onSurfaceVariant else ClaudeTerracotta
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(bg)
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = if (isArchive) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isArchive) Icons.Outlined.Archive else Icons.Outlined.PushPin,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isArchive) L.drawer.chatHistoryDrawer.archive else L.drawer.chatHistoryDrawer.pin,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = tint
+                    )
+                }
+            }
+        }
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2343,20 +2654,34 @@ private fun ChatHistoryItemRow(
             )
             .clip(RoundedCornerShape(8.dp))
             .background(
-                if (isSelected) MaterialTheme.colorScheme.surfaceVariant
-                else Color.Transparent
+                when {
+                    isActionSelected -> ClaudeTerracotta.copy(alpha = 0.12f)
+                    isSelected -> MaterialTheme.colorScheme.surfaceVariant
+                    // while swiping, cover the hint behind the row so only the revealed edge shows it
+                    dismissState.dismissDirection != SwipeToDismissBoxValue.Settled -> MaterialTheme.colorScheme.surface
+                    else -> Color.Transparent
+                }
             )
             .combinedClickable(
-                onLongClickLabel = if (hasActions) L.common.options else null,
-                onLongClick = if (hasActions) {
-                    {
-                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        showActions = true
+                onLongClickLabel = if (selectionMode) L.drawer.chatHistoryDrawer.toggleSelection
+                else if (hasActions) L.common.options else null,
+                onLongClick = when {
+                    selectionMode -> onSelectToggle
+                    hasActions -> {
+                        {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            onEnterSelection()
+                        }
                     }
-                } else null,
+                    else -> null
+                },
                 onClick = {
-                    Log.d("CHAT_OPEN_DEBUG", "📂 [Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
-                    onSelectConversation(conv.id)
+                    if (selectionMode) {
+                        onSelectToggle()
+                    } else {
+                        Log.d("CHAT_OPEN_DEBUG", "📂 [Drawer Row] User clicked: id=${conv.id}, title='${conv.title}'")
+                        onSelectConversation(conv.id)
+                    }
                 }
             )
             .padding(
@@ -2365,7 +2690,10 @@ private fun ChatHistoryItemRow(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isSubagent) {
+        if (selectionMode) {
+            SelectionCheck(checked = isActionSelected)
+            Spacer(modifier = Modifier.width(10.dp))
+        } else if (isSubagent) {
             // One harness icon per worker: the tree rail already shows the nesting, so no branch arrow.
             Box(contentAlignment = Alignment.Center) {
                 AgentMark(conv.agent, size = 16.dp)
@@ -2462,13 +2790,28 @@ private fun ChatHistoryItemRow(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // a branch mark names the number: chats under this one, a dot while some run
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                                contentDescription = L.drawer.chatHistoryDrawer.subChatsCount(descendantCount),
+                                tint = if (isSubagentsExpanded) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
                             Text(
-                                // one clear total; "running/total" while workers below are active
-                                text = if (runningDescendantCount > 0) "$runningDescendantCount/$descendantCount" else "$descendantCount",
+                                text = "$descendantCount",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isSubagentsExpanded) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (runningDescendantCount > 0) {
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .background(ai.antigem.theme.AppColors.success, CircleShape)
+                                )
+                            }
                             Spacer(modifier = Modifier.width(2.dp))
                             Icon(
                                 imageVector = if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -2540,16 +2883,26 @@ private fun ChatHistoryItemRow(
                 }
             }
             Spacer(modifier = Modifier.width(6.dp))
-        } else if (statusDotColor != null) {
+        }
+        if (hasActions && !selectionMode) {
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 2.dp)
-                    .size(7.dp)
-                    .background(statusDotColor, CircleShape)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
+                    .a11yMinTouchTarget(LocalTalkBackOn.current)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable { showActions = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = L.common.options,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
     }
+    } // end of the swipe box
 
     // kept by the row (not the sheet): a share or export started from the sheet goes on after the sheet closes
     val scope = rememberCoroutineScope()
