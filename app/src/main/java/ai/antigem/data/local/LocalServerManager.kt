@@ -506,7 +506,7 @@ object LocalServerManager {
             "[ServerManager] Spawning dedicated persistent terminal session for server runner with initialCommand: $command"
         )
 
-        val session = withContext(Dispatchers.Main) {
+        val session = withContext(Dispatchers.IO) {
             LocalPtySession(
                 id = "server-runner-pty",
                 initialTitle = "Server Runner",
@@ -584,7 +584,7 @@ object LocalServerManager {
         }
         chrootBridgeMode = true
         existingSession?.let { runCatching { it.close() } }
-        val session = withContext(Dispatchers.Main) {
+        val session = withContext(Dispatchers.IO) {
             LocalPtySession(
                 id = "server-runner-pty",
                 initialTitle = "Server Runner",

@@ -1,6 +1,8 @@
 package ai.antigem.data.local
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.system.Os
 import android.util.Log
 import ai.antigem.data.preferences.AuthPreferences
@@ -16,6 +18,9 @@ import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import ai.antigem.i18n.L
 
 /** PATH for SSH sessions; also finds the tools of AntiGem or Termux when the host is an Android phone. */
@@ -30,6 +35,96 @@ const val UNIVERSAL_SSH_PATH =
  */
 private const val TERMINAL_LS_COLORS =
     "di=01;34:ln=01;36:pi=33:so=01;35:do=01;35:bd=01;33:cd=01;33:ex=01;32:su=01;31:sg=01;33:tw=01;34:ow=01;34:st=01;34"
+
+/** How much PTY output may wait for the emulator: a fast producer (build logs) must not grow the heap without bound. */
+private const val MAX_PENDING_OUTPUT_BYTES = 1024 * 1024
+
+/** Written where dropped output was, so a cut transcript is visible instead of silently missing text. */
+private val OUTPUT_TRUNCATED_MARKER = "\r\n\u001b[33m[... output truncated ...]\u001b[0m\r\n".toByteArray(Charsets.UTF_8)
+
+/**
+ * A byte queue capped at about [limit] bytes: the newest bytes are kept and the oldest dropped, so a producer that
+ * outruns its consumer cannot grow the heap without bound (at least [limit] bytes stay, at most twice that). The drop
+ * is remembered and [marker] is put once, where the dropped bytes were, when the queue is read. [write] takes
+ * ownership of the array (callers hand over fresh arrays). Not thread-safe: its owner guards it with its own lock.
+ */
+private class CappedByteBuffer(private val limit: Int, private val marker: ByteArray) {
+    private val chunks = ArrayDeque<ByteArray>()
+    private var total = 0
+    private var truncated = false
+
+    fun write(data: ByteArray) {
+        if (data.isEmpty()) return
+        chunks.addLast(data)
+        total += data.size
+        // Drop whole oldest chunks while the newest [limit] bytes stay: never trades a full buffer for a few new
+        // bytes, and no copy is needed.
+        while (total > limit && chunks.size > 1) {
+            val first = chunks.first()
+            if (total - first.size < limit) break
+            chunks.removeFirst()
+            total -= first.size
+            truncated = true
+        }
+        if (total > limit && chunks.size == 1) {
+            // one chunk bigger than the whole cap: keep its newest bytes
+            val only = chunks.removeFirst()
+            val kept = only.copyOfRange(only.size - limit, only.size)
+            chunks.addFirst(kept)
+            total = kept.size
+            truncated = true
+        }
+    }
+
+    fun isEmpty(): Boolean = chunks.isEmpty()
+
+    /** The queued bytes in order, the marker first if something was dropped; the caller takes ownership. */
+    fun drain(): List<ByteArray> {
+        if (chunks.isEmpty()) return emptyList()
+        val out = ArrayList<ByteArray>(chunks.size + 1)
+        if (truncated) out.add(marker)
+        out.addAll(chunks)
+        chunks.clear()
+        total = 0
+        truncated = false
+        return out
+    }
+
+    fun readAndReset(): ByteArray {
+        val parts = drain()
+        if (parts.isEmpty()) return ByteArray(0)
+        if (parts.size == 1) return parts[0]
+        val out = java.io.ByteArrayOutputStream(parts.sumOf { it.size })
+        parts.forEach { out.write(it) }
+        return out.toByteArray()
+    }
+
+    fun reset() {
+        chunks.clear()
+        total = 0
+        truncated = false
+    }
+}
+
+/**
+ * Runs [block] on the main thread when the caller is not on it. [com.termux.terminal.TerminalSession]'s constructor
+ * makes a Handler on the calling thread's Looper, and for a local shell that Handler must be the main one (it applies
+ * the process output there). Sessions are built on IO so the shell setup and the fork do not block the UI, so only
+ * that cheap constructor runs on Main; Main runs it between other messages, it is never held by this wait.
+ */
+private fun <T> onMainThread(block: () -> T): T {
+    if (Looper.myLooper() == Looper.getMainLooper()) return block()
+    var result: Result<T>? = null
+    val done = CountDownLatch(1)
+    Handler(Looper.getMainLooper()).post {
+        result = runCatching(block)
+        done.countDown()
+    }
+    if (!done.await(10, TimeUnit.SECONDS)) {
+        throw IllegalStateException("Main thread did not run the terminal session setup within 10 s")
+    }
+    return (result ?: throw IllegalStateException("Terminal session setup did not run")).getOrThrow()
+}
 
 data class TmuxWindowInfo(
     val index: Int,
@@ -127,6 +222,12 @@ class LocalPtySession(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val sshInputDispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    // Terminal output is parsed off the UI thread, but by ONE consumer: the emulator keeps its cursor and escape
+    // state in plain fields (TerminalEmulator.append is not synchronized). Every append (the PTY drain, the tmux
+    // info sequences) runs on this serialized dispatcher, in order; only a coalesced repaint request goes to Main.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val outputDispatcher = Dispatchers.IO.limitedParallelism(1)
+
     private var jschSession: Session? = null
     private var sshChannel: ChannelExec? = null
     private var sshIn: InputStream? = null
@@ -161,14 +262,16 @@ class LocalPtySession(
             }
             val dummyArgs = emptyArray<String>()
 
-            terminalSession = TerminalSession(
-                dummyBinary,
-                safeCwd,
-                dummyArgs,
-                arrayOf("TERM=xterm-256color"),
-                LocalTerminalManager.currentBufferSize,
-                this
-            )
+            terminalSession = onMainThread {
+                TerminalSession(
+                    dummyBinary,
+                    safeCwd,
+                    dummyArgs,
+                    arrayOf("TERM=xterm-256color"),
+                    LocalTerminalManager.currentBufferSize,
+                    this
+                )
+            }
 
             hookEmulatorForSsh(terminalSession)
             // connectSsh() is started by the init block at the end of the class, once every property is set
@@ -199,14 +302,16 @@ class LocalPtySession(
                     "COLUMNS=$safeCols",
                     "LINES=$safeRows"
                 )
-                terminalSession = TerminalSession(
-                    shellBinary,
-                    cwd,
-                    shellArgs,
-                    envList,
-                    LocalTerminalManager.currentBufferSize,
-                    this
-                )
+                terminalSession = onMainThread {
+                    TerminalSession(
+                        shellBinary,
+                        cwd,
+                        shellArgs,
+                        envList,
+                        LocalTerminalManager.currentBufferSize,
+                        this
+                    )
+                }
                 try {
                     terminalSession.updateSize(safeCols, safeRows)
                 } catch (_: Exception) {}
@@ -295,14 +400,16 @@ class LocalPtySession(
                     arrayOf(processName)
                 }
 
-                terminalSession = TerminalSession(
-                    shellBinary,
-                    cwd,
-                    shellArgs,
-                    envList,
-                    LocalTerminalManager.currentBufferSize,
-                    this
-                )
+                terminalSession = onMainThread {
+                    TerminalSession(
+                        shellBinary,
+                        cwd,
+                        shellArgs,
+                        envList,
+                        LocalTerminalManager.currentBufferSize,
+                        this
+                    )
+                }
                 try {
                     terminalSession.updateSize(safeCols, safeRows)
                 } catch (_: Exception) {
@@ -314,14 +421,15 @@ class LocalPtySession(
     @Volatile
     private var isInitialHistoryRestored = false
     private var isHistoryRequested = false
-    private val earlyOutputBuffer = java.io.ByteArrayOutputStream()
+    private val earlyOutputBuffer = CappedByteBuffer(MAX_PENDING_OUTPUT_BYTES, OUTPUT_TRUNCATED_MARKER)
 
-    // PTY output is applied by one Main loop, not one coroutine per chunk: a fast stream (build logs, yes) would
-    // queue thousands of them and jank the UI. Chunks collect in a buffer and are appended in batches.
+    // PTY output is applied by one drain loop, not one coroutine per chunk: a fast stream (build logs, yes) would
+    // queue thousands of them. Chunks collect in a capped buffer and are appended in batches, in order.
     private val outputLock = Any()
-    private val pendingOutput = java.io.ByteArrayOutputStream()
+    private val pendingOutput = CappedByteBuffer(MAX_PENDING_OUTPUT_BYTES, OUTPUT_TRUNCATED_MARKER)
     private var pendingClear = false
     private var outputLoopRunning = false
+    private val invalidateScheduled = AtomicBoolean(false)
 
     private fun enqueueOutput(data: ByteArray, clearFirst: Boolean = false) {
         synchronized(outputLock) {
@@ -329,21 +437,22 @@ class LocalPtySession(
                 pendingOutput.reset()
                 pendingClear = true
             }
-            if (data.isNotEmpty()) pendingOutput.write(data)
+            pendingOutput.write(data)
             if (outputLoopRunning) return
             outputLoopRunning = true
         }
-        sessionScope.launch(Dispatchers.Main) {
+        // A local shell's emulator already lives on Main (its Termux handler applies the process output there);
+        // an SSH session's emulator is fed only here, so its drain can leave Main.
+        sessionScope.launch(if (isSsh) outputDispatcher else Dispatchers.Main) {
             while (true) {
-                val chunk: ByteArray
+                val chunks: List<ByteArray>
                 val clear: Boolean
                 synchronized(outputLock) {
-                    if (pendingOutput.size() == 0 && !pendingClear) {
+                    if (pendingOutput.isEmpty() && !pendingClear) {
                         outputLoopRunning = false
                         return@launch
                     }
-                    chunk = pendingOutput.toByteArray()
-                    pendingOutput.reset()
+                    chunks = pendingOutput.drain()
                     clear = pendingClear
                     pendingClear = false
                 }
@@ -353,9 +462,22 @@ class LocalPtySession(
                     } catch (_: Exception) {
                     }
                 }
-                if (chunk.isNotEmpty()) terminalSession.emulator?.append(chunk, chunk.size)
-                notifyTextChanged()
+                for (chunk in chunks) terminalSession.emulator?.append(chunk, chunk.size)
+                notifyOutputChanged()
             }
+        }
+    }
+
+    /** One repaint request per drained batch, at most one queued: the view redraws on the next frame anyway. */
+    private fun notifyOutputChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            notifyTextChanged()
+            return
+        }
+        if (!invalidateScheduled.compareAndSet(false, true)) return
+        sessionScope.launch(Dispatchers.Main) {
+            invalidateScheduled.set(false)
+            notifyTextChanged()
         }
     }
 
@@ -385,9 +507,7 @@ class LocalPtySession(
                 } else {
                     Log.w(TAG, "[$id] Fallback: capture-pane response timed out, unblocking early buffer")
                     isInitialHistoryRestored = true
-                    val b = earlyOutputBuffer.toByteArray()
-                    earlyOutputBuffer.reset()
-                    b
+                    earlyOutputBuffer.readAndReset()
                 }
             }
             if (buffered != null && buffered.isNotEmpty()) {
@@ -670,7 +790,7 @@ class LocalPtySession(
 
         val isAlt = altVal == "1"
 
-        sessionScope.launch(Dispatchers.Main) {
+        sessionScope.launch(outputDispatcher) {
             val em = terminalSession.emulator ?: return@launch
             var changed = false
 
@@ -699,7 +819,7 @@ class LocalPtySession(
             }
 
             if (changed) {
-                notifyTextChanged()
+                notifyOutputChanged()
             }
         }
 
@@ -1313,8 +1433,8 @@ object LocalTerminalManager {
         Log.d(TAG, "[Manager] Preferences: useSsh=$useSsh, host=$host, port=$port, user=$user")
 
         if (!useSsh) {
-            return withContext(Dispatchers.Main) {
-                val primary = LocalPtySession(
+            val primary = withContext(Dispatchers.IO) {
+                LocalPtySession(
                     id = "session-1",
                     initialTitle = "1",
                     context = context.applicationContext,
@@ -1325,6 +1445,8 @@ object LocalTerminalManager {
                     initialWidthPx = lastKnownWidthPx,
                     initialHeightPx = lastKnownHeightPx
                 )
+            }
+            return withContext(Dispatchers.Main) {
                 _sessions.value = listOf(primary)
                 _activeSessionId.value = primary.id
                 Log.d(TAG, "[Manager] Created local non-SSH primary interactive session")
@@ -1343,31 +1465,33 @@ object LocalTerminalManager {
         return withContext(Dispatchers.Main) {
             if (discoveredWindows.isNotEmpty()) {
                 val sortedWindows = discoveredWindows.sortedBy { it.index }
-                val restoredList = sortedWindows.map { win ->
-                    val winTitle = formatTmuxTitle(win.index, win.name)
-                    Log.d(
-                        TAG,
-                        "[Manager] Restoring session for window ${win.index} (name=${win.name}, title=$winTitle, paneId=${win.paneId})"
-                    )
-                    LocalPtySession(
-                        id = "session-tmux-${win.index}",
-                        initialTitle = winTitle,
-                        context = context.applicationContext,
-                        isSsh = true,
-                        sshHost = host,
-                        sshPort = port,
-                        sshUser = user,
-                        sshPass = pass,
-                        tmuxWindowIndex = win.index,
-                        tmuxSessionName = TMUX_SESSION_NAME,
-                        initialWorkingDir = win.path,
-                        initialPaneId = win.paneId,
-                        initialWindowId = win.windowId,
-                        initialCols = lastKnownCols,
-                        initialRows = lastKnownRows,
-                        initialWidthPx = lastKnownWidthPx,
-                        initialHeightPx = lastKnownHeightPx
-                    )
+                val restoredList = withContext(Dispatchers.IO) {
+                    sortedWindows.map { win ->
+                        val winTitle = formatTmuxTitle(win.index, win.name)
+                        Log.d(
+                            TAG,
+                            "[Manager] Restoring session for window ${win.index} (name=${win.name}, title=$winTitle, paneId=${win.paneId})"
+                        )
+                        LocalPtySession(
+                            id = "session-tmux-${win.index}",
+                            initialTitle = winTitle,
+                            context = context.applicationContext,
+                            isSsh = true,
+                            sshHost = host,
+                            sshPort = port,
+                            sshUser = user,
+                            sshPass = pass,
+                            tmuxWindowIndex = win.index,
+                            tmuxSessionName = TMUX_SESSION_NAME,
+                            initialWorkingDir = win.path,
+                            initialPaneId = win.paneId,
+                            initialWindowId = win.windowId,
+                            initialCols = lastKnownCols,
+                            initialRows = lastKnownRows,
+                            initialWidthPx = lastKnownWidthPx,
+                            initialHeightPx = lastKnownHeightPx
+                        )
+                    }
                 }
                 val savedIndex = getLastActiveTmuxIndex(context)
                 val matchingSession = if (savedIndex != null) restoredList.find { it.tmuxWindowIndex == savedIndex } else null
@@ -1392,25 +1516,27 @@ object LocalTerminalManager {
                 val winId = createdWin?.windowId
                 val winTitle = formatTmuxTitle(winIndex, winName)
 
-                val initialSsh = LocalPtySession(
-                    id = "session-tmux-$winIndex",
-                    initialTitle = winTitle,
-                    context = context.applicationContext,
-                    isSsh = true,
-                    sshHost = host,
-                    sshPort = port,
-                    sshUser = user,
-                    sshPass = pass,
-                    tmuxWindowIndex = winIndex,
-                    tmuxSessionName = TMUX_SESSION_NAME,
-                    initialWorkingDir = winPath,
-                    initialPaneId = paneId,
-                    initialWindowId = winId,
-                    initialCols = lastKnownCols,
-                    initialRows = lastKnownRows,
-                    initialWidthPx = lastKnownWidthPx,
-                    initialHeightPx = lastKnownHeightPx
-                )
+                val initialSsh = withContext(Dispatchers.IO) {
+                    LocalPtySession(
+                        id = "session-tmux-$winIndex",
+                        initialTitle = winTitle,
+                        context = context.applicationContext,
+                        isSsh = true,
+                        sshHost = host,
+                        sshPort = port,
+                        sshUser = user,
+                        sshPass = pass,
+                        tmuxWindowIndex = winIndex,
+                        tmuxSessionName = TMUX_SESSION_NAME,
+                        initialWorkingDir = winPath,
+                        initialPaneId = paneId,
+                        initialWindowId = winId,
+                        initialCols = lastKnownCols,
+                        initialRows = lastKnownRows,
+                        initialWidthPx = lastKnownWidthPx,
+                        initialHeightPx = lastKnownHeightPx
+                    )
+                }
                 _sessions.value = listOf(initialSsh)
                 _activeSessionId.value = initialSsh.id
                 listOf(initialSsh)
@@ -1566,19 +1692,21 @@ object LocalTerminalManager {
                 val nextWinIndex = (existingIndices.maxOrNull() ?: _sessions.value.size) + 1
                 val resolvedTitle = sessionTitle ?: if (forceShell == "bash") "Bash $nextWinIndex" else "$nextWinIndex"
                 Log.d(TAG, "[Manager] Creating local session $nextWinIndex (forceShell=$forceShell, title=$resolvedTitle)")
-                val newSession = LocalPtySession(
-                    id = "session-$nextWinIndex-${System.currentTimeMillis() % 10000}",
-                    initialTitle = resolvedTitle,
-                    context = context.applicationContext,
-                    isSsh = false,
-                    initialWorkingDir = workingDir,
-                    forceShell = forceShell,
-                    initialCommand = initialCommand,
-                    initialCols = lastKnownCols,
-                    initialRows = lastKnownRows,
-                    initialWidthPx = lastKnownWidthPx,
-                    initialHeightPx = lastKnownHeightPx
-                )
+                val newSession = withContext(Dispatchers.IO) {
+                    LocalPtySession(
+                        id = "session-$nextWinIndex-${System.currentTimeMillis() % 10000}",
+                        initialTitle = resolvedTitle,
+                        context = context.applicationContext,
+                        isSsh = false,
+                        initialWorkingDir = workingDir,
+                        forceShell = forceShell,
+                        initialCommand = initialCommand,
+                        initialCols = lastKnownCols,
+                        initialRows = lastKnownRows,
+                        initialWidthPx = lastKnownWidthPx,
+                        initialHeightPx = lastKnownHeightPx
+                    )
+                }
                 _sessions.value = _sessions.value + newSession
                 _activeSessionId.value = newSession.id
                 return@launch
@@ -1616,25 +1744,27 @@ object LocalTerminalManager {
             existing?.close()
             val filtered = _sessions.value.filterNot { it.id == sessionId }
 
-            val newSession = LocalPtySession(
-                id = sessionId,
-                initialTitle = winTitle,
-                context = context.applicationContext,
-                isSsh = true,
-                sshHost = host,
-                sshPort = port,
-                sshUser = user,
-                sshPass = pass,
-                tmuxWindowIndex = nextWinIndex,
-                tmuxSessionName = TMUX_SESSION_NAME,
-                initialWorkingDir = initialWinPath,
-                initialPaneId = initialPaneId,
-                initialWindowId = createdWin?.windowId,
-                initialCols = lastKnownCols,
-                initialRows = lastKnownRows,
-                initialWidthPx = lastKnownWidthPx,
-                initialHeightPx = lastKnownHeightPx
-            )
+            val newSession = withContext(Dispatchers.IO) {
+                LocalPtySession(
+                    id = sessionId,
+                    initialTitle = winTitle,
+                    context = context.applicationContext,
+                    isSsh = true,
+                    sshHost = host,
+                    sshPort = port,
+                    sshUser = user,
+                    sshPass = pass,
+                    tmuxWindowIndex = nextWinIndex,
+                    tmuxSessionName = TMUX_SESSION_NAME,
+                    initialWorkingDir = initialWinPath,
+                    initialPaneId = initialPaneId,
+                    initialWindowId = createdWin?.windowId,
+                    initialCols = lastKnownCols,
+                    initialRows = lastKnownRows,
+                    initialWidthPx = lastKnownWidthPx,
+                    initialHeightPx = lastKnownHeightPx
+                )
+            }
             _sessions.value = filtered + newSession
             _activeSessionId.value = newSession.id
             saveLastActiveTmuxIndex(context, nextWinIndex)
