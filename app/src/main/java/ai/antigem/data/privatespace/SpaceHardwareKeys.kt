@@ -5,17 +5,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Log
-import java.security.KeyStore
+import ai.antigem.data.security.SecretStore
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.Mac
-import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Keys that live inside the phone's security chip (Android Keystore: the TEE, or StrongBox on phones that have one).
@@ -31,14 +25,16 @@ import javax.crypto.spec.GCMParameterSpec
  */
 internal object SpaceHardwareKeys {
     private const val TAG = "SpaceHardwareKeys"
-    private const val KEYSTORE = "AndroidKeyStore"
     private const val BIO_ALIAS = "antigem_private_space_fingerprint"
     private const val PIN_ALIAS_PREFIX = "antigem_private_space_pin_"
 
     /** Wrong PINs allowed before the PIN stops working. */
     const val PIN_TRIES = 5
 
-    private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+    private val bioSlot = SecretStore.Slot(BIO_ALIAS, SecretStore.Policy.BiometricPerUse)
+
+    /** A saved alias names one existing key: the policy only shapes a new one, with its tries. */
+    private fun pinSlot(alias: String) = SecretStore.Slot(alias, SecretStore.Policy.UsageLimitedHmac(PIN_TRIES + 1))
 
     // ---------------- fingerprint ----------------
 
@@ -74,35 +70,10 @@ internal object SpaceHardwareKeys {
         }
     }
 
-    private fun newBioKey(strongBox: Boolean): SecretKey {
-        val builder = KeyGenParameterSpec.Builder(BIO_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // every single use needs a fresh strong-biometric touch (no "unlocked for N seconds" window)
-            builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-        }
-        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setIsStrongBoxBacked(true)
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(builder.build())
-        return generator.generateKey()
-    }
-
     /** A new fingerprint key (the old one is replaced) and a Cipher ready to wrap the space key after the touch. */
     fun bioEncryptCipher(): Cipher {
         deleteBioKey()
-        val key = try {
-            newBioKey(strongBox = true)
-        } catch (e: Exception) {
-            // no StrongBox (StrongBoxUnavailableException), or a phone that claims one but fails to make the key there
-            Log.w(TAG, "StrongBox fingerprint key failed, using the TEE: ${e.javaClass.simpleName}")
-            deleteBioKey()
-            newBioKey(strongBox = false)
-        }
-        return Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+        return SecretStore.cipher(bioSlot, Cipher.ENCRYPT_MODE) ?: error("No fingerprint key")
     }
 
     /**
@@ -111,23 +82,15 @@ internal object SpaceHardwareKeys {
      * [KeyTamperedException] when the key under this name isn't one Private Space made (see [bioKeyTrusted]).
      */
     fun bioDecryptCipher(iv: ByteArray): Cipher? {
-        val key = keyStore().getKey(BIO_ALIAS, null) as? SecretKey ?: return null
-        if (!bioKeyTrusted(key)) {
+        if (!bioKeyTrusted()) {
             deleteBioKey()
             throw KeyTamperedException()
         }
-        return Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
+        return SecretStore.cipher(bioSlot, Cipher.DECRYPT_MODE, iv)
     }
 
     /** The key under a Private Space name isn't one Private Space made: something else running as the app replaced it. */
     class KeyTamperedException : Exception("Private Space key replaced outside Kirino")
-
-    private fun keyInfo(key: SecretKey): KeyInfo? = try {
-        SecretKeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java) as? KeyInfo
-    } catch (e: Exception) {
-        Log.w(TAG, "Key info unreadable: ${e.javaClass.simpleName}")
-        null
-    }
 
     /**
      * Whether the fingerprint key still needs a fresh strong fingerprint for every use. Anything running as the app (an
@@ -136,8 +99,8 @@ internal object SpaceHardwareKeys {
      * would open that space and everything added to it would be readable by it. Such a key is refused. When the phone
      * can't describe the key, it is trusted (that can't be caused from outside).
      */
-    private fun bioKeyTrusted(key: SecretKey): Boolean {
-        val info = keyInfo(key) ?: return true
+    private fun bioKeyTrusted(): Boolean {
+        val info = SecretStore.keyInfo(bioSlot) ?: return true
         if (!info.isUserAuthenticationRequired || !info.isInvalidatedByBiometricEnrollment) return false
         @Suppress("DEPRECATION")
         if (info.userAuthenticationValidityDurationSeconds > 0) return false
@@ -149,7 +112,7 @@ internal object SpaceHardwareKeys {
     }
 
     fun deleteBioKey() {
-        runCatching { keyStore().deleteEntry(BIO_ALIAS) }
+        SecretStore.delete(bioSlot)
     }
 
     // ---------------- PIN ----------------
@@ -161,19 +124,7 @@ internal object SpaceHardwareKeys {
     fun newPinKey(): String {
         check(pinSupported) { "The PIN needs Android 12 or newer" }
         val alias = PIN_ALIAS_PREFIX + SpaceCrypto.randomBytes(8).joinToString("") { "%02x".format(it) }
-        fun make(strongBox: Boolean) {
-            val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setMaxUsageCount(PIN_TRIES + 1)
-            if (strongBox) builder.setIsStrongBoxBacked(true)
-            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, KEYSTORE).apply { init(builder.build()) }.generateKey()
-        }
-        try {
-            make(strongBox = true)
-        } catch (e: Exception) {
-            runCatching { keyStore().deleteEntry(alias) }
-            make(strongBox = false)
-        }
+        SecretStore.key(pinSlot(alias), create = true) ?: error("No Keystore key")
         return alias
     }
 
@@ -183,7 +134,7 @@ internal object SpaceHardwareKeys {
      */
     fun pinAnswer(alias: String, salt: ByteArray, pin: CharArray): ByteArray? {
         val key = try {
-            keyStore().getKey(alias, null) as? SecretKey
+            SecretStore.key(pinSlot(alias), create = false)
         } catch (e: Exception) {
             null
         } ?: return null
@@ -211,12 +162,7 @@ internal object SpaceHardwareKeys {
      */
     fun pinUsesLeft(alias: String): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        val key = try {
-            keyStore().getKey(alias, null) as? SecretKey
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        val left = keyInfo(key)?.remainingUsageCount ?: return null
+        val left = SecretStore.keyInfo(pinSlot(alias))?.remainingUsageCount ?: return null
         return if (left == KeyProperties.UNRESTRICTED_USAGE_COUNT) UNLIMITED else left
     }
 
@@ -224,14 +170,11 @@ internal object SpaceHardwareKeys {
 
     fun deletePinKey(alias: String?) {
         if (alias.isNullOrBlank()) return
-        runCatching { keyStore().deleteEntry(alias) }
+        SecretStore.delete(pinSlot(alias))
     }
 
     /** Every key Private Space ever made (for "Delete Private Space"). */
     fun deleteAll() {
-        runCatching {
-            val ks = keyStore()
-            ks.aliases().toList().filter { it == BIO_ALIAS || it.startsWith(PIN_ALIAS_PREFIX) }.forEach { ks.deleteEntry(it) }
-        }
+        SecretStore.deleteWhere { it == BIO_ALIAS || it.startsWith(PIN_ALIAS_PREFIX) }
     }
 }

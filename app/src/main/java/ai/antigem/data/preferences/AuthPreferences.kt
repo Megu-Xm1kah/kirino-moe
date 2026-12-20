@@ -1,10 +1,8 @@
 package ai.antigem.data.preferences
 
+import ai.antigem.data.security.SecretStore
 import android.content.Context
 import android.content.SharedPreferences
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -16,11 +14,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /** The app context for [AuthPreferences.rebuildSettings]: set by every AuthPreferences before its first read. */
 @Volatile
@@ -1682,41 +1675,18 @@ class AuthPreferences(private val context: Context) {
  * encrypted is saved as it is rather than lost.
  */
 internal object SecretAtRest {
-    private const val KEYSTORE = "AndroidKeyStore"
-    private const val ALIAS = "antigem_secret_at_rest"
-    private const val PREFIX = "enc:v1:"
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+    private val slot = SecretStore.Slot("antigem_secret_at_rest", SecretStore.Policy.NoAuthWrap)
 
-    @Volatile
-    private var cachedKey: SecretKey? = null
-
-    fun isEncrypted(value: String?): Boolean = value?.startsWith(PREFIX) == true
+    fun isEncrypted(value: String?): Boolean = SecretStore.isSealed(value)
 
     /** [value] encrypted, or [value] itself when no Keystore key can be made (the secret is never lost). */
     fun encrypt(value: String): String {
         if (value.isEmpty()) return value
-        return runCatching {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key(create = true) ?: error("No Keystore key"))
-            val iv = cipher.iv
-            check(iv.size == IV_BYTES)
-            PREFIX + Base64.encodeToString(iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        }.getOrDefault(value)
+        return SecretStore.encrypt(slot, value) ?: value
     }
 
     /** The plain text of [value] (a plain value comes back as it is), or null when it cannot be decrypted. */
-    fun decrypt(value: String?): String? {
-        if (value == null || !isEncrypted(value)) return value
-        return runCatching {
-            val bytes = Base64.decode(value.removePrefix(PREFIX), Base64.NO_WRAP)
-            require(bytes.size > IV_BYTES)
-            val key = key(create = false) ?: return@runCatching null
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-            String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
-        }.getOrNull()
-    }
+    fun decrypt(value: String?): String? = SecretStore.decrypt(slot, value, SecretStore.Legacy.PLAINTEXT)
 
     /** Reads a secret from [prefs]; a legacy plain value is migrated (the plain copy replaced) on this read. */
     fun read(prefs: SharedPreferences, key: String, def: String = ""): String {
@@ -1727,24 +1697,5 @@ internal object SecretAtRest {
             return raw
         }
         return decrypt(raw) ?: def
-    }
-
-    private fun key(create: Boolean): SecretKey? {
-        cachedKey?.let { return it }
-        synchronized(this) {
-            cachedKey?.let { return it }
-            val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-            (store.getKey(ALIAS, null) as? SecretKey)?.let { cachedKey = it; return it }
-            if (!create) return null
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-            generator.init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-            )
-            return generator.generateKey().also { cachedKey = it }
-        }
     }
 }

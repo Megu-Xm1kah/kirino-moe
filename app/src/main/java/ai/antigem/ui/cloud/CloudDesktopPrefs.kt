@@ -1,17 +1,10 @@
 package ai.antigem.ui.cloud
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import ai.antigem.data.box.BoxRegistry
+import ai.antigem.data.security.SecretStore
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /** One custom Quick Key: a button [label] that sends the keystroke [combo]. */
 data class QuickKeyItem(val label: String, val combo: String)
@@ -67,11 +60,8 @@ object CloudDesktopPrefs {
     private const val KEY_COLAB_HIGH_MEM = "colab_high_mem"
     private const val KEY_COLAB_RESOLUTION = "colab_resolution"
 
-    private const val KEYSTORE = "AndroidKeyStore"
-    private const val ALIAS = "cloud_desktop_private_key"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+    /** The InstaBox key's wrap key: the alias every saved blob (this box's and the old single-box slot) was sealed with. */
+    private val keySlot = SecretStore.Slot("cloud_desktop_private_key", SecretStore.Policy.NoAuthWrap)
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -334,37 +324,24 @@ object CloudDesktopPrefs {
         }
     }
 
-    /** Encrypts [key] with the app's Keystore wrapping key and returns the Base64 blob. */
+    /** Encrypts [key] with the app's Keystore wrapping key and returns the stored text. */
     internal fun encryptKeyBlob(key: String): String {
         val plain = key.trim().toByteArray(Charsets.UTF_8)
         try {
             require(plain.isNotEmpty()) { "The private key is empty" }
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, wrappingKey(create = true) ?: error("No Keystore key"))
-            val iv = cipher.iv
-            check(iv.size == IV_BYTES) { "Unexpected IV" }
-            val encrypted = cipher.doFinal(plain)
-            return Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
+            return SecretStore.encryptBytes(keySlot, plain) ?: error("No Keystore key")
         } finally {
             plain.fill(0)
         }
     }
 
-    /** Decrypts a blob made by [encryptKeyBlob], or null when it can't be read any more. */
-    internal fun decryptKeyBlob(blob: String): String? = runCatching {
-        val bytes = Base64.decode(blob, Base64.NO_WRAP)
-        require(bytes.size > IV_BYTES)
-        val key = wrappingKey(create = false) ?: return@runCatching null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
-        String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
-    }.getOrNull()
+    /** Decrypts a blob made by [encryptKeyBlob] (in the old bare format too), or null when it can't be read any more. */
+    internal fun decryptKeyBlob(blob: String): String? =
+        SecretStore.decrypt(keySlot, blob, SecretStore.Legacy.RAW_BLOB)
 
     /** Drops the Keystore key that wraps every saved key blob; they cannot be recovered. */
     internal fun deleteWrappingKey() {
-        runCatching {
-            KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS)
-        }
+        SecretStore.delete(keySlot)
     }
 
     /** Everything the setup screen edits, saved at once; a non-blank [key] replaces the saved one. */
@@ -381,28 +358,5 @@ object CloudDesktopPrefs {
         setResolution(context, resolution)
         setReconnect(context, reconnect)
         if (!key.isNullOrBlank()) saveKey(context, key)
-    }
-
-    // ---------------------------------------------------------------- Keystore
-
-    /** The AES/GCM wrapping key; with [create] false it is only read, never made. */
-    @Synchronized
-    private fun wrappingKey(create: Boolean): SecretKey? {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let { return it }
-        if (!create) return null
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build()
-        )
-        return generator.generateKey()
     }
 }

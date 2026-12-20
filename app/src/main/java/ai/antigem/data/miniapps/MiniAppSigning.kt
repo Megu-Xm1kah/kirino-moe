@@ -1,15 +1,13 @@
 package ai.antigem.data.miniapps
 
 import android.content.Context
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Base64
+import ai.antigem.data.security.SecretStore
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
-import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -22,8 +20,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -48,7 +44,8 @@ object MiniAppSigning {
 
     /** A zip with a signed file list: what to treat as a package before verifying it. */
     fun looksLikePackage(file: File): Boolean = runCatching { ZipFile(file).use { it.getEntry(DIGEST) != null } }.getOrDefault(false)
-    private const val WRAP_ALIAS = "antigem_miniapp_devkey_wrap"
+    /** The developer key's wrap key: unchanged since the first version, so saved keys stay readable. */
+    private val wrapSlot = SecretStore.Slot("antigem_miniapp_devkey_wrap", SecretStore.Policy.NoAuthWrap)
     private val ID_RE = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
     fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -90,22 +87,12 @@ object MiniAppSigning {
 
     private fun prefs(context: Context) = context.getSharedPreferences("mini_app_developer", Context.MODE_PRIVATE)
 
-    private fun wrapKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(WRAP_ALIAS, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(KeyGenParameterSpec.Builder(WRAP_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-        return gen.generateKey()
-    }
-
     private fun store(context: Context, developer: String, publicKey: ByteArray, pkcs8: ByteArray) {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, wrapKey()) }
-        val wrapped = c.iv + c.doFinal(pkcs8)
+        val wrapped = SecretStore.encryptBytes(wrapSlot, pkcs8) ?: error("No Keystore key")
         prefs(context).edit()
             .putString("developer", developer)
             .putString("publicKey", Base64.encodeToString(publicKey, Base64.NO_WRAP))
-            .putString("wrapped", Base64.encodeToString(wrapped, Base64.NO_WRAP))
+            .putString("wrapped", wrapped)
             .apply()
     }
 
@@ -118,13 +105,15 @@ object MiniAppSigning {
         return p.getString("developer", "").orEmpty() to fingerprint(Base64.decode(pub, Base64.NO_WRAP))
     }
 
+    /** The saved developer key, or null when none is saved or it can't be read any more (the Keystore key is gone). */
     fun loadKey(context: Context): DevKey? {
         val p = prefs(context)
-        val wrapped = Base64.decode(p.getString("wrapped", null) ?: return null, Base64.NO_WRAP)
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, wrapped, 0, 12)) }
-        val pkcs8 = c.doFinal(wrapped, 12, wrapped.size - 12)
-        val priv = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
-        return DevKey(p.getString("developer", "").orEmpty(), Base64.decode(p.getString("publicKey", ""), Base64.NO_WRAP), priv)
+        val stored = p.getString("wrapped", null) ?: return null
+        val pkcs8 = SecretStore.decryptBytes(wrapSlot, stored, SecretStore.Legacy.RAW_BLOB) ?: return null
+        return runCatching {
+            val priv = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+            DevKey(p.getString("developer", "").orEmpty(), Base64.decode(p.getString("publicKey", ""), Base64.NO_WRAP), priv)
+        }.getOrNull()
     }
 
     fun createKey(context: Context, developer: String): DevKey {
@@ -132,7 +121,7 @@ object MiniAppSigning {
         val gen = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1"), SecureRandom()) }
         val kp = gen.generateKeyPair()
         store(context, developer.trim().take(80), kp.public.encoded, kp.private.encoded)
-        return loadKey(context)!!
+        return loadKey(context) ?: throw MiniAppError("DataError", "The developer key could not be read back")
     }
 
     private fun pbkdf2(password: CharArray, salt: ByteArray, iterations: Int): SecretKey =
@@ -169,7 +158,7 @@ object MiniAppSigning {
         }
         if (!ok) throw MiniAppError("DataError", "The key file is damaged")
         store(context, agkey.optString("developer").ifBlank { "Developer" }, pub, pkcs8)
-        return loadKey(context)!!
+        return loadKey(context) ?: throw MiniAppError("DataError", "The imported key could not be read back")
     }
 
     private fun publicKey(spki: ByteArray): PublicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki))
