@@ -51,6 +51,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val authPreferences = AuthPreferences(application)
     private val authPrefs get() = authPreferences
     private val store = ai.antigem.data.agent.ChatSessionStore()
+    /**
+     * The one owner of "which backend serves chat X": the 11 long-lived backends below register with it
+     * (agent + machine), it indexes their chats, and its Remapped / Deleted events carry the per-store
+     * cleanup that used to be a hand-written fan-out.
+     */
+    val chatRegistry = ai.antigem.data.agent.ChatRegistry(viewModelScope)
     val agyBackend: ai.antigem.data.agent.agy.AgyChatBackend = ai.antigem.data.agent.agy.AgyChatBackend(
         application = application,
         backendScope = viewModelScope,
@@ -186,8 +192,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         client = ai.antigem.data.agent.codex.CodexBridgeClient(remote = true, remotePrefs = dshPrefs),
         toolPreviews = true,
         onRemoteChatCreated = { newId, oldId ->
-            dshPrefs.addBoxCodexId(newId)
-            if (oldId != null && oldId != newId) dshPrefs.removeBoxCodexId(oldId)
+            if (oldId != null && oldId != newId) {
+                // the registry's Remapped event moves the Box pin (and anything else keyed by the chat id)
+                if (chatRegistry.remap(oldId, newId, AgentKind.CODEX, ai.antigem.data.agent.ChatHost.BOX) == null) {
+                    dshPrefs.addBoxCodexId(newId)
+                    dshPrefs.removeBoxCodexId(oldId)
+                }
+            } else {
+                dshPrefs.addBoxCodexId(newId)
+            }
         },
         onRemoteChatDeleted = { id -> dshPrefs.removeBoxCodexId(id) }
     )
@@ -197,6 +210,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * chat-on-screen store. Its pinned chat ids live in its own prefs, so the phone hub is never disturbed.
      */
     val remoteAgyBackend = ai.antigem.data.agent.agy.RemoteAgyBackend(application, viewModelScope, store, dshPrefs)
+
+    /**
+     * The registry's backend table: every long-lived instance by agent and machine. Registration also
+     * starts indexing each backend's listed chats, so a chat-id lookup never needs the per-agent `?:`
+     * chains. The listener is the one place that reacts to a chat id moving or a chat going away.
+     */
+    init {
+        chatRegistry.register(agyBackend, AgentKind.AGY, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(remoteAgyBackend, AgentKind.AGY, ai.antigem.data.agent.ChatHost.BOX)
+        chatRegistry.register(claudeBackend, AgentKind.CLAUDE, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(openCodeBackend, AgentKind.OPENCODE, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(remoteOpenCodeBackend, AgentKind.OPENCODE, ai.antigem.data.agent.ChatHost.BOX)
+        chatRegistry.register(codexBackend, AgentKind.CODEX, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(remoteCodexBackend, AgentKind.CODEX, ai.antigem.data.agent.ChatHost.BOX)
+        chatRegistry.register(localBackend, AgentKind.LOCAL, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(dshBackend, AgentKind.DSH, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(fxBackend, AgentKind.FX, ai.antigem.data.agent.ChatHost.PHONE)
+        chatRegistry.register(remoteFxBackend, AgentKind.FX, ai.antigem.data.agent.ChatHost.BOX)
+        chatRegistry.addListener { event ->
+            when (event) {
+                is ai.antigem.data.agent.ChatRegistryEvent.Deleted -> onChatDeleted(event.id)
+                is ai.antigem.data.agent.ChatRegistryEvent.Remapped -> onChatRemapped(event)
+            }
+        }
+    }
 
     fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
         AgentKind.OPENCODE -> id in dshPrefs.boxOpenCodeIds.value
@@ -292,7 +330,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The AGY backend of the chat on screen (Box for a Cloud AGY chat, the phone hub otherwise). */
     private val routedAgyBackend: ai.antigem.data.agent.AgentChatBackend
-        get() = if (agyRemoteOnScreen) remoteAgyBackend else agyBackend
+        get() = chatRegistry.backend(
+            AgentKind.AGY,
+            if (agyRemoteOnScreen) ai.antigem.data.agent.ChatHost.BOX else ai.antigem.data.agent.ChatHost.PHONE
+        ) ?: agyBackend
 
     fun openCodeBackendFor(id: String): ai.antigem.data.agent.opencode.OpenCodeChatBackend =
         if (id in dshPrefs.boxOpenCodeIds.value) remoteOpenCodeBackend else openCodeBackend
@@ -354,51 +395,65 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         combine(local, box, activeRemoteTarget) { phone, remote, isBox -> if (isBox) remote else phone }
             .stateIn(viewModelScope, SharingStarted.Eagerly, local.value)
 
-    private val routedOpenCodeStreaming = routedFlow(openCodeBackend.isStreaming, remoteOpenCodeBackend.isStreaming)
-    private val routedCodexStreaming = routedFlow(codexBackend.isStreaming, remoteCodexBackend.isStreaming)
+    /**
+     * The same for one member of the [ai.antigem.data.agent.AgentChatBackend] contract: both sides come
+     * from [chatRegistry]'s phone / Box registration of [agent], so a routed pair is never spelled as two
+     * concrete backend fields.
+     */
+    private fun <T> routedFlow(agent: AgentKind, member: (ai.antigem.data.agent.AgentChatBackend) -> StateFlow<T>): StateFlow<T> {
+        val phone = member(
+            chatRegistry.backend(agent, ai.antigem.data.agent.ChatHost.PHONE)
+                ?: error("No phone backend registered for $agent")
+        )
+        val box = chatRegistry.backend(agent, ai.antigem.data.agent.ChatHost.BOX)
+        return if (box == null) routedFlow(phone, phone) else routedFlow(phone, member(box))
+    }
+
+    private val routedOpenCodeStreaming = routedFlow(AgentKind.OPENCODE) { it.isStreaming }
+    private val routedCodexStreaming = routedFlow(AgentKind.CODEX) { it.isStreaming }
     private val routedOpenCodeAvailableModels = routedFlow(openCodeBackend.availableModels, remoteOpenCodeBackend.availableModels)
     private val routedCodexAvailableModels = routedFlow(codexBackend.availableModels, remoteCodexBackend.availableModels)
     private val routedOpenCodeRefreshingModels = routedFlow(openCodeBackend.isRefreshingModels, remoteOpenCodeBackend.isRefreshingModels)
     private val routedCodexRefreshingModels = routedFlow(codexBackend.isRefreshingModels, remoteCodexBackend.isRefreshingModels)
     private val routedOpenCodeSelectedModelId = routedFlow(openCodeBackend.selectedModelId, remoteOpenCodeBackend.selectedModelId)
     private val routedCodexSelectedModelId = routedFlow(codexBackend.selectedModelId, remoteCodexBackend.selectedModelId)
-    private val routedOpenCodeLoading = routedFlow(openCodeBackend.isLoadingConversation, remoteOpenCodeBackend.isLoadingConversation)
-    private val routedCodexLoading = routedFlow(codexBackend.isLoadingConversation, remoteCodexBackend.isLoadingConversation)
-    private val routedOpenCodeMessages = routedFlow(openCodeBackend.messages, remoteOpenCodeBackend.messages)
-    private val routedCodexMessages = routedFlow(codexBackend.messages, remoteCodexBackend.messages)
-    private val routedOpenCodeError = routedFlow(openCodeBackend.conversationError, remoteOpenCodeBackend.conversationError)
-    private val routedCodexError = routedFlow(codexBackend.conversationError, remoteCodexBackend.conversationError)
+    private val routedOpenCodeLoading = routedFlow(AgentKind.OPENCODE) { it.isLoadingConversation }
+    private val routedCodexLoading = routedFlow(AgentKind.CODEX) { it.isLoadingConversation }
+    private val routedOpenCodeMessages = routedFlow(AgentKind.OPENCODE) { it.messages }
+    private val routedCodexMessages = routedFlow(AgentKind.CODEX) { it.messages }
+    private val routedOpenCodeError = routedFlow(AgentKind.OPENCODE) { it.conversationError }
+    private val routedCodexError = routedFlow(AgentKind.CODEX) { it.conversationError }
     private val routedOpenCodeRunning = routedFlow(openCodeBackend.isCurrentChatActivelyRunning, remoteOpenCodeBackend.isCurrentChatActivelyRunning)
     private val routedCodexRunning = routedFlow(codexBackend.isCurrentChatActivelyRunning, remoteCodexBackend.isCurrentChatActivelyRunning)
     private val routedCodexQueued = routedFlow(codexBackend.queuedMessages, remoteCodexBackend.queuedMessages)
 
     // fx state of the chat on screen: the Box backend for a Box chat, this phone's otherwise
-    private val routedFxStreaming = routedFlow(fxBackend.isStreaming, remoteFxBackend.isStreaming)
+    private val routedFxStreaming = routedFlow(AgentKind.FX) { it.isStreaming }
     private val routedFxAvailableModels = routedFlow(fxBackend.availableModels, remoteFxBackend.availableModels)
     private val routedFxRefreshingModels = routedFlow(fxBackend.isRefreshingModels, remoteFxBackend.isRefreshingModels)
     private val routedFxSelectedModelId = routedFlow(fxBackend.selectedModelId, remoteFxBackend.selectedModelId)
-    private val routedFxLoading = routedFlow(fxBackend.isLoadingConversation, remoteFxBackend.isLoadingConversation)
-    private val routedFxMessages = routedFlow(fxBackend.messages, remoteFxBackend.messages)
-    private val routedFxError = routedFlow(fxBackend.conversationError, remoteFxBackend.conversationError)
+    private val routedFxLoading = routedFlow(AgentKind.FX) { it.isLoadingConversation }
+    private val routedFxMessages = routedFlow(AgentKind.FX) { it.messages }
+    private val routedFxError = routedFlow(AgentKind.FX) { it.conversationError }
     private val routedFxRunning = routedFlow(fxBackend.isCurrentChatActivelyRunning, remoteFxBackend.isCurrentChatActivelyRunning)
     private val routedFxQueued = routedFlow(fxBackend.queuedMessages, remoteFxBackend.queuedMessages)
 
     // AGY's shared-interface state: the Box backend for a Cloud AGY chat, the phone hub otherwise
-    private val routedAgyStreaming = routedFlow(agyBackend.isStreaming, remoteAgyBackend.isStreaming)
+    private val routedAgyStreaming = routedFlow(AgentKind.AGY) { it.isStreaming }
     private val routedAgyAvailableModels = routedFlow(agyBackend.availableModels, remoteAgyBackend.availableModels)
     private val routedAgyRefreshingModels = routedFlow(agyBackend.isRefreshingModels, remoteAgyBackend.isRefreshingModels)
     private val routedAgySelectedModelId = routedFlow(agyBackend.selectedModelId, remoteAgyBackend.selectedModelId)
-    private val routedAgyLoading = routedFlow(agyBackend.isLoadingConversation, remoteAgyBackend.isLoadingConversation)
-    private val routedAgyMessages = routedFlow(agyBackend.messages, remoteAgyBackend.messages)
-    private val routedAgyError = routedFlow(agyBackend.conversationError, remoteAgyBackend.conversationError)
+    private val routedAgyLoading = routedFlow(AgentKind.AGY) { it.isLoadingConversation }
+    private val routedAgyMessages = routedFlow(AgentKind.AGY) { it.messages }
+    private val routedAgyError = routedFlow(AgentKind.AGY) { it.conversationError }
     private val routedAgyRunning = routedFlow(agyBackend.isCurrentChatActivelyRunning, remoteAgyBackend.isStreaming)
     private val routedAgyPendingApprovals = routedFlow(agyBackend.pendingApprovals, remoteAgyBackend.pendingApprovals)
 
     // one activity state per backend, routed like its other state: the chat on screen's agent answers [chatActivity]
-    private val routedAgyActivity = routedFlow(agyBackend.activity, remoteAgyBackend.activity)
-    private val routedOpenCodeActivity = routedFlow(openCodeBackend.activity, remoteOpenCodeBackend.activity)
-    private val routedCodexActivity = routedFlow(codexBackend.activity, remoteCodexBackend.activity)
-    private val routedFxActivity = routedFlow(fxBackend.activity, remoteFxBackend.activity)
+    private val routedAgyActivity = routedFlow(AgentKind.AGY) { it.activity }
+    private val routedOpenCodeActivity = routedFlow(AgentKind.OPENCODE) { it.activity }
+    private val routedCodexActivity = routedFlow(AgentKind.CODEX) { it.activity }
+    private val routedFxActivity = routedFlow(AgentKind.FX) { it.activity }
 
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
     val activeAgent: StateFlow<AgentKind> = store.currentConversation
@@ -547,8 +602,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** The AGY backend's queue: the Box backend has none (a prompt while it runs is refused). */
     private val routedAgyQueued = routedFlow(agyBackend.queuedMessages, noQueued)
 
+    /**
+     * The agent of chat [conversationId]: the registry's index first (it holds the same backend lists
+     * [allConversations] combines, already settled), then a chat on screen the index has not seen, then
+     * AGY as before. Disabled agents are filtered exactly like the listed conversations.
+     */
     private fun agentOf(conversationId: String): AgentKind =
-        allConversations.value.find { it.id == conversationId }?.agent
+        chatRegistry.get(conversationId)?.takeIf { it.agent in enabledAgents.value }?.agent
+            ?: allConversations.value.find { it.id == conversationId }?.agent
             ?: store.currentConversation.value?.takeIf { it.id == conversationId }?.agent
             ?: AgentKind.AGY
 
@@ -1199,6 +1260,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.FX -> fxBackendFor(id).deleteConversation(id)
             AgentKind.AGY -> if (remoteAgyBackend.isBoxChat(id)) remoteAgyBackend.deleteConversation(id) else agyBackend.deleteConversation(id)
         }
+        // the registry is the one place that says a chat is gone: its Deleted event runs the per-store cleanup
+        chatRegistry.remove(id)
+    }
+
+    /** A chat id moved (a backend adopted its real session id): the stores keyed by id follow it. */
+    private fun onChatRemapped(event: ai.antigem.data.agent.ChatRegistryEvent.Remapped) {
+        val handle = event.handle ?: return
+        if (handle.host != ai.antigem.data.agent.ChatHost.BOX) return
+        when (handle.agent) {
+            AgentKind.OPENCODE -> {
+                dshPrefs.addBoxOpenCodeId(event.newId)
+                dshPrefs.removeBoxOpenCodeId(event.oldId)
+            }
+            AgentKind.CODEX -> {
+                dshPrefs.addBoxCodexId(event.newId)
+                dshPrefs.removeBoxCodexId(event.oldId)
+            }
+            AgentKind.FX -> {
+                dshPrefs.addBoxFxId(event.newId)
+                dshPrefs.removeBoxFxId(event.oldId)
+            }
+            else -> Unit
+        }
+    }
+
+    /** A chat is gone (the registry's Deleted event): every store that keeps something for it drops it. */
+    private fun onChatDeleted(id: String) {
         // files the app copied for this chat go with it (never the user's own files picked in Files)
         val copies = ai.antigem.data.files.AttachedFiles.takeCopiesOf(getApplication(), id)
         if (copies.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { ai.antigem.data.files.FileExplorerApi.delete(copies) }
@@ -2124,14 +2212,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** The agent of chat [id], looked up in the open chat first (read by the chat screen on every update). */
     private fun openAgentOf(id: String): AgentKind = store.currentConversation.value?.takeIf { it.id == id }?.agent ?: agentOf(id)
 
-    private fun backendOf(agent: AgentKind?): ai.antigem.data.agent.AgentChatBackend = when (agent) {
-        AgentKind.CLAUDE -> claudeBackend
-        AgentKind.OPENCODE -> if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.OPENCODE) remoteOpenCodeBackend else openCodeBackend
-        AgentKind.CODEX -> if (activeRemoteTarget.value && store.currentConversation.value?.agent == AgentKind.CODEX) remoteCodexBackend else codexBackend
-        AgentKind.DSH -> dshBackend
-        AgentKind.FX -> fxBackend
-        AgentKind.LOCAL -> localBackend
-        else -> routedAgyBackend
+    /**
+     * The backend of the chat on screen for [agent], read from [chatRegistry]: the Box one exactly when the
+     * screen is routed there. fx keeps the phone backend here, as before (its Box-aware accessor is
+     * [fxBackendForScreen]); an agent with no Box backend falls back to its phone one.
+     */
+    private fun backendOf(agent: AgentKind?): ai.antigem.data.agent.AgentChatBackend {
+        val kind = agent ?: AgentKind.AGY
+        val preferBox = when (kind) {
+            AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX ->
+                activeRemoteTarget.value && store.currentConversation.value?.agent == kind
+            else -> false
+        }
+        val host = if (preferBox) ai.antigem.data.agent.ChatHost.BOX else ai.antigem.data.agent.ChatHost.PHONE
+        return chatRegistry.backend(kind, host) ?: chatRegistry.backend(kind) ?: agyBackend
     }
 
     /** Project checkpoints of the open chat's messages, by message id (empty while checkpoints are off). */
