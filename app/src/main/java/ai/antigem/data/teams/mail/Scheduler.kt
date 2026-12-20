@@ -169,7 +169,8 @@ object Scheduler {
                     Log.w(TAG, "turn of ${m.name}: ${t.message}")
                 } finally {
                     c.db.markDelivered(batch.map { it.id })
-                    running.remove(m.id, job)
+                    // the running turn's own Job, so a newer turn of the same member is never removed
+                    running.remove(m.id, kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job])
                     runningChat.remove(m.id)
                     kick()
                 }

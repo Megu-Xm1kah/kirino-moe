@@ -1143,7 +1143,7 @@ class CodexChatBackend(
                     refreshQueue(conv.id)
                 }.onFailure { err ->
                     // the composer already cleared the text: show the prompt locally with an error card so it is not lost
-                    transcript.addLocalPrompt(clientId, text, atts.filter { it.isReference.not() && !(it.isImage && !it.base64.isNullOrBlank()) }.map { it.name }, startsTurn = true,
+                    transcript.addLocalPrompt(clientId, text, atts.filter { !it.reference && !(it.isImage && !it.base64.isNullOrBlank()) }.map { it.name }, startsTurn = true,
                         images = atts.filter { it.isImage && !it.base64.isNullOrBlank() })
                     transcript.addError(L.agent.codexChatBackend.couldNotStartTheCodexChat, err.message.orEmpty())
                     _toasts.tryEmit("Could not queue the message: ${err.message}")
