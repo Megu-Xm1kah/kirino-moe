@@ -51,8 +51,13 @@ fun interface ChatRegistryListener {
  * into the registry. There is no UI or Android dependency: the domain models and coroutines only.
  *
  * TODO(phase 2): JarvisDriver, JarvisTasks and ChatMcp still keep their own per-chat backend maps and
- * `?:` chains. They can put those backends here and read them back once [AgentChatBackend] carries the
- * control surface they use; today they hold concrete types, so moving them would only add casts.
+ * `?:` chains. Moving them here is blocked on three things:
+ *  - those maps hold concrete backend types (ClaudeChatBackend, CodexChatBackend, …) whose members are
+ *    not on [AgentChatBackend], and AgentChatBackend.kt is outside this change;
+ *  - one chat id can have several live backends at once (screen, Jarvis driver, Jarvis task), while this
+ *    registry keeps one handle per id: it needs owner-scoped handles and a precedence order first;
+ *  - JarvisDriver/JarvisTasks are process-wide objects but this registry belongs to one ChatViewModel
+ *    (the floating window has a second one), so moving their state here would tie it to one screen.
  */
 class ChatRegistry(private val scope: CoroutineScope? = null) {
     private val lock = Any()
