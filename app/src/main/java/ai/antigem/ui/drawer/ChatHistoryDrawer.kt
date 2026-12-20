@@ -258,7 +258,7 @@ fun ChatHistoryDrawer(
         isInitialGracePeriod = false
     }
     val context = LocalContext.current
-    remember { ai.antigem.data.preferences.TrashedChats.init(context) }
+    LaunchedEffect(context) { ai.antigem.data.preferences.TrashedChats.init(context) }
     val trashedEntries by ai.antigem.data.preferences.TrashedChats.entries.collectAsState()
     val trashedIds = remember(trashedEntries) { trashedEntries.map { it.id }.toSet() }
     // the Ubuntu chroot in use: the Exit dialog asks whether it stops too (preset from its exit setting)
