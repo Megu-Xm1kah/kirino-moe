@@ -2489,21 +2489,28 @@ fun ChatScreen(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var totalX = 0f
                         var totalY = 0f
+                        var claimed = false
                         while (true) {
-                            val event = awaitPointerEvent()
+                            // Initial pass: read the drag before the chat's scrollables and code blocks
+                            // consume it (in the Main pass the list has already taken the change).
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed || change.isConsumed) break
+                            if (!change.pressed) break
                             val delta = change.positionChange()
                             totalX += delta.x
                             totalY += delta.y
-                            // leftward, past the threshold, and clearly more horizontal than vertical
-                            if (totalX <= -thresholdPx && -totalX > kotlin.math.abs(totalY) * 1.5f) {
+                            // Once claimed, keep consuming so the list doesn't keep scrolling under the
+                            // opening panel. Before that, only leftward, past the threshold and clearly
+                            // more horizontal than vertical.
+                            if (claimed || (totalX <= -thresholdPx && -totalX > kotlin.math.abs(totalY) * 1.5f)) {
+                                claimed = true
                                 change.consume()
-                                statusMenuOpen = false
-                                focusedStatusAgent = null
-                                coreOpen = true
-                                scope.launch { drawerState.close() }
-                                break
+                                if (!coreOpen) {
+                                    statusMenuOpen = false
+                                    focusedStatusAgent = null
+                                    coreOpen = true
+                                    scope.launch { drawerState.close() }
+                                }
                             }
                         }
                     }
