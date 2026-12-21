@@ -101,7 +101,7 @@ object CloudSnapshotCache {
         if (bytes > MAX_SNAPSHOT_BYTES) return false
         entries[key] = Snapshot(messages, System.currentTimeMillis(), bytes)
         messagesTotal += messages.size - (old?.messages?.size ?: 0)
-        bytesTotal += bytes - (old?.bytes ?: 0L)
+        bytesTotal += bytes.toLong() - (old?.bytes ?: 0).toLong()
         trim()
         return true
     }
