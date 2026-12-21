@@ -364,9 +364,10 @@ fun rememberAgentStatusSnapshot(
     val showStartAllAction = localBulkActions && !showStopAllAction && vm != null &&
         enabledAgents.any { it in AgentPreferences.LOCAL_LAUNCH_HARNESSES } &&
         (serverStoppedOrOffline || anyLatched || !localHarnessRunning)
-    // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host.
-    val showCloudStopAllAction = onCloudTab && cloudEntries.any { it.running }
-    val showCloudStartAllAction = onCloudTab && !showCloudStopAllAction && vm != null &&
+    // Cloud bulk actions touch only the enabled Cloud harnesses on the remote host - and none on a
+    // suspended/cooling box (Wake belongs to the machine card, like the row controls it strips).
+    val showCloudStopAllAction = onCloudTab && cloudPausedDetail == null && cloudEntries.any { it.running }
+    val showCloudStartAllAction = onCloudTab && cloudPausedDetail == null && !showCloudStopAllAction && vm != null &&
         cloudEntries.any { it.onStart != null || it.onRestart != null }
 
     // Live per-host facts of each harness, read as Compose state while the holder is open: the
