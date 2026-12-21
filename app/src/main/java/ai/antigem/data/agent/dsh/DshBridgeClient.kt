@@ -689,6 +689,15 @@ class DshBridgeClient(private val prefs: DshPreferences) {
         connectTimeoutSec = 15, readTimeoutSec = 300, writeTimeoutSec = 60
     )
 
+    /**
+     * Short-bounded client for quick reads (/status): a suspended or unreachable box must answer with a
+     * timeout in seconds, not hold the status row on "Checking…" for the whole 5-minute chat timeout.
+     */
+    private val quickClient: OkHttpClient = client.newBuilder()
+        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
     private val wsClient: OkHttpClient = CloudHttpPool.webSocketClient()
 
     private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
@@ -716,10 +725,10 @@ class DshBridgeClient(private val prefs: DshPreferences) {
     private fun authBuilder(url: String): Request.Builder =
         dshApplyAuth(Request.Builder().url(url), remoteBase(), requireToken())
 
-    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun execute(request: Request, quick: Boolean = false): String = withContext(Dispatchers.IO) {
         // the same canonical key the cards, tools and relay use: one cooldown per box, never per bare host
         val hostKey = CloudCooldownTracker.canonicalKeyFor(prefs.remoteUrl.value)
-        client.newCall(request).execute().use { resp ->
+        (if (quick) quickClient else client).newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
             if (resp.code == 401) {
@@ -868,7 +877,7 @@ class DshBridgeClient(private val prefs: DshPreferences) {
 
     // ---- process, install
 
-    suspend fun status(): Result<DshStatus> = runCatching { DshJson.decodeFromString<DshStatus>(execute(get("/status"))) }
+    suspend fun status(): Result<DshStatus> = runCatching { DshJson.decodeFromString<DshStatus>(execute(get("/status"), quick = true)) }
 
     suspend fun start(): Result<Unit> = runCatching { checked(execute(post("/start")), L.agent.dshBridgeClient.deepseekHarnessDidNotStart) }
 

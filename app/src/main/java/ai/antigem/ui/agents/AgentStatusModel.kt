@@ -148,8 +148,9 @@ fun rememberAgentStatusSnapshot(
     val cloudConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
     val serverStatus by LocalServerManager.status.collectAsState()
     // Phone | Cloud tabs: shown whenever a box exists (even an unconfigured one, whose card offers
-    // setup) or a Cloud host is configured; each tab lists strictly its own harnesses.
-    val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured)
+    // setup) or a Cloud host is configured; DSH enabled alone also needs the Cloud tab, since its
+    // setup row lives there and never on the Phone tab. Each tab lists strictly its own harnesses.
+    val showTabs = vm != null && (boxes.isNotEmpty() || cloudConfigured || AgentKind.DSH in enabledAgents)
     val onCloudTab = showTabs && cloudTab
     LaunchedEffect(expanded, onCloudTab, startRemoteBackends) {
         // live Cloud statuses need the remote backends running. Only a caller that asks for it starts
@@ -191,7 +192,7 @@ fun rememberAgentStatusSnapshot(
     val serverRestarting = serverStatus is LocalServerStatus.Starting
     // Phone entries: AGY/Claude from the passed entries with starts rewired through startLocalHarness,
     // OpenCode/Codex rebuilt from the explicitly local backends, fx from its local backend. DSH is a
-    // Cloud route (it runs on kirino-lab), so it stays in this list only as a cloud-routed row.
+    // Cloud harness (it runs on kirino-lab), so it is listed on the Cloud tab only, never here.
     // Start (and the offline/start pills) go through startLocalHarness; Restart keeps each harness's own
     // restart (the hub restart / Claude restart), never a plain start.
     fun rewirePhone(entry: AgentStatusEntry, onRestart: () -> Unit): AgentStatusEntry = entry.copy(
@@ -204,7 +205,8 @@ fun rememberAgentStatusSnapshot(
         }
     )
     val phoneEntries: List<AgentStatusEntry> = if (vm == null) {
-        entries
+        // DSH is a Cloud harness: never list it on the Phone tab, even in the no-view-model preview
+        entries.filter { it.agent != AgentKind.DSH }
     } else {
         val origOc = entries.find { it.agent == AgentKind.OPENCODE }
         val origCx = entries.find { it.agent == AgentKind.CODEX }
@@ -247,17 +249,6 @@ fun rememberAgentStatusSnapshot(
                     onStop = { vm.codexBackend.stopServer() }
                 )
             },
-            // DSH is remote: keep its row in the Phone list as a Cloud harness, with the same
-            // remote actions the Cloud tab uses (never a local install/restart).
-            if (AgentKind.DSH in enabledAgents) dshStatusEntry(
-                state = dshState, status = dshStatus, serverRestarting = false,
-                onSetup = { ai.antigem.ui.dsh.openDshSettings(ai.antigem.ui.dsh.DshSettingsPage.SERVER) },
-                onRestartServer = { vm.dshBackend.restartServer() },
-                onRetry = { vm.dshBackend.retryConnections() },
-                onStart = { vm.dshBackend.restartServer() },
-                onRestart = { vm.dshBackend.restartServer() },
-                onStop = { vm.dshBackend.stopServer() }
-            ) else null,
             if (AgentKind.FX in enabledAgents) fxStatusEntry(
                 state = localFxState, provider = localFxProvider,
                 onStart = { startLocalHarness(context, vm, AgentKind.FX) },
@@ -429,23 +420,28 @@ fun rememberAgentStatusSnapshot(
             cloud = cloud
         )
     }
-    val phoneHarnesses = phoneEntries.map { entry ->
-        val cloudRouted = entry.agent == AgentKind.DSH
-        val harness = harnessOf(entry, cloud = cloudRouted)
-        // DSH runs on kirino-lab: in the Phone list it never reads as an unconfigured local harness.
-        if (cloudRouted && harness.chip == "Set up") harness.copy(chip = "Cloud") else harness
-    }
+    val phoneHarnesses = phoneEntries.map { harnessOf(it, cloud = false) }
     // the box rows say "Box suspended" / "Cooling down" instead of every backend's raw error wall
     val hasCloudBox = boxes.isNotEmpty() || cloudConfigured
-    // without a box the Cloud entries are never shown, so they are not exposed either
-    val cloudHarnesses = if (hasCloudBox) cloudEntries.map { harnessOf(it, cloud = true) } else emptyList()
+    // without a box the other Cloud entries are never shown; DSH still is, since its setup row lives
+    // on the Cloud tab whenever DSH is enabled (see showTabs)
+    val cloudHarnesses = if (hasCloudBox) {
+        cloudEntries.map { harnessOf(it, cloud = true) }
+    } else {
+        cloudEntries.filter { it.agent == AgentKind.DSH }.map { harnessOf(it, cloud = true) }
+    }
     val activeCloudHarnesses = if (cloudPausedDetail != null) {
         cloudHarnesses.map { h ->
-            if (h.agent == AgentKind.AGY || h.agent == AgentKind.OPENCODE || h.agent == AgentKind.CODEX ||
-                h.agent == AgentKind.DSH || h.agent == AgentKind.FX
-            ) {
-                h.copy(entry = h.entry.copy(detail = cloudPausedDetail))
-            } else h
+            // A suspended/cooling box answers nothing: a row stuck in a transitional state is not really
+            // loading, so it says why instead of spinning (Wake is on the machine card above the rows).
+            val paused = h.entry.copy(
+                detail = cloudPausedDetail,
+                label = if (h.entry.pending) cloudPausedDetail else h.entry.label,
+                color = if (h.entry.pending) ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor else h.entry.color,
+                pending = false,
+                action = null
+            )
+            h.copy(entry = paused)
         }
     } else cloudHarnesses
     val activeHarnesses = if (onCloudTab) activeCloudHarnesses else phoneHarnesses
