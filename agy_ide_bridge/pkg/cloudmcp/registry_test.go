@@ -1,6 +1,7 @@
 package cloudmcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,15 +115,12 @@ func TestRegistryChildren(t *testing.T) {
 		t.Fatalf("Children(ses_c1) = %v, want %v", ids, want)
 	}
 	// A parent that is not in the registry still filters by id.
-	if got := r.Children("ses_ghost"); len(got) != 0 {
-		t.Fatalf("Children(ses_ghost) = %v, want empty", got)
+	if got := r.Children("ses_ghost"); got == nil || len(got) != 0 {
+		t.Fatalf("Children(ses_ghost) = %v, want an empty non-nil slice", got)
 	}
 	// Roots have no parent.
 	if ids, want := recordIDs(r.Children("")), []string{"ses_u", "ses_p"}; !slices.Equal(ids, want) {
 		t.Fatalf("Children(\"\") = %v, want %v", ids, want)
-	}
-	if got := r.Children("ses_p"); got == nil {
-		t.Fatal("Children returned a nil slice for a parent without children")
 	}
 	if got := r.List(); len(got) != 6 {
 		t.Fatalf("Children changed the store: List() has %d records, want 6", len(got))
@@ -135,7 +133,9 @@ func TestRegistryResultsAreCopies(t *testing.T) {
 	mustUpsert(t, r, ChatRecord{ID: "ses_c", Parent: "ses_p", Title: "child", UpdatedAt: 2})
 
 	list := r.List()
-	list[0].Title = "mutated"
+	for i := range list {
+		list[i].Title = "mutated"
+	}
 	children := r.Children("ses_p")
 	children[0].Title = "mutated"
 
@@ -219,6 +219,38 @@ func TestRegistryReopen(t *testing.T) {
 	}
 }
 
+func TestRegistryTwoInstances(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.json")
+	a, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatalf("OpenRegistry (a): %v", err)
+	}
+	b, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatalf("OpenRegistry (b): %v", err)
+	}
+
+	// Each instance opened before the other's writes: without the locked
+	// reload the second write would drop the first record.
+	mustUpsert(t, a, ChatRecord{ID: "ses_a", Title: "a", UpdatedAt: 1})
+	mustUpsert(t, b, ChatRecord{ID: "ses_b", Title: "b", UpdatedAt: 2})
+	mustUpsert(t, a, ChatRecord{ID: "ses_c", Title: "c", UpdatedAt: 3})
+
+	if _, ok := a.Get("ses_b"); !ok {
+		t.Fatal("instance a lost instance b's record")
+	}
+	if _, ok := b.Get("ses_a"); !ok {
+		t.Fatal("instance b lost instance a's record")
+	}
+	reopened, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatalf("OpenRegistry: %v", err)
+	}
+	if ids, want := recordIDs(reopened.List()), []string{"ses_c", "ses_b", "ses_a"}; !slices.Equal(ids, want) {
+		t.Fatalf("reopened ids = %v, want %v", ids, want)
+	}
+}
+
 func TestRegistryFileOnDiskIsJSON(t *testing.T) {
 	r, path := openTestRegistry(t)
 	mustUpsert(t, r, ChatRecord{ID: "ses_z", Agent: "dsh", UpdatedAt: 1})
@@ -238,7 +270,10 @@ func TestRegistryFileOnDiskIsJSON(t *testing.T) {
 	if file.Version != registryVersion {
 		t.Fatalf("version = %d, want %d", file.Version, registryVersion)
 	}
-	if ids, want := recordIDs(file.Records), []string{"ses_a", "ses_z"}; !slices.Equal(ids, want) {
+	if file.Records == nil {
+		t.Fatal("records key is missing")
+	}
+	if ids, want := recordIDs(*file.Records), []string{"ses_a", "ses_z"}; !slices.Equal(ids, want) {
 		t.Fatalf("records on disk = %v, want sorted %v", ids, want)
 	}
 	var raw map[string]any
@@ -257,6 +292,49 @@ func TestRegistryFileOnDiskIsJSON(t *testing.T) {
 	if len(leftovers) != 0 {
 		t.Fatalf("temp files left in the registry directory: %v", leftovers)
 	}
+
+	// The store is private to its user.
+	for _, tc := range []struct {
+		path string
+		want os.FileMode
+	}{
+		{path, 0o600},
+		{path + ".lock", 0o600},
+		{filepath.Dir(path), 0o700},
+	} {
+		info, err := os.Stat(tc.path)
+		if err != nil {
+			t.Fatalf("Stat(%s): %v", tc.path, err)
+		}
+		if got := info.Mode().Perm(); got != tc.want {
+			t.Fatalf("%s mode = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestRegistryEmptyFileShape(t *testing.T) {
+	r, path := openTestRegistry(t)
+	mustUpsert(t, r, ChatRecord{ID: "ses_a", UpdatedAt: 1})
+	if err := r.Delete("ses_a"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if got := r.List(); got == nil || len(got) != 0 {
+		t.Fatalf("List() after deleting everything = %v, want an empty non-nil slice", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var file registryFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if file.Version != registryVersion {
+		t.Fatalf("version = %d, want %d", file.Version, registryVersion)
+	}
+	if file.Records == nil || len(*file.Records) != 0 {
+		t.Fatalf("records after deleting everything = %v, want []", file.Records)
+	}
 }
 
 func TestRegistryCorruptFile(t *testing.T) {
@@ -266,7 +344,13 @@ func TestRegistryCorruptFile(t *testing.T) {
 	}{
 		{"garbage", "{not json"},
 		{"empty", ""},
+		{"null", "null"},
+		{"empty object", "{}"},
 		{"wrong shape", `[{"id":"ses_a"}]`},
+		{"negative version", `{"version":-1}`},
+		{"missing version", `{"records":[]}`},
+		{"missing records", `{"version":1}`},
+		{"null records", `{"version":1,"records":null}`},
 		{"future version", `{"version":99,"records":[]}`},
 		{"duplicate id", `{"version":1,"records":[{"id":"ses_a"},{"id":"ses_a"}]}`},
 		{"empty id", `{"version":1,"records":[{"id":""}]}`},
@@ -274,7 +358,7 @@ func TestRegistryCorruptFile(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "registry.json")
-			if err := os.WriteFile(path, []byte(tc.data), 0o644); err != nil {
+			if err := os.WriteFile(path, []byte(tc.data), 0o600); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
 			r, err := OpenRegistry(path)
@@ -299,46 +383,75 @@ func TestRegistryCorruptFile(t *testing.T) {
 	}
 }
 
-func TestRegistryWriteErrorRollsBack(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
-	}
+func TestRegistryMutationKeepsCorruptFile(t *testing.T) {
 	r, path := openTestRegistry(t)
-	mustUpsert(t, r, ChatRecord{ID: "ses_a", Title: "kept", UpdatedAt: 1})
+	mustUpsert(t, r, ChatRecord{ID: "ses_a", UpdatedAt: 1})
 
-	dir := filepath.Dir(path)
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatalf("Chmod: %v", err)
+	corrupt := []byte(`{"version":1}`) // valid JSON, not a registry
+	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o755) })
-
 	if err := r.Upsert(ChatRecord{ID: "ses_b", UpdatedAt: 2}); err == nil {
-		t.Fatal("Upsert into a read-only directory = nil error, want a write error")
-	}
-	if _, ok := r.Get("ses_b"); ok {
-		t.Fatal("failed write kept the new record in memory")
+		t.Fatal("Upsert over a corrupt file = nil error, want an error")
 	}
 	if err := r.Delete("ses_a"); err == nil {
-		t.Fatal("Delete in a read-only directory = nil error, want a write error")
+		t.Fatal("Delete over a corrupt file = nil error, want an error")
 	}
-	if _, ok := r.Get("ses_a"); !ok {
-		t.Fatal("failed delete removed the record from memory")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if !bytes.Equal(data, corrupt) {
+		t.Fatalf("corrupt file was rewritten:\n got %q\nwant %q", data, corrupt)
+	}
+}
+
+func TestRegistryWriteErrorRollsBack(t *testing.T) {
+	r, path := openTestRegistry(t)
+	mustUpsert(t, r, ChatRecord{ID: "ses_a", Title: "kept", UpdatedAt: 1})
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
 	}
 
-	reopened, err := OpenRegistry(path)
+	// Works as root too: the failure is injected, not a permission.
+	r.rename = func(string, string) error { return errors.New("injected rename failure") }
+
+	if err := r.Upsert(ChatRecord{ID: "ses_b", Title: "new", UpdatedAt: 2}); err == nil {
+		t.Fatal("Upsert with a failing rename = nil error, want an error")
+	}
+	if _, ok := r.Get("ses_b"); ok {
+		t.Fatal("failed Upsert kept the new record in memory")
+	}
+	if err := r.Delete("ses_a"); err == nil {
+		t.Fatal("Delete with a failing rename = nil error, want an error")
+	}
+	if got, ok := r.Get("ses_a"); !ok || got.Title != "kept" {
+		t.Fatalf("failed Delete changed memory: %+v, %v", got, ok)
+	}
+
+	after, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("OpenRegistry after failed writes: %v", err)
+		t.Fatalf("ReadFile after failed writes: %v", err)
 	}
-	if got, ok := reopened.Get("ses_a"); !ok || got.Title != "kept" {
-		t.Fatalf("file after failed writes = %+v, %v; want the original record", got, ok)
+	if !bytes.Equal(before, after) {
+		t.Fatalf("failed writes changed the file:\n got %q\nwant %q", after, before)
 	}
-	if _, ok := reopened.Get("ses_b"); ok {
-		t.Fatal("failed write reached the file")
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".registry-*.tmp"))
+	if err != nil {
+		t.Fatalf("Glob: %v", err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("failed writes left temp files behind: %v", leftovers)
 	}
 }
 
 func TestRegistryConcurrentAccess(t *testing.T) {
 	r, path := openTestRegistry(t)
+	r2, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatalf("OpenRegistry (second instance): %v", err)
+	}
 	const (
 		writers   = 8
 		perWriter = 10
@@ -354,15 +467,19 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
+			reg := r
+			if w%2 == 1 {
+				reg = r2 // half the writers use the other instance
+			}
 			for i := 0; i < perWriter; i++ {
 				id := fmt.Sprintf("ses_%d_%02d", w, i)
-				if err := r.Upsert(ChatRecord{ID: id, Agent: "opencode", UpdatedAt: int64(i)}); err != nil {
+				if err := reg.Upsert(ChatRecord{ID: id, Agent: "opencode", UpdatedAt: int64(i)}); err != nil {
 					errs <- err
 					return
 				}
-				_, _ = r.Get(id)
-				_ = r.List()
-				_ = r.Children("")
+				_, _ = reg.Get(id)
+				_ = reg.List()
+				_ = reg.Children("")
 			}
 		}(w)
 	}
