@@ -101,11 +101,15 @@ func (c *OrchCloud) New(ctx context.Context, p cloudmcp.NewParams) (cloudmcp.Ses
 		Model:  strings.TrimSpace(p.Model),
 		Effort: strings.TrimSpace(p.Effort),
 	})
+	// read back what the session will spawn with: Configure normalizes (e.g. "default" clears a value).
+	s.mu.Lock()
+	opts := s.opts
+	s.mu.Unlock()
 	return cloudmcp.Session{
 		ID:        id,
 		Agent:     cloudAgentName,
-		Directory: strings.TrimSpace(p.Workspace),
-		Model:     strings.TrimSpace(p.Model),
+		Directory: opts.Cwd,
+		Model:     opts.Model,
 		UpdatedAt: time.Now().UnixMilli(),
 	}, nil
 }
@@ -119,27 +123,43 @@ func (c *OrchCloud) Prompt(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("claude: the prompt text is empty")
 	}
+	// A known chat only: Session(id) would make a session for any id and spawn a
+	// process for it. A transcript without a live session is the legit resume path.
+	if !c.knownChat(id) {
+		return notFound(id)
+	}
 	uuid, err := newCloudID()
 	if err != nil {
 		return err
 	}
-	line, err := cloudPromptFrame(uuid, text)
+	line, err := cloudPromptFrame(uuid, id, text)
 	if err != nil {
 		return err
 	}
 	return c.m.Session(id).Write(line)
 }
 
+// knownChat reports whether id names a chat the bridge knows: a session it holds
+// (New's or one being run) or a transcript on disk (a chat to resume).
+func (c *OrchCloud) knownChat(id string) bool {
+	return c.m.Existing(id) != nil || c.m.FindTranscript(id) != ""
+}
+
+// notFound is the contract's error for an unknown chat.
+func notFound(id string) error { return fmt.Errorf("not_found: %s", id) }
+
 // cloudPromptFrame is one ClaudeUserMessage (the app's protocol): a user
-// message with one text block and the id the CLI echoes it under.
-func cloudPromptFrame(uuid, text string) ([]byte, error) {
+// message with one text block, its chat, and no parent tool call.
+func cloudPromptFrame(uuid, sessionID, text string) ([]byte, error) {
 	return json.Marshal(map[string]interface{}{
 		"uuid": uuid,
 		"message": map[string]interface{}{
 			"role":    "user",
 			"content": []map[string]string{{"type": "text", "text": text}},
 		},
-		"type": "user",
+		"type":               "user",
+		"session_id":         sessionID,
+		"parent_tool_use_id": nil,
 	})
 }
 
@@ -188,7 +208,8 @@ func (c *OrchCloud) Status(ctx context.Context, id string) (cloudmcp.Status, err
 	switch {
 	case s.pendingTurns > 0:
 		st.State = "running"
-	case s.attn.failed:
+	case s.attn.failed || s.exitErr != "":
+		// attn is wiped when the process exits; exitErr keeps a crashed or failed turn visible.
 		st.State = "error"
 	default:
 		st.State = "idle"
@@ -221,7 +242,8 @@ func (c *OrchCloud) transcriptSession(id string) (cloudmcp.Session, bool) {
 	return cloudSessionOf(sum, ""), true
 }
 
-// pendingAttentionLocked is the oldest pending approval or question, if any.
+// pendingAttentionLocked is one pending approval or question, if any. Requests
+// are picked by sorted id so the choice is stable (the map keeps no order).
 func pendingAttentionLocked(s *Session) (attnRequest, bool) {
 	if len(s.attn.pending) == 0 {
 		return attnRequest{}, false
@@ -269,7 +291,10 @@ func questionOptions(raw json.RawMessage) []string {
 }
 
 // Messages returns the latest text messages, oldest first, each cut to
-// maxChars (0 = whole).
+// maxChars (0 = whole). Finding the main chain scans the transcript once but
+// keeps only line positions (bounded memory, the same read the history
+// endpoint does); cloudHistoryMaxBytes bounds what is then decoded, and the
+// decode loop stops when ctx does.
 func (c *OrchCloud) Messages(ctx context.Context, id string, limit, maxChars int) ([]cloudmcp.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -287,6 +312,9 @@ func (c *OrchCloud) Messages(ctx context.Context, id string, limit, maxChars int
 	plan.tail(cloudHistoryMaxBytes, -1)
 	out := []cloudmcp.Message{}
 	err = plan.each(func(raw []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		out = append(out, cloudMessagesOf(raw, maxChars)...)
 		return nil
 	})
@@ -375,6 +403,9 @@ func (c *OrchCloud) Model(ctx context.Context, id, model, effort string) (cloudm
 	if model == "" && effort == "" {
 		return cloudmcp.ModelResult{}, errors.New("claude: a model or an effort is required")
 	}
+	if !c.knownChat(id) {
+		return cloudmcp.ModelResult{}, notFound(id)
+	}
 	s := c.m.Session(id)
 	s.Configure(SpawnOptions{Model: model, Effort: effort})
 	if st := s.State(); st.Live && !st.Busy {
@@ -386,20 +417,15 @@ func (c *OrchCloud) Model(ctx context.Context, id, model, effort string) (cloudm
 }
 
 // Stop interrupts the chat's running turn with the control request the app
-// sends; the process stays up and the chat keeps its history.
+// sends; the process stays up and the chat keeps its history. It fails when
+// there is no running turn, so cloud_chat_stop reports stopped:false.
 func (c *OrchCloud) Stop(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s := c.m.Existing(id)
 	if s == nil {
-		return fmt.Errorf("claude: chat %q is not running", id)
-	}
-	s.mu.Lock()
-	live := s.cmd != nil
-	s.mu.Unlock()
-	if !live {
-		return fmt.Errorf("claude: chat %q is not running", id)
+		return notFound(id)
 	}
 	requestID, err := newCloudID()
 	if err != nil {
@@ -413,7 +439,17 @@ func (c *OrchCloud) Stop(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.Write(line)
+	// Under the session lock: the process can exit between a check and the write, and Write would
+	// then start a fresh one. An interrupt only ever goes to a live turn.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cmd == nil || s.stdin == nil {
+		return fmt.Errorf("claude: chat %s is not running", id)
+	}
+	if s.pendingTurns == 0 && len(s.attn.pending) == 0 {
+		return fmt.Errorf("claude: no turn is running in chat %s", id)
+	}
+	return s.writeLocked(line)
 }
 
 // newCloudID makes a random UUID v4: the shape of Claude chat, message and

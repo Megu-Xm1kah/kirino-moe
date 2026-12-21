@@ -8,6 +8,7 @@ package agy
 
 import (
 	"context"
+	"fmt"
 
 	"gemini-server/pkg/cloudmcp"
 )
@@ -30,8 +31,19 @@ var (
 func NewOrchCloud(m *Manager) *OrchCloud { return &OrchCloud{Cloud: NewCloud(m)} }
 
 // Stop asks the chat's running turn to end (ACP session/cancel). The shared
-// agy process stays up for the other chats.
+// agy process stays up for the other chats. It fails when no turn is running,
+// so cloud_chat_stop reports stopped:false instead of a false success.
 func (c *OrchCloud) Stop(ctx context.Context, id string) error {
+	s := c.m.session(id)
+	if s == nil {
+		return fmt.Errorf("agy: session %q not found", id)
+	}
+	s.mu.Lock()
+	busy := s.busy
+	s.mu.Unlock()
+	if !busy {
+		return fmt.Errorf("agy: no turn is running in session %s", id)
+	}
 	return c.m.Cancel(ctx, id)
 }
 
