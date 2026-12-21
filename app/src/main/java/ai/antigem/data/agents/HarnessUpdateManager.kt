@@ -177,6 +177,21 @@ object HarnessUpdateManager {
                     .map { kind -> async(Dispatchers.IO) { checkOne(id, viewModel, kind) } }
                     .forEach { it.await() }
             }
+        } catch (e: Throwable) {
+            // An unexpected failure used to disappear: the finally pass reset every row to idle, so the
+            // menu looked like the tap did nothing. Show the error on the rows it left hanging instead.
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            synchronized(checkLock) {
+                if (checkSeq == id) {
+                    _items.update { map ->
+                        map.mapValues { (kind, item) ->
+                            if (kind in kinds && item.status == Status.CHECKING) {
+                                item.copy(status = Status.ERROR, message = shortError(e))
+                            } else item
+                        }
+                    }
+                }
+            }
         } finally {
             // Cancelled without a newer check: nothing may stay on "Checking".
             synchronized(checkLock) {
