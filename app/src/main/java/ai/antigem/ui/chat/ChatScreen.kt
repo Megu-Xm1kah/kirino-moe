@@ -2491,26 +2491,34 @@ fun ChatScreen(
                         var totalY = 0f
                         var claimed = false
                         while (true) {
-                            // Initial pass: read the drag before the chat's scrollables and code blocks
-                            // consume it (in the Main pass the list has already taken the change).
-                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            // Initial pass: see the drag before the chat's scrollables do. We only decide
+                            // in the Final pass, once a child (a table, a code block, the list) had its
+                            // chance to consume it: a horizontal scrollable keeps its gesture.
+                            val initial = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val change = initial.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val delta = change.positionChange()
                             totalX += delta.x
                             totalY += delta.y
-                            // Once claimed, keep consuming so the list doesn't keep scrolling under the
-                            // opening panel. Before that, only leftward, past the threshold and clearly
-                            // more horizontal than vertical.
-                            if (claimed || (totalX <= -thresholdPx && -totalX > kotlin.math.abs(totalY) * 1.5f)) {
-                                claimed = true
-                                change.consume()
-                                if (!coreOpen) {
-                                    statusMenuOpen = false
-                                    focusedStatusAgent = null
-                                    coreOpen = true
-                                    scope.launch { drawerState.close() }
-                                }
+                            if (claimed) {
+                                // claimed: keep consuming so nothing scrolls under the opening panel
+                                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                                    .changes.firstOrNull { it.id == down.id }?.consume()
+                                continue
+                            }
+                            if (totalX > -thresholdPx || -totalX <= kotlin.math.abs(totalY) * 1.5f) continue
+                            // leftward, past the threshold, clearly more horizontal than vertical:
+                            // claim it only if nothing under it took the gesture
+                            val final = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                            val fchange = final.changes.firstOrNull { it.id == down.id } ?: break
+                            if (fchange.isConsumed) break
+                            fchange.consume()
+                            claimed = true
+                            if (!coreOpen) {
+                                statusMenuOpen = false
+                                focusedStatusAgent = null
+                                coreOpen = true
+                                scope.launch { drawerState.close() }
                             }
                         }
                     }
