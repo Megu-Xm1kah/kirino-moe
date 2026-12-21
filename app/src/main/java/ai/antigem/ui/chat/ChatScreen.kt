@@ -1636,9 +1636,9 @@ fun ChatScreen(
             if (syncingComposer) return@onDispose
             val value = TextFieldValue(inputState.text.toString(), inputState.selection)
             if (carryingFloatingDraft && !composerLocked) {
+                // the chat's own parked draft and chips stay: sending the floating text brings them back, as in the box
                 carryingFloatingDraft = false
                 viewModel.setDraft(activeConversationKey, value)
-                viewModel.dropParkedComposerAttachments(activeConversationKey)
             } else if (composerLocked || !carryingFloatingDraft) {
                 viewModel.setDraft(activeConversationKey, value)
             }
