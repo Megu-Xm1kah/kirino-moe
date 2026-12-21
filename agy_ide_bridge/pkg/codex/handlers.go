@@ -265,13 +265,23 @@ func (m *Manager) appendLocked(raw []byte, key string) int64 {
 	}{"bridge_line", seq, key, raw})
 	m.events = append(m.events, event{seq: seq, frame: frame})
 	m.evBytes += len(frame)
-	drop := 0
-	for len(m.events)-drop > maxBufferedEvents || (m.evBytes > maxBufferedBytes && len(m.events)-drop > 1) {
-		m.evBytes -= len(m.events[drop].frame)
-		drop++
-	}
-	if drop > 0 {
-		m.events = append([]event(nil), m.events[drop:]...)
+	if len(m.events) > maxBufferedEvents || m.evBytes > maxBufferedBytes {
+		// Trim with 25% slack, in place: trimming on every event past the cap copied the whole
+		// remaining buffer each time; now that copy is amortized over a quarter of the buffer.
+		drop := 0
+		for len(m.events)-drop > maxBufferedEvents*3/4 || (m.evBytes > maxBufferedBytes*3/4 && len(m.events)-drop > 1) {
+			m.evBytes -= len(m.events[drop].frame)
+			drop++
+		}
+		if drop > 0 {
+			old := len(m.events)
+			n := copy(m.events, m.events[drop:])
+			// clear the tail so the dropped frames can be collected
+			for i := n; i < old; i++ {
+				m.events[i] = event{}
+			}
+			m.events = m.events[:n]
+		}
 	}
 	for sub := range m.subs {
 		sub.send(frame)

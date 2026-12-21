@@ -505,6 +505,9 @@ func (m *HubManager) StartContinuousMonitor() {
 				interval = 10 * time.Second
 			} else if missing {
 				interval = agyMissingCheckInterval
+			} else if m.status == HubStatusStopped {
+				// a stopped hub is only watched for it coming back: no need to probe every second
+				interval = 10 * time.Second
 			}
 			m.mu.Unlock()
 

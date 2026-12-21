@@ -17,6 +17,7 @@ package codex
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -754,7 +755,7 @@ func (m *Manager) readLoop(p *process, r io.Reader) {
 }
 
 func (m *Manager) handleLine(p *process, line []byte) {
-	line = []byte(strings.TrimSpace(string(line)))
+	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return
 	}

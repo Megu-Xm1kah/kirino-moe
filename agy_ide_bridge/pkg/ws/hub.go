@@ -2,6 +2,7 @@ package ws
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,6 +18,14 @@ import (
 // writeWait bounds one WebSocket write: a client that stopped reading is dropped instead of
 // blocking every broadcast (and shutdown's Close) forever.
 const writeWait = 10 * time.Second
+
+// clientQueue is how many messages one client may fall behind before it is dropped.
+const clientQueue = 64
+
+var (
+	errClientGone = errors.New("ws: client closed")
+	errClientSlow = errors.New("ws: client too slow")
+)
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: checkOrigin,
@@ -34,17 +43,71 @@ func checkOrigin(r *http.Request) bool {
 }
 
 type ClientConn struct {
-	ws *websocket.Conn
-	mu sync.Mutex
+	ws   *websocket.Conn
+	send chan []byte
+	done chan struct{}
+	once sync.Once
 	// wantsCSRF: the client asked for the hub's CSRF value (?hub_csrf=1); everyone else gets hub_status without it
 	wantsCSRF bool
 }
 
+func newClientConn(ws *websocket.Conn, wantsCSRF bool) *ClientConn {
+	c := &ClientConn{
+		ws:        ws,
+		send:      make(chan []byte, clientQueue),
+		done:      make(chan struct{}),
+		wantsCSRF: wantsCSRF,
+	}
+	go c.writeLoop()
+	return c
+}
+
+// SendJSON queues one message for the writer; it never waits on a slow client.
 func (c *ClientConn) SendJSON(v interface{}) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
-	return c.ws.WriteJSON(v)
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return c.enqueue(data)
+}
+
+// enqueue hands a frame to the writer goroutine, dropping the client when its queue is full.
+func (c *ClientConn) enqueue(data []byte) error {
+	select {
+	case <-c.done:
+		return errClientGone
+	default:
+	}
+	select {
+	case c.send <- data:
+		return nil
+	default:
+		c.close()
+		return errClientSlow
+	}
+}
+
+// writeLoop is the only writer on the socket, so a broadcast never holds up another one.
+func (c *ClientConn) writeLoop() {
+	for {
+		select {
+		case <-c.done:
+			return
+		case data := <-c.send:
+			_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.ws.WriteMessage(websocket.TextMessage, data); err != nil {
+				c.close()
+				return
+			}
+		}
+	}
+}
+
+func (c *ClientConn) close() {
+	c.once.Do(func() {
+		close(c.done)
+		_ = c.ws.Close()
+	})
 }
 
 type HubStatusProvider interface {
@@ -87,9 +150,9 @@ func (h *Hub) clientList() []*ClientConn {
 	return clients
 }
 
-// drop disconnects a client that stopped reading (its write deadline passed).
+// drop disconnects a client that stopped reading (its queue overflowed or its write deadline passed).
 func (h *Hub) drop(client *ClientConn) {
-	_ = client.ws.Close()
+	client.close()
 	h.mu.Lock()
 	delete(h.clients, client)
 	h.mu.Unlock()
@@ -124,7 +187,7 @@ func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for client := range h.clients {
-		_ = client.ws.Close()
+		client.close()
 	}
 	h.clients = make(map[*ClientConn]bool)
 }
@@ -143,7 +206,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		fmt.Printf("[WS] Upgrade error: %v\n", err)
 		return
 	}
-	client := &ClientConn{ws: rawConn, wantsCSRF: r.URL.Query().Get("hub_csrf") == "1"}
+	client := newClientConn(rawConn, r.URL.Query().Get("hub_csrf") == "1")
 
 	h.mu.Lock()
 	h.clients[client] = true
@@ -161,7 +224,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		delete(h.clients, client)
 		h.mu.Unlock()
-		_ = rawConn.Close()
+		client.close()
 	}()
 
 	for {

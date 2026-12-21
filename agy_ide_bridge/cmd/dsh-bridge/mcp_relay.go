@@ -362,20 +362,18 @@ func (r *mcpRelay) pingLoop(c *relayConn) {
 }
 
 func (r *mcpRelay) handlePhoneMessage(c *relayConn, data []byte) {
-	var probe struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(data, &probe); err != nil {
+	// one decode for every kind: body_b64 can be 16 MiB, so a probe pass first would scan it twice
+	var frame relayResponseFrame
+	if err := json.Unmarshal(data, &frame); err != nil {
 		return
 	}
-	switch probe.Type {
+	switch frame.Type {
 	case "ping":
 		_ = c.writeJSON(relayPingFrame{Type: "pong"})
 	case "pong":
 		// keepalive answer; read deadline already extended by the read loop
 	case "http_res":
-		var frame relayResponseFrame
-		if err := json.Unmarshal(data, &frame); err != nil || frame.ID == "" {
+		if frame.ID == "" {
 			return
 		}
 		var body []byte
@@ -389,8 +387,7 @@ func (r *mcpRelay) handlePhoneMessage(c *relayConn, data []byte) {
 		}
 		c.resolve(frame.ID, relayResponse{status: frame.Status, headers: frame.Headers, body: body})
 	case "http_err":
-		var frame relayResponseFrame
-		if err := json.Unmarshal(data, &frame); err != nil || frame.ID == "" {
+		if frame.ID == "" {
 			return
 		}
 		msg := frame.Error

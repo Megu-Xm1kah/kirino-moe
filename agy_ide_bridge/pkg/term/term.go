@@ -80,10 +80,20 @@ func (c *client) close() {
 // send queues a frame, waiting while the page is slow (the shell then waits too, like a real terminal); a page that
 // does not read at all is dropped.
 func (c *client) send(f frame) {
+	// fast path: no timer allocation when the queue has room
+	select {
+	case c.out <- f:
+		return
+	case <-c.done:
+		return
+	default:
+	}
+	t := time.NewTimer(writeWait)
+	defer t.Stop()
 	select {
 	case c.out <- f:
 	case <-c.done:
-	case <-time.After(writeWait):
+	case <-t.C:
 		c.close()
 	}
 }
@@ -96,7 +106,16 @@ func (c *client) queueLocked(f frame) bool {
 		return true
 	case <-c.done:
 		return false
-	case <-time.After(writeWait):
+	default:
+	}
+	t := time.NewTimer(writeWait)
+	defer t.Stop()
+	select {
+	case c.out <- f:
+		return true
+	case <-c.done:
+		return false
+	case <-t.C:
 		c.close()
 		return false
 	}
@@ -112,11 +131,66 @@ type Session struct {
 	p proc
 
 	mu       sync.Mutex
-	buf      []byte
+	scroll   scrollback
 	clients  map[*client]struct{}
 	exited   bool
 	exitCode int
 	exitedAt time.Time
+}
+
+// scrollback keeps the last scrollbackMax bytes of output in a ring: once full, new bytes overwrite
+// the oldest ones instead of copying the kept part into a new slice on every chunk.
+type scrollback struct {
+	buf     []byte
+	head    int // next write position; the oldest byte once buf is full
+	wrapped bool
+}
+
+// append adds p, dropping the oldest bytes once the buffer is full.
+func (r *scrollback) append(p []byte) {
+	if len(r.buf) < scrollbackMax {
+		room := scrollbackMax - len(r.buf)
+		if len(p) <= room {
+			r.buf = append(r.buf, p...)
+			return
+		}
+		r.buf = append(r.buf, p[:room]...)
+		p = p[room:]
+	}
+	for len(p) > 0 {
+		n := copy(r.buf[r.head:], p)
+		r.head = (r.head + n) % len(r.buf)
+		p = p[n:]
+		r.wrapped = true
+	}
+}
+
+func (r *scrollback) len() int { return len(r.buf) }
+
+// bytes returns the kept output, oldest first.
+func (r *scrollback) bytes() []byte {
+	var out []byte
+	if r.head == 0 {
+		out = r.buf
+	} else {
+		out = make([]byte, 0, len(r.buf))
+		out = append(out, r.buf[r.head:]...)
+		out = append(out, r.buf[:r.head]...)
+	}
+	if !r.wrapped {
+		return out
+	}
+	// start the kept part at a line start (a cut inside an escape sequence prints garbage on replay)
+	limit := len(out)
+	if limit > 4096 {
+		limit = 4096
+	}
+	for i := 0; i < limit; i++ {
+		if out[i] == '\n' {
+			return out[i+1:]
+		}
+	}
+	return out
 }
 
 func (s *Session) info() map[string]any {
@@ -141,15 +215,7 @@ func (s *Session) readLoop() {
 		if n > 0 {
 			data := append([]byte(nil), chunk[:n]...)
 			s.mu.Lock()
-			s.buf = append(s.buf, data...)
-			if len(s.buf) > scrollbackMax {
-				cut := len(s.buf) - scrollbackMax*3/4
-				// start the kept part at a line start (a cut inside an escape sequence prints garbage on replay)
-				if i := indexByte(s.buf[cut:], '\n'); i >= 0 && i < 4096 {
-					cut += i + 1
-				}
-				s.buf = append([]byte(nil), s.buf[cut:]...)
-			}
+			s.scroll.append(data)
 			clients := s.clientList()
 			s.mu.Unlock()
 			for _, c := range clients {
@@ -172,15 +238,6 @@ func (s *Session) readLoop() {
 		c.send(frame{data: msg})
 	}
 	_ = s.p.Close()
-}
-
-func indexByte(b []byte, c byte) int {
-	for i, x := range b {
-		if x == c {
-			return i
-		}
-	}
-	return -1
 }
 
 // clientList: callers hold s.mu.
@@ -379,8 +436,8 @@ func WSHandler(w http.ResponseWriter, r *http.Request) {
 		"created": created, "exited": s.exited, "exitCode": s.exitCode,
 	})
 	initial := []frame{{data: ready}}
-	if !created && len(s.buf) > 0 {
-		initial = append(initial, frame{binary: true, data: append([]byte(nil), s.buf...)})
+	if !created && s.scroll.len() > 0 {
+		initial = append(initial, frame{binary: true, data: append([]byte(nil), s.scroll.bytes()...)})
 	}
 	if s.exited {
 		msg, _ := json.Marshal(map[string]any{"type": "exit", "code": s.exitCode})

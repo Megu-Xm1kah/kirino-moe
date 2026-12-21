@@ -60,6 +60,8 @@ const (
 	webPlaceholder = "antigem-proxy"
 	// webMaxHTML caps an HTML page the proxy rewrites in memory (the hub's index page is ~4 KB)
 	webMaxHTML = 8 << 20
+	// webSocketWriteWait bounds one relayed WebSocket frame write
+	webSocketWriteWait = 10 * time.Second
 )
 
 var (
@@ -649,6 +651,8 @@ func relaySocket(dst, src *websocket.Conn, rewrite func([]byte) []byte) {
 		if kind == websocket.TextMessage && rewrite != nil {
 			msg = rewrite(msg)
 		}
+		// a frozen browser tab or an idle hub must not pin both relay goroutines and sockets forever
+		_ = dst.SetWriteDeadline(time.Now().Add(webSocketWriteWait))
 		if err := dst.WriteMessage(kind, msg); err != nil {
 			return
 		}
