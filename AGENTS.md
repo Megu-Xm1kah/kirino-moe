@@ -16,6 +16,8 @@ Rules for every AI agent in this repo, whatever the harness or model.
 - **Commit locally.** When a piece of work is done, stage only the files you changed and commit with a clear message, so a later push is clean. One logical change per commit.
 - **Never push** (or pull, fetch, rebase, merge, stash, reset, force) unless the user explicitly asks. The user decides when and what gets pushed.
 - Don't mix unrelated changes in one commit.
+- **Parallel work:** when several agents work in this repo at once, or a long risky task runs beside the user's own edits, give each task its own git worktree (own branch, own index) and merge back one at a time with a review. Otherwise work in the main checkout and commit locally.
+- **Cleanup:** remove a worktree once its branch is merged.
 
 ## Builds and commands
 
