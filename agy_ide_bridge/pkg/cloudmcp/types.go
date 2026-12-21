@@ -3,9 +3,9 @@
 // tools let the harnesses on this host orchestrate each other over loopback,
 // without the phone relay.
 //
-// The server is harness-agnostic. Each harness (opencode, codex, dsh) supplies a
-// Harness adapter; the server owns the MCP framing, tool schemas, dispatch and
-// the bounded wait loop.
+// The server is harness-agnostic. Each harness (opencode, codex, dsh, agy,
+// claude, fx) supplies a Harness adapter; the server owns the MCP framing, tool
+// schemas, dispatch and the bounded wait loop.
 package cloudmcp
 
 import "context"
@@ -13,7 +13,8 @@ import "context"
 // Harness adapts one local harness to the cloud_chat_* MCP tools.
 // Implementations must be safe for concurrent use.
 type Harness interface {
-	// Name is the agent name used in tool arguments: "opencode", "codex" or "dsh".
+	// Name is the agent name used in tool arguments: "opencode", "codex",
+	// "dsh", "agy", "claude" or "fx".
 	Name() string
 	// List returns every session on this host, newest first.
 	List(ctx context.Context) ([]Session, error)

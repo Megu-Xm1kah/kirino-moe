@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"time"
 	"unicode/utf8"
@@ -461,7 +462,7 @@ func (s *Server) newTool(ctx context.Context, a newArgs) *toolResult {
 	}
 	var state string
 	if st, err := h.Status(ctx, session.ID); err == nil {
-		state = st.State
+		state = contractState(st.State)
 	}
 	rec := ChatRecord{
 		ID:        session.ID,
@@ -473,12 +474,19 @@ func (s *Server) newTool(ctx context.Context, a newArgs) *toolResult {
 		UpdatedAt: time.Now().UnixMilli(),
 		Model:     firstNonEmpty(session.Model, a.Model),
 	}
+	// Upsert replaces the whole record: keep what this call did not report
+	// again, or a re-create would drop the tree link and the known state.
+	if old, ok := s.index.Get(rec.ID); ok {
+		rec.Parent = firstNonEmpty(rec.Parent, old.Parent)
+		rec.Title = firstNonEmpty(rec.Title, old.Title)
+		rec.Model = firstNonEmpty(rec.Model, old.Model)
+		rec.State = firstNonEmpty(rec.State, old.State)
+	}
 	if err := s.index.Upsert(rec); err != nil {
 		// The chat exists on the harness: return it with the registry error
-		// instead of losing it.
-		res := textResult(newResult{Session: session, Note: "registry: " + err.Error()})
-		res.IsError = true
-		return res
+		// instead of losing it. isError stays false: a retry would create a
+		// duplicate chat.
+		return textResult(newResult{Session: session, Note: "registry: " + err.Error()})
 	}
 	return textResult(session)
 }
@@ -546,25 +554,41 @@ func (s *Server) statusTool(ctx context.Context, a statusArgs) *toolResult {
 	return textResult(st)
 }
 
-// refreshRecord updates an indexed chat's state and timestamp after a status
-// read. It is best effort: a chat that is not indexed stays unindexed, and a
-// store failure never hides the tool's own result.
+// refreshRecord updates an indexed chat's state after a status read. Only the
+// contract's four states are stored (a timed-out wait's "unknown" is not), the
+// timestamp moves only when the state actually changed, and a store failure is
+// logged instead of hiding the tool's own result.
 func (s *Server) refreshRecord(agent, id string, st Status) {
 	if s.index == nil || id == "" {
 		return
 	}
-	rec, ok := s.index.Get(id)
-	if !ok {
+	state := contractState(st.State)
+	if state == "" {
 		return
 	}
-	if st.State != "" {
-		rec.State = st.State
+	rec, ok := s.index.Get(id)
+	if !ok || rec.State == state {
+		return
 	}
+	rec.State = state
 	if rec.Agent == "" {
 		rec.Agent = firstNonEmpty(st.Agent, agent)
 	}
 	rec.UpdatedAt = time.Now().UnixMilli()
-	_ = s.index.Upsert(rec)
+	if err := s.index.Upsert(rec); err != nil {
+		log.Printf("cloudmcp: registry refresh %s: %v", id, err)
+	}
+}
+
+// contractState returns state when it is one of the states the orchestration
+// contract defines and "" otherwise, so a wait timeout's "unknown" is never
+// persisted.
+func contractState(state string) string {
+	switch state {
+	case "running", "waiting", "idle", "error":
+		return state
+	}
+	return ""
 }
 
 func (s *Server) messagesTool(ctx context.Context, a messagesArgs) *toolResult {
@@ -704,6 +728,10 @@ func (s *Server) modelTool(ctx context.Context, a modelArgs) *toolResult {
 	return textResult(res)
 }
 
+// stopTimeout bounds cloud_chat_stop's harness calls, so a hung harness cannot
+// hold the whole request to its deadline after the stop already succeeded.
+const stopTimeout = 5 * time.Second
+
 // stopResult is cloud_chat_stop's payload. State is the chat's status after the
 // stop when it could be read; Note explains a degraded outcome.
 type stopResult struct {
@@ -723,8 +751,10 @@ func (s *Server) stopTool(ctx context.Context, a stopArgs) *toolResult {
 	if !ok {
 		return textResult(stopResult{ID: a.ID, Agent: a.Agent, Note: fmt.Sprintf("unsupported: %s cannot stop chats", a.Agent)})
 	}
+	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
 	if err := stopper.Stop(ctx, a.ID); err != nil {
-		return errorText("%v", err)
+		return errorText("stop %s (%s): %v", a.ID, a.Agent, err)
 	}
 	out := stopResult{ID: a.ID, Agent: a.Agent, Stopped: true}
 	if st, err := h.Status(ctx, a.ID); err != nil {
@@ -782,7 +812,8 @@ func (s *Server) inboxAckTool(a inboxAckArgs) *toolResult {
 	}
 	acked, err := s.inbox.Ack(a.IDs)
 	if err != nil {
-		return errorText("inbox: %v", err)
+		// The store prefixes its own errors ("inbox: ...").
+		return errorText("%v", err)
 	}
 	return textResult(struct {
 		Acked int `json:"acked"`

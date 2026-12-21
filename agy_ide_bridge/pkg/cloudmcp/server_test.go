@@ -1386,7 +1386,10 @@ func TestChatStopTool(t *testing.T) {
 				return Status{Session: Session{ID: id, Agent: "opencode"}, State: "idle"}, nil
 			},
 		},
-		stopFn: func(_ context.Context, id string) error {
+		stopFn: func(ctx context.Context, id string) error {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("stop context has no deadline")
+			}
 			stoppedID = id
 			return nil
 		},
@@ -1421,14 +1424,38 @@ func TestChatStopTool(t *testing.T) {
 		t.Fatalf("result = %+v", unsupported)
 	}
 
-	// A Stop failure is a tool error.
+	// A Stop failure is a tool error naming the chat and the harness.
 	failing := &stopperHarness{
 		fakeHarness: &fakeHarness{agent: "opencode"},
 		stopFn:      func(context.Context, string) error { return errors.New("cannot stop") },
 	}
 	res = callTool(t, NewServer(failing), "cloud_chat_stop", map[string]interface{}{"id": "x", "agent": "opencode"})
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "cannot stop") {
-		t.Fatalf("result = %+v, want the stop error", res)
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "stop x (opencode): cannot stop") {
+		t.Fatalf("result = %+v, want the stop error naming id and agent", res)
+	}
+
+	// A failed post-stop status keeps the stopped result with a note.
+	failingStatus := &stopperHarness{fakeHarness: &fakeHarness{
+		agent: "opencode",
+		statusFn: func(context.Context, string) (Status, error) {
+			return Status{}, errors.New("status down")
+		},
+	}}
+	res = callTool(t, NewServer(failingStatus), "cloud_chat_stop", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if res.IsError {
+		t.Fatalf("status failure after stop is an error: %s", res.Content[0].Text)
+	}
+	var degraded struct {
+		ID      string `json:"id"`
+		Agent   string `json:"agent"`
+		Stopped bool   `json:"stopped"`
+		State   string `json:"state"`
+		Note    string `json:"note"`
+	}
+	toolJSON(t, res, &degraded)
+	if degraded.ID != "x" || degraded.Agent != "opencode" || !degraded.Stopped || degraded.State != "" ||
+		!strings.Contains(degraded.Note, "status unavailable") {
+		t.Fatalf("result = %+v, want stopped with a status note", degraded)
 	}
 }
 
@@ -1515,7 +1542,8 @@ func TestInboxTools(t *testing.T) {
 }
 
 func TestInboxToolErrors(t *testing.T) {
-	inbox := &fakeInbox{ackErr: errors.New("disk full")}
+	// The store prefixes its own errors; the tool must not add a second one.
+	inbox := &fakeInbox{ackErr: errors.New("inbox: disk full")}
 	s := NewServer()
 	s.SetOrchestration(nil, inbox)
 
@@ -1524,8 +1552,8 @@ func TestInboxToolErrors(t *testing.T) {
 		t.Fatalf("read = %+v, want not_found", res)
 	}
 	res = callTool(t, s, "cloud_inbox_ack", map[string]interface{}{"ids": []string{"cb_1"}})
-	if !res.IsError || !strings.Contains(res.Content[0].Text, "inbox: disk full") {
-		t.Fatalf("ack = %+v, want the inbox error", res)
+	if !res.IsError || res.Content[0].Text != "inbox: disk full" {
+		t.Fatalf("ack = %+v, want exactly one inbox prefix", res)
 	}
 }
 
@@ -1571,8 +1599,10 @@ func TestChatNewRegistryFailureKeepsSession(t *testing.T) {
 	s.SetOrchestration(index, nil)
 
 	res := callTool(t, s, "cloud_chat_new", map[string]interface{}{"agent": "opencode"})
-	if !res.IsError {
-		t.Fatalf("result = %+v, want a tool error", res)
+	// Not a tool error: the chat exists, and an error would invite a retry
+	// that creates a duplicate.
+	if res.IsError {
+		t.Fatalf("result = %+v, want the session, not an error", res)
 	}
 	var out struct {
 		ID   string `json:"id"`
@@ -1587,9 +1617,39 @@ func TestChatNewRegistryFailureKeepsSession(t *testing.T) {
 	}
 }
 
+func TestChatNewRegistryMerge(t *testing.T) {
+	index := newFakeIndex()
+	index.records["n1"] = ChatRecord{ID: "n1", Agent: "opencode", Parent: "p", Title: "old", Model: "m-old", State: "running", UpdatedAt: 5}
+	h := &fakeHarness{
+		agent: "opencode",
+		newFn: func(context.Context, NewParams) (Session, error) {
+			return Session{ID: "n1", Agent: "opencode"}, nil
+		},
+		statusFn: func(context.Context, string) (Status, error) {
+			// "unknown" is not a contract state: it must not replace running.
+			return Status{Session: Session{ID: "n1", Agent: "opencode"}, State: "unknown"}, nil
+		},
+	}
+	s := NewServer(h)
+	s.SetOrchestration(index, nil)
+
+	callTool(t, s, "cloud_chat_new", map[string]interface{}{"agent": "opencode"})
+	rec, _ := index.Get("n1")
+	if rec.Parent != "p" || rec.Title != "old" || rec.Model != "m-old" || rec.State != "running" {
+		t.Fatalf("record = %+v, want the existing values kept", rec)
+	}
+
+	// Values this call reports do win over the old ones.
+	callTool(t, s, "cloud_chat_new", map[string]interface{}{"agent": "opencode", "parent": "q", "title": "new"})
+	rec, _ = index.Get("n1")
+	if rec.Parent != "q" || rec.Title != "new" {
+		t.Fatalf("record = %+v, want the new parent and title", rec)
+	}
+}
+
 func TestStatusAndPromptRefreshRecord(t *testing.T) {
 	index := newFakeIndex()
-	index.records["x"] = ChatRecord{ID: "x", Agent: "opencode", State: "running", UpdatedAt: 1}
+	index.records["x"] = ChatRecord{ID: "x", Agent: "opencode", Parent: "p", Title: "T", State: "running", UpdatedAt: 1}
 	state := "waiting"
 	h := &fakeHarness{agent: "opencode", statusFn: func(_ context.Context, id string) (Status, error) {
 		return Status{Session: Session{ID: id, Agent: "opencode"}, State: state}, nil
@@ -1601,6 +1661,17 @@ func TestStatusAndPromptRefreshRecord(t *testing.T) {
 	rec, _ := index.Get("x")
 	if rec.State != "waiting" || rec.UpdatedAt <= 1 {
 		t.Fatalf("record after status = %+v, want waiting and a new timestamp", rec)
+	}
+	// The refresh only touches state and time, never the tree or the title.
+	if rec.Parent != "p" || rec.Title != "T" {
+		t.Fatalf("record = %+v, want parent and title kept", rec)
+	}
+
+	// The same state is not written again, so the timestamp does not move.
+	before := rec.UpdatedAt
+	callTool(t, s, "cloud_chat_status", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if rec, _ := index.Get("x"); rec.UpdatedAt != before {
+		t.Fatalf("record = %+v, want no write for an unchanged state", rec)
 	}
 
 	state = "idle"
@@ -1618,8 +1689,33 @@ func TestStatusAndPromptRefreshRecord(t *testing.T) {
 
 	// A registry failure never fails the tool whose result is already known.
 	index.upsertErr = errors.New("disk full")
+	state = "waiting"
 	res := callTool(t, s, "cloud_chat_status", map[string]interface{}{"id": "x", "agent": "opencode"})
 	if res.IsError {
 		t.Fatalf("isError: %s", res.Content[0].Text)
+	}
+}
+
+func TestRefreshRecordIgnoresUnknownState(t *testing.T) {
+	index := newFakeIndex()
+	index.records["x"] = ChatRecord{ID: "x", Agent: "opencode", State: "running", UpdatedAt: 1}
+	h := &fakeHarness{agent: "opencode", statusFn: func(ctx context.Context, id string) (Status, error) {
+		<-ctx.Done()
+		return Status{}, ctx.Err()
+	}}
+	s := NewServer(h)
+	s.pollInterval = time.Millisecond
+	s.waitTimeout = 20 * time.Millisecond
+	s.SetOrchestration(index, nil)
+
+	// The wait times out without a status, so its state is "unknown": that
+	// marker must not replace running, or TrackStates would stop polling it.
+	res := callTool(t, s, "cloud_chat_prompt", map[string]interface{}{"id": "x", "agent": "opencode", "text": "hi", "wait": true})
+	if res.IsError {
+		t.Fatalf("isError: %s", res.Content[0].Text)
+	}
+	rec, _ := index.Get("x")
+	if rec.State != "running" || rec.UpdatedAt != 1 {
+		t.Fatalf("record = %+v, want the unknown timeout state ignored", rec)
 	}
 }
