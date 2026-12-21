@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
@@ -532,17 +531,6 @@ fun ChatScreen(
     var showArtifactsDrawer by rememberSaveable { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppForegrounded()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
 
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val jarvisConversations by viewModel.jarvisConversations.collectAsStateWithLifecycle()
@@ -783,29 +771,26 @@ fun ChatScreen(
     val isAnyGenerationOrTaskActive by viewModel.isAnyGenerationOrTaskActive.collectAsStateWithLifecycle()
     val screenAwakeReasons by viewModel.screenAwakeReasons.collectAsStateWithLifecycle()
     var screenAwakeInfoOpen by remember { mutableStateOf(false) }
-    // The page in front: MainActivity publishes its page to JarvisController.screen ("chat", "settings" over the chat,
-    // "ide"…), the floating chat window publishes its own to AppUiState.floatingPage.
-    val appPage by ai.antigem.data.jarvis.JarvisController.screen.collectAsStateWithLifecycle()
-    val floatingPage by ai.antigem.data.app.AppUiState.floatingPage.collectAsStateWithLifecycle()
-    val chatPageInFront = if (isInFloatingWindow) floatingPage == "chat" else appPage == "chat" || appPage == "settings"
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
-    // the user's own keep-screen-on setting (Jarvis) keeps it on from any page, as it asks
-    val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsStateWithLifecycle()
-
-    // Keep the screen on only while an agent works AND (the chat is the page in front OR the user asked to always
-    // keep it on) AND the window is started: the flag lives on the window, so on its own it kept the display on from
-    // the IDE or terminal for the whole turn.
-    DisposableEffect(isAnyGenerationOrTaskActive, chatPageInFront, lifecycleState, keepScreenOnSetting) {
-        val window = (context as? Activity)?.window
-        val keepOn = isAnyGenerationOrTaskActive && (chatPageInFront || keepScreenOnSetting) &&
-            lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-        if (keepOn) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    // The floating window's own screen-on flag. The main window's is managed by MainActivity: this screen is not
+    // composed on every page there, and the user's keep-screen-on setting has to hold from any page. Only while an
+    // agent works AND (the chat is the page in front OR the user asked to always keep it on) AND the window is started.
+    if (isInFloatingWindow) {
+        val floatingPage by ai.antigem.data.app.AppUiState.floatingPage.collectAsStateWithLifecycle()
+        val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+        // the user's own keep-screen-on setting (Jarvis) keeps it on from any page, as it asks
+        val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsStateWithLifecycle()
+        DisposableEffect(isAnyGenerationOrTaskActive, floatingPage, lifecycleState, keepScreenOnSetting) {
+            val window = (context as? Activity)?.window
+            val keepOn = isAnyGenerationOrTaskActive && (floatingPage == "chat" || keepScreenOnSetting) &&
+                lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+            if (keepOn) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 
@@ -1642,6 +1627,23 @@ fun ChatScreen(
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
     }
+    // The page is left (another page comes in front) and this composition goes: save the box's text first. A floating
+    // draft lives only in the box (the open chat's own parked draft is kept while it floats), so it becomes this
+    // chat's draft and the live chips its only copy - otherwise the text was lost and the next chat's parked chips
+    // came back under it.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (syncingComposer) return@onDispose
+            val value = TextFieldValue(inputState.text.toString(), inputState.selection)
+            if (carryingFloatingDraft && !composerLocked) {
+                carryingFloatingDraft = false
+                viewModel.setDraft(activeConversationKey, value)
+                viewModel.dropParkedComposerAttachments(activeConversationKey)
+            } else if (composerLocked || !carryingFloatingDraft) {
+                viewModel.setDraft(activeConversationKey, value)
+            }
+        }
+    }
     // Run panel → "Send to chat": a run's command and output land in the message box (added after any draft), not sent
     if (!isInFloatingWindow) {
         val runHandoff by ai.antigem.data.run.RunPanel.chatHandoff.collectAsStateWithLifecycle()
@@ -1849,9 +1851,11 @@ fun ChatScreen(
     if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
 
     // Fresh LazyListState per conversation, always at the end of the chat (no scroll position is remembered: a chat
-    // opened again holds only its newest part, so the newest message is the one place that is always there)
+    // opened again holds only its newest part, so the newest message is the one place that is always there).
+    // rememberSaveable: the page is disposed when another page comes in front, and a position while reading older
+    // messages comes back with it (following the tail again jumps to the end below).
     val hasFeedItems = feedItems.isNotEmpty()
-    val listState = remember(convKey, hasFeedItems) {
+    val listState = rememberSaveable(convKey, hasFeedItems, saver = LazyListState.Saver) {
         LazyListState(firstVisibleItemIndex = if (feedItems.isNotEmpty()) feedItems.size else 0)
     }
 
@@ -1928,8 +1932,12 @@ fun ChatScreen(
         }.collect { readingOlder.value = it }
     }
 
-    var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
+    // saved too: a restored list while following the tail is put back at the end (messages may have come meanwhile)
+    var shouldAutoScroll by rememberSaveable(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        if (shouldAutoScroll && feedItems.isNotEmpty()) listState.requestScrollToItem(feedItems.size)
+    }
     // live references for the scroll callbacks / snapshot flows (they capture once, the flags change every scroll)
     val disableAutoScroll = rememberUpdatedState { shouldAutoScroll = false }
     val isUserDraggingNow = rememberUpdatedState(isUserDragging)
@@ -2426,6 +2434,14 @@ fun ChatScreen(
 
     LaunchedEffect(fileLinkHandler) {
         ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = fileLinkHandler
+    }
+    // the page can be disposed now: markdown elsewhere must not fall back to a handler of a gone composition
+    DisposableEffect(fileLinkHandler) {
+        onDispose {
+            if (ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current === fileLinkHandler) {
+                ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = null
+            }
+        }
     }
 
     val safeUriHandler = remember(currentUriHandler, fileLinkHandler) {

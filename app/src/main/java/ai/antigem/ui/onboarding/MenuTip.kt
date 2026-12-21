@@ -61,7 +61,7 @@ import kotlinx.coroutines.delay
 fun MenuTipAnchor(enabled: Boolean, menuOpen: Boolean, content: @Composable () -> Unit) {
     val pending by FirstSetup.menuTip.collectAsState()
     val quiet by StartupGate.quiet.collectAsState()
-    // the chat stays composed under the other pages: the tip (a window of its own) only while the chat is the page shown
+    // the tip is a window of its own: only while the chat is the page shown
     val page by ai.antigem.data.jarvis.JarvisController.screen.collectAsState()
     val onChat = page == "chat"
     var shown by remember { mutableStateOf(false) }

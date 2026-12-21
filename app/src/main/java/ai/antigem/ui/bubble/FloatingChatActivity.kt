@@ -79,6 +79,8 @@ class FloatingChatActivity : ComponentActivity() {
         super.onResume()
         // the app text size was changed in the full app's Settings: start again with it
         if (ai.antigem.theme.AppFontScale.read(this) != appFontScaleSaved) recreate()
+        // the window's ChatScreen no longer sees the activity lifecycle itself: refresh its backends on resume here
+        chatViewModel.onAppForegrounded()
     }
 
     override fun onNewIntent(intent: Intent) {
