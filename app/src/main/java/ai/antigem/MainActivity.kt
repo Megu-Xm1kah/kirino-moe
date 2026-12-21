@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import ai.antigem.theme.GeminiTheme
@@ -168,6 +169,9 @@ class MainActivity : ComponentActivity() {
                     ai.antigem.data.voice.VoiceCallLauncher.setAppVisible(true)
                     ai.antigem.data.attention.AttentionHub.setAppVisible(true)
                 }
+                // The chat no longer stays composed on other pages, so the backends' foreground refresh lives here
+                // (the floating chat window does its own in FloatingChatActivity).
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> chatViewModel.onAppForegrounded()
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     ai.antigem.data.voice.VoiceCallLauncher.setAppVisible(false)
                     ai.antigem.data.attention.AttentionHub.setAppVisible(false)
@@ -236,6 +240,20 @@ class MainActivity : ComponentActivity() {
                 ai.antigem.ui.drawer.DrawerFilterSelection.onTeams = currentViewMode == AppViewMode.TEAMS
             }
             var previousViewMode by remember { mutableStateOf(AppViewMode.CHAT) }
+            // Keep the screen on while an agent works (the chat window flag used to be set from ChatScreen, which is
+            // no longer composed on other pages): on the chat page (or Settings over it), or from any page when the
+            // user's own keep-screen-on setting asks for it, and only while the window is started.
+            val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsState()
+            val anyGenerationOrTaskActive by chatViewModel.isAnyGenerationOrTaskActive.collectAsState()
+            val lifecycleState by lifecycle.currentStateAsState()
+            DisposableEffect(anyGenerationOrTaskActive, currentViewMode, lifecycleState, keepScreenOnSetting) {
+                val chatPageInFront = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS
+                val keepOn = anyGenerationOrTaskActive && (chatPageInFront || keepScreenOnSetting) &&
+                    lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                if (keepOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                onDispose { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+            }
             // Settings' own navigation (page stack, search, leave guard). The shell owns it because it owns the page:
             // the dialog only renders it, and a page change away from Settings asks it directly.
             // TODO(S1/B): Settings still renders inside ChatScreen (ChatSettingsSurface); hosting it as its own page
@@ -582,49 +600,61 @@ class MainActivity : ComponentActivity() {
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                // Persistent Chat Screen (Never destroyed on toggle)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            val isVisible = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS
-                                            alpha = if (isVisible) 1f else 0f
-                                            translationX = if (isVisible) 0f else -20000f
+                                // The chat (and Settings, which it hosts) is composed only while it is in front: on
+                                // other pages its collectors and per-token recomposition used to keep running behind
+                                // an alpha-0 layer. The ViewModel and its state stay alive in ChatViewModelHolder,
+                                // and rememberSaveable state comes back from the saveable holder.
+                                // A voice call's screen (a Dialog over every page), its moved-conversation request and
+                                // a start asked for from the tile keep it composed too: that UI lives in the chat.
+                                val voiceCallState by ai.antigem.data.voice.AgyVoiceCall.state.collectAsState()
+                                val voiceCallNeedsChat by remember { derivedStateOf { voiceCallState.active } }
+                                val voiceCallPending by ai.antigem.data.voice.VoiceCallLauncher.pending.collectAsState()
+                                val chatPageInFront = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS ||
+                                    voiceCallNeedsChat || voiceCallPending != 0L
+                                val chatPageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                                if (chatPageInFront) {
+                                    chatPageState.SaveableStateProvider("chat") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                // its drawing, for its picture in the page overview (without the floating pills over it)
+                                                .pageSnapshotSource(
+                                                    if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
+                                                    pageSnapshotRecording
+                                                )
+                                                // not the page in front (kept for a voice call only) or under the page
+                                                // overview: out of TalkBack's and the keyboard's reach (draws the same)
+                                                .hiddenWhileOffscreen(
+                                                    (currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS) &&
+                                                        !showPageOverview
+                                                )
+                                        ) {
+                                            ChatScreen(
+                                                viewModel = chatViewModel,
+                                                onNavigateToIde = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.IDE
+                                                },
+                                                onNavigateToTerminal = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.TERMINAL
+                                                },
+                                                onNavigateToBrowser = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.BROWSER
+                                                },
+                                                onNavigateToNotes = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.NOTES
+                                                },
+                                                onNavigateToFiles = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.FILES
+                                                },
+                                                onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
+                                            )
                                         }
-                                        // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(
-                                            if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
-                                            pageSnapshotRecording
-                                        )
-                                        // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
-                                        .hiddenWhileOffscreen(
-                                            (currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS) && !showPageOverview
-                                        )
-                                ) {
-                                    ChatScreen(
-                                        viewModel = chatViewModel,
-                                        onNavigateToIde = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.IDE
-                                        },
-                                        onNavigateToTerminal = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.TERMINAL
-                                        },
-                                        onNavigateToBrowser = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.BROWSER
-                                        },
-                                        onNavigateToNotes = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.NOTES
-                                        },
-                                        onNavigateToFiles = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.FILES
-                                        },
-                                        onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
-                                    )
+                                    }
                                 }
 
                                 // Persistent IDE Screen (Retains open tabs, daemon connection & state)
@@ -1063,7 +1093,7 @@ class MainActivity : ComponentActivity() {
                                     onPositionLockedChange = { locked ->
                                         lifecycleScope.launch { switcherPrefs.saveFloatingSwitcherLocked(locked) }
                                     },
-                                    // the chat stays composed (moved off-screen) under other screens: use it only when shown
+                                    // the chat is composed only while it is shown: use its input position only then
                                     bottomAreaTopPx = {
                                         if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
                                     },

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.lifecycleScope
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.theme.ClaudeTerracotta
@@ -82,6 +83,9 @@ fun GitCloneDialog(
     val nameValid = projectName.isBlank() || projectName.trim().matches(Regex("[A-Za-z0-9._-]+"))
 
     val activity = (context as? android.app.Activity) ?: ((context as? android.content.ContextWrapper)?.baseContext as? android.app.Activity)
+    // The clone runs on the activity's scope, not the dialog's composition: the page can be switched away while it
+    // runs (the dialog cannot even be dismissed then). Its Stop button still cancels the job.
+    val cloneScope = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycleScope ?: scope
     DisposableEffect(isRunning) {
         val window = activity?.window
         if (isRunning) {
@@ -97,7 +101,7 @@ fun GitCloneDialog(
     fun startClone() {
         executionJob?.cancel()
         started = true
-        executionJob = scope.launch {
+        executionJob = cloneScope.launch {
             isRunning = true
             exitCode = null
             logs.clear()

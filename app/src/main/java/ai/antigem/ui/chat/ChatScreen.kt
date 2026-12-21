@@ -88,11 +88,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.collectAsState
 import ai.antigem.data.daemon.FileNode
 import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.daemon.ProjectItem
@@ -532,31 +531,20 @@ fun ChatScreen(
     var showArtifactsDrawer by rememberSaveable { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppForegrounded()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
 
-    val conversations by viewModel.conversations.collectAsState()
-    val jarvisConversations by viewModel.jarvisConversations.collectAsState()
-    val currentConv by viewModel.currentConversation.collectAsState()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val jarvisConversations by viewModel.jarvisConversations.collectAsStateWithLifecycle()
+    val currentConv by viewModel.currentConversation.collectAsStateWithLifecycle()
     // a Claude Code subagent's transcript: it can only be read
     val isSubagentReadOnly = currentConv?.readOnly == true
     // an orchestrator-managed viewer chat: the composer folds into a strip until the user takes it over
     remember(context) { ai.antigem.data.chat.ChatReadOnly.init(context) }
-    val readOnlyIds by ai.antigem.data.chat.ChatReadOnly.readOnlyIds.collectAsState()
+    val readOnlyIds by ai.antigem.data.chat.ChatReadOnly.readOnlyIds.collectAsStateWithLifecycle()
     val isManagedReadOnly = currentConv?.id?.let { it in readOnlyIds } == true
     val isReadOnlyChat = isSubagentReadOnly || isManagedReadOnly
     // the chat above a managed one, for the strip (its agent's own parent first, then a summon link)
     remember(context) { ai.antigem.data.preferences.SummonedChatLinks.init(context) }
-    val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsState()
+    val summonedLinks by ai.antigem.data.preferences.SummonedChatLinks.links.collectAsStateWithLifecycle()
     val readOnlyParentTitle = remember(currentConv?.id, currentConv?.parentConversationId, conversations, jarvisConversations, summonedLinks) {
         val known = conversations + jarvisConversations
         // the same rule as the sidebar tree: the agent's own parent when it is listed, else a summon link
@@ -578,7 +566,7 @@ fun ChatScreen(
             out.sortedByDescending { it.createdAt }
         }
     }
-    val newChatAgent by viewModel.newChatAgent.collectAsState()
+    val newChatAgent by viewModel.newChatAgent.collectAsStateWithLifecycle()
     val isClaudeChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.CLAUDE
     val isOpenCodeChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.OPENCODE
     val isCodexChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.CODEX
@@ -590,16 +578,16 @@ fun ChatScreen(
     val isFxChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.FX
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
     val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isLocalChat && !isDshChat && !isFxChat
-    val activeRemoteTarget by viewModel.activeRemoteTarget.collectAsState()
-    val dshRemoteUrl by viewModel.dshPrefs.remoteUrl.collectAsState()
-    val dshRemoteToken by viewModel.dshPrefs.remoteToken.collectAsState()
+    val activeRemoteTarget by viewModel.activeRemoteTarget.collectAsStateWithLifecycle()
+    val dshRemoteUrl by viewModel.dshPrefs.remoteUrl.collectAsStateWithLifecycle()
+    val dshRemoteToken by viewModel.dshPrefs.remoteToken.collectAsStateWithLifecycle()
     val isRemoteBoxConfigured = dshRemoteUrl.isNotBlank() && dshRemoteToken.isNotBlank()
-    val newChatBoxTarget by viewModel.dshPrefs.newChatBoxTarget.collectAsState()
+    val newChatBoxTarget by viewModel.dshPrefs.newChatBoxTarget.collectAsStateWithLifecycle()
     val openCodeBackend = if (isOpenCodeChat && activeRemoteTarget) viewModel.remoteOpenCodeBackend else viewModel.openCodeBackend
-    val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
-    val openCodeState by openCodeBackend.state.collectAsState()
-    val openCodeStatus by openCodeBackend.status.collectAsState()
-    val openCodeModelsError by openCodeBackend.modelsError.collectAsState()
+    val openCodePending by openCodeBackend.pendingPermissions.collectAsStateWithLifecycle()
+    val openCodeState by openCodeBackend.state.collectAsStateWithLifecycle()
+    val openCodeStatus by openCodeBackend.status.collectAsStateWithLifecycle()
+    val openCodeModelsError by openCodeBackend.modelsError.collectAsStateWithLifecycle()
     var openOpenCodeSettings by remember { mutableStateOf(false) }
     // the OpenCode page Settings opens on (OpenCode CLI for the Install button, Providers from the model picker)
     val settingsPages = remember { ChatSettingsPages() }
@@ -609,11 +597,11 @@ fun ChatScreen(
         }
     }
     val codexBackend = if (isCodexChat && activeRemoteTarget) viewModel.remoteCodexBackend else viewModel.codexBackend
-    val codexPending by codexBackend.pendingApprovals.collectAsState()
-    val codexState by codexBackend.chatState.collectAsState()
-    val codexStatus by codexBackend.status.collectAsState()
-    val codexAccount by codexBackend.account.collectAsState()
-    val codexModelsError by codexBackend.modelsError.collectAsState()
+    val codexPending by codexBackend.pendingApprovals.collectAsStateWithLifecycle()
+    val codexState by codexBackend.chatState.collectAsStateWithLifecycle()
+    val codexStatus by codexBackend.status.collectAsStateWithLifecycle()
+    val codexAccount by codexBackend.account.collectAsStateWithLifecycle()
+    val codexModelsError by codexBackend.modelsError.collectAsStateWithLifecycle()
     var openCodexSettings by remember { mutableStateOf(false) }
     // the Codex page Settings opens on (Account & CLI for the Install button and Sign in, MCP for /mcp)
     LaunchedEffect(codexBackend) {
@@ -636,11 +624,11 @@ fun ChatScreen(
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
         }
     }
-    val dshPending by viewModel.dshBackend.pendingApprovals.collectAsState()
-    val dshState by viewModel.dshBackend.state.collectAsState()
-    val dshStatus by viewModel.dshBackend.status.collectAsState()
-    val dshModelsError by viewModel.dshBackend.modelsError.collectAsState()
-    val fxPendingAll by viewModel.fxBackendForScreen.pendingPermissions.collectAsState()
+    val dshPending by viewModel.dshBackend.pendingApprovals.collectAsStateWithLifecycle()
+    val dshState by viewModel.dshBackend.state.collectAsStateWithLifecycle()
+    val dshStatus by viewModel.dshBackend.status.collectAsStateWithLifecycle()
+    val dshModelsError by viewModel.dshBackend.modelsError.collectAsStateWithLifecycle()
+    val fxPendingAll by viewModel.fxBackendForScreen.pendingPermissions.collectAsStateWithLifecycle()
     // the panel and its allow-all act on the open chat only, never on a background chat's request
     val fxPending = remember(fxPendingAll, currentConv?.id) {
         fxPendingAll.filter { it.sessionId == currentConv?.id }
@@ -671,9 +659,9 @@ fun ChatScreen(
         }
     }
     val claudeBackend = viewModel.claudeBackend
-    val claudePending by claudeBackend.pendingPermissions.collectAsState()
-    val claudeStatus by viewModel.claudeAccount.status.collectAsState()
-    val claudeSlashCommands by claudeBackend.slashCommands.collectAsState()
+    val claudePending by claudeBackend.pendingPermissions.collectAsStateWithLifecycle()
+    val claudeStatus by viewModel.claudeAccount.status.collectAsStateWithLifecycle()
+    val claudeSlashCommands by claudeBackend.slashCommands.collectAsStateWithLifecycle()
     var showClaudeLogin by remember { mutableStateOf(false) }
     val claudeSettingsDeps = remember(viewModel) {
         ai.antigem.ui.claude.ClaudeSettingsDeps(viewModel.claudeAccount, viewModel.claudeConfig, viewModel.claudeBackend, viewModel.claudePrefs)
@@ -690,67 +678,67 @@ fun ChatScreen(
     // the messages and the loading flag come as one value (see ChatViewModel.screenFeed): never one without the other
     val feedSource = viewModel.screenFeed
     val screenFeedState = remember(feedSource) { pacedMessages(feedSource) { readingOlder.value } }
-        .collectAsState(initial = feedSource.value)
+        .collectAsStateWithLifecycle(initialValue = feedSource.value)
     val messages by remember(screenFeedState) { derivedStateOf(referentialEqualityPolicy()) { screenFeedState.value.messages } }
-    val artifacts by viewModel.artifacts.collectAsState()
-    val cloudWorkspaces by viewModel.cloudWorkspaces.collectAsState()
-    val isLoadingCloudWorkspaces by viewModel.isLoadingCloudWorkspaces.collectAsState()
-    val selectedCloudWorkspace by viewModel.selectedCloudWorkspace.collectAsState()
-    val selectedModelId by viewModel.selectedModelId.collectAsState()
-    val availableModels by viewModel.availableModels.collectAsState()
-    val enabledModels by viewModel.enabledModels.collectAsState()
-    val isRefreshingModels by viewModel.isRefreshingModels.collectAsState()
-    val quotas by viewModel.quotas.collectAsState()
-    val projectId by viewModel.projectId.collectAsState()
-    val summarizingModelName by viewModel.summarizingModelName.collectAsState()
-    val pendingQueuedUserMessage by viewModel.pendingQueuedUserMessage.collectAsState()
+    val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
+    val cloudWorkspaces by viewModel.cloudWorkspaces.collectAsStateWithLifecycle()
+    val isLoadingCloudWorkspaces by viewModel.isLoadingCloudWorkspaces.collectAsStateWithLifecycle()
+    val selectedCloudWorkspace by viewModel.selectedCloudWorkspace.collectAsStateWithLifecycle()
+    val selectedModelId by viewModel.selectedModelId.collectAsStateWithLifecycle()
+    val availableModels by viewModel.availableModels.collectAsStateWithLifecycle()
+    val enabledModels by viewModel.enabledModels.collectAsStateWithLifecycle()
+    val isRefreshingModels by viewModel.isRefreshingModels.collectAsStateWithLifecycle()
+    val quotas by viewModel.quotas.collectAsStateWithLifecycle()
+    val projectId by viewModel.projectId.collectAsStateWithLifecycle()
+    val summarizingModelName by viewModel.summarizingModelName.collectAsStateWithLifecycle()
+    val pendingQueuedUserMessage by viewModel.pendingQueuedUserMessage.collectAsStateWithLifecycle()
 
-    val sharedConversationPreview by viewModel.sharedConversationPreview.collectAsState()
-    val isSharedConversationLoading by viewModel.isSharedConversationLoading.collectAsState()
-    val incomingMarkdownPreview by viewModel.incomingMarkdownPreview.collectAsState()
-    val isDevModeEnabled by viewModel.isDevModeEnabled.collectAsState()
-    val chatFontScale by viewModel.chatFontScale.collectAsState(initial = 1.0f)
-    val claudeCompacting by claudeBackend.isCompacting.collectAsState()
+    val sharedConversationPreview by viewModel.sharedConversationPreview.collectAsStateWithLifecycle()
+    val isSharedConversationLoading by viewModel.isSharedConversationLoading.collectAsStateWithLifecycle()
+    val incomingMarkdownPreview by viewModel.incomingMarkdownPreview.collectAsStateWithLifecycle()
+    val isDevModeEnabled by viewModel.isDevModeEnabled.collectAsStateWithLifecycle()
+    val chatFontScale by viewModel.chatFontScale.collectAsStateWithLifecycle(initialValue = 1.0f)
+    val claudeCompacting by claudeBackend.isCompacting.collectAsStateWithLifecycle()
     // Antigravity: a /compact the user sent is running; the chat's context window reading (/context, its chip)
-    val agyCompacting by viewModel.agyBackend.isCompacting.collectAsState()
-    val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsState()
+    val agyCompacting by viewModel.agyBackend.isCompacting.collectAsStateWithLifecycle()
+    val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsStateWithLifecycle()
     var showAgyContext by remember { mutableStateOf(false) }
     var showOpenCodeContext by remember { mutableStateOf(false) }
     var openCodeSideQuestion by remember { mutableStateOf<String?>(null) }
-    val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
-    val isServerOnline by viewModel.isServerOnline.collectAsState()
-    val isReconnecting by viewModel.isReconnecting.collectAsState()
-    val isBridgeOnline by viewModel.isBridgeOnline.collectAsState()
-    val connectionState by viewModel.connectionState.collectAsState()
-    val conversationError by viewModel.conversationError.collectAsState()
-    val activeInstances by viewModel.activeInstances.collectAsState()
-    val isActivelyRunning by viewModel.isCurrentChatActivelyRunning.collectAsState()
+    val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsStateWithLifecycle()
+    val isServerOnline by viewModel.isServerOnline.collectAsStateWithLifecycle()
+    val isReconnecting by viewModel.isReconnecting.collectAsStateWithLifecycle()
+    val isBridgeOnline by viewModel.isBridgeOnline.collectAsStateWithLifecycle()
+    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val conversationError by viewModel.conversationError.collectAsStateWithLifecycle()
+    val activeInstances by viewModel.activeInstances.collectAsStateWithLifecycle()
+    val isActivelyRunning by viewModel.isCurrentChatActivelyRunning.collectAsStateWithLifecycle()
     // TalkBack on: the chat speaks "Reply finished", approvals and questions (ChatTalkBackAnnouncer); off: nothing runs
     val talkBackOn = ai.antigem.ui.components.rememberTalkBackOn()
-    val isBackgroundActive by viewModel.isCurrentChatBackgroundActive.collectAsState()
-    val queuedMessages by viewModel.queuedMessages.collectAsState()
-    val quotaSummary by viewModel.quotaSummary.collectAsState()
-    val preferredModelName by viewModel.preferredModelName.collectAsState()
-    val isLocalToolsEnabled by viewModel.isLocalToolsEnabled.collectAsState(initial = false)
-    val isLocalToolsInstalled by viewModel.isLocalToolsInstalled.collectAsState(initial = false)
-    val useSshTerminal by viewModel.useSshTerminal.collectAsState(initial = false)
-    val themeMode by viewModel.themeMode.collectAsState(initial = viewModel.authPreferences.getThemeModeSync())
+    val isBackgroundActive by viewModel.isCurrentChatBackgroundActive.collectAsStateWithLifecycle()
+    val queuedMessages by viewModel.queuedMessages.collectAsStateWithLifecycle()
+    val quotaSummary by viewModel.quotaSummary.collectAsStateWithLifecycle()
+    val preferredModelName by viewModel.preferredModelName.collectAsStateWithLifecycle()
+    val isLocalToolsEnabled by viewModel.isLocalToolsEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val isLocalToolsInstalled by viewModel.isLocalToolsInstalled.collectAsStateWithLifecycle(initialValue = false)
+    val useSshTerminal by viewModel.useSshTerminal.collectAsStateWithLifecycle(initialValue = false)
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle(initialValue = viewModel.authPreferences.getThemeModeSync())
     // the floating theme picker opened from the sidebar's palette button
     var showThemePanel by remember { mutableStateOf(false) }
     // Connect to PC: the side bar's PC button and its sheet
     val pcContext = LocalContext.current
     LaunchedEffect(Unit) { ai.antigem.data.pc.PcConnect.init(pcContext) }
-    val pcConnectEnabled by ai.antigem.data.pc.PcConnect.enabled.collectAsState()
+    val pcConnectEnabled by ai.antigem.data.pc.PcConnect.enabled.collectAsStateWithLifecycle()
     var showPcSheet by remember { mutableStateOf(false) }
-    val agyHubUrl by viewModel.agyHubUrl.collectAsState(initial = AuthPreferences.currentHubUrl)
-    val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsState()
-    val groupAgentSteps by viewModel.groupAgentSteps.collectAsState()
-    val groupStepsMin by viewModel.groupStepsMin.collectAsState()
-    val showMessageStats by viewModel.showMessageStats.collectAsState()
-    val showArchivedChats by viewModel.showArchivedChats.collectAsState()
-    val chatHeaderItems by viewModel.chatHeaderItems.collectAsState()
-    val chatHeaderHidden by viewModel.chatHeaderHidden.collectAsState()
-    val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsState()
+    val agyHubUrl by viewModel.agyHubUrl.collectAsStateWithLifecycle(initialValue = AuthPreferences.currentHubUrl)
+    val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsStateWithLifecycle()
+    val groupAgentSteps by viewModel.groupAgentSteps.collectAsStateWithLifecycle()
+    val groupStepsMin by viewModel.groupStepsMin.collectAsStateWithLifecycle()
+    val showMessageStats by viewModel.showMessageStats.collectAsStateWithLifecycle()
+    val showArchivedChats by viewModel.showArchivedChats.collectAsStateWithLifecycle()
+    val chatHeaderItems by viewModel.chatHeaderItems.collectAsStateWithLifecycle()
+    val chatHeaderHidden by viewModel.chatHeaderHidden.collectAsStateWithLifecycle()
+    val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsStateWithLifecycle()
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
     var statusMenuOpen by remember { mutableStateOf(false) }
@@ -774,38 +762,35 @@ fun ChatScreen(
         )
     }
     var showNetworkInspectorDialog by remember { mutableStateOf(false) }
-    val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsState()
-    val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsState()
-    val agyLoginIssue by viewModel.agyLoginIssue.collectAsState()
-    val hubStatus by viewModel.hubStatus.collectAsState()
-    val systemConnectionState by viewModel.systemConnectionState.collectAsState()
-    val isNetworkConnected by viewModel.isNetworkConnectedState.collectAsState()
-    val isAnyGenerationOrTaskActive by viewModel.isAnyGenerationOrTaskActive.collectAsState()
-    val screenAwakeReasons by viewModel.screenAwakeReasons.collectAsState()
+    val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
+    val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsStateWithLifecycle()
+    val agyLoginIssue by viewModel.agyLoginIssue.collectAsStateWithLifecycle()
+    val hubStatus by viewModel.hubStatus.collectAsStateWithLifecycle()
+    val systemConnectionState by viewModel.systemConnectionState.collectAsStateWithLifecycle()
+    val isNetworkConnected by viewModel.isNetworkConnectedState.collectAsStateWithLifecycle()
+    val isAnyGenerationOrTaskActive by viewModel.isAnyGenerationOrTaskActive.collectAsStateWithLifecycle()
+    val screenAwakeReasons by viewModel.screenAwakeReasons.collectAsStateWithLifecycle()
     var screenAwakeInfoOpen by remember { mutableStateOf(false) }
-    // The page in front: MainActivity publishes its page to JarvisController.screen ("chat", "settings" over the chat,
-    // "ide"…), the floating chat window publishes its own to AppUiState.floatingPage.
-    val appPage by ai.antigem.data.jarvis.JarvisController.screen.collectAsState()
-    val floatingPage by ai.antigem.data.app.AppUiState.floatingPage.collectAsState()
-    val chatPageInFront = if (isInFloatingWindow) floatingPage == "chat" else appPage == "chat" || appPage == "settings"
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
-    // the user's own keep-screen-on setting (Jarvis) keeps it on from any page, as it asks
-    val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsState()
-
-    // Keep the screen on only while an agent works AND (the chat is the page in front OR the user asked to always
-    // keep it on) AND the window is started: the flag lives on the window, so on its own it kept the display on from
-    // the IDE or terminal for the whole turn.
-    DisposableEffect(isAnyGenerationOrTaskActive, chatPageInFront, lifecycleState, keepScreenOnSetting) {
-        val window = (context as? Activity)?.window
-        val keepOn = isAnyGenerationOrTaskActive && (chatPageInFront || keepScreenOnSetting) &&
-            lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-        if (keepOn) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    // The floating window's own screen-on flag. The main window's is managed by MainActivity: this screen is not
+    // composed on every page there, and the user's keep-screen-on setting has to hold from any page. Only while an
+    // agent works AND (the chat is the page in front OR the user asked to always keep it on) AND the window is started.
+    if (isInFloatingWindow) {
+        val floatingPage by ai.antigem.data.app.AppUiState.floatingPage.collectAsStateWithLifecycle()
+        val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
+        // the user's own keep-screen-on setting (Jarvis) keeps it on from any page, as it asks
+        val keepScreenOnSetting by ai.antigem.data.jarvis.JarvisController.keepScreenAwake.collectAsStateWithLifecycle()
+        DisposableEffect(isAnyGenerationOrTaskActive, floatingPage, lifecycleState, keepScreenOnSetting) {
+            val window = (context as? Activity)?.window
+            val keepOn = isAnyGenerationOrTaskActive && (floatingPage == "chat" || keepScreenOnSetting) &&
+                lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+            if (keepOn) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            onDispose {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 
@@ -823,7 +808,7 @@ fun ChatScreen(
     var showLocalTerminalDialog by rememberSaveable { mutableStateOf(false) }
     var showLocalToolsInstallDialog by remember { mutableStateOf(false) }
     var showLocalServerOutputDialog by remember { mutableStateOf(false) }
-    val serverStatus by ai.antigem.data.local.LocalServerManager.status.collectAsState()
+    val serverStatus by ai.antigem.data.local.LocalServerManager.status.collectAsStateWithLifecycle()
     val isLocalRunning = serverStatus is ai.antigem.data.local.LocalServerStatus.Running
     val isLocalStarting = serverStatus is ai.antigem.data.local.LocalServerStatus.Starting
     val isLocalStopped = serverStatus is ai.antigem.data.local.LocalServerStatus.Stopped
@@ -880,7 +865,7 @@ fun ChatScreen(
     }
     // another screen asked to show a settings page (the terminal drawer's gear: Settings → Terminal) in this window
     val settingsRequest = if (surface == ChatViewModel.Surface.FLOATING) viewModel.requestedSettingsSectionFloating else viewModel.requestedSettingsSection
-    val screenSettingsRequest by settingsRequest.collectAsState()
+    val screenSettingsRequest by settingsRequest.collectAsStateWithLifecycle()
     LaunchedEffect(screenSettingsRequest) {
         val name = screenSettingsRequest ?: return@LaunchedEffect
         requestedSettingsSection = runCatching { ai.antigem.ui.settings.SettingsSection.valueOf(name) }.getOrNull()
@@ -897,9 +882,9 @@ fun ChatScreen(
 
     // Antigravity cloud agents (Remote Agents): cloud projects, through the hub
     LaunchedEffect(Unit) { ai.antigem.data.agent.agy.AgyCloud.init(context) }
-    val cloudProjects by ai.antigem.data.agent.agy.AgyCloud.projects.collectAsState()
+    val cloudProjects by ai.antigem.data.agent.agy.AgyCloud.projects.collectAsStateWithLifecycle()
     // off by default (Settings → Antigravity → Cloud agents): then nothing cloud is asked for or shown
-    val cloudEnabled by ai.antigem.data.agent.agy.AgyCloud.enabled.collectAsState()
+    val cloudEnabled by ai.antigem.data.agent.agy.AgyCloud.enabled.collectAsStateWithLifecycle()
     LaunchedEffect(systemConnectionState.canSend, cloudEnabled) {
         if (systemConnectionState.canSend && cloudEnabled) ai.antigem.data.agent.agy.AgyCloud.refreshProjects()
     }
@@ -911,8 +896,8 @@ fun ChatScreen(
     var showCloudRunCommand by remember { mutableStateOf(false) }
 
     // Antigravity voice call (a live spoken call with the agent about the chat on screen)
-    val voiceCall by ai.antigem.data.voice.AgyVoiceCall.state.collectAsState()
-    val agyPickedModel by viewModel.agyBackend.selectedModelId.collectAsState()
+    val voiceCall by ai.antigem.data.voice.AgyVoiceCall.state.collectAsStateWithLifecycle()
+    val agyPickedModel by viewModel.agyBackend.selectedModelId.collectAsStateWithLifecycle()
     val beginVoiceCall: () -> Unit = {
         val title = currentConv?.title?.takeIf { it.isNotBlank() && it != "New Chat" } ?: L.chat.screen.voiceChat
         ai.antigem.data.voice.AgyVoiceCall.start(context, title) { viewModel.agyBackend.prepareVoiceCall() }
@@ -990,7 +975,7 @@ fun ChatScreen(
         if (voiceCall.inCall) ai.antigem.data.voice.AgyVoiceCall.setPlanModel(viewModel.agyBackend.planModelNumber())
     }
 
-    val pendingApprovals by viewModel.pendingApprovals.collectAsState()
+    val pendingApprovals by viewModel.pendingApprovals.collectAsStateWithLifecycle()
 
     var currentToast by remember { mutableStateOf<ChatToast?>(null) }
 
@@ -1021,12 +1006,12 @@ fun ChatScreen(
         }
     }
 
-    val agyAuthInfo by viewModel.agyAuthInfo.collectAsState()
-    val isAuthBusy by viewModel.isAuthBusy.collectAsState()
+    val agyAuthInfo by viewModel.agyAuthInfo.collectAsStateWithLifecycle()
+    val isAuthBusy by viewModel.isAuthBusy.collectAsStateWithLifecycle()
 
     // Per-agent health for the status dot, accounts, new-chat picker and empty chat (only enabled agents)
-    val enabledAgents by viewModel.enabledAgents.collectAsState()
-    val isApplyingAgents by viewModel.isApplyingAgents.collectAsState()
+    val enabledAgents by viewModel.enabledAgents.collectAsStateWithLifecycle()
+    val isApplyingAgents by viewModel.isApplyingAgents.collectAsStateWithLifecycle()
     // Fresh-chat Phone | Cloud mode: Phone offers every harness except DSH (cloud-only), Cloud only the
     // remote-capable ones. Without a configured remote host the mode toggle is hidden, so the picker stays
     // unfiltered (a stale Cloud pref must not hide phone harnesses with no way back).
@@ -1123,22 +1108,22 @@ fun ChatScreen(
             viewModel.ensureRemoteHarnessStarted(nextAgent)
         }
     }
-    val claudeStartup by claudeBackend.startupStatus.collectAsState()
-    val claudeModelList by claudeBackend.availableModels.collectAsState()
-    val claudeModelsError by claudeBackend.modelsError.collectAsState()
-    val claudeModelsRefreshing by claudeBackend.isRefreshingModels.collectAsState()
+    val claudeStartup by claudeBackend.startupStatus.collectAsStateWithLifecycle()
+    val claudeModelList by claudeBackend.availableModels.collectAsStateWithLifecycle()
+    val claudeModelsError by claudeBackend.modelsError.collectAsStateWithLifecycle()
+    val claudeModelsRefreshing by claudeBackend.isRefreshingModels.collectAsStateWithLifecycle()
     var showClaudeUsage by remember { mutableStateOf(false) }
     var showClaudeContext by remember { mutableStateOf(false) }
-    val claudeState by viewModel.claudeAccount.state.collectAsState()
+    val claudeState by viewModel.claudeAccount.state.collectAsStateWithLifecycle()
     // a chat on a custom provider's model needs no Claude login: it can send (and shows no sign-in prompt) signed out
     val claudeChatState = if (
         ai.antigem.data.agent.claude.ClaudeChatBackend.providerOf(selectedModelId).isNotEmpty() &&
         (claudeState == ai.antigem.data.agent.claude.ClaudeStatus.SIGNED_OUT || claudeState == ai.antigem.data.agent.claude.ClaudeStatus.SIGNING_IN)
     ) ai.antigem.data.agent.claude.ClaudeStatus.READY else claudeState
-    val claudeStatusError by viewModel.claudeAccount.statusError.collectAsState()
+    val claudeStatusError by viewModel.claudeAccount.statusError.collectAsStateWithLifecycle()
     // a reply failed because the Claude sign-in expired while the app stayed open: once the re-check confirms the
     // sign-out, show the sign-in (as after a fresh start) instead of only the error; custom-provider chats need no login
-    val claudeNeedsLogin by claudeBackend.needsLogin.collectAsState()
+    val claudeNeedsLogin by claudeBackend.needsLogin.collectAsStateWithLifecycle()
     LaunchedEffect(claudeNeedsLogin, claudeChatState) {
         if (claudeNeedsLogin && isClaudeChat && claudeChatState == ai.antigem.data.agent.claude.ClaudeStatus.SIGNED_OUT) showClaudeLogin = true
     }
@@ -1148,7 +1133,7 @@ fun ChatScreen(
     }
     val serverRestarting = serverStatus is ai.antigem.data.local.LocalServerStatus.Starting ||
         serverStatus is ai.antigem.data.local.LocalServerStatus.Stopping
-    val hubStopped by ai.antigem.data.local.LocalServerManager.stoppedByUser.collectAsState()
+    val hubStopped by ai.antigem.data.local.LocalServerManager.stoppedByUser.collectAsStateWithLifecycle()
     val restartLocalServer = {
         ai.antigem.ui.components.AppToastHelper.showToast(if (AuthPreferences.currentRemoteMode) L.chat.screen.restartingTheServerOverSsh else L.chat.screen.restartingTheLocalServer, ai.antigem.ui.components.ChatToastType.INFO)
         ai.antigem.data.local.LocalServerManager.restartServer(context)
@@ -1188,7 +1173,7 @@ fun ChatScreen(
         ai.antigem.ui.components.AppToastHelper.showToast(L.chat.screen.checkingClaudeCode, ai.antigem.ui.components.ChatToastType.INFO)
         viewModel.claudeAccount.refreshStatus()
     }
-    val agyCliInfo by ai.antigem.data.remote.BridgeInfo.agyCli.collectAsState()
+    val agyCliInfo by ai.antigem.data.remote.BridgeInfo.agyCli.collectAsStateWithLifecycle()
     val agyNotInstalled = ai.antigem.domain.model.AgentKind.AGY in enabledAgents &&
         ai.antigem.ui.agents.agyNotInstalled(systemConnectionState, agyCliInfo)
     // installs right away; Settings → Antigravity → Account & CLI shows the progress (the hub starts when it is done)
@@ -1296,9 +1281,9 @@ fun ChatScreen(
             onStop = { viewModel.dshBackend.stopServer() }
         )
     } else null
-    val fxState by viewModel.fxBackendForScreen.state.collectAsState()
-    val fxProvider by viewModel.fxBackendForScreen.provider.collectAsState()
-    val fxProviders by viewModel.fxBackendForScreen.availableProviders.collectAsState()
+    val fxState by viewModel.fxBackendForScreen.state.collectAsStateWithLifecycle()
+    val fxProvider by viewModel.fxBackendForScreen.provider.collectAsStateWithLifecycle()
+    val fxProviders by viewModel.fxBackendForScreen.availableProviders.collectAsStateWithLifecycle()
     val fxEntry = if (ai.antigem.domain.model.AgentKind.FX in enabledAgents) {
         ai.antigem.ui.agents.fxStatusEntry(
             state = fxState,
@@ -1311,17 +1296,17 @@ fun ChatScreen(
     // Cloud mode: AGY's mark speaks for the Box AGY (the bridge's /api/agy), not the phone hub
     val cloudAgyOn = newChatBoxTarget && isRemoteBoxConfigured &&
         ai.antigem.domain.model.AgentKind.AGY in cloudAgents
-    val remoteAgyState by viewModel.remoteAgyBackend.state.collectAsState()
-    val remoteAgyStatus by viewModel.remoteAgyBackend.status.collectAsState()
-    val remoteAgyModel by viewModel.remoteAgyBackend.selectedModelId.collectAsState()
-    val remoteAgyModels by viewModel.remoteAgyBackend.availableModels.collectAsState()
-    val remoteAgyModelsLoaded by viewModel.remoteAgyBackend.modelsLoaded.collectAsState()
-    val remoteAgyModelsError by viewModel.remoteAgyBackend.modelsError.collectAsState()
-    val remoteAgyModelsRefreshing by viewModel.remoteAgyBackend.isRefreshingModels.collectAsState()
-    val remoteAgyUsage by viewModel.remoteAgyBackend.usage.collectAsState()
-    val remoteAgyUsageLoaded by viewModel.remoteAgyBackend.usageLoaded.collectAsState()
-    val remoteAgyUsageError by viewModel.remoteAgyBackend.usageError.collectAsState()
-    val remoteAgyUsageRefreshing by viewModel.remoteAgyBackend.isRefreshingUsage.collectAsState()
+    val remoteAgyState by viewModel.remoteAgyBackend.state.collectAsStateWithLifecycle()
+    val remoteAgyStatus by viewModel.remoteAgyBackend.status.collectAsStateWithLifecycle()
+    val remoteAgyModel by viewModel.remoteAgyBackend.selectedModelId.collectAsStateWithLifecycle()
+    val remoteAgyModels by viewModel.remoteAgyBackend.availableModels.collectAsStateWithLifecycle()
+    val remoteAgyModelsLoaded by viewModel.remoteAgyBackend.modelsLoaded.collectAsStateWithLifecycle()
+    val remoteAgyModelsError by viewModel.remoteAgyBackend.modelsError.collectAsStateWithLifecycle()
+    val remoteAgyModelsRefreshing by viewModel.remoteAgyBackend.isRefreshingModels.collectAsStateWithLifecycle()
+    val remoteAgyUsage by viewModel.remoteAgyBackend.usage.collectAsStateWithLifecycle()
+    val remoteAgyUsageLoaded by viewModel.remoteAgyBackend.usageLoaded.collectAsStateWithLifecycle()
+    val remoteAgyUsageError by viewModel.remoteAgyBackend.usageError.collectAsStateWithLifecycle()
+    val remoteAgyUsageRefreshing by viewModel.remoteAgyBackend.isRefreshingUsage.collectAsStateWithLifecycle()
     // A Cloud AGY chat's picker and chip read the Box backend; the phone hub's catalog stays for Phone AGY.
     val agyModelId = if (agyOnBox) remoteAgyModel else selectedModelId
     val agyModelChoices = if (agyOnBox) remoteAgyModels else enabledModels
@@ -1357,7 +1342,7 @@ fun ChatScreen(
     // The Cloud box can be asleep while this phone's own servers stay green. Its shared machine cooldown
     // (CloudCooldownTracker, fed by the gateway's own answers) and an unreachable DSH gateway are the state
     // the app already has: no new poller here.
-    val cloudCooldownUntil by ai.antigem.data.agent.dsh.CloudCooldownTracker.cooldownUntilMs.collectAsState()
+    val cloudCooldownUntil by ai.antigem.data.agent.dsh.CloudCooldownTracker.cooldownUntilMs.collectAsStateWithLifecycle()
     // the same machine + host key the Cloud tab and the relay read
     val cloudHostKey = ai.antigem.data.agent.dsh.CloudCooldownTracker.canonicalKeyFor(dshRemoteUrl)
     val cloudCooling = cloudCooldownUntil != null &&
@@ -1424,10 +1409,10 @@ fun ChatScreen(
 
     // the star in Select Workspace: the workspace new chats start in
     var defaultWorkspace by remember { mutableStateOf(IdeDaemonManager.defaultProject()) }
-    val attachments by viewModel.attachments.collectAsState()
-    val composerLocked by viewModel.composerLocked.collectAsState()
-    val isUploadingAttachment by viewModel.isUploadingAttachment.collectAsState()
-    val attachmentProgress by viewModel.attachmentProgress.collectAsState()
+    val attachments by viewModel.attachments.collectAsStateWithLifecycle()
+    val composerLocked by viewModel.composerLocked.collectAsStateWithLifecycle()
+    val isUploadingAttachment by viewModel.isUploadingAttachment.collectAsStateWithLifecycle()
+    val attachmentProgress by viewModel.attachmentProgress.collectAsStateWithLifecycle()
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = PickImagesContract()
@@ -1642,9 +1627,26 @@ fun ChatScreen(
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
     }
+    // The page is left (another page comes in front) and this composition goes: save the box's text first. A floating
+    // draft lives only in the box (the open chat's own parked draft is kept while it floats), so it becomes this
+    // chat's draft and the live chips its only copy - otherwise the text was lost and the next chat's parked chips
+    // came back under it.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (syncingComposer) return@onDispose
+            val value = TextFieldValue(inputState.text.toString(), inputState.selection)
+            if (carryingFloatingDraft && !composerLocked) {
+                // the chat's own parked draft and chips stay: sending the floating text brings them back, as in the box
+                carryingFloatingDraft = false
+                viewModel.setDraft(activeConversationKey, value)
+            } else if (composerLocked || !carryingFloatingDraft) {
+                viewModel.setDraft(activeConversationKey, value)
+            }
+        }
+    }
     // Run panel → "Send to chat": a run's command and output land in the message box (added after any draft), not sent
     if (!isInFloatingWindow) {
-        val runHandoff by ai.antigem.data.run.RunPanel.chatHandoff.collectAsState()
+        val runHandoff by ai.antigem.data.run.RunPanel.chatHandoff.collectAsStateWithLifecycle()
         LaunchedEffect(runHandoff) {
             val text = runHandoff ?: return@LaunchedEffect
             val current = inputState.text.toString()
@@ -1674,8 +1676,8 @@ fun ChatScreen(
     }
     var pendingMessageAction by remember { mutableStateOf<PendingMessageAction?>(null) }
     // Project checkpoints: the open chat's restore points, the "go back" sheet, and the one-time "track this project?"
-    val messageCheckpoints by viewModel.messageCheckpoints.collectAsState()
-    val checkpointSettings by ai.antigem.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
+    val messageCheckpoints by viewModel.messageCheckpoints.collectAsStateWithLifecycle()
+    val checkpointSettings by ai.antigem.data.checkpoint.ProjectCheckpoints.settings.collectAsStateWithLifecycle()
     var restoreSheetFor by remember { mutableStateOf<Pair<ChatMessage, ai.antigem.data.checkpoint.CheckpointSummary>?>(null) }
     var trackProjectAsk by remember { mutableStateOf<ai.antigem.data.checkpoint.CheckpointProjectState?>(null) }
     val askedTrackProjects = remember { mutableSetOf<String>() }
@@ -1693,24 +1695,24 @@ fun ChatScreen(
             trackProjectAsk = st
         }
     }
-    val thinkingPref by viewModel.thinkingPreference.collectAsState()
-    val terminatedToolDialogState by viewModel.terminatedToolDialog.collectAsState()
-    val isConversationsLoading by viewModel.isConversationsLoading.collectAsState()
-    val hasReceivedInitialSync by viewModel.hasReceivedInitialSync.collectAsState()
+    val thinkingPref by viewModel.thinkingPreference.collectAsStateWithLifecycle()
+    val terminatedToolDialogState by viewModel.terminatedToolDialog.collectAsStateWithLifecycle()
+    val isConversationsLoading by viewModel.isConversationsLoading.collectAsStateWithLifecycle()
+    val hasReceivedInitialSync by viewModel.hasReceivedInitialSync.collectAsStateWithLifecycle()
     val isLoadingConversation by remember(screenFeedState) { derivedStateOf { screenFeedState.value.loading } }
 
 
 
-    val installedPlugins by viewModel.installedPlugins.collectAsState()
+    val installedPlugins by viewModel.installedPlugins.collectAsStateWithLifecycle()
 
 
 
-    val allSlashCommands by ai.antigem.data.remote.SlashCommandsCache.commands.collectAsState()
-    val codexSlashCommands by codexBackend.slashCommands.collectAsState()
-    val openCodeSlashCommands by openCodeBackend.slashCommands.collectAsState()
+    val allSlashCommands by ai.antigem.data.remote.SlashCommandsCache.commands.collectAsStateWithLifecycle()
+    val codexSlashCommands by codexBackend.slashCommands.collectAsStateWithLifecycle()
+    val openCodeSlashCommands by openCodeBackend.slashCommands.collectAsStateWithLifecycle()
     // each agent's own list (what it really loads: the user's, the plugins' and the project's skills, its commands)
-    val dshSlashCommands by viewModel.dshBackend.slashCommands.collectAsState()
-    val fxSlashCommands by viewModel.fxBackendForScreen.slashCommands.collectAsState()
+    val dshSlashCommands by viewModel.dshBackend.slashCommands.collectAsStateWithLifecycle()
+    val fxSlashCommands by viewModel.fxBackendForScreen.slashCommands.collectAsStateWithLifecycle()
     val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) openCodeSlashCommands else if (isLocalChat) emptyList() else if (isDshChat) dshSlashCommands else if (isFxChat) fxSlashCommands else allSlashCommands
 
     // the "/" menu follows the open chat's project
@@ -1739,7 +1741,7 @@ fun ChatScreen(
 
     // Granular block-level feed item expansion from pre-warmed background cache (0ms UI thread work)
     // model ids → display names for the "Switched to …" dividers (Claude: resolved ids; Antigravity: enum names)
-    val claudeModelInfos by claudeBackend.modelInfos.collectAsState()
+    val claudeModelInfos by claudeBackend.modelInfos.collectAsStateWithLifecycle()
     val modelNameOf: (String) -> String = remember(isClaudeChat, claudeModelInfos, availableModels) {
         { id ->
             if (isClaudeChat) {
@@ -1751,7 +1753,7 @@ fun ChatScreen(
         }
     }
     // Antigravity voice calls of this chat (saved by the hub) and the one going on now, as markers in the chat
-    val agyVoiceChats by ai.antigem.data.voice.AgyVoiceChats.chats.collectAsState()
+    val agyVoiceChats by ai.antigem.data.voice.AgyVoiceChats.chats.collectAsStateWithLifecycle()
     LaunchedEffect(currentConv?.id, isAgyChat) {
         if (isAgyChat) currentConv?.id?.let { ai.antigem.data.voice.AgyVoiceChats.refresh(it) }
     }
@@ -1849,9 +1851,11 @@ fun ChatScreen(
     if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
 
     // Fresh LazyListState per conversation, always at the end of the chat (no scroll position is remembered: a chat
-    // opened again holds only its newest part, so the newest message is the one place that is always there)
+    // opened again holds only its newest part, so the newest message is the one place that is always there).
+    // rememberSaveable: the page is disposed when another page comes in front, and a position while reading older
+    // messages comes back with it (following the tail again jumps to the end below).
     val hasFeedItems = feedItems.isNotEmpty()
-    val listState = remember(convKey, hasFeedItems) {
+    val listState = rememberSaveable(convKey, hasFeedItems, saver = LazyListState.Saver) {
         LazyListState(firstVisibleItemIndex = if (feedItems.isNotEmpty()) feedItems.size else 0)
     }
 
@@ -1928,8 +1932,12 @@ fun ChatScreen(
         }.collect { readingOlder.value = it }
     }
 
-    var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
+    // saved too: a restored list while following the tail is put back at the end (messages may have come meanwhile)
+    var shouldAutoScroll by rememberSaveable(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        if (shouldAutoScroll && feedItems.isNotEmpty()) listState.requestScrollToItem(feedItems.size)
+    }
     // live references for the scroll callbacks / snapshot flows (they capture once, the flags change every scroll)
     val disableAutoScroll = rememberUpdatedState { shouldAutoScroll = false }
     val isUserDraggingNow = rememberUpdatedState(isUserDragging)
@@ -2268,8 +2276,8 @@ fun ChatScreen(
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
     val currentQuota = quotas.find { it.modelId == selectedModelId }
 
-    val activeChatProject by IdeDaemonManager.activeProject.collectAsState()
-    val usedProjects by IdeDaemonManager.projects.collectAsState()
+    val activeChatProject by IdeDaemonManager.activeProject.collectAsStateWithLifecycle()
+    val usedProjects by IdeDaemonManager.projects.collectAsStateWithLifecycle()
     var showProjectDropdown by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -2426,6 +2434,14 @@ fun ChatScreen(
 
     LaunchedEffect(fileLinkHandler) {
         ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = fileLinkHandler
+    }
+    // the page can be disposed now: markdown elsewhere must not fall back to a handler of a gone composition
+    DisposableEffect(fileLinkHandler) {
+        onDispose {
+            if (ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current === fileLinkHandler) {
+                ai.antigem.ui.components.ActiveFileLinkHandlerHolder.current = null
+            }
+        }
     }
 
     val safeUriHandler = remember(currentUriHandler, fileLinkHandler) {
@@ -3566,7 +3582,7 @@ fun ChatScreen(
                 }
 
                 // Agent prompts docked above the input (both agents): permission requests, then questions
-                val dshPendingNow = viewModel.dshBackend.pendingApprovals.collectAsState().value
+                val dshPendingNow = viewModel.dshBackend.pendingApprovals.collectAsStateWithLifecycle().value
                 val dshOnScreen = ai.antigem.ui.dsh.isDshChatOnScreen()
                 val approvalItems = remember(pendingApprovals, claudePending, openCodePending, codexPending, isClaudeChat, isOpenCodeChat, isCodexChat, dshPendingNow, dshOnScreen, fxPending, isFxChat) {
                     if (dshOnScreen) {
@@ -3686,7 +3702,7 @@ fun ChatScreen(
                     }
                     if (isOpenCodeChat) {
                         ai.antigem.ui.opencode.OpenCodeControlsStrip(openCodeBackend)
-                        val stagedUndo by openCodeBackend.stagedUndo.collectAsState()
+                        val stagedUndo by openCodeBackend.stagedUndo.collectAsStateWithLifecycle()
                         if (!isActivelyRunning && currentConv?.id?.let(stagedUndo::containsKey) == true) {
                             TextButton(onClick = { openCodeBackend.redoUndo() }) { Text("Redo") }
                         }
@@ -4449,8 +4465,8 @@ fun ChatScreen(
             ?: currentConvPath.takeIf { it.startsWith("/data/workspace") })
             ?.let { ProjectItem(ai.antigem.data.remote.HostFileUri.name(it), it) }
 
-        val cloudSelectedId by ai.antigem.data.agent.agy.AgyCloud.selectedProjectId.collectAsState()
-        val cloudError by ai.antigem.data.agent.agy.AgyCloud.error.collectAsState()
+        val cloudSelectedId by ai.antigem.data.agent.agy.AgyCloud.selectedProjectId.collectAsStateWithLifecycle()
+        val cloudError by ai.antigem.data.agent.agy.AgyCloud.error.collectAsStateWithLifecycle()
         val chatCloudId = if (isAgyChat) currentConv?.cloudProjectId ?: cloudSelectedId else null
         val cloudPickerSection: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = if (!isAgyChat || !cloudEnabled) null else fun androidx.compose.foundation.lazy.LazyListScope.() {
             cloudProjectsSection(
@@ -5699,7 +5715,7 @@ private fun ChatTopBar(
                         else -> false
                     }
                 }
-                val runsGoing by ai.antigem.data.run.RunManager.runs.collectAsState()
+                val runsGoing by ai.antigem.data.run.RunManager.runs.collectAsStateWithLifecycle()
                 val anyRunGoing = runsGoing.any { it.status == ai.antigem.data.run.RunStatus.RUNNING }
                 // ⋮ (Chat menu): the open chat's sidebar actions; a new chat without a message has none, so it does nothing
                 val headerMenuConv = currentConv
@@ -6438,8 +6454,8 @@ private fun ChatDrawerHost(
                 vm = viewModel,
                 isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 drawerFilters = ai.antigem.ui.drawer.DrawerFilters(
-                    order = viewModel.drawerFilterOrder.collectAsState().value,
-                    wrap = viewModel.drawerFilterWrap.collectAsState().value,
+                    order = viewModel.drawerFilterOrder.collectAsStateWithLifecycle().value,
+                    wrap = viewModel.drawerFilterWrap.collectAsStateWithLifecycle().value,
                     onOrderChange = { viewModel.setDrawerFilterOrder(it) },
                     onWrapChange = { viewModel.setDrawerFilterWrap(it) },
                     onCloseDrawer = { scope.launch { drawerState.close() } },
