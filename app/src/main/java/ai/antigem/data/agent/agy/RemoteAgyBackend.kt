@@ -191,6 +191,12 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         connectTimeoutSec = 15, readTimeoutSec = 300, writeTimeoutSec = 60
     )
 
+    /** Quick reads (/status) fail in seconds on a suspended box instead of waiting out the chat timeout. */
+    private val quickClient = client.newBuilder()
+        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+
     private fun remoteBase(): HttpUrl = dshRemoteBaseUrl(prefs.remoteUrl.value)
         ?: throw RemoteAgyUnavailableException("Remote AGY is not configured: set the Cloud host in Settings → DeepSeek Harness.", disabled = true)
 
@@ -202,9 +208,9 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         return dshRemoteUrl(remoteBase(), "/api/agy$routePath", routeQuery).toString()
     }
 
-    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+    private suspend fun execute(request: Request, quick: Boolean = false): String = withContext(Dispatchers.IO) {
         val authed = dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build()
-        client.newCall(authed).execute().use { resp ->
+        (if (quick) quickClient else client).newCall(authed).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
             if (resp.code == 401) {
@@ -243,7 +249,7 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
         Request.Builder().url(url(path)).post(DshJson.encodeToString(JsonObject.serializer(), body).toRequestBody(jsonType)).build()
 
     suspend fun status(): Result<AgyRemoteStatus> = runCatching {
-        DshJson.decodeFromString<AgyRemoteStatus>(execute(get("/status")))
+        DshJson.decodeFromString<AgyRemoteStatus>(execute(get("/status"), quick = true))
     }
 
     suspend fun start(): Result<Unit> = runCatching {

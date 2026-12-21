@@ -42,7 +42,6 @@ import androidx.compose.material.icons.Icons
 import kotlinx.coroutines.delay
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Login
@@ -55,6 +54,8 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -94,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -343,9 +345,24 @@ fun ChatHistoryDrawer(
         if (jarvisEnabled) add("jarvis" to L.common.jarvis)
         if (onOpenTeams != null) add("teams" to L.common.teams)
     }
-    val showFilterBar = (visibleAgents.size + if (jarvisEnabled) 1 else 0) > 1
+    // hidden chips (Filter tabs dialog) don't count as options, but a status chip with something behind it
+    // and an active filter keep the row (otherwise the active filter would lose its only chip)
+    val showFilterBar = filterState.agent != null || filterState.jarvis || filterState.teams ||
+        filterPills.count { it.first != "all" && it.first !in tabConfig.hidden } > 1 ||
+        ("needs" !in tabConfig.hidden && pendingByChat.isNotEmpty()) ||
+        ("running" !in tabConfig.hidden && runningChatCount > 0)
     if (filterState.agent != null && filterState.agent !in visibleAgents) filterState.agent = null
     if (!jarvisEnabled && filterState.jarvis) filterState.jarvis = false
+    // an active filter whose chip is hidden would leave the list filtered with nothing on screen saying why
+    LaunchedEffect(tabConfig.hidden) {
+        val hidden = tabConfig.hidden
+        val agent = filterState.agent
+        if (agent != null && "agent:${agent.name}" in hidden) filterState.agent = null
+        if (filterState.jarvis && "jarvis" in hidden) filterState.jarvis = false
+        if (filterState.teams && "teams" in hidden) filterState.teams = false
+        if (showNeedsYou && "needs" in hidden) showNeedsYou = false
+        if (showRunning && "running" in hidden) showRunning = false
+    }
     val jarvisIds = remember(jarvisConversations) { jarvisConversations.map { it.id }.toSet() }
     // archived chats, sub-agent chats included when a parent up the chain is archived (they move with it)
     val archivedIds = remember(conversations, jarvisConversations, summonedLinks) {
@@ -1156,7 +1173,7 @@ fun ChatHistoryDrawer(
                         MenuItem(
                             Icons.Outlined.Tune,
                             L.drawer.chatHistoryDrawer.filterTabs,
-                            active = filterWrap || filterOrder.isNotEmpty()
+                            active = filterWrap || filterOrder.isNotEmpty() || tabConfig.hidden.isNotEmpty()
                         ) { showFilterDialog = true }
                         MenuItem(
                             Icons.Outlined.SwapHoriz,
@@ -1331,6 +1348,7 @@ fun ChatHistoryDrawer(
 
             if (showFilterBar && !showTrash) {
                 val shownFilterKeys = orderedFilterKeys(filterPills.map { it.first }, filterOrder)
+                    .filter { it !in tabConfig.hidden }
 
                 @Composable
                 fun FilterPills() {
@@ -1344,15 +1362,15 @@ fun ChatHistoryDrawer(
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (filterState.jarvis) jarvisAccent.copy(alpha = 0.14f) else Color.Transparent)
                                         .selectable(selected = filterState.jarvis, role = Role.RadioButton) { filterState.agent = null; filterState.teams = false; filterState.jarvis = true }
-                                        .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+                                        .padding(start = 8.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.SmartToy, null, tint = if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Outlined.SmartToy, null, tint = if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
                                     if (!tabConfig.iconsOnly) {
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
                                         Text(
                                             text = tabConfig.labels["jarvis"] ?: L.common.jarvis,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = if (filterState.jarvis) FontWeight.SemiBold else FontWeight.Normal,
                                             color = if (filterState.jarvis) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                         )
@@ -1366,16 +1384,15 @@ fun ChatHistoryDrawer(
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (filterState.teams) teamsAccent.copy(alpha = 0.14f) else Color.Transparent)
                                         .selectable(selected = filterState.teams, role = Role.RadioButton) { filterState.agent = null; filterState.jarvis = false; filterState.teams = true; showCloudOnly = false }
-                                        .padding(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+                                        .padding(start = 8.dp, end = 11.dp, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Groups, contentDescription = null, tint = teamsAccent,
-                                        modifier = Modifier.size(15.dp))
+                                    TeamsMark(size = 17.dp, color = teamsAccent)
                                     if (!tabConfig.iconsOnly) {
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
                                         Text(
                                             text = tabConfig.labels["teams"] ?: L.common.teams,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = if (filterState.teams) FontWeight.SemiBold else FontWeight.Normal,
                                             color = if (filterState.teams) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                         )
@@ -1389,28 +1406,32 @@ fun ChatHistoryDrawer(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
-                                        .selectable(selected = selected, role = Role.RadioButton) { filterState.jarvis = false; filterState.teams = false; filterState.agent = agent }
+                                        // tapping the active harness pill clears it (the All view), so hiding the All pill leaves no dead end
+                                        .selectable(selected = selected, role = Role.RadioButton) {
+                                            filterState.jarvis = false; filterState.teams = false
+                                            filterState.agent = if (selected && agent != null) null else agent
+                                        }
                                         // harness pills match the Jarvis/Teams pill padding (icon inset + 16.dp mark);
                                         // the text-only All pill keeps its original padding
                                         .padding(
                                             when {
-                                                tabConfig.iconsOnly -> PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                agent != null -> PaddingValues(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp)
-                                                else -> PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                tabConfig.iconsOnly -> PaddingValues(horizontal = 9.dp, vertical = 5.dp)
+                                                agent != null -> PaddingValues(start = 8.dp, end = 11.dp, top = 4.dp, bottom = 4.dp)
+                                                else -> PaddingValues(horizontal = 11.dp, vertical = 5.dp)
                                             }
                                         ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (agent != null) {
-                                        AgentMark(agent, size = 16.dp)
+                                        AgentMark(agent, size = 18.dp)
                                     } else if (tabConfig.iconsOnly) {
-                                        Icon(Icons.Outlined.Apps, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Outlined.Apps, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
                                     }
                                     if (!tabConfig.iconsOnly) {
-                                        if (agent != null) Spacer(modifier = Modifier.width(5.dp))
+                                        if (agent != null) Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = tabConfig.labels[key] ?: filterPills.firstOrNull { it.first == key }?.second ?: key,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.5.sp,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                         )
@@ -1431,19 +1452,19 @@ fun ChatHistoryDrawer(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (active) dot.copy(alpha = 0.14f) else Color.Transparent)
                             .selectable(selected = active, role = Role.Button, onClick = onClick)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(7.dp)
                                 .background(dot, CircleShape)
                         )
                         if (!tabConfig.iconsOnly) {
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "$label · $count",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (active) dot else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                             )
@@ -1455,13 +1476,13 @@ fun ChatHistoryDrawer(
                 fun SmartFilters() {
                     // the Teams tab renders its own tree, so these would be dead controls there
                     if (filterState.teams) return
-                    SmartChip(
+                    if ("needs" !in tabConfig.hidden) SmartChip(
                         dot = ai.antigem.theme.AppColors.warning,
                         label = tabConfig.labels["needs"] ?: L.drawer.chatHistoryDrawer.needsYou,
                         count = pendingByChat.size,
                         active = showNeedsYou
                     ) { showNeedsYou = !showNeedsYou }
-                    SmartChip(
+                    if ("running" !in tabConfig.hidden) SmartChip(
                         dot = ai.antigem.theme.AppColors.success,
                         label = tabConfig.labels["running"] ?: L.drawer.chatHistoryDrawer.runningChatsFilter,
                         count = runningChatCount,
@@ -1473,17 +1494,17 @@ fun ChatHistoryDrawer(
                     FlowRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) { SmartFilters(); FilterPills() }
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) { SmartFilters(); FilterPills() }
                 }
@@ -1495,10 +1516,12 @@ fun ChatHistoryDrawer(
                 wrap = filterWrap,
                 labels = tabConfig.labels,
                 iconsOnly = tabConfig.iconsOnly,
+                hidden = tabConfig.hidden,
                 onOrderChange = onFilterOrderChange,
                 onWrapChange = onToggleFilterWrap,
                 onSetLabel = { key, label -> ai.antigem.data.preferences.DrawerTabPrefs.setLabel(key, label) },
                 onSetIconsOnly = { ai.antigem.data.preferences.DrawerTabPrefs.setIconsOnly(it) },
+                onSetHidden = { key, hidden -> ai.antigem.data.preferences.DrawerTabPrefs.setHidden(key, hidden) },
                 onDismiss = { showFilterDialog = false }
             )
 
@@ -4194,6 +4217,32 @@ private fun TeamsChildArrow() {
     Spacer(Modifier.width(6.dp))
 }
 
+/**
+ * The Teams chip's mark: three interlocking rings (a trio of members), drawn on the same normalized
+ * canvas style as the harness marks instead of a flat Material people icon.
+ */
+@Composable
+private fun TeamsMark(size: Dp = 17.dp, color: Color) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.minDimension
+        val ring = u * 0.235f
+        val stroke = u * 0.085f
+        val centers = listOf(
+            Offset(u * 0.5f, u * 0.285f),
+            Offset(u * 0.285f, u * 0.7f),
+            Offset(u * 0.715f, u * 0.7f)
+        )
+        centers.forEachIndexed { i, c ->
+            drawCircle(
+                color.copy(alpha = if (i == 0) 0.95f else 0.62f),
+                radius = ring,
+                center = c,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+            )
+        }
+    }
+}
+
 /** An indented child line under a Teams tree row (a session, a member chat); long press for its own action. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -4226,6 +4275,19 @@ private fun RenameTeamChatDialog(initial: String, onDismiss: () -> Unit, onSave:
     )
 }
 
+/** The show/hide eye of one filter row in [FilterTabsDialog]: off hides the chip from the filter row. */
+@Composable
+private fun VisibilitySwitch(shown: Boolean, onShownChange: (Boolean) -> Unit) {
+    IconButton(onClick = { onShownChange(!shown) }, modifier = Modifier.size(30.dp)) {
+        Icon(
+            if (shown) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+            contentDescription = if (shown) L.common.hide else L.common.show,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (shown) 0.75f else 0.4f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
 /** [available] filter keys in the saved order; a key added since the order was saved keeps its default place at the end. */
 private fun orderedFilterKeys(available: List<String>, saved: List<String>): List<String> {
     if (saved.isEmpty()) return available
@@ -4233,7 +4295,7 @@ private fun orderedFilterKeys(available: List<String>, saved: List<String>): Lis
     return available.sortedWith(compareBy({ rank[it] ?: Int.MAX_VALUE }, { available.indexOf(it) }))
 }
 
-/** The filter row's editor: rename a chip, move it with the arrows, icons only, and wrap to more lines. */
+/** The filter row's editor: show or hide a chip, rename it, move it with the arrows, icons only, and wrap to more lines. */
 @Composable
 private fun FilterTabsDialog(
     pills: List<Pair<String, String>>,
@@ -4241,10 +4303,12 @@ private fun FilterTabsDialog(
     wrap: Boolean,
     labels: Map<String, String>,
     iconsOnly: Boolean,
+    hidden: Set<String>,
     onOrderChange: (List<String>) -> Unit,
     onWrapChange: (Boolean) -> Unit,
     onSetLabel: (String, String?) -> Unit,
     onSetIconsOnly: (Boolean) -> Unit,
+    onSetHidden: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val keys = orderedFilterKeys(pills.map { it.first }, order)
@@ -4307,11 +4371,16 @@ private fun FilterTabsDialog(
                         IconButton(onClick = { move(index, index + 1) }, enabled = index < keys.lastIndex, modifier = Modifier.size(30.dp)) {
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(18.dp))
                         }
+                        VisibilitySwitch(shown = key !in hidden, onShownChange = { shown -> onSetHidden(key, !shown) })
                     }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                RenameRow("needs", L.drawer.chatHistoryDrawer.needsYou)
-                RenameRow("running", L.drawer.chatHistoryDrawer.runningChatsFilter)
+                RenameRow("needs", L.drawer.chatHistoryDrawer.needsYou) {
+                    VisibilitySwitch(shown = "needs" !in hidden, onShownChange = { shown -> onSetHidden("needs", !shown) })
+                }
+                RenameRow("running", L.drawer.chatHistoryDrawer.runningChatsFilter) {
+                    VisibilitySwitch(shown = "running" !in hidden, onShownChange = { shown -> onSetHidden("running", !shown) })
+                }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(L.drawer.chatHistoryDrawer.iconsOnly, fontSize = 14.sp, modifier = Modifier.weight(1f))

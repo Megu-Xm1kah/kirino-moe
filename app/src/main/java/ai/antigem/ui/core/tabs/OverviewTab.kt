@@ -368,7 +368,8 @@ fun OverviewTab(
         )
         val rows = HarnessOrder.map { agent ->
             agent to scopeHarnesses.firstOrNull { it.agent == agent }
-        }
+        // DSH is a Cloud harness: the Phone scope has no copy of it, so no dead "Cloud" tile there
+        }.filterNot { it.first == AgentKind.DSH && scope == CoreScope.PHONE }
         val showAddBox = !snapshot.hasCloudBox || (scope == CoreScope.LAB && scopeHarnesses.isEmpty())
         val cells: List<HarnessCell?> = rows.map { (agent, harness) -> HarnessCell(agent, harness) } +
             if (showAddBox) listOf<HarnessCell?>(null) else emptyList()
@@ -391,8 +392,6 @@ fun OverviewTab(
                             statusColor = harness?.color ?: cell.agent.accent(),
                             model = harness?.model,
                             statusLabel = harness?.chip ?: when {
-                                // DSH is a Cloud route, never a local "Set up" card
-                                harness == null && cell.agent == AgentKind.DSH && scope == CoreScope.PHONE -> "Cloud"
                                 harness == null -> "Set up"
                                 else -> null
                             },

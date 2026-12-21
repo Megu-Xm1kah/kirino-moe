@@ -6,18 +6,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The drawer's filter row: whether the chips show only their mark, and the custom name of each chip
- * (keyed by its filter key, with "needs" and "running" for the status chips). App level like
- * [DrawerSwipePrefs]; the Filter tabs dialog writes it.
+ * The drawer's filter row: whether the chips show only their mark, the custom name of each chip
+ * (keyed by its filter key, with "needs" and "running" for the status chips), and which chips are
+ * hidden. App level like [DrawerSwipePrefs]; the Filter tabs dialog writes it.
  */
 object DrawerTabPrefs {
     data class Config(
         val iconsOnly: Boolean = false,
-        val labels: Map<String, String> = emptyMap()
+        val labels: Map<String, String> = emptyMap(),
+        val hidden: Set<String> = emptySet()
     )
 
     private const val KEY_ICONS = "icons_only"
     private const val KEY_LABELS = "labels"
+    private const val KEY_HIDDEN = "hidden"
     private val lock = Any()
     private var sp: SharedPreferences? = null
     private val _config = MutableStateFlow(Config())
@@ -30,7 +32,8 @@ object DrawerTabPrefs {
         sp = p
         _config.value = Config(
             iconsOnly = p.getBoolean(KEY_ICONS, false),
-            labels = parseLabels(p.getString(KEY_LABELS, null))
+            labels = parseLabels(p.getString(KEY_LABELS, null)),
+            hidden = p.getStringSet(KEY_HIDDEN, emptySet())?.toSet() ?: emptySet()
         )
     }
 
@@ -48,6 +51,15 @@ object DrawerTabPrefs {
         if (next == _config.value.labels) return
         _config.value = _config.value.copy(labels = next)
         sp?.edit()?.putString(KEY_LABELS, serializeLabels(next))?.apply()
+    }
+
+    /** Shows or hides one chip in the filter row (the "all"/harness/Jarvis/Teams pills, "needs", "running"). */
+    fun setHidden(key: String, hidden: Boolean): Unit = synchronized(lock) {
+        if (key.isBlank()) return
+        val next = if (hidden) _config.value.hidden + key else _config.value.hidden - key
+        if (next == _config.value.hidden) return
+        _config.value = _config.value.copy(hidden = next)
+        sp?.edit()?.putStringSet(KEY_HIDDEN, next)?.apply()
     }
 
     private fun serializeLabels(labels: Map<String, String>): String =
