@@ -15,20 +15,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.data.agents.HarnessUpdateManager
 import ai.antigem.data.core.CiState
 import ai.antigem.data.core.CiStatus
 import ai.antigem.data.core.CiStatusSource
@@ -80,6 +89,8 @@ import ai.antigem.domain.model.Conversation
 import ai.antigem.ui.agents.AgentHarnessStatus
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.agents.AgentStatusSnapshot
+import ai.antigem.ui.components.LocalTalkBackOn
+import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
 import ai.antigem.ui.core.ActionTile
@@ -175,7 +186,10 @@ fun OverviewTab(
     onOpenHarnessSettings: (AgentKind) -> Unit = {},
     onAddBox: () -> Unit = {},
     onOpenFile: (path: String, scope: CoreScope, isDir: Boolean) -> Unit = { _, _, _ -> },
-    onQuickRun: (CoreRunAction) -> Unit = {}
+    onQuickRun: (CoreRunAction) -> Unit = {},
+    // null when the host has no ChatViewModel (then the update actions are not offered)
+    onCheckUpdates: (() -> Unit)? = null,
+    onUpdateAll: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val home = remember(context) { CoreCatalog.home(context) }
@@ -187,6 +201,9 @@ fun OverviewTab(
     }
     val pins by CorePinnedStore.pins.collectAsState()
     val scopePins = remember(pins, scope) { pins.filter { it.scope == scope } }
+    // the harness updater's rows (filled by a check from here or the agents menu; kept for the process)
+    val updateItems by HarnessUpdateManager.items.collectAsState()
+    val updateSelected by HarnessUpdateManager.selectedHarnesses.collectAsState()
 
     // ---------------------------------------------------------------- harness values
     val scopeHarnesses = when {
@@ -314,13 +331,27 @@ fun OverviewTab(
         modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 20.dp)
+            .padding(horizontal = 10.dp)
+            .padding(bottom = 14.dp)
     ) {
+        // ------------------------------------------------------------ power
+        // the scope's own rows (a paused box hides its lifecycle actions), DSH left out of the
+        // Phone scope like the grid below, ordered like the grid
+        PowerSection(
+            harnesses = snapshot.activeHarnesses
+                .filterNot { scope == CoreScope.PHONE && it.agent == AgentKind.DSH }
+                .sortedBy { HarnessOrder.indexOf(it.agent).let { i -> if (i < 0) Int.MAX_VALUE else i } },
+            phoneScope = scope == CoreScope.PHONE,
+            updateItems = updateItems,
+            updateSelected = updateSelected,
+            onCheckUpdates = onCheckUpdates,
+            onUpdateAll = onUpdateAll
+        )
+
         // ------------------------------------------------------------ stats
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StatTile(
                 label = "Agents running",
@@ -338,10 +369,10 @@ fun OverviewTab(
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StatTile(
                 label = "Tokens today",
@@ -364,7 +395,8 @@ fun OverviewTab(
         CoreSectionHeader(
             title = "Harnesses",
             action = "Agents menu",
-            onAction = { onOpenAgentsMenu(null) }
+            onAction = { onOpenAgentsMenu(null) },
+            compact = true
         )
         val rows = HarnessOrder.map { agent ->
             agent to scopeHarnesses.firstOrNull { it.agent == agent }
@@ -376,7 +408,7 @@ fun OverviewTab(
         cells.chunked(3).forEach { row ->
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { cell ->
                     if (cell == null) {
@@ -406,11 +438,11 @@ fun OverviewTab(
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         // ------------------------------------------------------------ pinned
-        CoreSectionHeader(title = "Pinned")
+        CoreSectionHeader(title = "Pinned", compact = true)
         val heroPath = heroEntry?.pathFor(scope)
         if (heroEntry != null && heroPath != null) {
             val heroStat = stats[heroPath]
@@ -445,12 +477,12 @@ fun OverviewTab(
                     }
                 }
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
         pinnedItems.chunked(2).forEach { row ->
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { item ->
                     PinnedFileTile(
@@ -464,11 +496,11 @@ fun OverviewTab(
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         // ------------------------------------------------------------ live now
-        CoreSectionHeader(title = "Live now")
+        CoreSectionHeader(title = "Live now", compact = true)
         if (liveChats.isEmpty() && !ciLive) {
             CoreStateBanner(CoreBannerState.Empty, "No running chats or agents.")
         } else {
@@ -508,8 +540,8 @@ fun OverviewTab(
         }
 
         // ------------------------------------------------------------ quick run
-        CoreSectionHeader(title = "Quick run")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CoreSectionHeader(title = "Quick run", compact = true)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             QuickRunTile("Sync all", Icons.Outlined.Sync, SuccessGreen, CoreRunAction.SYNC_ALL, onQuickRun, Modifier.weight(1f))
             QuickRunTile("Model sync", Icons.Outlined.Tune, MaterialTheme.colorScheme.primary, CoreRunAction.MODEL_SYNC, onQuickRun, Modifier.weight(1f))
             QuickRunTile("Lab bundle", Icons.Outlined.CloudUpload, MaterialTheme.colorScheme.tertiary, CoreRunAction.LAB_BUNDLE, onQuickRun, Modifier.weight(1f))
@@ -518,7 +550,7 @@ fun OverviewTab(
 
         // ------------------------------------------------------------ drift
         if (snapshot.hasCloudBox) {
-            CoreSectionHeader(title = "Phone vs kirino-lab")
+            CoreSectionHeader(title = "Phone vs kirino-lab", compact = true)
             DriftHero(
                 report = drift,
                 loading = driftLoading,
@@ -526,6 +558,226 @@ fun OverviewTab(
             )
         }
     }
+}
+
+// -------------------------------------------------------------------- power strip
+
+/**
+ * The POWER strip at the top of the Overview: one dense row per harness (status dot, name, version
+ * when the updater knows one, and the same start / restart / stop the agents menu offers on its
+ * entries - a stop behind the menu's confirmation), and one updates row backed by
+ * [HarnessUpdateManager]. Versions and updates are the phone's harnesses, so they show in the phone
+ * scope only.
+ */
+@Composable
+private fun PowerSection(
+    harnesses: List<AgentHarnessStatus>,
+    phoneScope: Boolean,
+    updateItems: Map<AgentKind, HarnessUpdateManager.HarnessUpdateItem>,
+    updateSelected: Set<AgentKind>,
+    onCheckUpdates: (() -> Unit)?,
+    onUpdateAll: (() -> Unit)?
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // a stop ends the harness and its running chats (the agents menu asks first): confirm like it
+    var pendingStop by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = CoreTileShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Bolt, null, tint = WarningAmber, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "POWER",
+                    modifier = Modifier.weight(1f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = muted
+                )
+                val busy = updateItems.values.firstNotNullOfOrNull { item ->
+                    when (item.status) {
+                        HarnessUpdateManager.Status.CHECKING -> "Checking…"
+                        HarnessUpdateManager.Status.UPDATING -> "Updating…"
+                        else -> null
+                    }
+                }
+                if (busy != null) Text(busy, fontSize = 9.sp, color = muted)
+            }
+            harnesses.forEach { harness ->
+                PowerHarnessRow(
+                    harness = harness,
+                    update = updateItems[harness.agent].takeIf { phoneScope },
+                    onStopRequest = { name, action -> pendingStop = name to action }
+                )
+            }
+            if (harnesses.isEmpty()) {
+                Text(
+                    "No harnesses in this scope",
+                    fontSize = 10.sp,
+                    color = muted,
+                    modifier = Modifier.padding(vertical = 3.dp)
+                )
+            }
+            if (phoneScope) PowerUpdatesRow(updateItems, updateSelected, onCheckUpdates, onUpdateAll)
+        }
+    }
+    pendingStop?.let { (name, action) ->
+        AlertDialog(
+            onDismissRequest = { pendingStop = null },
+            title = { Text("Stop $name?") },
+            text = { Text("The harness and its running chats are stopped.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingStop = null
+                    action()
+                }) { Text(L.common.stop) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingStop = null }) { Text(L.common.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PowerHarnessRow(
+    harness: AgentHarnessStatus,
+    update: HarnessUpdateManager.HarnessUpdateItem?,
+    onStopRequest: (String, () -> Unit) -> Unit
+) {
+    val entry = harness.entry
+    val name = harness.agent.label()
+    val version = update?.let { item ->
+        val installed = item.installedVersion
+        val latest = item.latestVersion
+        when {
+            installed != null && latest != null && installed != latest -> "$installed → $latest"
+            latest != null -> latest
+            else -> installed
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 22.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(harness.color))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            name,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            version.orEmpty(),
+            modifier = Modifier.weight(1f),
+            fontSize = 9.sp,
+            color = if (update?.status == HarnessUpdateManager.Status.UPDATE_AVAILABLE) SuccessGreen
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        // the agents menu's own choices: nothing while a change is in flight, its fix pill when one is
+        // needed, restart and stop while it runs, start otherwise
+        if (!entry.pending) {
+            if (entry.running) {
+                entry.onRestart?.let { PowerIcon(Icons.Outlined.RestartAlt, "Restart $name", it) }
+                entry.onStop?.let { action ->
+                    PowerIcon(Icons.Outlined.PowerSettingsNew, "Stop $name") { onStopRequest(name, action) }
+                }
+            } else {
+                val fix = entry.action
+                if (fix != null) {
+                    PowerTextAction(fix.label, fix.onClick)
+                } else {
+                    (entry.onStart ?: entry.onRestart)?.let { PowerIcon(Icons.Filled.PlayArrow, "Start $name", it) }
+                }
+            }
+        }
+    }
+}
+
+/** One small icon button of a power row (its label is the click action, read once by TalkBack). */
+@Composable
+private fun PowerIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .a11yMinTouchTarget(LocalTalkBackOn.current)
+            .size(22.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            null,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            modifier = Modifier.size(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun PowerUpdatesRow(
+    updateItems: Map<AgentKind, HarnessUpdateManager.HarnessUpdateItem>,
+    updateSelected: Set<AgentKind>,
+    onCheckUpdates: (() -> Unit)?,
+    onUpdateAll: (() -> Unit)?
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // what "Update all" would really update: a selected harness this phone can update
+    val available = updateItems.count { (kind, item) ->
+        kind in updateSelected && item.canUpdate && item.status == HarnessUpdateManager.Status.UPDATE_AVAILABLE
+    }
+    val statuses = updateItems.values.map { it.status }
+    val status = when {
+        statuses.isEmpty() || statuses.all { it == HarnessUpdateManager.Status.IDLE } -> "not checked"
+        HarnessUpdateManager.Status.UPDATING in statuses -> "updating…"
+        HarnessUpdateManager.Status.CHECKING in statuses -> "checking…"
+        available > 0 -> "$available available"
+        HarnessUpdateManager.Status.ERROR in statuses -> "check failed"
+        HarnessUpdateManager.Status.CHECK_ONLY in statuses -> "version unknown"
+        else -> "up to date"
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Updates", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = muted)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            status,
+            modifier = Modifier.weight(1f),
+            fontSize = 9.5.sp,
+            color = if (available > 0) SuccessGreen else muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (available > 0 && onUpdateAll != null) {
+            PowerTextAction("Update all", onUpdateAll)
+        } else if (onCheckUpdates != null) {
+            PowerTextAction("Check", onCheckUpdates)
+        }
+    }
+}
+
+@Composable
+private fun PowerTextAction(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        modifier = Modifier
+            .a11yMinTouchTarget(LocalTalkBackOn.current)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary
+    )
 }
 
 // -------------------------------------------------------------------- stats tiles
@@ -681,15 +933,15 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .heightIn(min = 118.dp)
+                .heightIn(min = 100.dp)
                 .clickable(onClick = onClick)
-                .padding(12.dp),
+                .padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Box(
                 Modifier
-                    .size(42.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
                 contentAlignment = Alignment.Center
@@ -698,13 +950,13 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
                     Icons.Outlined.Add,
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 "Add box",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -713,7 +965,7 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
             Text(
                 "kirino-lab",
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -754,7 +1006,8 @@ private fun PinnedFileTile(
         badges = badges,
         missing = missing,
         onClick = { onOpen(item.path, scope, item.kind == CoreEntryKind.FOLDER) },
-        modifier = modifier
+        modifier = modifier,
+        dense = true
     )
 }
 
