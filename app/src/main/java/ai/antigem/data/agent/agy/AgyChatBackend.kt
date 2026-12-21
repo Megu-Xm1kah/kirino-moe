@@ -933,6 +933,19 @@ class AgyChatBackend(
     /** Cloud chat id → the newest updatedAt it was given (kept across a stream's reconnects). Under [summariesLock]. */
     private val cloudUpdatedAt = HashMap<String, Long>()
 
+    /** The daemon's cloud-orchestration registry: its chats merge into the list by id, its callbacks wait in its inbox. */
+    private val cloudOrch = ai.antigem.data.remote.CloudOrchRegistryClient()
+
+    init {
+        // every 30 s while a remote bridge is configured; idempotent by chat id, so a chat is never duplicated or overwritten
+        cloudOrch.startPeriodicSync(backendScope) { registry ->
+            synchronized(summariesLock) {
+                val merged = cloudOrch.mergeConversations(_conversations.value, registry)
+                if (merged != _conversations.value) _conversations.value = merged
+            }
+        }
+    }
+
     /**
      * [c] with the newest time seen for it, for a cloud chat: both chat lists (the hub's own and the cloud one) carry
      * cloud chats, sometimes with an older time (the hub re-sends remembered summaries, reconnects resend all), so
