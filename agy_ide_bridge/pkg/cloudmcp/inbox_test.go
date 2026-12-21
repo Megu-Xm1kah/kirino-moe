@@ -77,10 +77,11 @@ func (ix *inboxTestIndex) Delete(id string) error {
 type inboxTestHarness struct {
 	agent string
 
-	mu       sync.Mutex
-	statusFn func(id string) (Status, error)
-	promptFn func(id, text string) error
-	prompts  []string
+	mu          sync.Mutex
+	statusFn    func(id string) (Status, error)
+	promptFn    func(id, text string) error
+	prompts     []string
+	statusCalls int
 }
 
 func (h *inboxTestHarness) Name() string { return h.agent }
@@ -104,6 +105,7 @@ func (h *inboxTestHarness) Prompt(_ context.Context, id, text string) error {
 
 func (h *inboxTestHarness) Status(_ context.Context, id string) (Status, error) {
 	h.mu.Lock()
+	h.statusCalls++
 	fn := h.statusFn
 	h.mu.Unlock()
 	if fn != nil {
@@ -144,6 +146,82 @@ func (h *inboxTestHarness) promptCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.prompts)
+}
+
+func (h *inboxTestHarness) statusCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.statusCalls
+}
+
+// inboxRacingIndex changes a record right after List returned it, i.e. between
+// TrackStates' read and its write.
+type inboxRacingIndex struct {
+	*inboxTestIndex
+	once      sync.Once
+	afterList func()
+}
+
+func (ix *inboxRacingIndex) List() []ChatRecord {
+	recs := ix.inboxTestIndex.List()
+	ix.once.Do(ix.afterList)
+	return recs
+}
+
+// inboxTestAckFailer wraps a real Inbox and fails the first n acks.
+type inboxTestAckFailer struct {
+	*Inbox
+	mu    sync.Mutex
+	fails int
+	acks  int
+}
+
+func (f *inboxTestAckFailer) Ack(ids []string) (int, error) {
+	f.mu.Lock()
+	f.acks++
+	fail := f.fails > 0
+	if fail {
+		f.fails--
+	}
+	f.mu.Unlock()
+	if fail {
+		return 0, errors.New("injected ack failure")
+	}
+	return f.Inbox.Ack(ids)
+}
+
+func (f *inboxTestAckFailer) ackCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.acks
+}
+
+// inboxTestAddFailer wraps a real Inbox and fails the first n adds.
+type inboxTestAddFailer struct {
+	*Inbox
+	mu    sync.Mutex
+	fails int
+	adds  int
+}
+
+func (f *inboxTestAddFailer) Add(entry InboxEntry) (InboxEntry, error) {
+	f.mu.Lock()
+	f.adds++
+	fail := f.fails > 0
+	if fail {
+		f.fails--
+	}
+	f.mu.Unlock()
+	if fail {
+		return InboxEntry{}, errors.New("injected add failure")
+	}
+	return f.Inbox.Add(entry)
+}
+
+func (f *inboxTestAddFailer) addCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.adds
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -461,6 +539,10 @@ func TestRunCallbacksDeliversToIdleParent(t *testing.T) {
 	if got := h.promptTexts()[0]; got != want {
 		t.Fatalf("prompt = %q, want %q", got, want)
 	}
+	inboxEventually(t, 2*time.Second, "the parent record to be marked running", func() bool {
+		rec, ok := ix.Get("ses_parent")
+		return ok && rec.State == "running"
+	})
 }
 
 func TestRunCallbacksBusyParentRetried(t *testing.T) {
@@ -630,5 +712,253 @@ func TestTrackStatesSkipsRecordsWithoutParent(t *testing.T) {
 	})
 	if n := len(in.List("", true)); n != 0 {
 		t.Fatalf("parentless settle queued %d callbacks, want 0", n)
+	}
+}
+
+func TestInboxEmptyPath(t *testing.T) {
+	if _, err := OpenInbox(""); err == nil {
+		t.Fatal("OpenInbox(\"\") = nil error")
+	}
+}
+
+func TestInboxEqualTimestampOrder(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	for _, chat := range []string{"a", "b", "c"} {
+		if _, err := in.Add(InboxEntry{ChatID: chat, CreatedAt: 500}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := in.List("", true)
+	if len(list) != 3 || list[0].ChatID != "c" || list[1].ChatID != "b" || list[2].ChatID != "a" {
+		t.Fatalf("List = %+v, want [c b a] (newest added first on equal timestamps)", list)
+	}
+}
+
+func TestInboxPrunesAckedHistory(t *testing.T) {
+	old := inboxMaxAcked
+	inboxMaxAcked = 2
+	t.Cleanup(func() { inboxMaxAcked = old })
+
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	for i := 0; i < 3; i++ {
+		entry, err := in.Add(InboxEntry{ChatID: fmt.Sprintf("c%d", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := in.Ack([]string{entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pruning happens on Add: this one trims the oldest acked entry.
+	if _, err := in.Add(InboxEntry{ChatID: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	all := in.List("", true)
+	acked := 0
+	for _, entry := range all {
+		if entry.Acked {
+			acked++
+			if entry.ChatID == "c0" {
+				t.Fatalf("oldest acked entry survived: %+v", all)
+			}
+		}
+	}
+	if len(all) != 3 || acked != 2 {
+		t.Fatalf("List = %+v, want 2 acked + 1 unacked", all)
+	}
+}
+
+func TestRunCallbacksEqualTimestampFIFO(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	ix := newInboxTestIndex(
+		ChatRecord{ID: "ses_p1", Agent: "opencode", State: "idle"},
+		ChatRecord{ID: "ses_p2", Agent: "opencode", State: "idle"},
+	)
+	h := &inboxTestHarness{agent: "opencode"}
+	for _, e := range []InboxEntry{
+		{ChatID: "ses_c1", Parent: "ses_p1", Kind: "finished", Summary: "one", CreatedAt: 500},
+		{ChatID: "ses_c2", Parent: "ses_p2", Kind: "finished", Summary: "two", CreatedAt: 500},
+	} {
+		if _, err := in.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	inboxRun(t, func(ctx context.Context) {
+		RunCallbacks(ctx, ix, in, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "both callbacks", func() bool { return h.promptCount() == 2 })
+	texts := h.promptTexts()
+	if !strings.Contains(texts[0], "chat: ses_c1") || !strings.Contains(texts[1], "chat: ses_c2") {
+		t.Fatalf("prompt order = %q, want FIFO ses_c1 then ses_c2", texts)
+	}
+}
+
+func TestRunCallbacksAckFailureAfterPrompt(t *testing.T) {
+	real := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	failer := &inboxTestAckFailer{Inbox: real, fails: 1}
+	ix := newInboxTestIndex(ChatRecord{ID: "ses_parent", Agent: "opencode", State: "idle"})
+	h := &inboxTestHarness{agent: "opencode"}
+	if _, err := real.Add(InboxEntry{ChatID: "ses_child", Parent: "ses_parent", Kind: "finished"}); err != nil {
+		t.Fatal(err)
+	}
+
+	inboxRun(t, func(ctx context.Context) {
+		RunCallbacks(ctx, ix, failer, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "the ack to be retried", func() bool { return failer.ackCount() >= 2 })
+	inboxEventually(t, 2*time.Second, "the callback to be acked", func() bool { return len(real.Unacked("")) == 0 })
+	if n := h.promptCount(); n != 1 {
+		t.Fatalf("prompted %d times after a failed ack, want exactly 1", n)
+	}
+}
+
+func TestTrackStatesSecondSettleQueued(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	ix := newInboxTestIndex(
+		ChatRecord{ID: "ses_parent", Agent: "opencode"},
+		ChatRecord{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", Title: "Fix tests", State: "running"},
+	)
+	h := &inboxTestHarness{agent: "opencode"}
+	var state atomic.Value
+	state.Store("running")
+	h.setStatusFn(func(id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "opencode"}, State: state.Load().(string)}, nil
+	})
+
+	inboxRun(t, func(ctx context.Context) {
+		TrackStates(ctx, ix, in, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	state.Store("idle")
+	inboxEventually(t, 2*time.Second, "the first settle", func() bool { return len(in.List("", true)) == 1 })
+
+	// The orchestrator consumed the first callback, then prompted the chat
+	// again: a new turn, running again, settling a second time.
+	entries := in.List("", true)
+	if _, err := in.Ack([]string{entries[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := ix.Get("ses_child")
+	if !ok {
+		t.Fatal("child record disappeared")
+	}
+	rec.State = "running"
+	rec.UpdatedAt = 1234
+	if err := ix.Upsert(rec); err != nil {
+		t.Fatal(err)
+	}
+	state.Store("running")
+	calls := h.statusCount()
+	inboxEventually(t, 2*time.Second, "the chat to be polled again", func() bool { return h.statusCount() > calls })
+	time.Sleep(20 * time.Millisecond) // let the pass see running and clear the settle mark
+	state.Store("idle")
+
+	inboxEventually(t, 2*time.Second, "the second settle", func() bool { return len(in.List("", true)) == 2 })
+}
+
+func TestTrackStatesAdoptsQueuedCallback(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	queued, err := in.Add(InboxEntry{ChatID: "ses_child", Parent: "ses_parent", Kind: "finished", Summary: "queued before the crash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := newInboxTestIndex(
+		ChatRecord{ID: "ses_parent", Agent: "opencode"},
+		ChatRecord{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", State: "running"},
+	)
+	h := &inboxTestHarness{agent: "opencode"}
+
+	inboxRun(t, func(ctx context.Context) {
+		TrackStates(ctx, ix, in, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "the record to settle", func() bool {
+		rec, ok := ix.Get("ses_child")
+		return ok && rec.State == "idle"
+	})
+	time.Sleep(20 * time.Millisecond)
+	entries := in.List("", true)
+	if len(entries) != 1 || entries[0].ID != queued.ID {
+		t.Fatalf("inbox = %+v, want the pre-existing entry adopted, not duplicated", entries)
+	}
+}
+
+func TestTrackStatesKeepsConcurrentRecordChange(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	base := newInboxTestIndex(
+		ChatRecord{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", State: "running", UpdatedAt: 100},
+	)
+	ix := &inboxRacingIndex{inboxTestIndex: base}
+	ix.afterList = func() {
+		// A concurrent prompt/status refresh lands between List and Upsert.
+		_ = base.Upsert(ChatRecord{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", State: "idle", UpdatedAt: 999})
+	}
+	h := &inboxTestHarness{agent: "opencode"}
+	h.setStatusFn(func(id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "opencode"}, State: "waiting"}, nil
+	})
+
+	inboxRun(t, func(ctx context.Context) {
+		TrackStates(ctx, ix, in, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "the first poll", func() bool { return h.statusCount() >= 1 })
+	time.Sleep(20 * time.Millisecond)
+	rec, ok := base.Get("ses_child")
+	if !ok || rec.State != "idle" || rec.UpdatedAt != 999 {
+		t.Fatalf("record = %+v, want the concurrent idle refresh preserved", rec)
+	}
+}
+
+func TestTrackStatesSkipsUnchangedRecord(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	ix := newInboxTestIndex(ChatRecord{ID: "ses_child", Agent: "opencode", State: "running", UpdatedAt: 123})
+	h := &inboxTestHarness{agent: "opencode"}
+	h.setStatusFn(func(id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "opencode"}, State: "running"}, nil
+	})
+
+	inboxRun(t, func(ctx context.Context) {
+		TrackStates(ctx, ix, in, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "several unchanged polls", func() bool { return h.statusCount() >= 3 })
+	rec, _ := ix.Get("ses_child")
+	if rec.UpdatedAt != 123 {
+		t.Fatalf("UpdatedAt = %d after unchanged polls, want 123", rec.UpdatedAt)
+	}
+
+	h.setStatusFn(func(id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "opencode"}, State: "idle"}, nil
+	})
+	inboxEventually(t, 2*time.Second, "the state change", func() bool {
+		rec, ok := ix.Get("ses_child")
+		return ok && rec.State == "idle" && rec.UpdatedAt != 123
+	})
+}
+
+func TestTrackStatesAddFailureRetried(t *testing.T) {
+	real := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	failer := &inboxTestAddFailer{Inbox: real, fails: 1}
+	ix := newInboxTestIndex(
+		ChatRecord{ID: "ses_parent", Agent: "opencode"},
+		ChatRecord{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", State: "running"},
+	)
+	h := &inboxTestHarness{agent: "opencode"}
+
+	inboxRun(t, func(ctx context.Context) {
+		TrackStates(ctx, ix, failer, inboxTestLookup(h), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "the callback after the failed add", func() bool { return len(real.List("", true)) == 1 })
+	inboxEventually(t, 2*time.Second, "the record to settle", func() bool {
+		rec, ok := ix.Get("ses_child")
+		return ok && rec.State == "idle"
+	})
+	if n := failer.addCount(); n < 2 {
+		t.Fatalf("Add calls = %d, want the failed add retried", n)
 	}
 }

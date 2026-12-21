@@ -16,11 +16,18 @@ import (
 // Inbox is the daemon's durable queue of callbacks for orchestrator chats: one
 // JSON file of InboxEntry records, loaded once and rewritten atomically on
 // every change. It implements MessageInbox and is safe for concurrent use.
+//
+// Acked entries are kept as history, but only the newest inboxMaxAcked of them:
+// Add prunes older acked entries, so the file cannot grow forever.
 type Inbox struct {
 	mu      sync.Mutex
 	path    string
 	entries []InboxEntry
 }
+
+// inboxMaxAcked caps the acked history kept in the inbox file. It is a var so
+// tests can shrink it.
+var inboxMaxAcked = 1000
 
 // inboxFile is the on-disk inbox document. The object wrapper leaves room to
 // grow the format without breaking existing files.
@@ -31,6 +38,9 @@ type inboxFile struct {
 // OpenInbox loads the inbox stored at path. A missing file is an empty inbox;
 // a file that is not a valid inbox document is an error naming the path.
 func OpenInbox(path string) (*Inbox, error) {
+	if path == "" {
+		return nil, errors.New("inbox: empty path")
+	}
 	in := &Inbox{path: path, entries: []InboxEntry{}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -64,9 +74,13 @@ func (in *Inbox) Add(entry InboxEntry) (InboxEntry, error) {
 		entry.CreatedAt = inboxNowMillis()
 	}
 	entry.Acked = false
+	// Keep the pre-add entries for rollback: pruning below rewrites the slice
+	// in place, so trimming the appended entry would not restore it.
+	before := append([]InboxEntry(nil), in.entries...)
 	in.entries = append(in.entries, entry)
+	in.pruneAckedLocked()
 	if err := in.saveLocked(); err != nil {
-		in.entries = in.entries[:len(in.entries)-1]
+		in.entries = before
 		return InboxEntry{}, fmt.Errorf("inbox: %s: %w", in.path, err)
 	}
 	return entry, nil
@@ -159,6 +173,21 @@ func (in *Inbox) hasIDLocked(id string) bool {
 	return false
 }
 
+// pruneAckedLocked drops the oldest acked entries beyond inboxMaxAcked, so
+// the history cap bounds the file. Unacked entries are never dropped.
+func (in *Inbox) pruneAckedLocked() {
+	kept := 0
+	for i := len(in.entries) - 1; i >= 0; i-- {
+		if !in.entries[i].Acked {
+			continue
+		}
+		kept++
+		if kept > inboxMaxAcked {
+			in.entries = append(in.entries[:i], in.entries[i+1:]...)
+		}
+	}
+}
+
 // saveLocked rewrites the inbox file atomically; the caller holds in.mu.
 func (in *Inbox) saveLocked() error {
 	entries := in.entries
@@ -197,7 +226,17 @@ func inboxWriteAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	// Sync the directory too: the rename itself must survive a crash, not
+	// just the file contents.
+	dirHandle, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer dirHandle.Close()
+	return dirHandle.Sync()
 }
 
 func inboxNowMillis() int64 { return time.Now().UnixMilli() }
@@ -236,7 +275,8 @@ type callbackState struct {
 // until ctx is done. Each pass reads the unacked entries, resolves the parent's
 // harness and prompts the parent only while it is idle, then acks the entry.
 // Busy parents, unknown records or harnesses and prompt errors stay unacked and
-// are retried later with a small per-entry backoff.
+// are retried later with a small per-entry backoff. A successful prompt marks
+// the parent record running, so TrackStates can follow the callback turn too.
 func RunCallbacks(ctx context.Context, index ChatIndex, inbox MessageInbox, lookup HarnessLookup, every time.Duration) {
 	if index == nil || inbox == nil || lookup == nil {
 		return
@@ -262,8 +302,11 @@ func RunCallbacks(ctx context.Context, index ChatIndex, inbox MessageInbox, look
 func runCallbacksPass(ctx context.Context, index ChatIndex, inbox MessageInbox, lookup HarnessLookup, every time.Duration, state *callbackState) {
 	pending := inbox.Unacked("")
 	state.prune(pending)
-	// The inbox lists newest first, but callbacks are a queue: deliver the
-	// oldest entry first so a conversation is replayed in order.
+	// The inbox lists newest first, but callbacks are a queue. Reverse back to
+	// insertion order, then sort by time: equal timestamps stay FIFO.
+	for i, j := 0, len(pending)-1; i < j; i, j = i+1, j-1 {
+		pending[i], pending[j] = pending[j], pending[i]
+	}
 	sort.SliceStable(pending, func(i, j int) bool { return pending[i].CreatedAt < pending[j].CreatedAt })
 
 	now := time.Now()
@@ -312,6 +355,13 @@ func runCallbacksPass(ctx context.Context, index ChatIndex, inbox MessageInbox, 
 		}
 		prompted[rec.ID] = true
 		state.sent[entry.ID] = true
+		// The callback starts a turn in the parent: record it as running so
+		// TrackStates can follow that turn and report its own settle upward.
+		if parent, ok := index.Get(rec.ID); ok && parent.State != "running" {
+			parent.State = "running"
+			parent.UpdatedAt = inboxNowMillis()
+			_ = index.Upsert(parent)
+		}
 		state.ack(inbox, entry.ID)
 	}
 }
@@ -372,14 +422,18 @@ func inboxRetryDelay(every time.Duration, failures int) time.Duration {
 }
 
 // TrackStates keeps the registry in step with the harnesses until ctx is done.
-// Each pass polls every running or waiting chat, stores its new state, and when
-// a chat settles to idle or error queues exactly one callback for its parent.
+// Each pass polls every running or waiting chat and stores its new state only
+// when it actually changed. When a chat settles to idle or error, exactly one
+// callback is queued for its parent: a settle is remembered per chat and state
+// and forgotten once the chat is seen running or waiting again, so every turn
+// reports once, and an entry already queued for the same chat and kind is
+// adopted instead of duplicated (a crash between the two writes).
 func TrackStates(ctx context.Context, index ChatIndex, inbox MessageInbox, lookup HarnessLookup, every time.Duration) {
 	if index == nil || inbox == nil || lookup == nil {
 		return
 	}
 	every = inboxInterval(every)
-	settled := make(map[string]bool) // chat id + "|" + settled state, queued once
+	settled := make(map[string]bool) // chat id + "|" + settled state, queued once per turn
 	for {
 		if ctx.Err() != nil {
 			return
@@ -415,6 +469,13 @@ func runTrackStatesPass(ctx context.Context, index ChatIndex, inbox MessageInbox
 			continue
 		}
 
+		if st.State == "running" || st.State == "waiting" {
+			// The chat is live again (a new turn or a retry): the next settle
+			// is a new event and must be queued again.
+			delete(settled, rec.ID+"|idle")
+			delete(settled, rec.ID+"|error")
+		}
+
 		// Queue the settle callback before recording the settled state: if
 		// the inbox write fails, the record stays running and is retried
 		// instead of losing the callback.
@@ -425,19 +486,37 @@ func runTrackStatesPass(ctx context.Context, index ChatIndex, inbox MessageInbox
 				if st.State == "error" {
 					kind = "error"
 				}
-				entry := InboxEntry{
-					ChatID:  rec.ID,
-					Parent:  rec.Parent,
-					Kind:    kind,
-					Summary: inboxSettleSummary(rec, st.State),
+				if hasQueuedCallback(inbox, rec.Parent, rec.ID, kind) {
+					// A crash between the inbox write and the registry write
+					// leaves the entry queued with the record still running:
+					// adopt it instead of queueing the settle twice.
+					settled[key] = true
+				} else {
+					entry := InboxEntry{
+						ChatID:  rec.ID,
+						Parent:  rec.Parent,
+						Kind:    kind,
+						Summary: inboxSettleSummary(rec, st.State),
+					}
+					if _, err := inbox.Add(entry); err != nil {
+						continue
+					}
+					settled[key] = true
 				}
-				if _, err := inbox.Add(entry); err != nil {
-					continue
-				}
-				settled[key] = true
 			}
 		}
 
+		if st.State == rec.State {
+			// Nothing changed: do not touch the registry, so UpdatedAt keeps
+			// meaning "last change" and an idle poll costs no fsync.
+			continue
+		}
+		// Re-read right before the write: a concurrent prompt or status
+		// refresh may have moved the record on since List returned it.
+		current, ok := index.Get(rec.ID)
+		if !ok || current != rec {
+			continue
+		}
 		updated := rec
 		updated.State = st.State
 		updated.UpdatedAt = inboxNowMillis()
@@ -445,6 +524,17 @@ func runTrackStatesPass(ctx context.Context, index ChatIndex, inbox MessageInbox
 			continue
 		}
 	}
+}
+
+// hasQueuedCallback reports whether an unacked entry for the same child and
+// kind already waits for the parent, i.e. the settle is already in the inbox.
+func hasQueuedCallback(inbox MessageInbox, parent, chatID, kind string) bool {
+	for _, entry := range inbox.Unacked(parent) {
+		if entry.ChatID == chatID && entry.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // inboxSettleSummary is the short human line of a settle callback.
