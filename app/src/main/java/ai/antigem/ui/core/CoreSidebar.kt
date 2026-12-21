@@ -1,14 +1,9 @@
 package ai.antigem.ui.core
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -127,6 +122,8 @@ enum class CoreTab(val label: String, val icon: ImageVector) {
 @Composable
 fun CoreSidebar(
     visible: Boolean,
+    /** While a swipe from the chat is in progress: 0 = closed, 1 = fully open - the panel follows it. */
+    dragOpen: Float? = null,
     onClose: () -> Unit,
     entries: List<AgentStatusEntry>,
     modifier: Modifier = Modifier,
@@ -178,14 +175,20 @@ fun CoreSidebar(
         ciBranch = status?.branch?.takeIf { it.isNotBlank() && it != "HEAD" }
     }
 
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (visible) 0.5f else 0f,
-        animationSpec = tween(220),
-        label = "core_scrim"
-    )
+    // 0 = closed, 1 = fully open. A swipe from the chat drives it while the finger is down (dragOpen);
+    // a tap on the Core icon animates it. The panel follows the finger exactly like the left drawer.
+    val slide = remember { Animatable(if (visible) 1f else 0f) }
+    var shown by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible, dragOpen) {
+        when {
+            dragOpen != null -> { shown = true; slide.snapTo(dragOpen.coerceIn(0f, 1f)) }
+            visible -> { shown = true; slide.animateTo(1f, tween(260)) }
+            shown -> { slide.animateTo(0f, tween(220)); shown = false }
+        }
+    }
     // The panel is its own window while it is open, so an app-level floating overlay (the app switcher pill
     // on the right edge) can never draw over it. It stays up through the slide-out, then leaves composition.
-    if (visible || scrimAlpha > 0f) {
+    if (shown) {
         Dialog(
             onDismissRequest = onClose,
             properties = DialogProperties(
@@ -205,32 +208,28 @@ fun CoreSidebar(
                 // min(400.dp, 92%) in portrait, capped at 420.dp on wide windows.
                 val panelWidth = if (maxWidth >= 600.dp) 420.dp else minOf(400.dp, maxWidth * 0.92f)
 
-                if (visible || scrimAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = scrimAlpha))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = onClose
-                            )
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // the dim follows the slide without recomposing the panel per frame
+                        .graphicsLayer { alpha = slide.value * 0.5f }
+                        .background(Color.Black)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClose
+                        )
+                )
 
-                AnimatedVisibility(
-                    visible = visible,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    enter = slideInHorizontally(animationSpec = tween(260), initialOffsetX = { it }) + fadeIn(tween(180)),
-                    exit = slideOutHorizontally(animationSpec = tween(220), targetOffsetX = { it }) + fadeOut(tween(160))
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .width(panelWidth)
-                            // swipe right to close: follows the finger, then closes or snaps back
-                            .graphicsLayer { translationX = swipeOffset }
-                            .draggable(
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(panelWidth)
+                        // the open swipe from the chat and the close swipe both drive it: the panel
+                        // follows the finger, then settles open or closed
+                        .graphicsLayer { translationX = (1f - slide.value) * size.width + swipeOffset }
+                        .draggable(
                                 state = swipeDrag,
                                 orientation = Orientation.Horizontal,
                                 enabled = visible,
@@ -478,7 +477,6 @@ fun CoreSidebar(
                             }
                         }
                     }
-                }
             }
         }
     }

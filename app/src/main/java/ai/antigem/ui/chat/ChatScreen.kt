@@ -741,6 +741,9 @@ fun ChatScreen(
     val chatHeaderLabels by viewModel.chatHeaderLabels.collectAsStateWithLifecycle()
     // the right-edge Core panel, and the agents menu it can open (both live above the chat)
     var coreOpen by remember { mutableStateOf(false) }
+    // Follows the finger while a swipe opens Core (0 = closed, 1 = open); null when not dragging.
+    var coreDragFraction by remember { mutableFloatStateOf(0f) }
+    var coreDragging by remember { mutableStateOf(false) }
     var statusMenuOpen by remember { mutableStateOf(false) }
     // A harness tile names one agent: its row opens instead of dropping the choice into the full menu.
     var focusedStatusAgent by remember { mutableStateOf<ai.antigem.domain.model.AgentKind?>(null) }
@@ -2496,12 +2499,23 @@ fun ChatScreen(
                             // chance to consume it: a horizontal scrollable keeps its gesture.
                             val initial = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                             val change = initial.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
+                            if (!change.pressed) {
+                                // finger up: settle the panel open or closed from where it is
+                                if (claimed) {
+                                    coreDragging = false
+                                    if (coreDragFraction > 0.25f) {
+                                        coreOpen = true
+                                        scope.launch { drawerState.close() }
+                                    }
+                                }
+                                break
+                            }
                             val delta = change.positionChange()
                             totalX += delta.x
                             totalY += delta.y
                             if (claimed) {
-                                // claimed: keep consuming so nothing scrolls under the opening panel
+                                // the panel follows the finger; keep consuming so nothing scrolls under it
+                                if (size.width > 0) coreDragFraction = (-totalX / size.width).coerceIn(0f, 1f)
                                 awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
                                     .changes.firstOrNull { it.id == down.id }?.consume()
                                 continue
@@ -2514,12 +2528,10 @@ fun ChatScreen(
                             if (fchange.isConsumed) break
                             fchange.consume()
                             claimed = true
-                            if (!coreOpen) {
-                                statusMenuOpen = false
-                                focusedStatusAgent = null
-                                coreOpen = true
-                                scope.launch { drawerState.close() }
-                            }
+                            coreDragging = true
+                            if (size.width > 0) coreDragFraction = (thresholdPx / size.width).coerceIn(0f, 1f)
+                            statusMenuOpen = false
+                            focusedStatusAgent = null
                         }
                     }
                 }
@@ -3862,6 +3874,7 @@ fun ChatScreen(
         context = context,
         coreOpen = coreOpen,
         onCoreOpenChange = { coreOpen = it },
+        coreDragOpen = if (coreDragging) coreDragFraction else null,
         agentEntries = agentEntries,
         conversations = conversations,
         currentConv = currentConv,
@@ -6546,6 +6559,7 @@ private fun ChatCorePanel(
     context: android.content.Context,
     coreOpen: Boolean,
     onCoreOpenChange: (Boolean) -> Unit,
+    coreDragOpen: Float? = null,
     agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry>,
     conversations: List<ai.antigem.domain.model.Conversation>,
     currentConv: ai.antigem.domain.model.Conversation?,
@@ -6570,6 +6584,7 @@ private fun ChatCorePanel(
     }
     CoreSidebar(
         visible = coreOpen,
+        dragOpen = coreDragOpen,
         onClose = { onCoreOpenChange(false) },
         entries = agentEntries,
         viewModel = viewModel,
