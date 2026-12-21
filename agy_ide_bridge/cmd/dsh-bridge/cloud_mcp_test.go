@@ -331,8 +331,53 @@ func TestCloudOrchSyncEndpoint(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/cloud-orch/ack", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST ack without ids = %d, want 400", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cloud-orch/other", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET unknown = %d, want 404", rec.Code)
+	}
+}
+
+// TestCloudOrchRouteRequiresAuth mounts the app sync on the real daemon mux:
+// unauthenticated 401, authenticated 200, absent when the stores are not open.
+func TestCloudOrchRouteRequiresAuth(t *testing.T) {
+	dir := t.TempDir()
+	index, err := cloudmcp.OpenRegistry(filepath.Join(dir, "registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := cloudmcp.OpenInbox(filepath.Join(dir, "inbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config{token: testToken, home: t.TempDir(), workspace: t.TempDir()}
+	h := newHandlerWithFx(cfg, nil, nil, nil, nil, nil, nil, cloudOrchStores{index: index, inbox: inbox})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cloud-orch/snapshot", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated snapshot = %d, want 401 (%s)", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/cloud-orch/snapshot", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated snapshot = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// without the stores the route is not mounted at all
+	plain := newHandlerWithFx(cfg, nil, nil, nil, nil, nil, nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/cloud-orch/snapshot", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec = httptest.NewRecorder()
+	plain.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("snapshot without stores = %d, want 404", rec.Code)
 	}
 }

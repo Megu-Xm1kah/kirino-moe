@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -1331,15 +1332,17 @@ func cloudOrchHandler(index cloudmcp.ChatIndex, inbox cloudmcp.MessageInbox) htt
 			var body struct {
 				IDs []string `json:"ids"`
 			}
-			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+			var trailing interface{}
+			if err := dec.Decode(&body); err != nil || len(body.IDs) == 0 || dec.Decode(&trailing) != io.EOF {
 				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad_request: " + err.Error()})
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad_request: a JSON body {\"ids\":[...]} is required"})
 				return
 			}
 			n, err := inbox.Ack(body.IDs)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "inbox: " + err.Error()})
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]int{"acked": n})
@@ -1498,10 +1501,19 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		}
 	}
 	// Child callbacks: track the registry's running chats and deliver queued callbacks
-	// to their orchestrator once it is idle. Both stop with orchCtx at shutdown.
+	// to their orchestrator once it is idle. Both stop with orchCtx at shutdown,
+	// joined there before the harness managers are stopped.
+	var orchWG sync.WaitGroup
 	if orch.index != nil && orch.inbox != nil {
-		go cloudmcp.TrackStates(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
-		go cloudmcp.RunCallbacks(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
+		orchWG.Add(2)
+		go func() {
+			defer orchWG.Done()
+			cloudmcp.TrackStates(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
+		}()
+		go func() {
+			defer orchWG.Done()
+			cloudmcp.RunCallbacks(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
+		}()
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
@@ -1523,8 +1535,18 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	// socket (its pending local requests fail with 502), and drains the HTTP
 	// servers.
 	shutdown := func() {
-		// the callback loops first: they read through the harness managers
+		// the callback loops first: they read through the harness managers. Join them
+		// (bounded: a harness call may ignore the cancel) before any manager stops.
 		orchCancel()
+		orchDone := make(chan struct{})
+		go func() {
+			orchWG.Wait()
+			close(orchDone)
+		}()
+		select {
+		case <-orchDone:
+		case <-time.After(5 * time.Second):
+		}
 		if cloudSrv != nil {
 			shutdownCloudMCP(cloudSrv, cloudCancel, 5*time.Second)
 		}
