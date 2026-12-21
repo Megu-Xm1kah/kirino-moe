@@ -45,6 +45,9 @@ private const val DEFAULT_INTERVAL_MS = 30_000L
 private const val STATE_RUNNING = "running"
 private const val STATE_WAITING = "waiting"
 
+/** The tree role a chat with a parent gets (as the dsh backend does). */
+private const val SUBAGENT_ROLE = "subagent"
+
 /** One orchestrated chat in the daemon registry (`ChatRecord`, docs/ORCH-CONTRACT.md §2). */
 @Serializable
 data class RegistryChat(
@@ -94,7 +97,9 @@ private data class AckRequest(val ids: List<String>)
  * URL/token can change under a long-lived client).
  */
 class CloudOrchRegistryClient(
-    private val remote: () -> Pair<String, String> = { DshPreferences.remoteSnapshot() }
+    private val remote: () -> Pair<String, String> = { DshPreferences.remoteSnapshot() },
+    /** Ids of merged rows deleted in the app, kept out while the daemon still lists them; the caller persists it. */
+    private val forgotten: MutableSet<String> = HashSet()
 ) {
     // a periodic pull: bounded like DshBridgeClient's quick reads, so an unreachable box never holds it long
     private val client = CloudHttpPool.client(connectTimeoutSec = 15, readTimeoutSec = 20, writeTimeoutSec = 15)
@@ -111,23 +116,19 @@ class CloudOrchRegistryClient(
      */
     val inbox: StateFlow<List<InboxEntry>> = _inbox.asStateFlow()
 
-    /** The rows this merge wrote, as it last wrote them (id → row), and the bridge host they belong to. */
+    /** id → the daemon row last applied: only these rows are refreshed or removed. */
     private val owned = HashMap<String, Conversation>()
-    private var ownedHost = ""
-    /** Ids whose merged row was deleted in the app: not resurrected while the daemon still lists them. */
-    private val forgotten = HashSet<String>()
 
-    /** The bridge base URL and token, or null when the remote bridge is not configured. */
-    private fun configured(): Pair<HttpUrl, String>? {
-        val (url, token) = remote()
-        if (token.isBlank()) return null
-        val base = dshRemoteBaseUrl(url) ?: return null
-        return base to token
-    }
+    /** The bridge host [owned] belongs to: a switch drops its rows. */
+    private var ownedHost = ""
 
     /** The daemon's snapshot, or null when it is not configured/reachable (logged, never thrown). */
-    suspend fun snapshot(): CloudOrchSnapshot? = withContext(Dispatchers.IO) {
-        val (base, token) = configured() ?: return@withContext null
+    suspend fun snapshot(
+        url: String = remote().first,
+        token: String = remote().second
+    ): CloudOrchSnapshot? = withContext(Dispatchers.IO) {
+        val base = dshRemoteBaseUrl(url) ?: return@withContext null
+        if (token.isBlank()) return@withContext null
         try {
             val request = dshApplyAuth(Request.Builder().url(dshRemoteUrl(base, SNAPSHOT_PATH)), base, token).get().build()
             client.newCall(request).execute().use { resp ->
@@ -154,7 +155,9 @@ class CloudOrchRegistryClient(
     suspend fun ack(ids: List<String>): Boolean {
         val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (clean.isEmpty()) return true
-        val (base, token) = configured() ?: return false
+        val (url, token) = remote()
+        val base = dshRemoteBaseUrl(url) ?: return false
+        if (token.isBlank()) return false
         return withContext(Dispatchers.IO) {
             try {
                 val body = DshJson.encodeToString(AckRequest.serializer(), AckRequest(clean)).toRequestBody(jsonType)
@@ -175,29 +178,40 @@ class CloudOrchRegistryClient(
     /**
      * [existing] with the daemon registry merged in, idempotently by chat id.
      *
-     * Ownership: rows this merge created are tracked (with the exact row it wrote) and refreshed on
-     * every pull (title, model, state, updatedAt, parent), removed when their record leaves the
-     * snapshot, and dropped wholesale when the configured bridge host changes. A row this merge does
-     * not own is never overwritten: at most its missing parent link is filled. A row another backend
-     * lists ([isOwnedElsewhere]) is never shadowed.
+     * Ownership is by id: rows this merge created are tracked and refreshed on every pull, removed when
+     * their record leaves the snapshot, and dropped wholesale when [host] changes. User-editable fields
+     * (title, model, agent, parent) keep whatever changed since the last daemon row; every other field
+     * follows the daemon. A row this merge does not own is never overwritten (at most its missing parent
+     * link is filled), and a row another backend lists ([isOwnedElsewhere]) is never shadowed.
+     * [pin]/[unpin] follow ownership (the Box pin sets: a registry chat lives on the bridge host).
      */
     @Synchronized
     fun mergeConversations(
         existing: List<Conversation>,
         registry: List<RegistryChat>,
-        isOwnedElsewhere: (String) -> Boolean = { false }
+        isOwnedElsewhere: (String) -> Boolean = { false },
+        host: String = CloudCooldownTracker.hostKeyFor(remote().first),
+        pin: (Conversation) -> Unit = {},
+        unpin: (String) -> Unit = {}
     ): List<Conversation> {
-        val host = CloudCooldownTracker.hostKeyFor(remote().first)
+        val before = owned.keys.toSet()
         var base = existing
         if (host != ownedHost) {
             // another bridge host (or none): the previous host's merged rows are not these chats
             val stale = owned.keys.toSet()
-            if (stale.isNotEmpty()) base = existing.filterNot { it.id in stale }
+            if (stale.isNotEmpty()) {
+                base = existing.filterNot { it.id in stale }
+                // the old host's deleted marks go with its rows; a process' first merge keeps the persisted ones
+                forgotten.clear()
+            }
             owned.clear()
-            forgotten.clear()
             ownedHost = host
         }
-        return mergeOwned(base, registry, owned, forgotten, isOwnedElsewhere)
+        val merged = mergeOwned(base, registry, owned, forgotten, isOwnedElsewhere)
+        // a row that left ownership loses its pin unless its real backend lists it now (that pin is its own)
+        for (id in before - owned.keys) if (!isOwnedElsewhere(id)) unpin(id)
+        for (row in owned.values) pin(row)
+        return merged
     }
 
     /** Stores the snapshot's unacked entries in [inbox] (deduped, newest first). Nothing is acked here. */
@@ -208,37 +222,48 @@ class CloudOrchRegistryClient(
             .sortedByDescending { it.createdAt }
     }
 
-    /**
-     * One pull: stores the snapshot's unacked inbox and merges its registry. Nothing is acked here: the
-     * daemon acks a callback when it delivers it (`RunCallbacks`), not when the phone has seen it.
-     */
-    suspend fun pullOnce(mergeRegistry: (List<RegistryChat>) -> Unit) {
-        val snap = snapshot() ?: return
+    /** One pull with the URL/token read once by the caller: the snapshot is merged under the same host. */
+    suspend fun pullOnce(
+        url: String = remote().first,
+        token: String = remote().second,
+        mergeRegistry: (List<RegistryChat>, String) -> Unit
+    ) {
+        val host = CloudCooldownTracker.hostKeyFor(url)
+        val snap = snapshot(url, token) ?: return
         storeInbox(snap.inbox)
-        mergeRegistry(snap.registry)
+        mergeRegistry(snap.registry, host)
     }
 
+    /** Whether the bridge host changed since the owned rows were merged (the next merge drops them). */
+    @Synchronized
+    private fun hostChanged(host: String): Boolean = host != ownedHost
+
     /**
-     * Pulls every [intervalMs] while [autoConnect] allows it and a remote bridge is configured, in
-     * [scope]. [mergeRegistry] runs with the registry chats of one snapshot; the pull is idempotent, so
-     * overlapping ticks are harmless.
+     * Every [intervalMs], while [autoConnect] allows dialing: reads the remote URL once, drops the rows of
+     * a previous host even when the new one cannot answer, then pulls and merges. [mergeRegistry] gets
+     * the registry chats of one snapshot and the host that snapshot came from.
      */
     fun startPeriodicSync(
         scope: CoroutineScope,
         autoConnect: () -> Boolean = { true },
         intervalMs: Long = DEFAULT_INTERVAL_MS,
-        mergeRegistry: (List<RegistryChat>) -> Unit
+        mergeRegistry: (List<RegistryChat>, String) -> Unit
     ): Job = scope.launch {
         while (currentCoroutineContext().isActive) {
-            // auto-connect off: never dial the host behind the user's back (as DshChatBackend's loops)
-            if (autoConnect() && configured() != null) {
-                try {
-                    pullOnce(mergeRegistry)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "pull: ${e.message}")
+            // one reading per tick: a box switch mid-pull cannot misattribute the snapshot
+            val (url, token) = remote()
+            val host = CloudCooldownTracker.hostKeyFor(url)
+            try {
+                // a switched box drops the old rows even with auto-connect off or nothing to pull from the new one
+                if (hostChanged(host)) mergeRegistry(emptyList(), host)
+                // auto-connect off: never dial the host behind the user's back (as DshChatBackend's loops)
+                if (autoConnect() && token.isNotBlank() && dshRemoteBaseUrl(url) != null) {
+                    pullOnce(url, token, mergeRegistry)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "pull: ${e.message}")
             }
             delay(intervalMs)
         }
@@ -246,9 +271,9 @@ class CloudOrchRegistryClient(
 
     companion object {
         /**
-         * The pure merge behind [mergeConversations]: [owned] maps each id this merge owns to the row it
-         * last wrote, [forgotten] holds ids deleted in the app. Only owned rows are refreshed/removed;
-         * foreign rows are left alone apart from a missing parent link.
+         * The pure merge behind [mergeConversations]: [owned] maps each id this merge owns to the daemon
+         * row it last applied, [forgotten] holds ids deleted in the app. Only owned rows are refreshed or
+         * removed; foreign rows are left alone apart from a missing parent link.
          */
         internal fun mergeOwned(
             existing: List<Conversation>,
@@ -269,10 +294,10 @@ class CloudOrchRegistryClient(
             for (id in owned.keys.toList()) {
                 val mine = owned[id] ?: continue
                 val current = byId[id]
-                if (current == null || current != mine) {
-                    // deleted in the app, or replaced by the backend that really owns it: never touch it again
+                if (current == null) {
+                    // deleted in the app: not resurrected while the daemon still lists it
                     owned.remove(id)
-                    if (current == null) forgotten.add(id)
+                    forgotten.add(id)
                     continue
                 }
                 val record = records[id]
@@ -282,10 +307,11 @@ class CloudOrchRegistryClient(
                     changed = true
                     continue
                 }
-                val refreshed = record.refresh(current)
-                if (refreshed != current) {
-                    byId[id] = refreshed
-                    owned[id] = refreshed
+                val daemon = record.daemonRow(mine)
+                val next = reconcile(current, mine, daemon)
+                owned[id] = daemon
+                if (next != current) {
+                    byId[id] = next
                     changed = true
                 }
             }
@@ -319,10 +345,18 @@ class CloudOrchRegistryClient(
             // updated_at is unix ms (a seconds value from an older daemon is normalized, as the dsh backend does)
             ?.let { if (it < 100_000_000_000L) it * 1000 else it }
 
-        private fun RegistryChat.parentId(): String? = parent.trim().takeIf { it.isNotEmpty() && it != id }
+        private fun RegistryChat.parentId(): String? {
+            val id = id.trim()
+            return parent.trim().takeIf { it.isNotEmpty() && it != id }
+        }
 
+        private fun RegistryChat.workspaceUri(): String = workspace.trim().takeIf { it.isNotEmpty() }
+            ?.let { if (it.startsWith("file://")) it else "file://$it" }.orEmpty()
+
+        /** A new row for this record, or null when its agent is one this app does not know (never guessed). */
         private fun RegistryChat.toConversation(): Conversation? {
             val kind = agentKind(agent) ?: return null
+            val id = id.trim()
             val st = state.lowercase()
             val time = millis() ?: System.currentTimeMillis()
             val parentId = parentId()
@@ -335,28 +369,59 @@ class CloudOrchRegistryClient(
                 isRunning = st == STATE_RUNNING || st == STATE_WAITING,
                 notFullyIdle = st == STATE_WAITING,
                 hasActivity = st == STATE_RUNNING || st == STATE_WAITING,
-                workspaceUri = workspace.trim().takeIf { it.isNotEmpty() }
-                    ?.let { if (it.startsWith("file://")) it else "file://$it" }.orEmpty(),
+                workspaceUri = workspaceUri(),
                 parentConversationId = parentId,
-                subagentRole = if (parentId != null) "subagent" else null,
+                subagentRole = if (parentId != null) SUBAGENT_ROLE else null,
                 nestingDepth = if (parentId != null) 1 else 0
             )
         }
 
-        /** [current] (a row this merge owns) with the record's live fields. */
-        private fun RegistryChat.refresh(current: Conversation): Conversation {
+        /** The daemon's view of a record on top of [previous]: every daemon-owned field follows the record. */
+        private fun RegistryChat.daemonRow(previous: Conversation): Conversation {
+            val kind = agentKind(agent) ?: previous.agent
             val st = state.lowercase()
             val parentId = parentId()
-            return current.copy(
-                title = title.ifBlank { current.title },
-                modelId = model.ifBlank { current.modelId },
-                updatedAt = millis() ?: current.updatedAt,
+            return previous.copy(
+                title = title.ifBlank { previous.title },
+                modelId = model.ifBlank { previous.modelId },
+                agent = kind,
+                updatedAt = millis() ?: previous.updatedAt,
                 isRunning = st == STATE_RUNNING || st == STATE_WAITING,
                 notFullyIdle = st == STATE_WAITING,
                 hasActivity = st == STATE_RUNNING || st == STATE_WAITING,
                 parentConversationId = parentId,
-                subagentRole = if (parentId != null) "subagent" else null,
+                workspaceUri = workspaceUri(),
+                subagentRole = if (parentId != null) SUBAGENT_ROLE else null,
                 nestingDepth = if (parentId != null) 1 else 0
+            )
+        }
+
+        /**
+         * [current] with the daemon's fields from [daemon], keeping what changed since the daemon row
+         * [mine] in the user-editable fields (a rename, a model pick, a parent set elsewhere): those are
+         * never overwritten by a later pull.
+         */
+        private fun reconcile(current: Conversation, mine: Conversation, daemon: Conversation): Conversation {
+            val title = if (current.title != mine.title) current.title else daemon.title
+            val model = if (current.modelId != mine.modelId) current.modelId else daemon.modelId
+            val agent = if (current.agent != mine.agent) current.agent else daemon.agent
+            val parent = if (current.parentConversationId != mine.parentConversationId) {
+                current.parentConversationId
+            } else {
+                daemon.parentConversationId
+            }
+            return current.copy(
+                title = title,
+                modelId = model,
+                agent = agent,
+                workspaceUri = daemon.workspaceUri,
+                updatedAt = daemon.updatedAt,
+                isRunning = daemon.isRunning,
+                notFullyIdle = daemon.notFullyIdle,
+                hasActivity = daemon.hasActivity,
+                parentConversationId = parent,
+                subagentRole = if (parent != null) SUBAGENT_ROLE else null,
+                nestingDepth = if (parent != null) 1 else 0
             )
         }
 
@@ -366,7 +431,7 @@ class CloudOrchRegistryClient(
             val parentId = parentId() ?: return null
             return known.copy(
                 parentConversationId = parentId,
-                subagentRole = known.subagentRole ?: "subagent",
+                subagentRole = known.subagentRole ?: SUBAGENT_ROLE,
                 nestingDepth = if (known.nestingDepth == 0) 1 else known.nestingDepth
             )
         }

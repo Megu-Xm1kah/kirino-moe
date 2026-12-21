@@ -40,6 +40,9 @@ import ai.antigem.ui.chat.PendingToolApproval
 import kotlinx.coroutines.CoroutineScope
 import ai.antigem.i18n.L
 
+/** Merged registry rows deleted in the app, kept out of the list while the daemon still lists them. */
+private const val CLOUD_ORCH_FORGOTTEN_KEY = "forgotten"
+
 /**
  * Antigravity (agy --hub) chat backend: conversation sync, live trajectory stream, prompts, approvals,
  * auth, models and quotas. Moved out of ChatViewModel unchanged; it writes the on-screen chat state into [store].
@@ -937,6 +940,13 @@ class AgyChatBackend(
     private var cloudOrch: ai.antigem.data.remote.CloudOrchRegistryClient? = null
     private var cloudOrchJob: Job? = null
 
+    /** Merged registry rows deleted in the app, shared with the client and persisted (see [startCloudOrchSync]). */
+    private val cloudOrchForgotten = HashSet<String>()
+
+    private val cloudOrchPrefs by lazy {
+        application.getSharedPreferences("cloud_orch", android.content.Context.MODE_PRIVATE)
+    }
+
     /**
      * [c] with the newest time seen for it, for a cloud chat: both chat lists (the hub's own and the cloud one) carry
      * cloud chats, sometimes with an older time (the hub re-sends remembered summaries, reconnects resend all), so
@@ -1061,27 +1071,44 @@ class AgyChatBackend(
 
     /**
      * Starts pulling the daemon's cloud-orchestration registry every 30 s (while auto-connect is on)
-     * and merging its chats into the shared list under [summariesLock]. [isOwnedElsewhere] says the
-     * chat is already listed by its real backend, so the merge never shadows it; rows the merge owns
-     * are refreshed or removed on each pull and nothing else is overwritten.
+     * and merging its chats into the shared list under [summariesLock]. [otherChatIds] are the chats
+     * another backend lists (a merged row never shadows one), [pin]/[unpin] keep a merged chat in the
+     * Box pin sets so a tap opens it on the bridge host instead of the phone. Rows the merge owns are
+     * refreshed or removed on each pull; nothing else is overwritten.
      */
     fun startCloudOrchSync(
         prefs: ai.antigem.data.agent.dsh.DshPreferences,
-        isOwnedElsewhere: (String) -> Boolean
+        otherChatIds: () -> Set<String>,
+        pin: (Conversation) -> Unit = {},
+        unpin: (String) -> Unit = {}
     ) {
         if (cloudOrchJob?.isActive == true) return
-        val client = cloudOrch ?: ai.antigem.data.remote.CloudOrchRegistryClient {
-            // read live: the active box (and so the bridge host) can change under the loop
-            val box = ai.antigem.data.box.BoxRegistry.of(application).active.value
-            (box?.dshUrl ?: prefs.remoteUrl.value).trim() to (box?.dshToken ?: prefs.remoteToken.value).trim()
-        }.also { cloudOrch = it }
+        cloudOrchForgotten.clear()
+        cloudOrchForgotten += cloudOrchPrefs.getStringSet(CLOUD_ORCH_FORGOTTEN_KEY, emptySet()).orEmpty()
+        val client = cloudOrch ?: ai.antigem.data.remote.CloudOrchRegistryClient(
+            remote = {
+                // read live: the active box (and so the bridge host) can change under the loop
+                val box = ai.antigem.data.box.BoxRegistry.of(application).active.value
+                (box?.dshUrl ?: prefs.remoteUrl.value).trim() to (box?.dshToken ?: prefs.remoteToken.value).trim()
+            },
+            forgotten = cloudOrchForgotten
+        ).also { cloudOrch = it }
         cloudOrchJob = client.startPeriodicSync(
             backendScope,
             autoConnect = { ai.antigem.data.agent.dsh.DshPreferences.isAutoConnectCloud(application) }
-        ) { registry ->
+        ) { registry, host ->
+            // one id set per pull, not one scan per record
+            val ownedElsewhere = otherChatIds()
             synchronized(summariesLock) {
-                val merged = client.mergeConversations(_conversations.value, registry, isOwnedElsewhere)
+                val merged = client.mergeConversations(
+                    _conversations.value, registry, { it in ownedElsewhere }, host, pin, unpin
+                )
                 if (merged != _conversations.value) _conversations.value = merged
+            }
+            // a chat deleted in the app stays out across restarts
+            val forgotten = cloudOrchForgotten.toSet()
+            if (forgotten != cloudOrchPrefs.getStringSet(CLOUD_ORCH_FORGOTTEN_KEY, emptySet())) {
+                cloudOrchPrefs.edit().putStringSet(CLOUD_ORCH_FORGOTTEN_KEY, forgotten).apply()
             }
         }
     }

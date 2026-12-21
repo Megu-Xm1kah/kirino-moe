@@ -17,7 +17,7 @@ import org.junit.Test
  */
 class CloudOrchRegistryClientTest {
     private var remote = "http://box-a:4196" to "token"
-    private val client = CloudOrchRegistryClient { remote }
+    private val client = CloudOrchRegistryClient(remote = { remote })
 
     private fun chat(
         id: String,
@@ -26,9 +26,10 @@ class CloudOrchRegistryClientTest {
         title: String = "Chat $id",
         parent: String = "",
         model: String = "m1",
+        workspace: String = "/data/workspace/x",
         updatedAt: Long = 1_766_000_000_000L
     ) = RegistryChat(
-        id = id, agent = agent, workspace = "/data/workspace/x", parent = parent,
+        id = id, agent = agent, workspace = workspace, parent = parent,
         title = title, state = state, updatedAt = updatedAt, model = model
     )
 
@@ -97,7 +98,7 @@ class CloudOrchRegistryClientTest {
 
         // a row this merge owns goes away once its real backend starts listing it
         val mine = client.mergeConversations(emptyList(), listOf(chat("c2")))
-        assertEquals(emptyList<Conversation>(), client.mergeConversations(mine, listOf(chat("c2"))) { it == "c2" })
+        assertEquals(emptyList<Conversation>(), client.mergeConversations(mine, listOf(chat("c2")), isOwnedElsewhere = { it == "c2" }))
     }
 
     @Test
@@ -167,6 +168,63 @@ class CloudOrchRegistryClientTest {
         assertTrue(row.notFullyIdle)
         assertEquals(1_766_000_200_000L, row.updatedAt)
         assertEquals("file:///data/workspace/x", row.workspaceUri)
+    }
+
+    @Test
+    fun keepsUserEditsWhileStillFollowingTheDaemon() {
+        val first = client.mergeConversations(emptyList(), listOf(chat("c1", state = "running")))
+        // the user renames it and picks a model: those are never overwritten by a later pull
+        val edited = first.map { it.copy(title = "My name", modelId = "picked") }
+        val refreshed = client.mergeConversations(edited, listOf(chat("c1", state = "idle", title = "Daemon name", model = "m2")))
+        val row = refreshed.single()
+        assertEquals("My name", row.title)
+        assertEquals("picked", row.modelId)
+        // ... while daemon-owned fields still follow
+        assertFalse(row.isRunning)
+        // and the rename survives the next pull too (the daemon view is tracked, not the user's row)
+        assertEquals("My name", client.mergeConversations(refreshed, listOf(chat("c1", state = "idle", title = "Daemon name"))).single().title)
+    }
+
+    @Test
+    fun refreshesTheWorkspaceAndAgentOfOwnedRows() {
+        val row = client.mergeConversations(emptyList(), listOf(chat("c1", agent = "dsh"))).single()
+        val refreshed = client.mergeConversations(
+            listOf(row), listOf(chat("c1", agent = "opencode", workspace = "/data/workspace/y"))
+        ).single()
+        assertEquals(AgentKind.OPENCODE, refreshed.agent)
+        assertEquals("file:///data/workspace/y", refreshed.workspaceUri)
+    }
+
+    @Test
+    fun pinsMergedIdsAndUnpinsWhenTheyGo() {
+        val pinned = mutableSetOf<String>()
+        val unpinned = mutableSetOf<String>()
+        val rows = client.mergeConversations(emptyList(), listOf(chat("c1")), pin = { pinned += it.id }, unpin = { unpinned += it })
+        assertEquals(setOf("c1"), pinned)
+        assertEquals(emptySet<String>(), unpinned)
+
+        // the record is gone: its pin goes too
+        client.mergeConversations(rows, emptyList(), pin = { pinned += it.id }, unpin = { unpinned += it })
+        assertEquals(setOf("c1"), unpinned)
+
+        // a row the real backend lists keeps its pin: that pin is its own
+        val other = client.mergeConversations(emptyList(), listOf(chat("c2")))
+        client.mergeConversations(other, listOf(chat("c2")), isOwnedElsewhere = { it == "c2" }, unpin = { unpinned += it })
+        assertFalse("c2" in unpinned)
+    }
+
+    @Test
+    fun forgottenIsSharedSoANewProcessDoesNotResurrect() {
+        val persisted = HashSet<String>()
+        val first = CloudOrchRegistryClient(remote = { remote }, forgotten = persisted)
+        val listed = first.mergeConversations(emptyList(), listOf(chat("c1")))
+        assertEquals(1, listed.size)
+        // the user deleted it in the app
+        assertEquals(emptyList<Conversation>(), first.mergeConversations(emptyList(), listOf(chat("c1"))))
+        assertTrue("c1" in persisted)
+        // a new process loads the same persisted set: the daemon record does not bring it back
+        val next = CloudOrchRegistryClient(remote = { remote }, forgotten = persisted)
+        assertEquals(emptyList<Conversation>(), next.mergeConversations(emptyList(), listOf(chat("c1"))))
     }
 
     @Test
