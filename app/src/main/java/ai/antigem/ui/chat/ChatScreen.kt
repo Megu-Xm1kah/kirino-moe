@@ -6176,7 +6176,7 @@ private fun ChatFeedSection(
  * handed back through the on* setters.
  */
 @Composable
-private fun ChatComposerBar(
+private fun androidx.compose.foundation.layout.ColumnScope.ChatComposerBar(
     viewModel: ChatViewModel,
     context: android.content.Context,
     focusManager: androidx.compose.ui.focus.FocusManager,
@@ -6419,7 +6419,7 @@ private fun ChatDrawerHost(
     agentEntries: List<ai.antigem.ui.agents.AgentStatusEntry>,
     codexAccount: ai.antigem.data.agent.codex.CodexAccount?,
     agyAuthInfo: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo,
-    claudeStatus: ai.antigem.data.agent.claude.ClaudeStatus,
+    claudeStatus: ai.antigem.data.agent.claude.ClaudeCliStatus?,
     chatDrawerActions: ai.antigem.ui.drawer.ClaudeDrawerActions,
     showThemePanel: Boolean,
     onShowThemePanelChange: (Boolean) -> Unit,
