@@ -2679,10 +2679,10 @@ fun parseHexOrRgbColor(str: String): Color? {
  */
 private val BR_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 
-private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
+internal val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     // a link to a file relative to the chat's project folder ([Foo.kt](src/Foo.kt#L42), as VS Code chats write them):
     // no scheme, and a "/" or "." in it so plain words in parentheses stay text
-    "(\\[(.*?)\\]\\(((?:https?|file|conversation)://[^\\s)]+|/[^\\s)]+|(?![A-Za-z][A-Za-z0-9+.\\-]*:)(?=[^\\s)]*[./])[A-Za-z0-9_.~\\-][^\\s)]*)\\))|" +       // 1: Markdown Link [text](url)
+    "(\\[([^\\[\\]]*?)\\]\\(((?:https?|file|conversation)://[^\\s)]+|/[^\\s)]+|(?![A-Za-z][A-Za-z0-9+.\\-]*:)(?=[^\\s)]*[./])[A-Za-z0-9_.~\\-][^\\s)]*)\\))|" +       // 1: Markdown Link [text](url); the label never spans another bracket
     "(<a\\s+href=[\"']((?:https?|file|conversation)://[^\"']+|/[^\"']+)[\"']\\s*>(.*?)</a>)|" + // 4: HTML Link
     "(file:///[a-zA-Z0-9_./\\-#]+)|" +                                                // 7: Bare file link
     "(conversation://[a-zA-Z0-9_./\\-#]+)|" +                                         // 8: Bare conversation link
@@ -3334,10 +3334,12 @@ private fun buildRichAnnotatedString(
                     // 13sp next to the 14sp body is ~93%: identifiers stay distinct without shouting.
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        // a whisper of the theme's fill: readable in both themes without a dark sticker
-                        background = ai.antigem.theme.AppColors.fill.copy(alpha = if (isDark) 0.32f else 0.48f),
+                        // a whisper of the theme's fill: readable in both themes without a dark sticker.
+                        // Dark mode gets a touch more tint (0.38 vs 0.32) so code reads as code on OLED.
+                        background = ai.antigem.theme.AppColors.fill.copy(alpha = if (isDark) 0.38f else 0.48f),
                         fontWeight = FontWeight.Normal,
-                        color = ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.90f),
+                        // dark: a lavender-white that stays brighter than the body text; light keeps the themed ink
+                        color = if (isDark) Color(0xFFEDE9F7) else ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.90f),
                         fontSize = 13.sp
                     )
                 )

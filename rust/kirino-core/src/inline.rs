@@ -209,14 +209,20 @@ fn valid_link_url(url: &str) -> bool {
     first.is_ascii_alphanumeric() || matches!(first, '_' | '.' | '~' | '-')
 }
 
-/// `\[(.*?)\]\((url)\)`: the first `](` whose URL is valid (the non-greedy title can expand to a later one).
+/// `\[(.*?)\]\((url)\)`: the first `](` whose URL is valid, but only when the label between
+/// the brackets holds no other bracket (the non-greedy title must never swallow a later
+/// `[file](url)`: in `[DONE] renamed [a.md](file:///x)` only `a.md` is the link).
 fn match_markdown_link(text: &str, start: usize, links: &[(usize, usize)]) -> Option<usize> {
     if text.as_bytes()[start] != b'[' {
         return None;
     }
     // (close bracket, end after the paren) for every candidate with a valid URL, in text order.
     let first = links.partition_point(|&(close, _)| close < start + 1);
-    links.get(first).map(|&(_, end)| end)
+    let &(close, end) = links.get(first)?;
+    if text[start + 1..close].contains(['[', ']']) {
+        return None;
+    }
+    Some(end)
 }
 
 /// The `](` candidates of [text] whose URL passes [`valid_link_url`], as `(close bracket, end offset)`.
@@ -605,13 +611,23 @@ mod tests {
 
     #[test]
     fn a_link_skips_invalid_candidates_without_rescanning() {
-        // The first "](" has an invalid URL, so the title expands to the second one.
+        // The first "](" has an invalid URL, so the link is the second one: a label never spans another bracket.
         assert_eq!(
             kinds("[a](not a url) [b](https://e.com)"),
-            vec![(InlineKind::Link, 0, 33)]
+            vec![(InlineKind::Link, 15, 33)]
         );
         // A long run of unmatched "[" must stay linear (the scan used to restart at every "[").
         assert!(kinds(&"[".repeat(100_000)).is_empty());
+    }
+
+    #[test]
+    fn a_bracket_tag_before_a_link_stays_text() {
+        // [DONE] is not a link just because a later [file](url) exists: only the file label links.
+        let text = "[DONE] Renamed **momo** and updated [AGENTS.core.md](file:///example/AGENTS.core.md)";
+        let links: Vec<_> = kinds(text).into_iter().filter(|k| k.0 == InlineKind::Link).collect();
+        assert_eq!(links.len(), 1);
+        let (_, start, end) = links[0];
+        assert_eq!(&text[start as usize..end as usize], "[AGENTS.core.md](file:///example/AGENTS.core.md)");
     }
 
     #[test]
