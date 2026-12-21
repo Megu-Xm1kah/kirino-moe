@@ -144,6 +144,7 @@ fun CoreSidebar(
     onOpenLogs: () -> Unit = {},
     onEditScript: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     // Kept across a close (the chat keeps them), reset by a new chat screen.
     var tab by remember { mutableStateOf(CoreTab.OVERVIEW) }
     var scope by remember { mutableStateOf(CoreScope.PHONE) }
@@ -431,6 +432,13 @@ fun CoreSidebar(
                                                 } else {
                                                     tab = CoreTab.RUN
                                                 }
+                                            },
+                                            // the harness updater needs the app's ChatViewModel for the installed versions
+                                            onCheckUpdates = viewModel?.let { vm ->
+                                                { ai.antigem.data.agents.HarnessUpdateManager.checkForUpdates(context, vm) }
+                                            },
+                                            onUpdateAll = viewModel?.let { vm ->
+                                                { ai.antigem.data.agents.HarnessUpdateManager.updateAllAvailable(context, vm) }
                                             }
                                         )
 

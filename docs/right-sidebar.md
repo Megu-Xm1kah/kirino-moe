@@ -81,6 +81,7 @@ Every tile below carries a cost tier:
 
 | Section | Content | Data | Tier |
 | --- | --- | --- | --- |
+| Power | One dense row per harness: status dot, name, version (installed → latest), start / restart / stop; an updates row with Check and Update all available | Shared agent status holder, `HarnessUpdateManager` | Cheap |
 | Stats | Agents running (with chats and subagents) | Shared agent status holder, see Architecture | Cheap |
 | Stats | Memories, total and added today | `MemoryBridgeClient` | Cheap |
 | Stats | Tokens today, split by model | New daily usage store fed by backends | Plumbing |
