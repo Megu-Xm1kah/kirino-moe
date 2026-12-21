@@ -503,7 +503,9 @@ internal fun AboutSubScreen(
                         )
                         if (bridgeExists) {
                             val sizeKb = bridgeSize / 1024
-                            val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(bridgeLastModified))
+                            // the observable configuration locale, not the process default: lint's ConfigurationLocale
+                            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                            val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(bridgeLastModified))
                             Text(
                                 text = L.settings.dialog.sizeSizekbKbModifiedDatestr(sizeKb, dateStr),
                                 fontSize = 11.sp,
