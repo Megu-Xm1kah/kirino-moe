@@ -3,6 +3,7 @@ package ai.antigem.data.files
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.data.local.chroot.ChrootManager
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.preferences.SecretAtRest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -833,7 +834,8 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
         val saved = sync.getString("agy_bridge_http_url", null)?.trim().orEmpty()
         val savedIsLocal = runCatching { AuthPreferences.isLoopbackHost(java.net.URI(saved).host ?: "") }.getOrDefault(false)
         val base = if (chrootMode && savedIsLocal) saved else AuthPreferences.DEFAULT_CHROOT_BRIDGE_HTTP_URL
-        val token = sync.getString("security_token", null).orEmpty()
+        // a token saved before SecretAtRest is plain text: read() encrypts it in place and returns it unchanged
+        val token = SecretAtRest.read(sync, "security_token")
         return Chroot(chrootHome(install.user.ifBlank { "ubuntu" }), base.trimEnd('/'), token)
     }
 

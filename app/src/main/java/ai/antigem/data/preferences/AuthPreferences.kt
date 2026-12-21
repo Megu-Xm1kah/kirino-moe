@@ -464,10 +464,11 @@ class AuthPreferences(private val context: Context) {
         currentSshPrivateKey = SecretAtRest.read(syncPrefs, "ssh_private_key")
         currentSshKeyPassphrase = SecretAtRest.read(syncPrefs, "ssh_key_passphrase")
 
-        var token = syncPrefs.getString("security_token", null)
-        if (token.isNullOrBlank() || token.length != TOKEN_LENGTH) {
+        // a token saved before SecretAtRest is plain text: read() encrypts it in place and returns it unchanged
+        var token = SecretAtRest.read(syncPrefs, "security_token")
+        if (token.isBlank() || token.length != TOKEN_LENGTH) {
             token = generateRandomToken()
-            syncPrefs.edit().putString("security_token", token).apply()
+            syncPrefs.edit().putString("security_token", SecretAtRest.encrypt(token)).apply()
         }
         currentSecurityToken = token
         currentEdgeHeaderName = syncPrefs.getString("edge_header_name", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_EDGE_HEADER_NAME
@@ -475,13 +476,14 @@ class AuthPreferences(private val context: Context) {
         // the PC in use (Connect to PC), unless one is set already: its address and token may have been refreshed since
         val pc = runCatching { ai.antigem.data.pc.PcConnect.loadOverride(syncPrefs) }.getOrNull()
         if (pc == null || pcOverride?.pcId != pc.pcId) pcOverride = pc
-        // the SSH password is a DataStore value: rewrite an old plain one encrypted once per process, in the background
+        // the SSH password and the security token are DataStore values too: rewrite old plain ones encrypted once per process
         if (secretMigration.compareAndSet(false, true)) {
             Thread {
                 runCatching {
                     kotlinx.coroutines.runBlocking {
                         context.dataStore.edit { prefs ->
                             prefs[TERMUX_SSH_PASS]?.let { if (!SecretAtRest.isEncrypted(it)) prefs[TERMUX_SSH_PASS] = SecretAtRest.encrypt(it) }
+                            prefs[SECURITY_TOKEN]?.let { if (!SecretAtRest.isEncrypted(it)) prefs[SECURITY_TOKEN] = SecretAtRest.encrypt(it) }
                         }
                     }
                 }
@@ -1581,14 +1583,16 @@ class AuthPreferences(private val context: Context) {
     }
 
     val securityToken: Flow<String> = context.dataStore.data.map {
-        it[SECURITY_TOKEN] ?: getSecurityTokenSync()
+        // a legacy plain value comes back as it is; an unreadable one falls back to the sync copy
+        SecretAtRest.decrypt(it[SECURITY_TOKEN]) ?: getSecurityTokenSync()
     }
 
     fun getSecurityTokenSync(): String {
-        var token = syncPrefs.getString("security_token", null)
-        if (token.isNullOrBlank() || token.length != TOKEN_LENGTH) {
+        // read() migrates a legacy plain value in place; a value that cannot be decrypted comes back empty and is replaced
+        var token = SecretAtRest.read(syncPrefs, "security_token")
+        if (token.isBlank() || token.length != TOKEN_LENGTH) {
             token = generateRandomToken()
-            syncPrefs.edit().putString("security_token", token).apply()
+            syncPrefs.edit().putString("security_token", SecretAtRest.encrypt(token)).apply()
         }
         currentSecurityToken = token
         return token
@@ -1597,9 +1601,9 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveSecurityToken(token: String) {
         val clean = token.trim()
         val validToken = if (clean.length == TOKEN_LENGTH) clean else generateRandomToken()
-        syncPrefs.edit().putString("security_token", validToken).apply()
+        syncPrefs.edit().putString("security_token", SecretAtRest.encrypt(validToken)).apply()
         currentSecurityToken = validToken
-        context.dataStore.edit { it[SECURITY_TOKEN] = validToken }
+        context.dataStore.edit { it[SECURITY_TOKEN] = SecretAtRest.encrypt(validToken) }
     }
 
     fun getDefaultBridgeBinaryPath(): String =
