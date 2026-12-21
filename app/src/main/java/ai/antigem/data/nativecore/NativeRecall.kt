@@ -1,6 +1,5 @@
 package ai.antigem.data.nativecore
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -38,24 +37,34 @@ object NativeRecall {
         queryVector: List<Float> = emptyList()
     ): List<Hit>? {
         if (!KirinoCoreLib.isAvailable) return null
-        val request = runCatching {
-            JSONObject().apply {
-                put("query", query)
-                put("topK", topK)
-                put("bm25Weight", bm25Weight)
-                put("cosineWeight", cosineWeight)
-                if (queryVector.isNotEmpty()) put("queryVector", JSONArray(queryVector))
-                put("documents", JSONArray().apply {
-                    documents.forEach { document ->
-                        put(JSONObject().apply {
-                            put("text", document.text)
-                            if (document.vector.isNotEmpty()) put("vector", JSONArray(document.vector))
-                        })
-                    }
-                })
-            }.toString()
-        }.getOrNull() ?: return null
-        val bytes = runCatching { nativeRecall(request) }.getOrNull() ?: return null
+        // NaN / Infinity are not JSON: the JSONObject version failed on them too (no ranking)
+        if (!bm25Weight.isFinite() || !cosineWeight.isFinite()) return null
+        if (queryVector.any { !it.isFinite() } || documents.any { d -> d.vector.any { !it.isFinite() } }) return null
+        // Written by hand: the JSONObject/JSONArray tree would hold a copy of every text and vector, and its
+        // toString another one, before JNI copies the request into Rust.
+        val request = StringBuilder(64 + query.length + documents.sumOf { it.text.length + 32 * it.vector.size })
+            .append("{\"query\":").append(JSONObject.quote(query))
+            .append(",\"topK\":").append(topK)
+            .append(",\"bm25Weight\":").append(bm25Weight)
+            .append(",\"cosineWeight\":").append(cosineWeight)
+        if (queryVector.isNotEmpty()) {
+            request.append(",\"queryVector\":[")
+            queryVector.forEachIndexed { i, v -> if (i > 0) request.append(','); request.append(v) }
+            request.append(']')
+        }
+        request.append(",\"documents\":[")
+        documents.forEachIndexed { i, document ->
+            if (i > 0) request.append(',')
+            request.append("{\"text\":").append(JSONObject.quote(document.text))
+            if (document.vector.isNotEmpty()) {
+                request.append(",\"vector\":[")
+                document.vector.forEachIndexed { j, v -> if (j > 0) request.append(','); request.append(v) }
+                request.append(']')
+            }
+            request.append('}')
+        }
+        request.append("]}")
+        val bytes = runCatching { nativeRecall(request.toString()) }.getOrNull() ?: return null
         return runCatching { decode(bytes) }.getOrNull()
     }
 

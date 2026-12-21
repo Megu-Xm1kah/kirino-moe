@@ -96,8 +96,15 @@ object PhoneSource : ExplorerSource {
         else -> File(path)
     }
 
+    /** True when [f] itself is a link: one lstat, where canonicalPath resolved the whole path per entry. */
+    private fun isSymlink(f: File): Boolean = try {
+        android.system.OsConstants.S_ISLNK(android.system.Os.lstat(f.absolutePath).st_mode)
+    } catch (_: Exception) {
+        false
+    }
+
     private fun entryOf(f: File, meta: NativeFsScan.Entry? = null): ExplorerEntry {
-        val symlink = runCatching { f.canonicalPath != f.absolutePath }.getOrDefault(false)
+        val symlink = isSymlink(f)
         // listDir stats without following symlinks: a link to a folder would look like a file with the
         // link's own size and mtime, so symlinks always take the File metadata (which follows them).
         val native = if (symlink) null else meta

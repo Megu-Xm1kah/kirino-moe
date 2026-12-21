@@ -251,6 +251,22 @@ object LocalEnvironmentManager {
     fun getTmpDir(context: Context): File = File(getPrefixDir(context), "tmp")
     fun getHomeDir(context: Context): File = File(context.filesDir, "home")
     fun getProjectsDir(context: Context): File = File(getHomeDir(context), "projects")
+
+    /**
+     * One idempotent pass over the shared runtime files (every ensure* writes only what changed): a new terminal
+     * and a server start run the same list instead of each keeping its own subset in its own order.
+     * [defaultPackages] also installs the packages the runtime expects (the server start does).
+     */
+    fun reconcileEnvironment(context: Context, defaultPackages: Boolean = false) {
+        ensureGlibcEnvironment(context)
+        ensureClaudeWrapper(context)
+        ensureOpenCodeWrapper(context)
+        ai.antigem.data.adb.DeviceAccess.ensureTerminalCommands(context)
+        TermuxRelocation.ensurePackageHooks(context)
+        ensureTermuxApiDispatcher(context)
+        if (defaultPackages) ensureDefaultPackages(context)
+    }
+
     /** The phone's runtime is installed: the Ubuntu chroot when it is the chosen one, else the Termux environment. */
     fun isInstalled(context: Context): Boolean {
         if (AuthPreferences(context).isChrootModeSync()) {
@@ -767,13 +783,31 @@ object LocalEnvironmentManager {
 
 
 
+    /**
+     * Bytes under [dir]. Links are not followed (the home's storage link points at the whole SD card) and a folder
+     * reached twice (a link cycle) is counted once: an lstat per entry decides folder, file or link.
+     */
     fun calculateDirectorySize(dir: File): Long {
-        var size = 0L
-        val files = dir.listFiles() ?: return 0L
-        for (f in files) {
-            size += if (f.isDirectory) calculateDirectorySize(f) else f.length()
+        val seen = HashSet<String>()
+        fun walk(d: File): Long {
+            if (!seen.add(d.absolutePath)) return 0L
+            val files = d.listFiles() ?: return 0L
+            var size = 0L
+            for (f in files) {
+                val mode = try {
+                    android.system.Os.lstat(f.absolutePath).st_mode
+                } catch (_: Exception) {
+                    -1
+                }
+                size += when {
+                    android.system.OsConstants.S_ISDIR(mode) -> walk(f)
+                    android.system.OsConstants.S_ISREG(mode) -> f.length()
+                    else -> 0L
+                }
+            }
+            return size
         }
-        return size
+        return walk(dir)
     }
 
     fun formatFileSize(bytes: Long): String {
@@ -1826,13 +1860,15 @@ object LocalEnvironmentManager {
             authPreferences.setLocalToolsEnabled(true)
             authPreferences.setTerminalToolEnabled(true)
 
+            // once: each call walks the whole prefix and home
+            val diskUsage = getFormattedDiskSpace(appContext)
             _installerState.value = LocalInstallerState.Success(
                 message = L.local.environmentManager.termuxLinuxEnvironmentVerifiedAnd,
                 prefixPath = prefixDir.absolutePath,
-                totalDiskUsageFormatted = getFormattedDiskSpace(appContext)
+                totalDiskUsageFormatted = diskUsage
             )
             updateInstallNotification(appContext, L.local.environmentManager.installationComplete, L.local.environmentManager.termuxLinuxEnvironmentIsVerifiedAnd, 100, ongoing = false, force = true)
-            log("✅ Local environment ready and verified! Total space: ${getFormattedDiskSpace(appContext)}")
+            log("✅ Local environment ready and verified! Total space: $diskUsage")
             if (wasChroot && ai.antigem.data.agent.AgentPreferences.hasChosenSync(appContext)) {
                 LocalServerManager.startServer(appContext, forceRestart = true)
             } else {
@@ -1969,7 +2005,10 @@ object LocalEnvironmentManager {
     private suspend fun repairIncompletePackages(context: Context) {
         val infoDir = File(getPrefixDir(context), "var/lib/dpkg/info")
         val lists = infoDir.listFiles { f -> f.name.endsWith(".list") } ?: return
-        val incomplete = lists.mapNotNull { list ->
+        // The scan lstats every file of every package: do it once per environment, then this marker (inside the
+        // prefix, so a reinstall deletes it with the environment) says the files came out whole.
+        val marker = File(getPrefixDir(context), "var/lib/dpkg/.kirino-files-checked")
+        val incomplete = if (marker.isFile) emptyList() else lists.mapNotNull { list ->
             val pkg = list.name.removeSuffix(".list")
             val conffiles = File(infoDir, "$pkg.conffiles").takeIf { it.isFile }?.readLines()?.toSet().orEmpty()
             val missing = try {
@@ -1981,7 +2020,10 @@ object LocalEnvironmentManager {
             if (missing > 0) pkg.substringBefore(':') to missing else null
         }
         val addTermuxApi = !isTermuxApiPackageInstalled(context) || isTermuxApiPackageDamaged(context)
-        if (incomplete.isEmpty() && !addTermuxApi) return
+        if (incomplete.isEmpty() && !addTermuxApi) {
+            runCatching { marker.writeText("ok") }
+            return
+        }
         val names = (incomplete.map { it.first } + if (addTermuxApi) listOf("termux-api") else emptyList()).distinct().joinToString(" ")
         if (incomplete.isNotEmpty()) log("Packages with missing files: ${incomplete.joinToString { "${it.first} (${it.second})" }}. Reinstalling them...")
         if (addTermuxApi) log("Installing termux-api (the termux-* commands)...")
@@ -2004,6 +2046,7 @@ object LocalEnvironmentManager {
                     .putBoolean(PREF_TERMUX_API_PACKAGE_INSTALLED, true).apply()
                 ensureTermuxApiDispatcher(context)
             }
+            runCatching { marker.writeText("ok") }
         }
         else log("⚠ Could not reinstall $names (exit ${result.exitCode}). Run in the terminal later: pkg install --reinstall $names")
     }
@@ -2795,6 +2838,48 @@ All files created here persist inside the application.
         Log.d(TAG, "Local environment installer state cleared.")
     }
 
+    /** Live command output reaches the UI at most this often (one Main round trip per batch, not per line). */
+    private const val LIVE_FLUSH_MILLIS = 100L
+
+    /** Longest output kept of a live command: a chatty script would otherwise grow the string without bound. */
+    private const val LIVE_OUTPUT_MAX_CHARS = 1_000_000
+
+    /**
+     * Reads [process]' stdout line by line on the calling (IO) thread and returns it, keeping at most
+     * [LIVE_OUTPUT_MAX_CHARS]. [onLogLine] gets every line on Main, but in batches every [LIVE_FLUSH_MILLIS]: a script
+     * printing thousands of lines would otherwise queue one Main round trip per line.
+     */
+    private suspend fun readLiveOutput(process: Process, onLogLine: (String) -> Unit): String {
+        val output = StringBuilder()
+        val pending = ArrayList<String>()
+        var lastFlush = 0L
+        var truncated = false
+        val reader = BufferedReader(InputStreamReader(process.inputStream))
+        var line: String?
+        while (reader.readLine().also { line = it } != null) {
+            val currentLine = line ?: continue
+            if (output.length < LIVE_OUTPUT_MAX_CHARS) {
+                output.appendLine(currentLine)
+            } else if (!truncated) {
+                truncated = true
+                output.appendLine("[output truncated]")
+            }
+            pending.add(currentLine)
+            val now = System.currentTimeMillis()
+            if (now - lastFlush >= LIVE_FLUSH_MILLIS) {
+                val batch = pending.toList()
+                pending.clear()
+                lastFlush = now
+                withContext(Dispatchers.Main) { batch.forEach(onLogLine) }
+            }
+        }
+        if (pending.isNotEmpty()) {
+            val batch = pending.toList()
+            withContext(Dispatchers.Main) { batch.forEach(onLogLine) }
+        }
+        return output.toString()
+    }
+
     suspend fun executeScriptLive(
         context: Context,
         scriptName: String,
@@ -2864,21 +2949,11 @@ All files created here persist inside the application.
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
         try {
-            val outputBuilder = StringBuilder()
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val currentLine = line ?: continue
-                outputBuilder.appendLine(currentLine)
-                withContext(Dispatchers.Main) {
-                    onLogLine(currentLine)
-                }
-            }
-
+            val output = readLiveOutput(process, onLogLine)
             val exitCode = process.waitFor()
             LocalCommandResult(
                 exitCode = exitCode,
-                output = outputBuilder.toString(),
+                output = output,
                 durationMs = System.currentTimeMillis() - startTime
             )
         } finally {
@@ -2937,21 +3012,11 @@ All files created here persist inside the application.
             return@withContext LocalCommandResult(1, msg, System.currentTimeMillis() - startTime)
         }
         try {
-            val outputBuilder = StringBuilder()
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                val currentLine = line ?: continue
-                outputBuilder.appendLine(currentLine)
-                withContext(Dispatchers.Main) {
-                    onLogLine(currentLine)
-                }
-            }
-
+            val output = readLiveOutput(process, onLogLine)
             val exitCode = process.waitFor()
             LocalCommandResult(
                 exitCode = exitCode,
-                output = outputBuilder.toString(),
+                output = output,
                 durationMs = System.currentTimeMillis() - startTime
             )
         } catch (e: Exception) {

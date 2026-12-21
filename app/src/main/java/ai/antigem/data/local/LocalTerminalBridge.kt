@@ -59,6 +59,36 @@ class LocalTerminalBridge private constructor() {
         val instance: LocalTerminalBridge by lazy { LocalTerminalBridge() }
 
         private val ANSI_REGEX = Regex("\u001B\\[[;?0-9]*[a-zA-Z]|\u001B\\][^\u0007]*\u0007|\u001B[()][A-Z0-9]")
+
+        /** [text]'s line count without splitting it into 20k strings (same as `lines().size`). */
+        private fun lineCount(text: String): Int = 1 + text.count { it == '\n' }
+
+        /**
+         * Where line [line] (0-based) starts, [text]'s length for its last empty line, or -1 when the text has
+         * fewer lines (the terminal shrank since the offset was recorded).
+         */
+        private fun lineStartOffset(text: String, line: Int): Int {
+            if (line <= 0) return 0
+            var offset = 0
+            repeat(line) {
+                val nl = text.indexOf('\n', offset)
+                if (nl < 0) return -1
+                offset = nl + 1
+            }
+            return offset
+        }
+
+        /** The last [maxLines] lines of [text], without building the list of every line. */
+        private fun lastLines(text: String, maxLines: Int): String {
+            if (maxLines <= 0) return ""
+            var start = text.length
+            repeat(maxLines) {
+                val nl = text.lastIndexOf('\n', start - 1)
+                if (nl < 0) return text
+                start = nl
+            }
+            return text.substring(start + 1)
+        }
     }
 
     private var appContext: Context? = null
@@ -123,7 +153,9 @@ class LocalTerminalBridge private constructor() {
             ?: return@withContext Result.failure(Exception("Terminal session not found: $sessionId"))
 
         try {
-            val transcriptLines = session.terminalSession.emulator?.screen?.getTranscriptText()?.lines()?.size ?: 0
+            // Only the line count is needed here; counting newlines keeps the whole transcript from being split
+            // into a list of strings on Main.
+            val transcriptLines = session.terminalSession.emulator?.screen?.getTranscriptText()?.let { lineCount(it) } ?: 0
             val record = TerminalExecutionRecord(
                 command = command.trim(),
                 startedAtMs = System.currentTimeMillis(),
@@ -188,21 +220,18 @@ class LocalTerminalBridge private constructor() {
     suspend fun readTranscript(
         sessionId: String? = null,
         maxLines: Int = 100
-    ): Result<String> = withContext(Dispatchers.Main) {
+    ): Result<String> {
         val session = getSession(sessionId)
-            ?: return@withContext Result.failure(Exception("Terminal session not found: $sessionId"))
-
-        try {
-            val em = session.terminalSession.emulator
-            val transcript = em?.screen?.getTranscriptText() ?: ""
-            val clean = ANSI_REGEX.replace(transcript, "")
-            val lines = clean.lines()
-            val limited = if (lines.size > maxLines) {
-                lines.takeLast(maxLines).joinToString("\n")
-            } else {
-                clean
+            ?: return Result.failure(Exception("Terminal session not found: $sessionId"))
+        return try {
+            // The emulator is not thread-safe: read it on Main (where it is appended to) and do the cleaning and
+            // tailing off it.
+            val transcript = withContext(Dispatchers.Main) {
+                session.terminalSession.emulator?.screen?.getTranscriptText() ?: ""
             }
-            Result.success(limited)
+            Result.success(withContext(Dispatchers.Default) {
+                lastLines(ANSI_REGEX.replace(transcript, ""), maxLines)
+            })
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read terminal transcript", e)
             Result.failure(e)
@@ -215,24 +244,20 @@ class LocalTerminalBridge private constructor() {
     suspend fun getLastExecution(
         sessionId: String? = null,
         maxLines: Int = 100
-    ): Result<JSONObject> = withContext(Dispatchers.Main) {
+    ): Result<JSONObject> {
         val session = getSession(sessionId)
-            ?: return@withContext Result.failure(Exception("Terminal session not found: $sessionId"))
-
-        try {
-            val em = session.terminalSession.emulator
-            val fullTranscript = em?.screen?.getTranscriptText() ?: ""
-            val allLines = fullTranscript.lines()
-            val lastExec = sessionExecutions[session.id]?.lastOrNull()
-
-            val outputText = if (lastExec != null && lastExec.startLineOffset in allLines.indices) {
-                allLines.drop(lastExec.startLineOffset).takeLast(maxLines).joinToString("\n")
-            } else {
-                allLines.takeLast(maxLines).joinToString("\n")
+            ?: return Result.failure(Exception("Terminal session not found: $sessionId"))
+        return try {
+            val transcript = withContext(Dispatchers.Main) {
+                session.terminalSession.emulator?.screen?.getTranscriptText() ?: ""
             }
-
-            val cleanOutput = ANSI_REGEX.replace(outputText, "").trim()
-
+            val lastExec = sessionExecutions[session.id]?.lastOrNull()
+            // Off Main, and only the tail after the recorded offset is copied: no list of every line.
+            val cleanOutput = withContext(Dispatchers.Default) {
+                val start = lastExec?.let { lineStartOffset(transcript, it.startLineOffset) } ?: -1
+                val tail = if (start >= 0) transcript.substring(start) else transcript
+                ANSI_REGEX.replace(lastLines(tail, maxLines), "").trim()
+            }
             val json = JSONObject().apply {
                 put("session_id", session.id)
                 put("session_title", session.name)

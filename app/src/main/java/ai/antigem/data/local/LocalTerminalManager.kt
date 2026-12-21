@@ -317,12 +317,8 @@ class LocalPtySession(
                 val home = LocalEnvironmentManager.getHomeDir(context)
                 val tmp = LocalEnvironmentManager.getTmpDir(context)
 
-                LocalEnvironmentManager.ensureGlibcEnvironment(context)
-                LocalEnvironmentManager.ensureClaudeWrapper(context)
-                LocalEnvironmentManager.ensureOpenCodeWrapper(context)
-                ai.antigem.data.adb.DeviceAccess.ensureTerminalCommands(context)
-                LocalEnvironmentManager.ensureTermuxApiDispatcher(context)
-                TermuxRelocation.ensurePackageHooks(context)
+                // the same idempotent pass the server start runs: wrappers, rish, package hooks, termux-* commands
+                LocalEnvironmentManager.reconcileEnvironment(context)
 
                 val loginShellBinaries = arrayOf("login", "bash", "zsh", "fish", "sh")
 
@@ -895,19 +891,24 @@ class LocalPtySession(
     fun sendRawToSsh(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size) {
         if (count <= 0 || _isExited.value) return
         val copy = bytes.copyOfRange(offset, offset + count)
-        val repr = String(copy, Charsets.UTF_8).replace("\n", "\\n").replace("\r", "\\r")
-        val hex = TmuxControlParser.encodeToHex(copy)
-        Log.d(TAG, "[$id] APP -> SSH: \"$repr\" (hex=$hex)")
+        // Nothing reads the preview and hex but the log line in raw mode, and Log.d drops its text when debug
+        // logging is off: don't build them per keystroke.
+        val logging = Log.isLoggable(TAG, Log.DEBUG)
+        if (logging) {
+            val repr = String(copy, Charsets.UTF_8).replace("\n", "\\n").replace("\r", "\\r")
+            Log.d(TAG, "[$id] APP -> SSH: \"$repr\" (${copy.size} bytes)")
+        }
         sessionScope.launch(sshInputDispatcher) {
             synchronized(sshWriteLock) {
                 try {
                     if (tmuxParser.isControlModeActive) {
+                        val hex = TmuxControlParser.encodeToHex(copy)
                         val target = assignedPaneId ?: (tmuxWindowIndex?.let { "$tmuxSessionName:$it" } ?: "")
                         val cmd = if (target.isNotEmpty()) "send-keys -t $target -H $hex\n" else "send-keys -H $hex\n"
-                        Log.d(TAG, "[$id] SSH write (control): $cmd")
+                        if (logging) Log.d(TAG, "[$id] SSH write (control): $cmd")
                         sshOut?.write(cmd.toByteArray(Charsets.UTF_8))
                     } else {
-                        Log.d(TAG, "[$id] SSH write (raw): $count bytes")
+                        if (logging) Log.d(TAG, "[$id] SSH write (raw): $count bytes")
                         sshOut?.write(copy)
                     }
                     sshOut?.flush()

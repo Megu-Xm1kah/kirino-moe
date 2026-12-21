@@ -44,6 +44,10 @@ object NativeHighlight {
     private external fun nativeDestroy(handle: Long)
 
     private class Session(val ext: String, @Volatile var handle: Long) : AutoCloseable {
+        /** Last successful update: the same text again (a recomposition, a re-measure) skips the JNI copy. */
+        var lastText: String? = null
+        var lastSpans: List<Span>? = null
+
         override fun close() {
             // The session monitor also guards nativeUpdate: an eviction can never destroy the engine
             // between a caller's handle read and its use.
@@ -83,11 +87,21 @@ object NativeHighlight {
                 Session(ext, handle).also { sessions[fileKey] = it }
             }
         }
+        // Only the unchanged-text case is free here: the engine rescans just the lines an edit touched, but JNI
+        // still copies the whole file per call. Sending only the changed lines needs nativeUpdate to take a start
+        // line (rust/kirino-core/src/{lib.rs,highlight.rs}).
+        val cached = synchronized(session) { if (session.lastText == text) session.lastSpans else null }
+        if (cached != null) return cached
         val bytes = synchronized(session) {
             val handle = session.handle
             if (handle == 0L) null else runCatching { nativeUpdate(handle, text) }.getOrNull()
         } ?: return null
-        return runCatching { decode(bytes) }.getOrNull()
+        val spans = runCatching { decode(bytes) }.getOrNull() ?: return null
+        synchronized(session) {
+            session.lastText = text
+            session.lastSpans = spans
+        }
+        return spans
     }
 
     private fun decode(bytes: ByteArray): List<Span>? {

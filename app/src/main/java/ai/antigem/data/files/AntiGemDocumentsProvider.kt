@@ -247,9 +247,15 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
     /** Runs the close listeners of the files this provider hands out. */
     private val closeHandler: Handler by lazy { Handler(HandlerThread("picker-close").apply { start() }.looper) }
 
+    /** One folder listing of the chroot and when it was fetched, with its entries indexed by name. */
+    private class RemoteListing(val at: Long, val entries: List<RemoteEntry>) {
+        /** queryDocument looks one entry up per call; the picker asks for the same folder several times in a row. */
+        val byName: Map<String, RemoteEntry> = entries.associateBy { it.name }
+    }
+
     /** Folder listings of the chroot, kept a few seconds: the picker asks for the same folder several times in a row. */
-    private val listCache = object : LinkedHashMap<String, Pair<Long, List<RemoteEntry>>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<RemoteEntry>>>?) = size > 32
+    private val listCache = object : LinkedHashMap<String, RemoteListing>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RemoteListing>?) = size > 32
     }
 
     override fun onCreate(): Boolean = true
@@ -333,7 +339,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
                 else {
                     val parent = parentOf(path)
                     val name = path.substringAfterLast('/')
-                    val entry = listRemote(ch, parent, cached = true).firstOrNull { it.name == name }
+                    val entry = listRemote(ch, parent, cached = true).byName[name]
                         ?: throw FileNotFoundException("$path not found")
                     addRemoteRow(c, entry, ch)
                 }
@@ -364,7 +370,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
                     val dir = chrootPath(id, ch)
                     try {
                         val hidden = isHiddenShown(context)
-                        listRemote(ch, dir, cached = false).forEach { if (hidden || !it.name.startsWith(".")) addRemoteRow(c, it, ch) }
+                        listRemote(ch, dir, cached = true).entries.forEach { if (hidden || !it.name.startsWith(".")) addRemoteRow(c, it, ch) }
                     } catch (e: FileNotFoundException) {
                         // the picker shows this text in place of the files
                         c.extras = Bundle().apply { putString(DocumentsContract.EXTRA_ERROR, e.message) }
@@ -897,9 +903,9 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
         size = o.optLong("size"), modTime = o.optLong("modTime")
     )
 
-    private fun listRemote(ch: Chroot, dir: String, cached: Boolean): List<RemoteEntry> {
+    private fun listRemote(ch: Chroot, dir: String, cached: Boolean): RemoteListing {
         if (cached) synchronized(listCache) {
-            listCache[dir]?.let { (at, list) -> if (System.currentTimeMillis() - at < LIST_CACHE_MILLIS) return list }
+            listCache[dir]?.let { if (System.currentTimeMillis() - it.at < LIST_CACHE_MILLIS) return it }
         }
         val o = bridgeGet(ch, "/api/fs/browse?dir=${enc(dir)}")
         // a bridge whose home is under /data is AntiGem's own (Termux), not Ubuntu's
@@ -908,8 +914,9 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
         }
         val arr = o.optJSONArray("items") ?: JSONArray()
         val list = (0 until arr.length()).map { parseRemote(arr.getJSONObject(it)) }.filter { it.name.isNotEmpty() }
-        synchronized(listCache) { listCache[dir] = System.currentTimeMillis() to list }
-        return list
+        val listing = RemoteListing(System.currentTimeMillis(), list)
+        synchronized(listCache) { listCache[dir] = listing }
+        return listing
     }
 
     private fun forget(dir: String) = synchronized(listCache) { listCache.remove(dir) }

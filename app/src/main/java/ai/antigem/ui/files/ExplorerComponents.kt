@@ -87,6 +87,13 @@ internal fun entrySubtitle(e: ExplorerEntry): String = if (e.isDir) {
     listOf(FileKinds.formatSize(e.size), formatModified(e.modTime)).filter { it.isNotBlank() }.joinToString("  ·  ")
 }
 
+/**
+ * [entrySubtitle] remembered per entry: a row recomposes on every scroll frame and selection change, while its
+ * date (two Calendars and a SimpleDateFormat) and item count stay the same.
+ */
+@Composable
+internal fun rememberEntrySubtitle(e: ExplorerEntry): String = remember(e) { entrySubtitle(e) }
+
 // ---------------- icon tile / thumbnail ----------------
 
 @Composable
@@ -227,7 +234,7 @@ internal fun EntryRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                subtitleOverride ?: entrySubtitle(entry),
+                subtitleOverride ?: rememberEntrySubtitle(entry),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -292,7 +299,7 @@ internal fun EntryTile(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    if (entry.isDir) entrySubtitle(entry).substringBefore("  ·") else FileKinds.formatSize(entry.size),
+                    if (entry.isDir) rememberEntrySubtitle(entry).substringBefore("  ·") else FileKinds.formatSize(entry.size),
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -588,7 +595,7 @@ private fun TreeEntryRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                entrySubtitle(entry),
+                rememberEntrySubtitle(entry),
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f),
                 maxLines = 1,
