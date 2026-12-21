@@ -582,49 +582,51 @@ class MainActivity : ComponentActivity() {
                             ai.antigem.ui.components.LocalCoveredForTalkBack provides (showPageOverview && talkBackOn)
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                // Persistent Chat Screen (Never destroyed on toggle)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            val isVisible = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS
-                                            alpha = if (isVisible) 1f else 0f
-                                            translationX = if (isVisible) 0f else -20000f
+                                // The chat (and Settings, which it hosts) is composed only while it is in front: on
+                                // other pages its collectors and per-token recomposition used to keep running behind
+                                // an alpha-0 layer. The ViewModel and its state stay alive in ChatViewModelHolder,
+                                // and rememberSaveable state comes back from the saveable holder.
+                                val chatPageInFront = currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS
+                                val chatPageState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                                if (chatPageInFront) {
+                                    chatPageState.SaveableStateProvider("chat") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                // its drawing, for its picture in the page overview (without the floating pills over it)
+                                                .pageSnapshotSource(
+                                                    if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
+                                                    pageSnapshotRecording
+                                                )
+                                                // under the page overview: out of TalkBack's and the keyboard's reach
+                                                .hiddenWhileOffscreen(!showPageOverview)
+                                        ) {
+                                            ChatScreen(
+                                                viewModel = chatViewModel,
+                                                onNavigateToIde = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.IDE
+                                                },
+                                                onNavigateToTerminal = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.TERMINAL
+                                                },
+                                                onNavigateToBrowser = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.BROWSER
+                                                },
+                                                onNavigateToNotes = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.NOTES
+                                                },
+                                                onNavigateToFiles = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.FILES
+                                                },
+                                                onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
+                                            )
                                         }
-                                        // its drawing, for its picture in the page overview (without the floating pills over it)
-                                        .pageSnapshotSource(
-                                            if (currentViewMode == AppViewMode.SETTINGS) AppViewMode.SETTINGS else AppViewMode.CHAT,
-                                            pageSnapshotRecording
-                                        )
-                                        // hidden or under the page overview: out of TalkBack's and the keyboard's reach (draws the same)
-                                        .hiddenWhileOffscreen(
-                                            (currentViewMode == AppViewMode.CHAT || currentViewMode == AppViewMode.SETTINGS) && !showPageOverview
-                                        )
-                                ) {
-                                    ChatScreen(
-                                        viewModel = chatViewModel,
-                                        onNavigateToIde = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.IDE
-                                        },
-                                        onNavigateToTerminal = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.TERMINAL
-                                        },
-                                        onNavigateToBrowser = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.BROWSER
-                                        },
-                                        onNavigateToNotes = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.NOTES
-                                        },
-                                        onNavigateToFiles = {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.FILES
-                                        },
-                                        onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
-                                    )
+                                    }
                                 }
 
                                 // Persistent IDE Screen (Retains open tabs, daemon connection & state)
