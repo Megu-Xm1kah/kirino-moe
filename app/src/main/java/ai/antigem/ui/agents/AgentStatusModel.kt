@@ -434,12 +434,18 @@ fun rememberAgentStatusSnapshot(
         cloudHarnesses.map { h ->
             // A suspended/cooling box answers nothing: a row stuck in a transitional state is not really
             // loading, so it says why instead of spinning (Wake is on the machine card above the rows).
+            val wasPending = h.entry.pending
             val paused = h.entry.copy(
-                detail = cloudPausedDetail,
-                label = if (h.entry.pending) cloudPausedDetail else h.entry.label,
-                color = if (h.entry.pending) ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor else h.entry.color,
+                // the reason is the label while it was spinning, the detail otherwise: never both
+                label = if (wasPending) cloudPausedDetail else h.entry.label,
+                detail = if (wasPending) null else cloudPausedDetail,
+                color = if (wasPending) ai.antigem.data.remote.SystemStatus.OFFLINE.dotColor else h.entry.color,
                 pending = false,
-                action = null
+                action = null,
+                // no lifecycle control either: Start/Restart/Stop would talk to the suspended box
+                onStart = null,
+                onRestart = null,
+                onStop = null
             )
             h.copy(entry = paused)
         }
