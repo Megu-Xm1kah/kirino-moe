@@ -1173,7 +1173,7 @@ fun ChatHistoryDrawer(
                         MenuItem(
                             Icons.Outlined.Tune,
                             L.drawer.chatHistoryDrawer.filterTabs,
-                            active = filterWrap || filterOrder.isNotEmpty()
+                            active = filterWrap || filterOrder.isNotEmpty() || tabConfig.hidden.isNotEmpty()
                         ) { showFilterDialog = true }
                         MenuItem(
                             Icons.Outlined.SwapHoriz,
