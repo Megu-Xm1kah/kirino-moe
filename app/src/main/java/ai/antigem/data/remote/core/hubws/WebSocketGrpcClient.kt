@@ -10,7 +10,6 @@ import com.squareup.wire.GrpcStatus
 import com.squareup.wire.GrpcStreamingCall
 import com.squareup.wire.MessageSink
 import com.squareup.wire.MessageSource
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -18,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.delay
@@ -92,6 +92,13 @@ private class WsUnaryCall<S : Any, R : Any>(
     override fun isCanceled(): Boolean = canceled
     override fun isExecuted(): Boolean = executed.get()
 
+    /** One reply frame (or the end of the call) waiting for its decode off the socket's reader thread. */
+    private sealed interface Incoming {
+        class Data(val text: String, val start: Int, val end: Int) : Incoming
+        class End(val statusCode: Int, val errorCode: String?, val errorMessage: String?) : Incoming
+        class Closed(val error: GrpcException) : Incoming
+    }
+
     override suspend fun execute(request: S): R {
         check(executed.compareAndSet(false, true)) { "already executed" }
         if (canceled) throw IOException("Canceled")
@@ -99,49 +106,84 @@ private class WsUnaryCall<S : Any, R : Any>(
         return withContext(Dispatchers.IO) {
             val conn = try { socket.connection() } catch (e: Throwable) { if (e is kotlinx.coroutines.CancellationException) throw e; throw asGrpc(socket, e) }
             val id = socket.newStreamId()
-            val result = CompletableDeferred<R>()
             val startedAt = socket.inspectorStart(id, method.path, stream = false)
-            var decoded: R? = null
-            var decodeError: Throwable? = null
+            // The reply waits here for its decode: the socket's reader thread only hands frames over (decoding a
+            // 30 MB frame there blocked every other call multiplexed on the same socket).
+            val incoming = Channel<Incoming>(2)
+            // this call's own decode, in order, off the reader thread
+            val decodeDispatcher = Dispatchers.Default.limitedParallelism(1)
             conn.calls[id] = object : HubWebSocket.CallSink {
                 override fun onData(text: String, start: Int, end: Int) {
-                    try { decoded = HubProtoJson.decode(method.responseAdapter, text, start, end) } catch (e: Throwable) { decodeError = e }
-                }
-
-                override fun onEnd(statusCode: Int, errorCode: String?, errorMessage: String?) {
-                    val status = HubWebSocket.statusOf(statusCode, errorCode)
-                    when {
-                        status != GrpcStatus.OK -> {
-                            socket.inspectorEnd(id, startedAt, statusCode, status, errorMessage ?: "HTTP $statusCode")
-                            result.completeExceptionally(error(socket, statusCode, errorCode, errorMessage))
-                        }
-                        decodeError != null -> {
-                            socket.inspectorEnd(id, startedAt, statusCode, GrpcStatus.INTERNAL, decodeError?.message)
-                            result.completeExceptionally(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${decodeError?.message}", null, socket.url))
-                        }
-                        else -> {
-                            socket.inspectorEnd(id, startedAt, statusCode, GrpcStatus.OK, null)
-                            responseMetadata = emptyMap()
-                            // no data frame = the default message (the hub sends {} for an empty reply)
-                            result.complete(decoded ?: method.responseAdapter.decode(okio.ByteString.EMPTY))
-                        }
+                    // never wait on the reader thread: an overflow fails the call loudly instead of dropping the reply
+                    if (incoming.trySend(Incoming.Data(text, start, end)).isFailure) {
+                        socket.inspectorEnd(id, startedAt, 0, GrpcStatus.RESOURCE_EXHAUSTED, "the reply is too big for its decode queue")
+                        incoming.close(GrpcException(GrpcStatus.RESOURCE_EXHAUSTED, "the reply is too big for its decode queue", null, socket.url))
                     }
                 }
 
+                override fun onEnd(statusCode: Int, errorCode: String?, errorMessage: String?) {
+                    runBlocking { runCatching { incoming.send(Incoming.End(statusCode, errorCode, errorMessage)) } }
+                }
+
                 override fun onSocketClosed(error: GrpcException) {
-                    socket.inspectorEnd(id, startedAt, 0, error.grpcStatus, error.grpcMessage)
-                    result.completeExceptionally(error)
+                    runBlocking { runCatching { incoming.send(Incoming.Closed(error)) } }
                 }
             }
             onCancel = {
                 if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
-                result.completeExceptionally(IOException("Canceled"))
+                // unblocks the wait: the call is over
+                incoming.close()
             }
             val frame = socket.startFrame(id, method.path, false, HubProtoJson.encode(method.requestAdapter, request), requestMetadata, timeoutMs)
-            socket.sendStart(conn, frame)?.let { conn.calls.remove(id); socket.inspectorEnd(id, startedAt, 0, it.grpcStatus, it.grpcMessage); throw it }
+            socket.sendStart(conn, frame)?.let {
+                conn.calls.remove(id)
+                incoming.close()
+                socket.inspectorEnd(id, startedAt, 0, it.grpcStatus, it.grpcMessage)
+                throw it
+            }
             if (canceled) onCancel?.invoke()
+            var decoded: R? = null
+            var decodeError: Throwable? = null
+            suspend fun awaitReply(): R {
+                while (true) {
+                    when (val item = incoming.receive()) {
+                        is Incoming.Data -> withContext(decodeDispatcher) {
+                            try {
+                                decoded = HubProtoJson.decode(method.responseAdapter, item.text, item.start, item.end)
+                            } catch (e: Throwable) {
+                                decodeError = e
+                            }
+                        }
+
+                        is Incoming.End -> {
+                            val status = HubWebSocket.statusOf(item.statusCode, item.errorCode)
+                            when {
+                                status != GrpcStatus.OK -> {
+                                    socket.inspectorEnd(id, startedAt, item.statusCode, status, item.errorMessage ?: "HTTP ${item.statusCode}")
+                                    throw error(socket, item.statusCode, item.errorCode, item.errorMessage)
+                                }
+                                decodeError != null -> {
+                                    socket.inspectorEnd(id, startedAt, item.statusCode, GrpcStatus.INTERNAL, decodeError?.message)
+                                    throw GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${decodeError?.message}", null, socket.url)
+                                }
+                                else -> {
+                                    socket.inspectorEnd(id, startedAt, item.statusCode, GrpcStatus.OK, null)
+                                    responseMetadata = emptyMap()
+                                    // no data frame = the default message (the hub sends {} for an empty reply)
+                                    return decoded ?: method.responseAdapter.decode(okio.ByteString.EMPTY)
+                                }
+                            }
+                        }
+
+                        is Incoming.Closed -> {
+                            socket.inspectorEnd(id, startedAt, 0, item.error.grpcStatus, item.error.grpcMessage)
+                            throw item.error
+                        }
+                    }
+                }
+            }
             try {
-                if (timeoutMs != null) withTimeout(timeoutMs) { result.await() } else result.await()
+                if (timeoutMs != null) withTimeout(timeoutMs) { awaitReply() } else awaitReply()
             } catch (e: TimeoutCancellationException) {
                 // like the web UI: the hub is told to stop the call
                 if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
@@ -149,8 +191,12 @@ private class WsUnaryCall<S : Any, R : Any>(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
                 throw e
+            } catch (e: ClosedReceiveChannelException) {
+                // the queue was closed under the wait: the call was cancelled
+                throw IOException("Canceled")
             } finally {
                 conn.calls.remove(id)
+                incoming.close()
             }
         }
     }
