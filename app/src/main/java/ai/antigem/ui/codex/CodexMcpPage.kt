@@ -57,6 +57,7 @@ import ai.antigem.data.agent.codex.CodexChatBackend
 import ai.antigem.data.agent.a
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.str
+import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
 import ai.antigem.theme.GeminiPurple
@@ -148,21 +149,21 @@ fun CodexMcpPage(backend: CodexChatBackend) {
     val deviceId = remember(context) { ai.antigem.data.remote.LocalServerAuth.key(context) }
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
-    fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = lines(deviceHeaders))
+    fun local(endpoint: McpEndpoint) = McpDraft(name = endpoint.serverName, url = endpoint.urlAt("http://127.0.0.1:${bridge.DEFAULT_PORT}"), headers = lines(deviceHeaders))
     val presets = listOfNotNull(
         CodexMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        CodexMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
-        CodexMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local("browser_mcp", "/browser"), individual = true),
-        CodexMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local("terminal_mcp", "/terminal"), individual = true),
-        CodexMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
-        CodexMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme"), individual = true),
-        CodexMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+        CodexMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
+        CodexMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local(McpEndpoint.BROWSER), individual = true),
+        CodexMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local(McpEndpoint.TERMINAL), individual = true),
+        CodexMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(McpEndpoint.NOTES), individual = true),
+        CodexMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(McpEndpoint.THEME), individual = true),
+        CodexMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
         CodexMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: "))
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-        ("app_mcp" to L.settings.kirinoMcp.appGroup)
+        (McpEndpoint.APP.serverName to L.settings.kirinoMcp.appGroup)
     val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
         context, ai.antigem.data.remote.KirinoMcpAccess.Profile.CODEX
     )

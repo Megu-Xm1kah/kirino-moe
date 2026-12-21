@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.dsh.DshMcpServer
+import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.McpHeaderContent
 import ai.antigem.ui.settings.SettingsSection
@@ -267,14 +268,14 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
     val presets = listOfNotNull(
         DshMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
         DshMcpPreset(L.common.chat, L.dsh.mcp.chatViaRelay, Icons.Outlined.Chat, GeminiBlue,
-            DshMcpDraft(name = "chat_mcp", url = "http://127.0.0.1:8767/chat"), individual = true),
+            DshMcpDraft(name = McpEndpoint.CHAT.serverName, url = McpEndpoint.CHAT.urlAt("http://127.0.0.1:8767")), individual = true),
         DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
     )
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
-        ("app_mcp" to L.settings.kirinoMcp.appGroup)
+        (McpEndpoint.APP.serverName to L.settings.kirinoMcp.appGroup)
     val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
         context, ai.antigem.data.remote.KirinoMcpAccess.Profile.DSH
     )

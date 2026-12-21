@@ -105,6 +105,7 @@ import org.json.JSONArray
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.daemon.IdeDaemonManager
 import ai.antigem.data.daemon.IdeApiClient
+import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.ui.settings.search.SearchableSetting
@@ -3626,25 +3627,25 @@ private fun McpSubScreen(
             val local = "http://127.0.0.1:${bridge.DEFAULT_PORT}"
             val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
             val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
-            fun localSpec(name: String, path: String) =
-                ai.antigem.domain.model.McpServerSpec(serverName = name, serverUrl = "$local$path", headers = deviceHeaders)
+            fun localSpec(endpoint: McpEndpoint) =
+                ai.antigem.domain.model.McpServerSpec(serverName = endpoint.serverName, serverUrl = endpoint.urlAt(local), headers = deviceHeaders)
             // Already added: edit that one instead of adding a duplicate
             fun existing(spec: ai.antigem.domain.model.McpServerSpec) = mcpServers.firstOrNull {
                 it.name == spec.serverName
             }
             val presets = listOfNotNull(
                 McpPreset(L.common.miniAppDeveloper, L.settings.dialog.buildTestSignMiniApps, androidx.compose.material.icons.Icons.Outlined.Apps, GeminiBlue,
-                    localSpec(bridge.MINI_APP_DEVELOPER_MCP_NAME, "/mini_app_developer"), individual = true),
-                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec("browser_mcp", "/browser"), individual = true),
-                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec("terminal_mcp", "/terminal"), individual = true),
-                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(bridge.NOTES_MCP_NAME, "/notes"), individual = true),
-                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme"), individual = true),
-                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(bridge.LANGUAGE_MCP_NAME, "/language"), individual = true),
+                    localSpec(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
+                McpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, localSpec(McpEndpoint.BROWSER), individual = true),
+                McpPreset(L.common.terminal, L.settings.dialog.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, localSpec(McpEndpoint.TERMINAL), individual = true),
+                McpPreset(L.common.notesToDos, L.settings.dialog.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, localSpec(McpEndpoint.NOTES), individual = true),
+                McpPreset(L.common.theme, L.settings.dialog.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, localSpec(McpEndpoint.THEME), individual = true),
+                McpPreset(L.common.language, L.settings.dialog.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, localSpec(McpEndpoint.LANGUAGE), individual = true),
                 McpPreset(L.common.stitch, L.settings.dialog.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
                     ai.antigem.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
             ).filterNotNull()
             val sectionTitles = presets.mapNotNull { preset -> preset.spec?.let { it.serverName to preset.name } }.toMap() +
-                ("app_mcp" to L.settings.kirinoMcp.appGroup)
+                (McpEndpoint.APP.serverName to L.settings.kirinoMcp.appGroup)
             val kirinoAllowed = ai.antigem.data.remote.KirinoMcpAccess.allowed(
                 context.applicationContext, ai.antigem.data.remote.KirinoMcpAccess.Profile.AGY
             )

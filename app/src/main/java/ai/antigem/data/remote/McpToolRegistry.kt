@@ -31,7 +31,10 @@ object McpToolRegistry {
         /** The MCP servers of every harness and the Kirino Ultra Max grants: strictly opt-in, never for mini apps. */
         MCP_MANAGER("mcp_mcp", "/mcp"),
         /** Teams' member tools. In Ultra Max as an opt-in group; never for mini apps (see [AndroidLocalBridgeServer.callMcpInProcess]). */
-        TEAM("team_mcp", "/team"),
+        TEAM("team_mcp", "/team");
+
+        /** This server's URL on a bridge listening at [baseUrl] (the local loopback or the DSH relay). */
+        fun urlAt(baseUrl: String): String = baseUrl.trimEnd('/') + route
     }
 
     /**
