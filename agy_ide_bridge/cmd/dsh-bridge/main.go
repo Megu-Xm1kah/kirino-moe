@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -33,12 +34,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"gemini-server/pkg/acp"
 	"gemini-server/pkg/agy"
+	"gemini-server/pkg/claude"
 	"gemini-server/pkg/cloudmcp"
 	"gemini-server/pkg/codex"
 	bridgecfg "gemini-server/pkg/config"
@@ -1038,7 +1041,9 @@ func newHandlerWithAgy(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manag
 
 // newHandlerWithFx is newHandlerWithAgy with the fx manager explicit: fx runs
 // one process per WebSocket connection, so serve() stops the ones it mounted.
-func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, fxMgr *fx.Manager, relay *mcpRelay) http.Handler {
+// orch is optional: when given with its stores set, the app's cloud orchestration
+// sync (/api/cloud-orch/) is mounted too.
+func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager, fxMgr *fx.Manager, relay *mcpRelay, orch ...cloudOrchStores) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	authed := authMiddleware(cfg.token, rpcWorkspaceMiddleware(cfg.workspace, mgr))
@@ -1104,6 +1109,10 @@ func newHandlerWithFx(cfg config, mgr *dsh.Manager, openCodeMgr *opencode.Manage
 	mux.Handle("/api/workspaces", authMiddleware(cfg.token, workspacesHandler(cfg.workspace)))
 	// agent file delivery: stream a file under /data/ (confined with os.OpenRoot) with its SHA-256 in a header
 	mux.Handle("/api/cloud-pull", authMiddleware(cfg.token, cloudPullHandler()))
+	// the app's pull of the cloud orchestration registry and inbox (and its acks)
+	if len(orch) > 0 && orch[0].index != nil && orch[0].inbox != nil {
+		mux.Handle("/api/cloud-orch/", authMiddleware(cfg.token, cloudOrchHandler(orch[0].index, orch[0].inbox)))
+	}
 	// the Files screen's /api/fs/* explorer (the phone bridge's handlers, on this host's home/workspace):
 	// the fs handlers resolve "~"/defaults through os.UserHomeDir, so align $HOME with the daemon's home
 	if cfg.home != "" {
@@ -1255,23 +1264,117 @@ func serve(ctx context.Context, cfg config, mgr *dsh.Manager) error {
 		codex.NewManager(cfg.home, cfg.workspace, ""))
 }
 
-// newCloudMCPHandler mounts exactly /mcp/cloud: the native MCP endpoint the
-// harnesses on this host call over loopback to orchestrate each other. The
-// adapters wrap the managers the daemon already runs; nothing here starts a
-// harness.
-func newCloudMCPHandler(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
-	return newCloudMCPHandlerWithAgy(token, mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""))
-}
-
-// newCloudMCPHandlerWithAgy is newCloudMCPHandler with the agy manager explicit.
-func newCloudMCPHandlerWithAgy(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager, agyMgr *agy.Manager) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/mcp/cloud", authMiddleware(token, cloudmcp.NewServer(
+// cloudHarnesses adapts the daemon's harness managers to the cloud MCP server:
+// an orchestrator on this host can drive every one of them.
+func cloudHarnesses(mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager,
+	agyMgr *agy.Manager, claudeMgr *claude.Manager, fxMgr *fx.Manager) []cloudmcp.Harness {
+	return []cloudmcp.Harness{
 		opencode.NewCloud(openCodeMgr),
 		codex.NewCloud(codexMgr),
 		dsh.NewCloud(mgr),
-		agy.NewCloud(agyMgr),
-	)))
+		agy.NewOrchCloud(agyMgr),
+		claude.NewOrchCloud(claudeMgr),
+		fx.NewOrchCloud(fxMgr),
+	}
+}
+
+// cloudOrchStores are the daemon's durable orchestration stores. The MCP tools,
+// the app's sync endpoint and the callback loops share ONE instance each: the
+// stores have no cross-instance locking.
+type cloudOrchStores struct {
+	index cloudmcp.ChatIndex
+	inbox cloudmcp.MessageInbox
+}
+
+// openCloudOrchStores opens <home>/.antigem/cloud-orch/{registry,inbox}.json. A
+// store that cannot be opened is disabled (logged) instead of failing the
+// daemon: the chat tools keep working without orchestration.
+func openCloudOrchStores(home string) cloudOrchStores {
+	dir := filepath.Join(home, ".antigem", "cloud-orch")
+	index, err := cloudmcp.OpenRegistry(filepath.Join(dir, "registry.json"))
+	if err != nil {
+		log.Printf("cloud orchestration registry disabled: %v", err)
+		return cloudOrchStores{}
+	}
+	inbox, err := cloudmcp.OpenInbox(filepath.Join(dir, "inbox.json"))
+	if err != nil {
+		log.Printf("cloud orchestration inbox disabled: %v", err)
+		return cloudOrchStores{}
+	}
+	return cloudOrchStores{index: index, inbox: inbox}
+}
+
+// cloudOrchHandler serves the app's sync of the orchestration stores:
+//
+//	GET  /api/cloud-orch/snapshot -> {"now":<ms>,"registry":[ChatRecord...],"inbox":[InboxEntry...]}
+//	POST /api/cloud-orch/ack      {"ids":["cb_1"]} -> {"acked":1}
+//
+// The app merges by id; an ack claims only entries it has stored.
+func cloudOrchHandler(index cloudmcp.ChatIndex, inbox cloudmcp.MessageInbox) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/cloud-orch/snapshot":
+			records := index.List()
+			if records == nil {
+				records = []cloudmcp.ChatRecord{}
+			}
+			entries := inbox.Unacked("")
+			if entries == nil {
+				entries = []cloudmcp.InboxEntry{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"now":      time.Now().UnixMilli(),
+				"registry": records,
+				"inbox":    entries,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/cloud-orch/ack":
+			var body struct {
+				IDs []string `json:"ids"`
+			}
+			dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+			var trailing interface{}
+			if err := dec.Decode(&body); err != nil || len(body.IDs) == 0 || dec.Decode(&trailing) != io.EOF {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "bad_request: a JSON body {\"ids\":[...]} is required"})
+				return
+			}
+			n, err := inbox.Ack(body.IDs)
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]int{"acked": n})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not_found: " + r.URL.Path})
+		}
+	})
+}
+
+// newCloudMCPHandler mounts exactly /mcp/cloud: the native MCP endpoint the
+// harnesses on this host call over loopback to orchestrate each other. The
+// adapters wrap the managers the daemon already runs; nothing here starts a
+// harness. No orchestration stores: tests of tools/list.
+func newCloudMCPHandler(token string, mgr *dsh.Manager, openCodeMgr *opencode.Manager, codexMgr *codex.Manager) http.Handler {
+	return newCloudMCPHandlerWithOrch(
+		token,
+		cloudHarnesses(mgr, openCodeMgr, codexMgr, agy.NewManager("", "", ""), claude.NewManager("", "", ""), fx.NewManager("", "")),
+		nil, nil,
+	)
+}
+
+// newCloudMCPHandlerWithOrch is newCloudMCPHandler with explicit harness
+// adapters and the optional durable stores (the same instances the sync
+// endpoint and the callback loops use).
+func newCloudMCPHandlerWithOrch(token string, harnesses []cloudmcp.Harness, index cloudmcp.ChatIndex, inbox cloudmcp.MessageInbox) http.Handler {
+	mux := http.NewServeMux()
+	server := cloudmcp.NewServer(harnesses...)
+	if index != nil || inbox != nil {
+		server.SetOrchestration(index, inbox)
+	}
+	mux.Handle("/mcp/cloud", authMiddleware(token, server))
 	return mux
 }
 
@@ -1341,9 +1444,25 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	relay := newMCPRelay(cfg)
 	agyMgr := agy.NewManager(cfg.home, cfg.workspace, cfg.agyBin)
 	fxMgr := fx.NewManager(cfg.home, cfg.workspace)
+	claudeMgr := claude.NewManager(cfg.home, cfg.workspace, "")
+	// one set of harness adapters, shared by the MCP tools and the callback loops
+	harnesses := cloudHarnesses(mgr, openCodeMgr, codexMgr, agyMgr, claudeMgr, fxMgr)
+	harnessByName := make(map[string]cloudmcp.Harness, len(harnesses))
+	for _, h := range harnesses {
+		harnessByName[h.Name()] = h
+	}
+	lookup := func(agent string) (cloudmcp.Harness, bool) {
+		h, ok := harnessByName[agent]
+		return h, ok
+	}
+	// the durable registry/inbox shared by the tools, the app sync endpoint and the
+	// callback loops; a broken store is logged and orchestration stays off
+	orch := openCloudOrchStores(cfg.home)
+	orchCtx, orchCancel := context.WithCancel(ctx)
+	defer orchCancel() // also on the early returns below; shutdown cancels it too (idempotent)
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.host, strconv.Itoa(cfg.port)),
-		Handler:           newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fxMgr, relay),
+		Handler:           newHandlerWithFx(cfg, mgr, openCodeMgr, codexMgr, agyMgr, fxMgr, relay, orch),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", srv.Addr)
@@ -1370,7 +1489,7 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	if cfg.cloudMCPPort > 0 {
 		cloudBaseCtx, cancel := context.WithCancel(context.Background())
 		cloudCancel = cancel
-		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandlerWithAgy(cfg.token, mgr, openCodeMgr, codexMgr, agyMgr), cloudBaseCtx)
+		cloudSrv = newCloudMCPServer(cfg.cloudMCPPort, newCloudMCPHandlerWithOrch(cfg.token, harnesses, orch.index, orch.inbox), cloudBaseCtx)
 		cloudLn, err = net.Listen("tcp", cloudSrv.Addr)
 		if err != nil {
 			cancel()
@@ -1380,6 +1499,21 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 			}
 			return err
 		}
+	}
+	// Child callbacks: track the registry's running chats and deliver queued callbacks
+	// to their orchestrator once it is idle. Both stop with orchCtx at shutdown,
+	// joined there before the harness managers are stopped.
+	var orchWG sync.WaitGroup
+	if orch.index != nil && orch.inbox != nil {
+		orchWG.Add(2)
+		go func() {
+			defer orchWG.Done()
+			cloudmcp.TrackStates(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
+		}()
+		go func() {
+			defer orchWG.Done()
+			cloudmcp.RunCallbacks(orchCtx, orch.index, orch.inbox, lookup, 5*time.Second)
+		}()
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
@@ -1401,6 +1535,18 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 	// socket (its pending local requests fail with 502), and drains the HTTP
 	// servers.
 	shutdown := func() {
+		// the callback loops first: they read through the harness managers. Join them
+		// (bounded: a harness call may ignore the cancel) before any manager stops.
+		orchCancel()
+		orchDone := make(chan struct{})
+		go func() {
+			orchWG.Wait()
+			close(orchDone)
+		}()
+		select {
+		case <-orchDone:
+		case <-time.After(5 * time.Second):
+		}
 		if cloudSrv != nil {
 			shutdownCloudMCP(cloudSrv, cloudCancel, 5*time.Second)
 		}
@@ -1415,6 +1561,9 @@ func serveWithManagers(ctx context.Context, cfg config, mgr *dsh.Manager, openCo
 		}
 		if agyMgr != nil {
 			agyMgr.StopAll()
+		}
+		if claudeMgr != nil {
+			claudeMgr.StopAll()
 		}
 		fxMgr.StopAll()
 		relay.Close()

@@ -279,6 +279,9 @@ type Session struct {
 	quietExit bool
 	// attn: what this session tells the app's attention feed (attention.go)
 	attn attnState
+	// exitErr: why the last process ended badly ("" = clean exit, restarted, or still running).
+	// Kept after the exit, because attn is wiped then and a status read must still see the failure.
+	exitErr string
 }
 
 // HistoryCut is the rewind point of the live process, if it was started at one.
@@ -352,6 +355,12 @@ func (s *Session) Write(line []byte) error {
 			return err
 		}
 	}
+	return s.writeLocked(line)
+}
+
+// writeLocked sends one NDJSON line to the running process (s.mu held), with the bookkeeping Write does:
+// it never spawns, so a caller that must not start a process uses it under the lock.
+func (s *Session) writeLocked(line []byte) error {
 	var head struct {
 		Type string `json:"type"`
 		UUID string `json:"uuid"`
@@ -526,6 +535,7 @@ func (s *Session) spawnLocked() error {
 	s.stderrTail = nil
 	s.historyCut = nil
 	s.quietExit = false
+	s.exitErr = ""
 	s.rewindPending = rewinding
 	if rewinding {
 		s.historyCut = &rewindAt
@@ -648,6 +658,21 @@ func (s *Session) readStderr(r io.Reader) {
 	}
 }
 
+// exitError is what a process exit leaves on the session for Status: "" when it ended cleanly or was
+// restarted on purpose, the stderr/exit error otherwise.
+func exitError(quiet bool, code int, errText string) string {
+	if quiet {
+		return ""
+	}
+	if errText = strings.TrimSpace(errText); errText != "" {
+		return errText
+	}
+	if code != 0 {
+		return fmt.Sprintf("claude exited with code %d", code)
+	}
+	return ""
+}
+
 // wait reports the process's exit. drain closes the output pipes and waits until the readers have handled all of it.
 func (s *Session) wait(cmd *exec.Cmd, gen int, drain func()) {
 	err := cmd.Wait()
@@ -677,6 +702,8 @@ func (s *Session) wait(cmd *exec.Cmd, gen int, drain func()) {
 	}
 	s.cmd = nil
 	s.stdin = nil
+	// attn is wiped by attnExitLocked: keep the outcome for a later Status read.
+	s.exitErr = exitError(event == "restarted", code, errText)
 	s.attnExitLocked(event == "restarted", code, errText)
 	s.resetTurnsLocked()
 	// Everything this process produced is now in the transcript file; drop the buffer so a later attach
