@@ -4,6 +4,7 @@ import android.content.Context
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.box.BoxRegistry
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.data.preferences.SecretAtRest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,7 +102,8 @@ class FxPreferences(context: Context, val remote: Boolean = false) {
      * (whose init would republish global settings). Blank when no phone token is saved.
      */
     fun phoneFramedHeader(): String {
-        val token = syncPrefs.getString("security_token", "").orEmpty()
+        // a token saved before SecretAtRest is plain text: read() encrypts it in place and returns it unchanged
+        val token = SecretAtRest.read(syncPrefs, "security_token")
         if (token.isBlank()) return ""
         return AuthPreferences.buildFramedHeader(token)
     }
