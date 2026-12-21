@@ -2461,16 +2461,16 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .themeWallpaper()
-                // A leftward swipe from the right edge opens the Core panel. Nothing is consumed until the
-                // drag is clearly horizontal and past the threshold, so vertical scrolling, taps and
-                // sideways code blocks keep their own gestures.
-                .pointerInput(coreOpen, showSettingsDialog, showArtifactsDrawer) {
-                    if (coreOpen || showSettingsDialog || showArtifactsDrawer) return@pointerInput
-                    val edgePx = 32.dp.toPx()
+                // A leftward swipe anywhere on the chat opens the Core panel (no edge hunt, no header tap).
+                // Nothing is consumed until the drag is clearly horizontal and past the threshold, so
+                // vertical scrolling, taps and sideways code blocks keep their own gestures.
+                .pointerInput(coreOpen, showSettingsDialog, showArtifactsDrawer, drawerState.isOpen, drawerState.targetValue) {
+                    // isOpen is only true once fully open: also stay out of the way while it animates open
+                    if (coreOpen || showSettingsDialog || showArtifactsDrawer ||
+                        drawerState.isOpen || drawerState.targetValue == DrawerValue.Open) return@pointerInput
                     val thresholdPx = 48.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (down.position.x < size.width - edgePx) return@awaitEachGesture
                         var totalX = 0f
                         var totalY = 0f
                         while (true) {
