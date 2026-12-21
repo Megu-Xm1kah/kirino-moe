@@ -2988,6 +2988,8 @@
     "drawer.chatHistoryDrawer.all": "All",
     "drawer.chatHistoryDrawer.filterTabs": "Filter tabs",
     "drawer.chatHistoryDrawer.wrapFilterTabs": "Wrap to lines",
+    "drawer.chatHistoryDrawer.iconsOnly": "Icons only",
+    "drawer.chatHistoryDrawer.renameTab": "Rename tab",
     "drawer.chatHistoryDrawer.untitledGroup": "Untitled group",
     "drawer.chatHistoryDrawer.chatName": "Chat name",
     "drawer.chatHistoryDrawer.general": "General",

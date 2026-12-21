@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.outlined.AppShortcut
@@ -268,8 +269,10 @@ fun ChatHistoryDrawer(
     val context = LocalContext.current
     LaunchedEffect(context) { ai.antigem.data.preferences.TrashedChats.init(context) }
     LaunchedEffect(context) { ai.antigem.data.preferences.DrawerSwipePrefs.init(context) }
+    LaunchedEffect(context) { ai.antigem.data.preferences.DrawerTabPrefs.init(context) }
     val trashedEntries by ai.antigem.data.preferences.TrashedChats.entries.collectAsState()
     val swipeConfig by ai.antigem.data.preferences.DrawerSwipePrefs.config.collectAsState()
+    val tabConfig by ai.antigem.data.preferences.DrawerTabPrefs.config.collectAsState()
     val trashedIds = remember(trashedEntries) { trashedEntries.map { it.id }.toSet() }
     // the Ubuntu chroot in use: the Exit dialog asks whether it stops too (preset from its exit setting)
     val chrootInUse = remember(showExitConfirmDialog) { ai.antigem.data.local.chroot.ChrootManager.isActiveNow() }
@@ -293,6 +296,12 @@ fun ChatHistoryDrawer(
     val pendingByChat = remember(attention) {
         attention.mapValues { it.value.waiting }.filterValues { it.isNotEmpty() }
     }
+    val runningChatCount = remember(conversations, jarvisConversations) {
+        (conversations + jarvisConversations).count { it.isRunning }
+    }
+    // a status filter that loses its last chat switches itself off, or the list stays filtered with no chip
+    LaunchedEffect(pendingByChat.isEmpty()) { if (pendingByChat.isEmpty()) showNeedsYou = false }
+    LaunchedEffect(runningChatCount) { if (runningChatCount == 0) showRunning = false }
 
     // one-time repair of old summon edges: each parent's chat_new output holds the child's id, so a
     // leaked child is matched exactly (see SummonedChatRepair). Runs once the list has synced.
@@ -1339,13 +1348,15 @@ fun ChatHistoryDrawer(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Outlined.SmartToy, null, tint = if (filterState.jarvis) jarvisAccent else jarvisAccent.copy(alpha = 0.7f), modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = L.common.jarvis,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (filterState.jarvis) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (filterState.jarvis) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
+                                    if (!tabConfig.iconsOnly) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = tabConfig.labels["jarvis"] ?: L.common.jarvis,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (filterState.jarvis) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (filterState.jarvis) jarvisAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        )
+                                    }
                                 }
                             }
                             key == "teams" -> {
@@ -1360,13 +1371,15 @@ fun ChatHistoryDrawer(
                                 ) {
                                     Icon(Icons.Outlined.Groups, contentDescription = null, tint = teamsAccent,
                                         modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = L.common.teams,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (filterState.teams) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (filterState.teams) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
+                                    if (!tabConfig.iconsOnly) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = tabConfig.labels["teams"] ?: L.common.teams,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (filterState.teams) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (filterState.teams) teamsAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        )
+                                    }
                                 }
                             }
                             else -> {
@@ -1379,19 +1392,29 @@ fun ChatHistoryDrawer(
                                         .selectable(selected = selected, role = Role.RadioButton) { filterState.jarvis = false; filterState.teams = false; filterState.agent = agent }
                                         // harness pills match the Jarvis/Teams pill padding (icon inset + 16.dp mark);
                                         // the text-only All pill keeps its original padding
-                                        .padding(if (agent != null) PaddingValues(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp) else PaddingValues(horizontal = 10.dp, vertical = 4.dp)),
+                                        .padding(
+                                            when {
+                                                tabConfig.iconsOnly -> PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                                agent != null -> PaddingValues(start = 7.dp, end = 10.dp, top = 3.dp, bottom = 3.dp)
+                                                else -> PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                            }
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (agent != null) {
                                         AgentMark(agent, size = 16.dp)
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                    } else if (tabConfig.iconsOnly) {
+                                        Icon(Icons.Outlined.Apps, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
                                     }
-                                    Text(
-                                        text = filterPills.firstOrNull { it.first == key }?.second ?: key,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
+                                    if (!tabConfig.iconsOnly) {
+                                        if (agent != null) Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = tabConfig.labels[key] ?: filterPills.firstOrNull { it.first == key }?.second ?: key,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1401,6 +1424,8 @@ fun ChatHistoryDrawer(
                 // what needs a look, independent of which harness it runs on
                 @Composable
                 fun SmartChip(dot: Color, label: String, count: Int, active: Boolean, onClick: () -> Unit) {
+                    // a status chip with nothing behind it is noise
+                    if (count == 0) return
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -1414,13 +1439,15 @@ fun ChatHistoryDrawer(
                                 .size(6.dp)
                                 .background(dot, CircleShape)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "$label · $count",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) dot else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
+                        if (!tabConfig.iconsOnly) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "$label · $count",
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) dot else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
                     }
                 }
 
@@ -1430,14 +1457,14 @@ fun ChatHistoryDrawer(
                     if (filterState.teams) return
                     SmartChip(
                         dot = ai.antigem.theme.AppColors.warning,
-                        label = L.drawer.chatHistoryDrawer.needsYou,
+                        label = tabConfig.labels["needs"] ?: L.drawer.chatHistoryDrawer.needsYou,
                         count = pendingByChat.size,
                         active = showNeedsYou
                     ) { showNeedsYou = !showNeedsYou }
                     SmartChip(
                         dot = ai.antigem.theme.AppColors.success,
-                        label = L.drawer.chatHistoryDrawer.runningChatsFilter,
-                        count = (conversations + jarvisConversations).count { it.isRunning },
+                        label = tabConfig.labels["running"] ?: L.drawer.chatHistoryDrawer.runningChatsFilter,
+                        count = runningChatCount,
                         active = showRunning
                     ) { showRunning = !showRunning }
                 }
@@ -1466,8 +1493,12 @@ fun ChatHistoryDrawer(
                 pills = filterPills,
                 order = filterOrder,
                 wrap = filterWrap,
+                labels = tabConfig.labels,
+                iconsOnly = tabConfig.iconsOnly,
                 onOrderChange = onFilterOrderChange,
                 onWrapChange = onToggleFilterWrap,
+                onSetLabel = { key, label -> ai.antigem.data.preferences.DrawerTabPrefs.setLabel(key, label) },
+                onSetIconsOnly = { ai.antigem.data.preferences.DrawerTabPrefs.setIconsOnly(it) },
                 onDismiss = { showFilterDialog = false }
             )
 
@@ -2741,6 +2772,8 @@ private fun ChatHistoryItemRow(
     }
     SwipeToDismissBox(
         state = dismissState,
+        // with no action enabled, let the drawer take the horizontal drag to close itself
+        gesturesEnabled = !selectionMode && (canRun(rightAction) || canRun(leftAction)),
         enableDismissFromStartToEnd = !selectionMode && canRun(rightAction),
         enableDismissFromEndToStart = !selectionMode && canRun(leftAction),
         backgroundContent = {
@@ -4200,44 +4233,90 @@ private fun orderedFilterKeys(available: List<String>, saved: List<String>): Lis
     return available.sortedWith(compareBy({ rank[it] ?: Int.MAX_VALUE }, { available.indexOf(it) }))
 }
 
-/** The filter row's reorder sheet: move a pill with the arrows, and choose whether pills wrap to more lines. */
+/** The filter row's editor: rename a chip, move it with the arrows, icons only, and wrap to more lines. */
 @Composable
 private fun FilterTabsDialog(
     pills: List<Pair<String, String>>,
     order: List<String>,
     wrap: Boolean,
+    labels: Map<String, String>,
+    iconsOnly: Boolean,
     onOrderChange: (List<String>) -> Unit,
     onWrapChange: (Boolean) -> Unit,
+    onSetLabel: (String, String?) -> Unit,
+    onSetIconsOnly: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val keys = orderedFilterKeys(pills.map { it.first }, order)
+    var editingKey by remember { mutableStateOf<String?>(null) }
+    var editingText by remember { mutableStateOf("") }
     fun move(from: Int, to: Int) {
         if (to !in keys.indices) return
         val next = keys.toMutableList()
         next.add(to, next.removeAt(from))
         onOrderChange(next)
     }
+
+    @Composable
+    fun RenameRow(key: String, defaultLabel: String, trailing: @Composable () -> Unit = {}) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (editingKey == key) {
+                BasicTextField(
+                    value = editingText,
+                    onValueChange = { editingText = it },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                )
+                IconButton(onClick = { onSetLabel(key, editingText); editingKey = null }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.Check, contentDescription = L.common.save, modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = { editingKey = null }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = L.common.cancel, modifier = Modifier.size(18.dp))
+                }
+            } else {
+                Text(
+                    text = labels[key] ?: defaultLabel,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { editingKey = key; editingText = labels[key].orEmpty() }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Outlined.Edit, contentDescription = L.drawer.chatHistoryDrawer.renameTab, modifier = Modifier.size(17.dp))
+                }
+                trailing()
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(L.drawer.chatHistoryDrawer.filterTabs) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 keys.forEachIndexed { index, key ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = pills.firstOrNull { it.first == key }?.second ?: key,
-                            fontSize = 14.sp,
-                            modifier = Modifier.weight(1f)
-                        )
+                    RenameRow(key, pills.firstOrNull { it.first == key }?.second ?: key) {
                         IconButton(onClick = { move(index, index - 1) }, enabled = index > 0, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = L.settings.dialog.moveUp, modifier = Modifier.size(18.dp))
                         }
                         IconButton(onClick = { move(index, index + 1) }, enabled = index < keys.lastIndex, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = L.settings.dialog.moveDown, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                RenameRow("needs", L.drawer.chatHistoryDrawer.needsYou)
+                RenameRow("running", L.drawer.chatHistoryDrawer.runningChatsFilter)
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L.drawer.chatHistoryDrawer.iconsOnly, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = iconsOnly, onCheckedChange = onSetIconsOnly)
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(L.drawer.chatHistoryDrawer.wrapFilterTabs, fontSize = 14.sp, modifier = Modifier.weight(1f))
                     Switch(checked = wrap, onCheckedChange = onWrapChange)
