@@ -1,6 +1,7 @@
 package ai.antigem.data.remote
 
 import ai.antigem.data.agent.CloudHttpPool
+import ai.antigem.data.agent.dsh.CloudCooldownTracker
 import ai.antigem.data.agent.dsh.DshJson
 import ai.antigem.data.agent.dsh.DshPreferences
 import ai.antigem.data.agent.dsh.dshApplyAuth
@@ -18,7 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +28,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "CloudOrch"
 
@@ -39,6 +40,10 @@ private const val ACK_PATH = "/api/cloud-orch/ack"
 
 /** How often the registry is pulled while a remote bridge is configured. */
 private const val DEFAULT_INTERVAL_MS = 30_000L
+
+/** A chat running or waiting on the user still works in the background: both read as running. */
+private const val STATE_RUNNING = "running"
+private const val STATE_WAITING = "waiting"
 
 /** One orchestrated chat in the daemon registry (`ChatRecord`, docs/ORCH-CONTRACT.md §2). */
 @Serializable
@@ -79,34 +84,38 @@ data class CloudOrchSnapshot(
 private data class AckRequest(val ids: List<String>)
 
 /**
- * The app side of the daemon's cloud-orchestration registry (docs/ORCH-CONTRACT.md §5, lane E): pulls
- * `GET /api/cloud-orch/snapshot` and acks inbox entries with `POST /api/cloud-orch/ack`, over the same
- * remote bridge URL/token and HTTP pool as [ai.antigem.data.agent.dsh.DshBridgeClient].
+ * The app side of the daemon's cloud-orchestration registry (docs/ORCH-CONTRACT.md §5, lane E): reads
+ * `GET /api/cloud-orch/snapshot` over the remote bridge URL/token and the HTTP pool of
+ * [ai.antigem.data.agent.dsh.DshBridgeClient], merges its chats into the app's chat list by id
+ * ([mergeConversations]) and holds its unacked callbacks in [inbox] ([storeInbox]).
  *
  * Nothing here throws into the chat: without a remote bridge, or on any network/HTTP error, a pull
- * returns null (logged) and the next tick tries again. Registry chats merge into the app's chat list
- * idempotently by chat id ([mergeConversations]); callbacks wait in [inbox] and are acked only after
- * they were stored there ([storeInbox]).
+ * returns null (logged) and the next tick tries again. [remote] is read on every call (the active box's
+ * URL/token can change under a long-lived client).
  */
-class CloudOrchRegistryClient(private val prefs: DshPreferences? = null) {
+class CloudOrchRegistryClient(
+    private val remote: () -> Pair<String, String> = { DshPreferences.remoteSnapshot() }
+) {
     // a periodic pull: bounded like DshBridgeClient's quick reads, so an unreachable box never holds it long
     private val client = CloudHttpPool.client(connectTimeoutSec = 15, readTimeoutSec = 20, writeTimeoutSec = 15)
+        .newBuilder()
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
     private val jsonType = "application/json".toMediaType()
 
     private val _inbox = MutableStateFlow<List<InboxEntry>>(emptyList())
 
     /**
-     * The callbacks the daemon sent, newest first. Entries stay here after their ack (the daemon merely
-     * stops resending them) so a screen can still show them; nothing in this lane reads it yet.
+     * The snapshot's unacked callbacks, newest first: replaced on every pull, never accumulated. The
+     * daemon acks a callback when it delivers it, so entries stay here until the daemon stops sending them.
      */
     val inbox: StateFlow<List<InboxEntry>> = _inbox.asStateFlow()
 
-    /** The configured remote bridge URL/token: the given prefs, else the process-wide snapshot background callers read. */
-    private fun remote(): Pair<String, String> {
-        val p = prefs
-        return if (p != null) p.remoteUrl.value.trim() to p.remoteToken.value.trim()
-        else DshPreferences.remoteSnapshot().let { it.first.trim() to it.second.trim() }
-    }
+    /** The rows this merge wrote, as it last wrote them (id → row), and the bridge host they belong to. */
+    private val owned = HashMap<String, Conversation>()
+    private var ownedHost = ""
+    /** Ids whose merged row was deleted in the app: not resurrected while the daemon still lists them. */
+    private val forgotten = HashSet<String>()
 
     /** The bridge base URL and token, or null when the remote bridge is not configured. */
     private fun configured(): Pair<HttpUrl, String>? {
@@ -137,7 +146,11 @@ class CloudOrchRegistryClient(private val prefs: DshPreferences? = null) {
         }
     }
 
-    /** Acks inbox [ids] on the daemon (best effort): true when nothing needed sending or it was accepted. */
+    /**
+     * Acks inbox [ids] on the daemon. Not called by this lane: acking is the daemon's delivery claim
+     * (`RunCallbacks` prompts the parent, then acks), so the phone acking would steal entries nothing
+     * delivered to it. Kept for a later phase that durably consumes them.
+     */
     suspend fun ack(ids: List<String>): Boolean {
         val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (clean.isEmpty()) return true
@@ -160,66 +173,65 @@ class CloudOrchRegistryClient(private val prefs: DshPreferences? = null) {
     }
 
     /**
-     * [existing] plus every registry chat whose id is unknown. An existing conversation is never replaced:
-     * its only possible change is filling a missing [Conversation.parentConversationId]. A chat is created
-     * once, so its time never moves afterwards (the same steady time the cloud sync keeps).
+     * [existing] with the daemon registry merged in, idempotently by chat id.
+     *
+     * Ownership: rows this merge created are tracked (with the exact row it wrote) and refreshed on
+     * every pull (title, model, state, updatedAt, parent), removed when their record leaves the
+     * snapshot, and dropped wholesale when the configured bridge host changes. A row this merge does
+     * not own is never overwritten: at most its missing parent link is filled. A row another backend
+     * lists ([isOwnedElsewhere]) is never shadowed.
      */
-    fun mergeConversations(existing: List<Conversation>, registry: List<RegistryChat>): List<Conversation> {
-        if (registry.isEmpty()) return existing
-        val byId = existing.associateBy { it.id }.toMutableMap()
-        var changed = false
-        for (record in registry) {
-            val id = record.id.trim()
-            if (id.isEmpty()) continue
-            val known = byId[id]
-            if (known == null) {
-                byId[id] = record.toConversation()
-                changed = true
-            } else if (known.parentConversationId.isNullOrBlank()) {
-                val parent = record.parent.trim().takeIf { it.isNotEmpty() && it != id } ?: continue
-                byId[id] = known.copy(parentConversationId = parent)
-                changed = true
-            }
+    @Synchronized
+    fun mergeConversations(
+        existing: List<Conversation>,
+        registry: List<RegistryChat>,
+        isOwnedElsewhere: (String) -> Boolean = { false }
+    ): List<Conversation> {
+        val host = CloudCooldownTracker.hostKeyFor(remote().first)
+        var base = existing
+        if (host != ownedHost) {
+            // another bridge host (or none): the previous host's merged rows are not these chats
+            val stale = owned.keys.toSet()
+            if (stale.isNotEmpty()) base = existing.filterNot { it.id in stale }
+            owned.clear()
+            forgotten.clear()
+            ownedHost = host
         }
-        return if (!changed) existing else byId.values.sortedByDescending { it.updatedAt }
+        return mergeOwned(base, registry, owned, forgotten, isOwnedElsewhere)
+    }
+
+    /** Stores the snapshot's unacked entries in [inbox] (deduped, newest first). Nothing is acked here. */
+    fun storeInbox(entries: List<InboxEntry>) {
+        _inbox.value = entries
+            .filter { !it.acked && it.id.isNotBlank() }
+            .distinctBy { it.id }
+            .sortedByDescending { it.createdAt }
     }
 
     /**
-     * Stores the unacked entries in [inbox] (deduped by id) and returns the ids that are stored, so the
-     * caller acks them only after this succeeded.
+     * One pull: stores the snapshot's unacked inbox and merges its registry. Nothing is acked here: the
+     * daemon acks a callback when it delivers it (`RunCallbacks`), not when the phone has seen it.
      */
-    fun storeInbox(entries: List<InboxEntry>): List<String> {
-        val unacked = entries.filter { !it.acked && it.id.isNotBlank() }
-        if (unacked.isEmpty()) return emptyList()
-        _inbox.update { held ->
-            val byId = held.associateBy { it.id }.toMutableMap()
-            var changed = false
-            for (entry in unacked) {
-                if (byId.put(entry.id, entry) == null) changed = true
-            }
-            if (!changed) held else byId.values.sortedByDescending { it.createdAt }
-        }
-        return unacked.map { it.id }
-    }
-
-    /** One pull: merges the registry through [mergeRegistry], then stores and acks the inbox. */
     suspend fun pullOnce(mergeRegistry: (List<RegistryChat>) -> Unit) {
         val snap = snapshot() ?: return
+        storeInbox(snap.inbox)
         mergeRegistry(snap.registry)
-        ack(storeInbox(snap.inbox))
     }
 
     /**
-     * Pulls every [intervalMs] while a remote bridge is configured, in [scope]. [mergeRegistry] runs with
-     * the registry chats of one snapshot; the pull is idempotent, so overlapping ticks are harmless.
+     * Pulls every [intervalMs] while [autoConnect] allows it and a remote bridge is configured, in
+     * [scope]. [mergeRegistry] runs with the registry chats of one snapshot; the pull is idempotent, so
+     * overlapping ticks are harmless.
      */
     fun startPeriodicSync(
         scope: CoroutineScope,
+        autoConnect: () -> Boolean = { true },
         intervalMs: Long = DEFAULT_INTERVAL_MS,
         mergeRegistry: (List<RegistryChat>) -> Unit
     ): Job = scope.launch {
         while (currentCoroutineContext().isActive) {
-            if (configured() != null) {
+            // auto-connect off: never dial the host behind the user's back (as DshChatBackend's loops)
+            if (autoConnect() && configured() != null) {
                 try {
                     pullOnce(mergeRegistry)
                 } catch (e: CancellationException) {
@@ -232,30 +244,143 @@ class CloudOrchRegistryClient(private val prefs: DshPreferences? = null) {
         }
     }
 
-    private fun RegistryChat.toConversation(): Conversation {
-        val st = state.lowercase()
-        // updated_at is unix ms (a seconds value from an older daemon is normalized, as the dsh backend does)
-        val time = updatedAt.takeIf { it > 0 }
-            ?.let { if (it < 100_000_000_000L) it * 1000 else it }
-            ?: System.currentTimeMillis()
-        val parentId = parent.trim().takeIf { it.isNotEmpty() && it != id }
-        val base = Conversation(id = id, sessionId = id, agent = agentKind(agent))
-        return base.copy(
-            title = title.ifBlank { base.title },
-            modelId = model,
-            createdAt = time,
-            updatedAt = time,
-            isRunning = st == "running" || st == "waiting",
-            notFullyIdle = st == "waiting",
-            hasActivity = st == "running" || st == "waiting",
-            workspaceUri = workspace.trim().takeIf { it.isNotEmpty() }
-                ?.let { if (it.startsWith("file://")) it else "file://$it" }.orEmpty(),
-            parentConversationId = parentId,
-            subagentRole = if (parentId != null) "subagent" else null,
-            nestingDepth = if (parentId != null) 1 else 0
-        )
-    }
+    companion object {
+        /**
+         * The pure merge behind [mergeConversations]: [owned] maps each id this merge owns to the row it
+         * last wrote, [forgotten] holds ids deleted in the app. Only owned rows are refreshed/removed;
+         * foreign rows are left alone apart from a missing parent link.
+         */
+        internal fun mergeOwned(
+            existing: List<Conversation>,
+            registry: List<RegistryChat>,
+            owned: MutableMap<String, Conversation>,
+            forgotten: MutableSet<String> = HashSet(),
+            isOwnedElsewhere: (String) -> Boolean = { false }
+        ): List<Conversation> {
+            val byId = existing.associateBy { it.id }.toMutableMap()
+            val records = LinkedHashMap<String, RegistryChat>()
+            for (record in registry) {
+                val id = record.id.trim()
+                if (id.isNotEmpty() && id !in records) records[id] = record
+            }
+            var changed = false
 
-    private fun agentKind(agent: String): AgentKind =
-        AgentKind.entries.firstOrNull { it.name.equals(agent.trim(), ignoreCase = true) } ?: AgentKind.AGY
+            // rows this merge owns: follow the snapshot, or go when the record is gone or the real owner lists it
+            for (id in owned.keys.toList()) {
+                val mine = owned[id] ?: continue
+                val current = byId[id]
+                if (current == null || current != mine) {
+                    // deleted in the app, or replaced by the backend that really owns it: never touch it again
+                    owned.remove(id)
+                    if (current == null) forgotten.add(id)
+                    continue
+                }
+                val record = records[id]
+                if (record == null || isOwnedElsewhere(id)) {
+                    byId.remove(id)
+                    owned.remove(id)
+                    changed = true
+                    continue
+                }
+                val refreshed = record.refresh(current)
+                if (refreshed != current) {
+                    byId[id] = refreshed
+                    owned[id] = refreshed
+                    changed = true
+                }
+            }
+            forgotten.retainAll { it in records }
+
+            // registry chats nobody owns yet: add the unknown ones, never shadow another backend's row
+            for ((id, record) in records) {
+                if (id in owned || id in forgotten) continue
+                val known = byId[id]
+                if (known != null) {
+                    if (!isOwnedElsewhere(id)) {
+                        val filled = record.fillParent(known)
+                        if (filled != null) {
+                            byId[id] = filled
+                            changed = true
+                        }
+                    }
+                    continue
+                }
+                if (isOwnedElsewhere(id)) continue
+                val row = record.toConversation() ?: continue
+                byId[id] = row
+                owned[id] = row
+                changed = true
+            }
+
+            return if (!changed) existing else byId.values.sortedByDescending { it.updatedAt }
+        }
+
+        private fun RegistryChat.millis(): Long? = updatedAt.takeIf { it > 0 }
+            // updated_at is unix ms (a seconds value from an older daemon is normalized, as the dsh backend does)
+            ?.let { if (it < 100_000_000_000L) it * 1000 else it }
+
+        private fun RegistryChat.parentId(): String? = parent.trim().takeIf { it.isNotEmpty() && it != id }
+
+        private fun RegistryChat.toConversation(): Conversation? {
+            val kind = agentKind(agent) ?: return null
+            val st = state.lowercase()
+            val time = millis() ?: System.currentTimeMillis()
+            val parentId = parentId()
+            val base = Conversation(id = id, sessionId = id, agent = kind)
+            return base.copy(
+                title = title.ifBlank { base.title },
+                modelId = model,
+                createdAt = time,
+                updatedAt = time,
+                isRunning = st == STATE_RUNNING || st == STATE_WAITING,
+                notFullyIdle = st == STATE_WAITING,
+                hasActivity = st == STATE_RUNNING || st == STATE_WAITING,
+                workspaceUri = workspace.trim().takeIf { it.isNotEmpty() }
+                    ?.let { if (it.startsWith("file://")) it else "file://$it" }.orEmpty(),
+                parentConversationId = parentId,
+                subagentRole = if (parentId != null) "subagent" else null,
+                nestingDepth = if (parentId != null) 1 else 0
+            )
+        }
+
+        /** [current] (a row this merge owns) with the record's live fields. */
+        private fun RegistryChat.refresh(current: Conversation): Conversation {
+            val st = state.lowercase()
+            val parentId = parentId()
+            return current.copy(
+                title = title.ifBlank { current.title },
+                modelId = model.ifBlank { current.modelId },
+                updatedAt = millis() ?: current.updatedAt,
+                isRunning = st == STATE_RUNNING || st == STATE_WAITING,
+                notFullyIdle = st == STATE_WAITING,
+                hasActivity = st == STATE_RUNNING || st == STATE_WAITING,
+                parentConversationId = parentId,
+                subagentRole = if (parentId != null) "subagent" else null,
+                nestingDepth = if (parentId != null) 1 else 0
+            )
+        }
+
+        /** [known] with a missing parent link filled from the record, or null when there is nothing to fill. */
+        private fun RegistryChat.fillParent(known: Conversation): Conversation? {
+            if (!known.parentConversationId.isNullOrBlank()) return null
+            val parentId = parentId() ?: return null
+            return known.copy(
+                parentConversationId = parentId,
+                subagentRole = known.subagentRole ?: "subagent",
+                nestingDepth = if (known.nestingDepth == 0) 1 else known.nestingDepth
+            )
+        }
+
+        /** The app's agent for a daemon agent name; null for one this app does not know (never guessed). */
+        private fun agentKind(agent: String): AgentKind? = when (agent.trim().lowercase()) {
+            "agy", "antigravity" -> AgentKind.AGY
+            "claude", "claude-code" -> AgentKind.CLAUDE
+            "opencode" -> AgentKind.OPENCODE
+            "codex" -> AgentKind.CODEX
+            "dsh" -> AgentKind.DSH
+            "fx" -> AgentKind.FX
+            "local" -> AgentKind.LOCAL
+            else -> null
+        }
+    }
 }

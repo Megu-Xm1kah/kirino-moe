@@ -243,6 +243,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 is ai.antigem.data.agent.ChatRegistryEvent.Remapped -> onChatRemapped(event)
             }
         }
+        // the daemon's cloud-orchestration registry: its chats merge into the app's chat list by id,
+        // never shadowing a chat another backend already lists; its callbacks wait for a later screen
+        agyBackend.startCloudOrchSync(dshPrefs) { id ->
+            listOf(
+                remoteAgyBackend, claudeBackend, openCodeBackend, remoteOpenCodeBackend, codexBackend,
+                remoteCodexBackend, localBackend, dshBackend, fxBackend, remoteFxBackend
+            ).any { backend -> backend.conversations.value.any { it.id == id } }
+        }
     }
 
     fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {

@@ -933,18 +933,9 @@ class AgyChatBackend(
     /** Cloud chat id → the newest updatedAt it was given (kept across a stream's reconnects). Under [summariesLock]. */
     private val cloudUpdatedAt = HashMap<String, Long>()
 
-    /** The daemon's cloud-orchestration registry: its chats merge into the list by id, its callbacks wait in its inbox. */
-    private val cloudOrch = ai.antigem.data.remote.CloudOrchRegistryClient()
-
-    init {
-        // every 30 s while a remote bridge is configured; idempotent by chat id, so a chat is never duplicated or overwritten
-        cloudOrch.startPeriodicSync(backendScope) { registry ->
-            synchronized(summariesLock) {
-                val merged = cloudOrch.mergeConversations(_conversations.value, registry)
-                if (merged != _conversations.value) _conversations.value = merged
-            }
-        }
-    }
+    /** The daemon's cloud-orchestration registry client (started by [startCloudOrchSync]) and its pull loop. */
+    private var cloudOrch: ai.antigem.data.remote.CloudOrchRegistryClient? = null
+    private var cloudOrchJob: Job? = null
 
     /**
      * [c] with the newest time seen for it, for a cloud chat: both chat lists (the hub's own and the cloud one) carry
@@ -1064,6 +1055,33 @@ class AgyChatBackend(
                 }
                 delay(backoff)
                 backoff = (backoff * 2).coerceAtMost(5 * 60_000L)
+            }
+        }
+    }
+
+    /**
+     * Starts pulling the daemon's cloud-orchestration registry every 30 s (while auto-connect is on)
+     * and merging its chats into the shared list under [summariesLock]. [isOwnedElsewhere] says the
+     * chat is already listed by its real backend, so the merge never shadows it; rows the merge owns
+     * are refreshed or removed on each pull and nothing else is overwritten.
+     */
+    fun startCloudOrchSync(
+        prefs: ai.antigem.data.agent.dsh.DshPreferences,
+        isOwnedElsewhere: (String) -> Boolean
+    ) {
+        if (cloudOrchJob?.isActive == true) return
+        val client = cloudOrch ?: ai.antigem.data.remote.CloudOrchRegistryClient {
+            // read live: the active box (and so the bridge host) can change under the loop
+            val box = ai.antigem.data.box.BoxRegistry.of(application).active.value
+            (box?.dshUrl ?: prefs.remoteUrl.value).trim() to (box?.dshToken ?: prefs.remoteToken.value).trim()
+        }.also { cloudOrch = it }
+        cloudOrchJob = client.startPeriodicSync(
+            backendScope,
+            autoConnect = { ai.antigem.data.agent.dsh.DshPreferences.isAutoConnectCloud(application) }
+        ) { registry ->
+            synchronized(summariesLock) {
+                val merged = client.mergeConversations(_conversations.value, registry, isOwnedElsewhere)
+                if (merged != _conversations.value) _conversations.value = merged
             }
         }
     }
