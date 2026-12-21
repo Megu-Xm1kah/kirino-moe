@@ -3,9 +3,9 @@
 // tools let the harnesses on this host orchestrate each other over loopback,
 // without the phone relay.
 //
-// The server is harness-agnostic. Each harness (opencode, codex, dsh) supplies a
-// Harness adapter; the server owns the MCP framing, tool schemas, dispatch and
-// the bounded wait loop.
+// The server is harness-agnostic. Each harness (opencode, codex, dsh, agy,
+// claude, fx) supplies a Harness adapter; the server owns the MCP framing, tool
+// schemas, dispatch and the bounded wait loop.
 package cloudmcp
 
 import "context"
@@ -13,7 +13,8 @@ import "context"
 // Harness adapts one local harness to the cloud_chat_* MCP tools.
 // Implementations must be safe for concurrent use.
 type Harness interface {
-	// Name is the agent name used in tool arguments: "opencode", "codex" or "dsh".
+	// Name is the agent name used in tool arguments: "opencode", "codex",
+	// "dsh", "agy", "claude" or "fx".
 	Name() string
 	// List returns every session on this host, newest first.
 	List(ctx context.Context) ([]Session, error)
@@ -34,6 +35,7 @@ type Harness interface {
 type Session struct {
 	ID        string `json:"id"`
 	Agent     string `json:"agent"`
+	Parent    string `json:"parent,omitempty"` // parent chat id when the harness knows it
 	Title     string `json:"title,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -46,6 +48,7 @@ type NewParams struct {
 	Model     string `json:"model,omitempty"`
 	Effort    string `json:"effort,omitempty"`
 	Title     string `json:"title,omitempty"`
+	Parent    string `json:"parent,omitempty"`
 }
 
 // Status is one session's state. State is "running", "waiting", "idle" or "error";

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
+	"time"
 	"unicode/utf8"
 )
 
@@ -42,6 +44,7 @@ func toolDefinitions() []toolDef {
 				"model":     stringProp("model id to start with"),
 				"effort":    stringProp("reasoning effort for the model"),
 				"title":     stringProp("chat title"),
+				"parent":    stringProp("parent chat id, for an orchestrated child chat"),
 			}, []string{"agent"}),
 		},
 		{
@@ -82,6 +85,44 @@ func toolDefinitions() []toolDef {
 				"effort": stringProp("reasoning effort"),
 			}, []string{"id", "agent", "model"}),
 		},
+		{
+			Name:        "cloud_chat_stop",
+			Description: "Stop a chat's current turn when its harness supports it.",
+			InputSchema: objectSchema(map[string]interface{}{
+				"id":    stringProp("chat id"),
+				"agent": agentProp(),
+			}, []string{"id", "agent"}),
+		},
+		{
+			Name:        "cloud_chat_children",
+			Description: "List the chats recorded under a parent chat, newest first.",
+			InputSchema: objectSchema(map[string]interface{}{
+				"id":    stringProp("parent chat id"),
+				"agent": agentProp(),
+			}, []string{"id"}),
+		},
+		{
+			Name:        "cloud_inbox_list",
+			Description: "List callback inbox entries, newest first.",
+			InputSchema: objectSchema(map[string]interface{}{
+				"parent":        stringProp("only entries waiting for this orchestrator chat"),
+				"include_acked": boolProp("include entries already delivered (default false)", false),
+			}, nil),
+		},
+		{
+			Name:        "cloud_inbox_read",
+			Description: "Read one inbox entry without marking it.",
+			InputSchema: objectSchema(map[string]interface{}{
+				"id": stringProp("inbox entry id"),
+			}, []string{"id"}),
+		},
+		{
+			Name:        "cloud_inbox_ack",
+			Description: "Mark inbox entries as delivered.",
+			InputSchema: objectSchema(map[string]interface{}{
+				"ids": stringArrayProp("inbox entry ids"),
+			}, []string{"ids"}),
+		},
 	}
 }
 
@@ -99,7 +140,7 @@ func objectSchema(props map[string]interface{}, required []string) map[string]in
 func agentProp() map[string]interface{} {
 	return map[string]interface{}{
 		"type":        "string",
-		"enum":        []string{"opencode", "codex", "dsh"},
+		"enum":        []string{"opencode", "codex", "dsh", "agy", "claude", "fx"},
 		"description": "harness hosting the chat",
 	}
 }
@@ -114,6 +155,14 @@ func boolProp(desc string, def bool) map[string]interface{} {
 
 func intProp(desc string, def int) map[string]interface{} {
 	return map[string]interface{}{"type": "integer", "description": desc, "default": def}
+}
+
+func stringArrayProp(desc string) map[string]interface{} {
+	return map[string]interface{}{
+		"type":        "array",
+		"items":       map[string]interface{}{"type": "string"},
+		"description": desc,
+	}
 }
 
 // toolContent and toolResult are the MCP tools/call result shape.
@@ -148,6 +197,7 @@ type newArgs struct {
 	Model     string `json:"model"`
 	Effort    string `json:"effort"`
 	Title     string `json:"title"`
+	Parent    string `json:"parent"`
 }
 
 type promptArgs struct {
@@ -174,6 +224,29 @@ type modelArgs struct {
 	Agent  string `json:"agent"`
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
+}
+
+type stopArgs struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
+type childrenArgs struct {
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+}
+
+type inboxListArgs struct {
+	Parent       string `json:"parent"`
+	IncludeAcked bool   `json:"include_acked"`
+}
+
+type inboxReadArgs struct {
+	ID string `json:"id"`
+}
+
+type inboxAckArgs struct {
+	IDs []string `json:"ids"`
 }
 
 // callTool dispatches one tools/call. A malformed params envelope, an unknown
@@ -263,6 +336,51 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (*toolResult
 			return nil, missingArg("model")
 		}
 		return s.modelTool(ctx, a), nil
+	case "cloud_chat_stop":
+		var a stopArgs
+		if rpcErr := decodeToolArgs(p.Arguments, &a); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if a.ID == "" {
+			return nil, missingArg("id")
+		}
+		if a.Agent == "" {
+			return nil, missingArg("agent")
+		}
+		return s.stopTool(ctx, a), nil
+	case "cloud_chat_children":
+		var a childrenArgs
+		if rpcErr := decodeToolArgs(p.Arguments, &a); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if a.ID == "" {
+			return nil, missingArg("id")
+		}
+		return s.childrenTool(a), nil
+	case "cloud_inbox_list":
+		var a inboxListArgs
+		if rpcErr := decodeToolArgs(p.Arguments, &a); rpcErr != nil {
+			return nil, rpcErr
+		}
+		return s.inboxListTool(a), nil
+	case "cloud_inbox_read":
+		var a inboxReadArgs
+		if rpcErr := decodeToolArgs(p.Arguments, &a); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if a.ID == "" {
+			return nil, missingArg("id")
+		}
+		return s.inboxReadTool(a), nil
+	case "cloud_inbox_ack":
+		var a inboxAckArgs
+		if rpcErr := decodeToolArgs(p.Arguments, &a); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if a.IDs == nil {
+			return nil, missingArg("ids")
+		}
+		return s.inboxAckTool(a), nil
 	default:
 		return nil, &rpcError{Code: codeInvalidParams, Message: "invalid params: unknown tool: " + p.Name}
 	}
@@ -335,11 +453,49 @@ func (s *Server) newTool(ctx context.Context, a newArgs) *toolResult {
 	if err != nil {
 		return errorText("%v", err)
 	}
-	session, err := h.New(ctx, NewParams{Workspace: a.Workspace, Model: a.Model, Effort: a.Effort, Title: a.Title})
+	session, err := h.New(ctx, NewParams{Workspace: a.Workspace, Model: a.Model, Effort: a.Effort, Title: a.Title, Parent: a.Parent})
 	if err != nil {
 		return errorText("%v", err)
 	}
+	if s.index == nil || session.ID == "" {
+		return textResult(session)
+	}
+	var state string
+	if st, err := h.Status(ctx, session.ID); err == nil {
+		state = contractState(st.State)
+	}
+	rec := ChatRecord{
+		ID:        session.ID,
+		Agent:     firstNonEmpty(session.Agent, a.Agent),
+		Workspace: firstNonEmpty(session.Directory, a.Workspace),
+		Parent:    firstNonEmpty(a.Parent, session.Parent),
+		Title:     firstNonEmpty(session.Title, a.Title),
+		State:     state,
+		UpdatedAt: time.Now().UnixMilli(),
+		Model:     firstNonEmpty(session.Model, a.Model),
+	}
+	// Upsert replaces the whole record: keep what this call did not report
+	// again, or a re-create would drop the tree link and the known state.
+	if old, ok := s.index.Get(rec.ID); ok {
+		rec.Parent = firstNonEmpty(rec.Parent, old.Parent)
+		rec.Title = firstNonEmpty(rec.Title, old.Title)
+		rec.Model = firstNonEmpty(rec.Model, old.Model)
+		rec.State = firstNonEmpty(rec.State, old.State)
+	}
+	if err := s.index.Upsert(rec); err != nil {
+		// The chat exists on the harness: return it with the registry error
+		// instead of losing it. isError stays false: a retry would create a
+		// duplicate chat.
+		return textResult(newResult{Session: session, Note: "registry: " + err.Error()})
+	}
 	return textResult(session)
+}
+
+// newResult is cloud_chat_new's result when the created chat could not be
+// indexed: the session is kept, with a note about the registry failure.
+type newResult struct {
+	Session
+	Note string `json:"note,omitempty"`
 }
 
 // promptStatus is the non-wait cloud_chat_prompt result. A failed status read
@@ -372,6 +528,7 @@ func (s *Server) promptTool(ctx context.Context, a promptArgs) *toolResult {
 		if err != nil {
 			return textResult(promptStatus{Submitted: true, StatusError: err.Error()})
 		}
+		s.refreshRecord(a.Agent, a.ID, st)
 		return textResult(promptStatus{Submitted: true, Status: &st})
 	}
 	st, timedOut, err := s.wait(ctx, h, a.ID)
@@ -380,6 +537,7 @@ func (s *Server) promptTool(ctx context.Context, a promptArgs) *toolResult {
 		// retryable or the client may send the prompt again.
 		return textResult(promptStatus{Submitted: true, StatusError: err.Error()})
 	}
+	s.refreshRecord(a.Agent, a.ID, st)
 	return textResult(waitResult{statusResult: statusResult{Status: st, TimedOut: timedOut}, Submitted: true})
 }
 
@@ -392,7 +550,45 @@ func (s *Server) statusTool(ctx context.Context, a statusArgs) *toolResult {
 	if err != nil {
 		return errorText("%v", err)
 	}
+	s.refreshRecord(a.Agent, a.ID, st)
 	return textResult(st)
+}
+
+// refreshRecord updates an indexed chat's state after a status read. Only the
+// contract's four states are stored (a timed-out wait's "unknown" is not), the
+// timestamp moves only when the state actually changed, and a store failure is
+// logged instead of hiding the tool's own result.
+func (s *Server) refreshRecord(agent, id string, st Status) {
+	if s.index == nil || id == "" {
+		return
+	}
+	state := contractState(st.State)
+	if state == "" {
+		return
+	}
+	rec, ok := s.index.Get(id)
+	if !ok || rec.State == state {
+		return
+	}
+	rec.State = state
+	if rec.Agent == "" {
+		rec.Agent = firstNonEmpty(st.Agent, agent)
+	}
+	rec.UpdatedAt = time.Now().UnixMilli()
+	if err := s.index.Upsert(rec); err != nil {
+		log.Printf("cloudmcp: registry refresh %s: %v", id, err)
+	}
+}
+
+// contractState returns state when it is one of the states the orchestration
+// contract defines and "" otherwise, so a wait timeout's "unknown" is never
+// persisted.
+func contractState(state string) string {
+	switch state {
+	case "running", "waiting", "idle", "error":
+		return state
+	}
+	return ""
 }
 
 func (s *Server) messagesTool(ctx context.Context, a messagesArgs) *toolResult {
@@ -530,4 +726,106 @@ func (s *Server) modelTool(ctx context.Context, a modelArgs) *toolResult {
 		return errorText("%v", err)
 	}
 	return textResult(res)
+}
+
+// stopTimeout bounds cloud_chat_stop's harness calls, so a hung harness cannot
+// hold the whole request to its deadline after the stop already succeeded.
+const stopTimeout = 5 * time.Second
+
+// stopResult is cloud_chat_stop's payload. State is the chat's status after the
+// stop when it could be read; Note explains a degraded outcome.
+type stopResult struct {
+	ID      string `json:"id"`
+	Agent   string `json:"agent"`
+	Stopped bool   `json:"stopped"`
+	State   string `json:"state,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+func (s *Server) stopTool(ctx context.Context, a stopArgs) *toolResult {
+	h, err := s.agent(a.Agent)
+	if err != nil {
+		return errorText("%v", err)
+	}
+	stopper, ok := h.(Stopper)
+	if !ok {
+		return textResult(stopResult{ID: a.ID, Agent: a.Agent, Note: fmt.Sprintf("unsupported: %s cannot stop chats", a.Agent)})
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
+	if err := stopper.Stop(ctx, a.ID); err != nil {
+		return errorText("stop %s (%s): %v", a.ID, a.Agent, err)
+	}
+	out := stopResult{ID: a.ID, Agent: a.Agent, Stopped: true}
+	if st, err := h.Status(ctx, a.ID); err != nil {
+		out.Note = "stopped, but status unavailable: " + err.Error()
+	} else {
+		out.State = st.State
+	}
+	return textResult(out)
+}
+
+func (s *Server) childrenTool(a childrenArgs) *toolResult {
+	out := struct {
+		Children []ChatRecord `json:"children"`
+	}{Children: []ChatRecord{}}
+	if s.index == nil {
+		return textResult(out)
+	}
+	for _, rec := range s.index.Children(a.ID) {
+		if a.Agent != "" && rec.Agent != a.Agent {
+			continue
+		}
+		out.Children = append(out.Children, rec)
+	}
+	return textResult(out)
+}
+
+func (s *Server) inboxListTool(a inboxListArgs) *toolResult {
+	if s.inbox == nil {
+		return errorText("unsupported: orchestration store not configured")
+	}
+	out := struct {
+		Entries []InboxEntry `json:"entries"`
+	}{Entries: s.inbox.List(a.Parent, a.IncludeAcked)}
+	if out.Entries == nil {
+		out.Entries = []InboxEntry{}
+	}
+	return textResult(out)
+}
+
+func (s *Server) inboxReadTool(a inboxReadArgs) *toolResult {
+	if s.inbox == nil {
+		return errorText("unsupported: orchestration store not configured")
+	}
+	for _, entry := range s.inbox.List("", true) {
+		if entry.ID == a.ID {
+			return textResult(entry)
+		}
+	}
+	return errorText("not_found: %s", a.ID)
+}
+
+func (s *Server) inboxAckTool(a inboxAckArgs) *toolResult {
+	if s.inbox == nil {
+		return errorText("unsupported: orchestration store not configured")
+	}
+	acked, err := s.inbox.Ack(a.IDs)
+	if err != nil {
+		// The store prefixes its own errors ("inbox: ...").
+		return errorText("%v", err)
+	}
+	return textResult(struct {
+		Acked int `json:"acked"`
+	}{Acked: acked})
+}
+
+// firstNonEmpty returns the first non-empty value.
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

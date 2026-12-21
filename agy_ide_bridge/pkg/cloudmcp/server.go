@@ -48,6 +48,11 @@ const (
 type Server struct {
 	harnesses map[string]Harness
 	order     []string
+	// index and inbox are the optional orchestration stores behind the
+	// registry and inbox tools; nil means the daemon runs without them and
+	// those tools degrade with an explicit error.
+	index ChatIndex
+	inbox MessageInbox
 	// pollInterval and waitTimeout bound the wait loop of cloud_chat_prompt;
 	// tests shorten them.
 	pollInterval time.Duration
@@ -73,6 +78,15 @@ func NewServer(harnesses ...Harness) *Server {
 		s.harnesses[name] = h
 	}
 	return s
+}
+
+// SetOrchestration installs the durable registry and inbox behind the
+// orchestration tools. Both may be nil: the registry tools then report an empty
+// result and the inbox tools an explicit unsupported error. Call it before the
+// server starts serving.
+func (s *Server) SetOrchestration(index ChatIndex, inbox MessageInbox) {
+	s.index = index
+	s.inbox = inbox
 }
 
 // rpcMessage is one JSON-RPC 2.0 request or notification.
