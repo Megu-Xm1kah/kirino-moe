@@ -381,6 +381,12 @@ class RemoteAgyBackend(
 
     fun isBoxChat(id: String): Boolean = id.isNotBlank() && id in _boxChatIds.value
 
+    /** Pins [id] as a Cloud-host chat (a merged registry chat lives on the bridge host too). */
+    fun pinBoxChat(id: String) = pinAll(listOf(id))
+
+    /** Unpins [id] when its merged row goes away. */
+    fun unpinBoxChat(id: String) = unpin(id)
+
     private fun pinAll(ids: Collection<String>) {
         if (ids.isEmpty()) return
         synchronized(localLock) {

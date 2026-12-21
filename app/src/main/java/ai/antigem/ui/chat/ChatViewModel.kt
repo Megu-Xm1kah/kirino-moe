@@ -243,6 +243,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 is ai.antigem.data.agent.ChatRegistryEvent.Remapped -> onChatRemapped(event)
             }
         }
+        // the daemon's cloud-orchestration registry: its chats merge into the app's chat list by id, never
+        // shadowing a chat another backend lists; merged ids are pinned to the Box so a tap opens them there
+        agyBackend.startCloudOrchSync(
+            dshPrefs,
+            otherChatIds = {
+                listOf(
+                    remoteAgyBackend, claudeBackend, openCodeBackend, remoteOpenCodeBackend, codexBackend,
+                    remoteCodexBackend, localBackend, dshBackend, fxBackend, remoteFxBackend
+                ).flatMapTo(HashSet()) { backend -> backend.conversations.value.map { it.id } }
+            },
+            pin = { chat ->
+                when (chat.agent) {
+                    AgentKind.OPENCODE -> dshPrefs.addBoxOpenCodeId(chat.id)
+                    AgentKind.CODEX -> dshPrefs.addBoxCodexId(chat.id)
+                    AgentKind.FX -> dshPrefs.addBoxFxId(chat.id)
+                    AgentKind.AGY -> remoteAgyBackend.pinBoxChat(chat.id)
+                    else -> {}
+                }
+            },
+            unpin = { id ->
+                dshPrefs.removeBoxOpenCodeId(id)
+                dshPrefs.removeBoxCodexId(id)
+                dshPrefs.removeBoxFxId(id)
+                remoteAgyBackend.unpinBoxChat(id)
+            }
+        )
     }
 
     fun isBoxChatId(id: String, agent: AgentKind): Boolean = when (agent) {
