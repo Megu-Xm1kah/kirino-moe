@@ -314,13 +314,13 @@ fun OverviewTab(
         modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 20.dp)
+            .padding(horizontal = 10.dp)
+            .padding(bottom = 14.dp)
     ) {
         // ------------------------------------------------------------ stats
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StatTile(
                 label = "Agents running",
@@ -338,10 +338,10 @@ fun OverviewTab(
                 modifier = Modifier.weight(1f).fillMaxHeight()
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             StatTile(
                 label = "Tokens today",
@@ -364,7 +364,8 @@ fun OverviewTab(
         CoreSectionHeader(
             title = "Harnesses",
             action = "Agents menu",
-            onAction = { onOpenAgentsMenu(null) }
+            onAction = { onOpenAgentsMenu(null) },
+            compact = true
         )
         val rows = HarnessOrder.map { agent ->
             agent to scopeHarnesses.firstOrNull { it.agent == agent }
@@ -376,7 +377,7 @@ fun OverviewTab(
         cells.chunked(3).forEach { row ->
             Row(
                 Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { cell ->
                     if (cell == null) {
@@ -406,11 +407,11 @@ fun OverviewTab(
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         // ------------------------------------------------------------ pinned
-        CoreSectionHeader(title = "Pinned")
+        CoreSectionHeader(title = "Pinned", compact = true)
         val heroPath = heroEntry?.pathFor(scope)
         if (heroEntry != null && heroPath != null) {
             val heroStat = stats[heroPath]
@@ -445,12 +446,12 @@ fun OverviewTab(
                     }
                 }
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
         pinnedItems.chunked(2).forEach { row ->
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 row.forEach { item ->
                     PinnedFileTile(
@@ -464,11 +465,11 @@ fun OverviewTab(
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
 
         // ------------------------------------------------------------ live now
-        CoreSectionHeader(title = "Live now")
+        CoreSectionHeader(title = "Live now", compact = true)
         if (liveChats.isEmpty() && !ciLive) {
             CoreStateBanner(CoreBannerState.Empty, "No running chats or agents.")
         } else {
@@ -508,8 +509,8 @@ fun OverviewTab(
         }
 
         // ------------------------------------------------------------ quick run
-        CoreSectionHeader(title = "Quick run")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CoreSectionHeader(title = "Quick run", compact = true)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             QuickRunTile("Sync all", Icons.Outlined.Sync, SuccessGreen, CoreRunAction.SYNC_ALL, onQuickRun, Modifier.weight(1f))
             QuickRunTile("Model sync", Icons.Outlined.Tune, MaterialTheme.colorScheme.primary, CoreRunAction.MODEL_SYNC, onQuickRun, Modifier.weight(1f))
             QuickRunTile("Lab bundle", Icons.Outlined.CloudUpload, MaterialTheme.colorScheme.tertiary, CoreRunAction.LAB_BUNDLE, onQuickRun, Modifier.weight(1f))
@@ -518,7 +519,7 @@ fun OverviewTab(
 
         // ------------------------------------------------------------ drift
         if (snapshot.hasCloudBox) {
-            CoreSectionHeader(title = "Phone vs kirino-lab")
+            CoreSectionHeader(title = "Phone vs kirino-lab", compact = true)
             DriftHero(
                 report = drift,
                 loading = driftLoading,
@@ -681,15 +682,15 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .heightIn(min = 118.dp)
+                .heightIn(min = 100.dp)
                 .clickable(onClick = onClick)
-                .padding(12.dp),
+                .padding(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Box(
                 Modifier
-                    .size(42.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
                 contentAlignment = Alignment.Center
@@ -698,13 +699,13 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
                     Icons.Outlined.Add,
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 "Add box",
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -713,7 +714,7 @@ private fun AddBoxTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
             )
             Text(
                 "kirino-lab",
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -754,7 +755,8 @@ private fun PinnedFileTile(
         badges = badges,
         missing = missing,
         onClick = { onOpen(item.path, scope, item.kind == CoreEntryKind.FOLDER) },
-        modifier = modifier
+        modifier = modifier,
+        dense = true
     )
 }
 

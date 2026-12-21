@@ -108,32 +108,32 @@ fun StatTile(
         onTap = onClick,
         description = if (onClick != null) spoken else null
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
-                Spacer(Modifier.width(6.dp))
+                Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     label,
                     modifier = Modifier.weight(1f),
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 trailing?.let {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     it()
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     value,
                     modifier = Modifier.weight(1f, fill = false),
-                    fontSize = 24.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = (-0.5).sp,
+                    letterSpacing = (-0.4).sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -141,8 +141,8 @@ fun StatTile(
                 suffix?.let {
                     Text(
                         it,
-                        modifier = Modifier.padding(start = 2.dp, bottom = 2.dp),
-                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 2.dp, bottom = 1.dp),
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
@@ -150,17 +150,17 @@ fun StatTile(
                 }
             }
             delta?.let {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     it,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     color = deltaColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             chart?.let {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 it()
             }
         }
@@ -188,26 +188,26 @@ fun HarnessTile(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 12.dp)
+                .padding(horizontal = 5.dp, vertical = 9.dp)
                 .graphicsLayer { alpha = if (dimmed) 0.55f else 1f },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            AgentMark(agent, size = 42.dp, statusColor = statusColor)
-            Spacer(Modifier.height(8.dp))
+            AgentMark(agent, size = 36.dp, statusColor = statusColor)
+            Spacer(Modifier.height(6.dp))
             Text(
                 name,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                lineHeight = 14.sp
+                lineHeight = 13.sp
             )
             model?.let {
                 Text(
                     it,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -215,7 +215,7 @@ fun HarnessTile(
                 )
             }
             statusLabel?.let {
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(5.dp))
                 CoreChip(it, statusColor)
             }
         }
@@ -241,7 +241,9 @@ fun FileTile(
     missing: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
-    onLongClickLabel: String? = null
+    onLongClickLabel: String? = null,
+    /** Tighter paddings, icon and type for rows stacked in a narrow column (the Overview's pins). */
+    dense: Boolean = false
 ) {
     val spoken = buildList {
         add(label)
@@ -260,8 +262,8 @@ fun FileTile(
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 96.dp)
-                .padding(11.dp)
+                .heightIn(min = if (dense) 78.dp else 96.dp)
+                .padding(if (dense) 9.dp else 11.dp)
                 .graphicsLayer { alpha = if (missing) 0.55f else 1f },
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -269,39 +271,39 @@ fun FileTile(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     Box(
                         Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(if (dense) 28.dp else 32.dp)
+                            .clip(RoundedCornerShape(if (dense) 8.dp else 10.dp))
                             .background(iconTint.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(icon, null, tint = iconTint, modifier = Modifier.size(17.dp))
+                        Icon(icon, null, tint = iconTint, modifier = Modifier.size(if (dense) 15.dp else 17.dp))
                     }
                     Spacer(Modifier.weight(1f))
                     if (role != null || badges.isNotEmpty()) {
                         Column(
                             horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (dense) 3.dp else 4.dp)
                         ) {
                             role?.let { CoreRoleBadge(it) }
                             if (badges.isNotEmpty()) CoreBadgeRow(badges)
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (dense) 6.dp else 8.dp))
                 Text(
                     label,
-                    fontSize = 12.5.sp,
+                    fontSize = if (dense) 12.sp else 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    lineHeight = 15.sp,
+                    lineHeight = if (dense) 14.sp else 15.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (dense) 4.dp else 6.dp))
             MiddleTruncatedText(
                 meta,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = if (dense) 9.5.sp else 10.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -693,10 +695,12 @@ fun CoreSectionHeader(
     modifier: Modifier = Modifier,
     action: String? = null,
     actionIcon: ImageVector? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    /** Tighter spacing for a dense tab (the Overview). */
+    compact: Boolean = false
 ) {
     Row(
-        modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(top = if (compact) 11.dp else 16.dp, bottom = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
