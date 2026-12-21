@@ -901,6 +901,12 @@ class CodexTranscript(var threadId: String = "") {
         }
     }.joinToString("\n")
 
+    /**
+     * The attachment made for a content item, kept: the newest reply is made again on every streaming update and
+     * cutting the base64 payload out of its data uri again would copy the whole picture each time.
+     */
+    private val imageMemo = java.util.IdentityHashMap<JsonObject, ChatAttachment>()
+
     private fun toolResultImages(content: JsonArray?, id: String): List<ChatAttachment> =
         content.orEmpty().mapIndexedNotNull { index, value ->
             val part = value.obj() ?: return@mapIndexedNotNull null
@@ -914,10 +920,18 @@ class CodexTranscript(var threadId: String = "") {
                 else -> null
             } ?: return@mapIndexedNotNull null
             if (!url.startsWith("data:image/") || !url.contains(";base64,")) return@mapIndexedNotNull null
-            ai.antigem.data.media.InlineMediaStore.stored(ChatAttachment(
-                id = "${id}_image_$index", name = "Image ${index + 1}", path = "", isImage = true,
+            val imageId = "${id}_image_$index"
+            val cached = synchronized(imageMemo) { imageMemo[part]?.takeIf { it.id == imageId } }
+            if (cached != null) return@mapIndexedNotNull cached
+            val made = ai.antigem.data.media.InlineMediaStore.stored(ChatAttachment(
+                id = imageId, name = "Image ${index + 1}", path = "", isImage = true,
                 mimeType = url.substringAfter("data:").substringBefore(';'), base64 = url.substringAfter(";base64,")
             ))
+            synchronized(imageMemo) {
+                if (imageMemo.size >= 32) imageMemo.clear()
+                imageMemo[part] = made
+            }
+            made
         }
 
     /** The questions of an async question message, normalized (title/question, options as strings or objects). */

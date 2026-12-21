@@ -102,6 +102,8 @@ class DshTranscript(var sessionId: String = "") {
      * [active]: dsh says the session is working.
      */
     fun loadHistory(page: DshTranscriptPage, active: Boolean, older: Boolean = false) {
+        // a page can replace events or add older ones before what is held: the folded passes start over
+        invalidateFolds()
         page.header?.let { header = it }
         if (!older) {
             hasOlder = page.has_more
@@ -134,6 +136,8 @@ class DshTranscript(var sessionId: String = "") {
         if (type == "session") { header = ev; return false }
         val seq = ev.long("seq")
         val key = if (seq != null) seq * 4 else (events.lastKeyOrNull() ?: 0L) + 1
+        // a key already folded in (or replaced) changes what came before it: the folded passes start over
+        if (key <= foldedThrough || events.containsKey(key)) invalidateFolds()
         events[key] = ev
         when (type) {
             "turn/start" -> { turnOpen = true; retryLine = null }
@@ -358,6 +362,7 @@ class DshTranscript(var sessionId: String = "") {
         val seq = ev.long("seq") ?: return false
         if (!events.containsKey(seq * 4)) return false
         events[seq * 4] = ev
+        invalidateFolds()
         return true
     }
 
@@ -399,120 +404,167 @@ class DshTranscript(var sessionId: String = "") {
     /** Each tool call's arguments, parsed once. */
     private val argsCache = HashMap<String, JsonObject?>()
 
+    /** The last event key folded into the passes below, Long.MIN_VALUE when nothing is. */
+    private var foldedThrough = Long.MIN_VALUE
+    // pass 1's output, carried from one call to the next (only new events are folded in)
+    private val toolResults = HashMap<String, ToolResult>()
+    private val toolExitCodes = HashMap<String, Int>()
+    private val toolJobTimes = HashMap<String, Pair<Long, Long>>()
+    private val toolChildren = HashMap<String, ArrayDeque<String>>()
+    private val toolPresented = HashMap<String, List<JsonObject>>()
+    /** Pass 2's segments; [segBaseSize] is where the live tail added at the end of a call starts. */
+    private val segs = mutableListOf<Seg>()
+    private var segBaseSize = 0
+    private var segG: Group? = null
+    private var segBoundary = "start"
+    private var segStepStartAt = 0L
+    private var segSummarySinceStart = false
+    private var segCompacting: Pair<Long, JsonObject>? = null
+
+    /** Throws away what the passes made from the events: an event was replaced or a page was loaded. */
+    private fun invalidateFolds() {
+        foldedThrough = Long.MIN_VALUE
+        toolResults.clear()
+        toolExitCodes.clear()
+        toolJobTimes.clear()
+        toolChildren.clear()
+        toolPresented.clear()
+        resultCache = java.util.IdentityHashMap()
+        segs.clear()
+        segBaseSize = 0
+        segG = null
+        segBoundary = "start"
+        segStepStartAt = 0L
+        segSummarySinceStart = false
+        segCompacting = null
+    }
+
+    /**
+     * Passes 1 and 2 over the events added since the last call only: a reply streaming gets one event per update,
+     * and folding it in is O(1) instead of walking the whole log again (it also allocated six maps and an identity
+     * map per update). Results are still made once per event object ([resultCache]).
+     */
+    private fun foldNewEvents() {
+        if (events.isEmpty()) return
+        for ((key, ev) in events.tailMap(foldedThrough, false)) {
+            foldResult(ev)
+            foldSegment(key, ev)
+            foldedThrough = key
+        }
+        segBaseSize = segs.size
+    }
+
+    /** Pass 1 for one event: what its tool call returned, its exit code, job time, child chats, files presented. */
+    private fun foldResult(ev: JsonObject) {
+        val d = ev.o("data")
+        when (ev.str("type")) {
+            "tool/result" -> {
+                val m = d.o("message")
+                val id = m.str("toolCallId") ?: d.str("callId") ?: return
+                val r = (resultCache[ev] as? ToolResult) ?: ToolResult(textOf(m.a("content")), m.bool("isError") == true,
+                    d.o("error")?.let { it.str("message") ?: it.str("reason") ?: it.str("name") }, d.o("meta"), m.a("content"), ev.long("time"), ev,
+                    d.o("error").str("name") ?: d.o("error").str("code"), ev.containsKey("antigem_full_size"))
+                resultCache[ev] = r
+                toolResults[id] = r
+            }
+            "job/settled" -> {
+                val id = d.o("toolCall").str("callId") ?: return
+                val code = (resultCache[ev] as? ExitCode)
+                    ?: ExitCode(EXIT_CODE.find(d.str("detail").orEmpty())?.groupValues?.get(1)?.toIntOrNull())
+                resultCache[ev] = code
+                code.value?.let { toolExitCodes[id] = it }
+                val s = d.long("startedAt")
+                val e = d.long("finishedAt")
+                if (s != null && e != null) toolJobTimes[id] = s to e
+            }
+            "subagent/catalog" -> {
+                val name = d.str("name") ?: return
+                val child = d.str("childId") ?: return
+                toolChildren.getOrPut(name) { ArrayDeque() }.addLast(child)
+            }
+            "deliverables/presented" -> {
+                val id = d.str("callId") ?: return
+                toolPresented[id] = d.a("files").orEmpty().mapNotNull { it.obj() }
+            }
+        }
+    }
+
+    /** Pass 2 for one event: the ordered segments (a prompt, a summary, or a reply in the making). */
+    private fun foldSegment(key: Long, ev: JsonObject) {
+        val d = ev.o("data")
+        val t = ev.long("time") ?: 0L
+        fun group(): Group = segG ?: Group("a_$segBoundary", segStepStartAt.takeIf { it in 1..t } ?: t).also {
+            segG = it
+            segs.add(Seg.Reply(it))
+            segStepStartAt = 0L
+        }
+        when (ev.str("type")) {
+            "user/message" -> when (d.o("source").str("kind").orEmpty()) {
+                "user" -> {
+                    segG = null
+                    segs.add(Seg.User(key, ev))
+                    segBoundary = key.toString()
+                }
+                in NOTICE_KINDS -> group().events.add(ev)
+            }
+            "assistant/message", "tool/call", "goal/change", "command/done" -> group().events.add(ev)
+            "turn/start" -> segStepStartAt = t
+            "step/start" -> if (segG == null && segStepStartAt == 0L) segStepStartAt = t
+            "compaction/start" -> { segSummarySinceStart = false; segCompacting = key to ev }
+            "compaction/summary" -> {
+                segG = null
+                segSummarySinceStart = true
+                segCompacting = null
+                segs.add(Seg.Summary(key, ev, textOf(d.a("summary")).trim().ifBlank { null }))
+                segBoundary = key.toString()
+            }
+            "compaction/end" -> {
+                segCompacting = null
+                if (d.str("error") != null || d.o("error") != null) group().events.add(ev)
+                else if (!segSummarySinceStart) {
+                    segG = null
+                    segs.add(Seg.Summary(key, ev, null))
+                    segBoundary = key.toString()
+                }
+                segSummarySinceStart = true
+            }
+            "turn/end" -> {
+                val kind = d.o("reason").str("kind")
+                if (kind == "error" || kind == "max-tokens") group().events.add(ev)
+                segG?.let {
+                    it.ended = true
+                    if (kind == "aborted" || kind == "interrupted") it.aborted = true
+                }
+                segG = null
+                segStepStartAt = 0L
+                segBoundary = key.toString()
+            }
+        }
+    }
+
     /**
      * The chat as messages. [awaiting]: tool call ids waiting for an approval; [question]: a question dsh is waiting
      * on (shown as a choice card at the end of the running reply).
      */
     fun toChatMessages(conversationId: String, awaiting: Set<String>, question: Question?): List<ChatMessage> {
-        // pass 1: what each tool call returned (a result can come after the user message of a steered prompt)
-        val results = HashMap<String, ToolResult>()
-        val exitCodes = HashMap<String, Int>()
-        val jobTimes = HashMap<String, Pair<Long, Long>>()
-        val children = HashMap<String, ArrayDeque<String>>()
-        val presented = HashMap<String, List<JsonObject>>()
-        // results and exit codes are made once per event object (this runs on every update while a reply streams: it
-        // used to join every tool output of the chat again each time); a replaced event (same seq) is made again
-        val lastResults = resultCache
-        val nextResults = java.util.IdentityHashMap<JsonObject, Any>(lastResults.size + 8)
-        for (ev in events.values) {
-            val d = ev.o("data")
-            when (ev.str("type")) {
-                "tool/result" -> {
-                    val m = d.o("message")
-                    val id = m.str("toolCallId") ?: d.str("callId") ?: continue
-                    val r = (lastResults[ev] as? ToolResult) ?: ToolResult(textOf(m.a("content")), m.bool("isError") == true,
-                        d.o("error")?.let { it.str("message") ?: it.str("reason") ?: it.str("name") }, d.o("meta"), m.a("content"), ev.long("time"), ev,
-                        d.o("error").str("name") ?: d.o("error").str("code"), ev.containsKey("antigem_full_size"))
-                    nextResults[ev] = r
-                    results[id] = r
-                }
-                "job/settled" -> {
-                    val id = d.o("toolCall").str("callId") ?: continue
-                    val code = (lastResults[ev] as? ExitCode)
-                        ?: ExitCode(EXIT_CODE.find(d.str("detail").orEmpty())?.groupValues?.get(1)?.toIntOrNull())
-                    nextResults[ev] = code
-                    code.value?.let { exitCodes[id] = it }
-                    val s = d.long("startedAt")
-                    val e = d.long("finishedAt")
-                    if (s != null && e != null) jobTimes[id] = s to e
-                }
-                "subagent/catalog" -> {
-                    val name = d.str("name") ?: continue
-                    val child = d.str("childId") ?: continue
-                    children.getOrPut(name) { ArrayDeque() }.addLast(child)
-                }
-                "deliverables/presented" -> {
-                    val id = d.str("callId") ?: continue
-                    presented[id] = d.a("files").orEmpty().mapNotNull { it.obj() }
-                }
-            }
-        }
+        // the live tail added at the end of the last call is made again; the folded part stays
+        while (segs.size > segBaseSize) segs.removeAt(segs.lastIndex)
+        // passes 1 and 2: only the events added since the last call are folded in (see foldNewEvents)
+        foldNewEvents()
 
-        resultCache = nextResults
-
-        // pass 2: segments. A reply is named after the event it follows (a user message, a turn's end…): the same id
+        // pass 2 continues. A reply is named after the event it follows (a user message, a turn's end…): the same id
         // while it is being written live and once its saved events arrive
-        val segs = mutableListOf<Seg>()
-        var g: Group? = null
-        var boundary = "start"
-        var summarySinceStart = false
-        var compacting: Pair<Long, JsonObject>? = null
+        var g: Group? = segG
         // a reply starts when the model began its first step: dsh logs a step's message only once it is written, so
         // the turn's / step's start time is used (the reply's duration counts the first step's thinking too)
-        var stepStartAt = 0L
-        fun group(t: Long): Group = g ?: Group("a_$boundary", stepStartAt.takeIf { it in 1..t } ?: t).also {
+        var stepStartAt = segStepStartAt
+        fun group(t: Long): Group = g ?: Group("a_$segBoundary", stepStartAt.takeIf { it in 1..t } ?: t).also {
             g = it
             segs.add(Seg.Reply(it))
             stepStartAt = 0L
         }
-        for ((key, ev) in events) {
-            val d = ev.o("data")
-            val t = ev.long("time") ?: 0L
-            when (ev.str("type")) {
-                "user/message" -> when (d.o("source").str("kind").orEmpty()) {
-                    "user" -> {
-                        g = null
-                        segs.add(Seg.User(key, ev))
-                        boundary = key.toString()
-                    }
-                    in NOTICE_KINDS -> group(t).events.add(ev)
-                }
-                "assistant/message", "tool/call", "goal/change", "command/done" -> group(t).events.add(ev)
-                "turn/start" -> stepStartAt = t
-                "step/start" -> if (g == null && stepStartAt == 0L) stepStartAt = t
-                "compaction/start" -> { summarySinceStart = false; compacting = key to ev }
-                "compaction/summary" -> {
-                    g = null
-                    summarySinceStart = true
-                    compacting = null
-                    segs.add(Seg.Summary(key, ev, textOf(d.a("summary")).trim().ifBlank { null }))
-                    boundary = key.toString()
-                }
-                "compaction/end" -> {
-                    compacting = null
-                    if (d.str("error") != null || d.o("error") != null) group(t).events.add(ev)
-                    else if (!summarySinceStart) {
-                        g = null
-                        segs.add(Seg.Summary(key, ev, null))
-                        boundary = key.toString()
-                    }
-                    summarySinceStart = true
-                }
-                "turn/end" -> {
-                    val kind = d.o("reason").str("kind")
-                    if (kind == "error" || kind == "max-tokens") group(t).events.add(ev)
-                    g?.let {
-                        it.ended = true
-                        if (kind == "aborted" || kind == "interrupted") it.aborted = true
-                    }
-                    g = null
-                    stepStartAt = 0L
-                    boundary = key.toString()
-                }
-            }
-        }
         // a compaction that is still running: the "summarizing" card at the end
-        val runningCompaction = compacting?.takeIf { isTurnActive || compactPending }
+        val runningCompaction = segCompacting?.takeIf { isTurnActive || compactPending }
             ?: if (compactPending) (Long.MAX_VALUE / 2) to buildJsonObject { put("type", "compaction/start") } else null
         runningCompaction?.let { (key, ev) -> segs.add(Seg.Summary(key, ev, null, live = true)) }
         // the step the model is writing right now, a retry, or a question: at the end of the running reply
@@ -548,22 +600,22 @@ class DshTranscript(var sessionId: String = "") {
                     val calls = callIdsOf(grp)
                     val waits = calls.any { it in awaiting } || (question != null && grp === liveGroup)
                     if (live || waits) {
-                        out.add(replyMessage(conversationId, grp, live, awaiting, results, exitCodes, jobTimes, children, presented,
+                        out.add(replyMessage(conversationId, grp, live, awaiting, toolResults, toolExitCodes, toolJobTimes, toolChildren, toolPresented,
                             if (grp === liveGroup) question else null, if (grp === liveGroup) hasLive else false))
                         continue
                     }
                     var fp = mix(0x51A7E2B4C3D5F607L, grp.events.size.toLong())
                     for (ev in grp.events) fp = mix(fp, ref(ev))
                     for (c in calls) {
-                        fp = mix(fp, ref(results[c]?.ref))
-                        fp = mix(fp, (exitCodes[c] ?: -999).toLong())
-                        fp = mix(fp, (presented[c]?.size ?: -1).toLong())
+                        fp = mix(fp, ref(toolResults[c]?.ref))
+                        fp = mix(fp, (toolExitCodes[c] ?: -999).toLong())
+                        fp = mix(fp, (toolPresented[c]?.size ?: -1).toLong())
                     }
                     fp = mix(fp, if (grp.ended) 1 else 0)
                     fp = mix(fp, if (grp.aborted) 1 else 0)
-                    fp = mix(fp, children.values.sumOf { it.size }.toLong())
+                    fp = mix(fp, toolChildren.values.sumOf { it.size }.toLong())
                     out.add(reuse(lastMade, nextMade, grp.id, fp, conversationId) {
-                        replyMessage(conversationId, grp, false, awaiting, results, exitCodes, jobTimes, children, presented, null, false)
+                        replyMessage(conversationId, grp, false, awaiting, toolResults, toolExitCodes, toolJobTimes, toolChildren, toolPresented, null, false)
                     })
                 }
             }

@@ -166,6 +166,20 @@ object PageSnapshots {
     fun capture(activity: Activity, mode: AppViewMode) {
         // never pictured: its card shows just its icon and whether it is locked
         if (mode == AppViewMode.PRIVATE_SPACE) return
+        // one capture at a time: each makes a full-screen bitmap, so overlapping ones only pile memory up; the last
+        // request runs when the running one ends (its page is the one still on screen)
+        if (inFlight) {
+            queued = activity to mode
+            return
+        }
+        inFlight = true
+        runCapture(activity, mode)
+    }
+
+    private var inFlight = false
+    private var queued: Pair<Activity, AppViewMode>? = null
+
+    private fun runCapture(activity: Activity, mode: AppViewMode) {
         // Android 7 only (no window copy there): the page's own recorded drawing
         val layer = sources[mode]?.takeIf { !it.isReleased && it.size.width > 0 && it.size.height > 0 }
         if (layer == null) {
@@ -180,8 +194,17 @@ object PageSnapshots {
                 shots[mode] = small.asImageBitmap()
             } catch (e: Throwable) {
                 // the card keeps its old picture
+            } finally {
+                finishCapture()
             }
         }
+    }
+
+    private fun finishCapture() {
+        inFlight = false
+        val next = queued ?: return
+        queued = null
+        capture(next.first, next.second)
     }
 
     /** The picture comes back at full size (and on Android 8+ in GPU memory): a third of it, in normal memory. */
@@ -203,25 +226,28 @@ object PageSnapshots {
 
     /** The picture on Android 8+: a copy of the whole screen (with the pills on it), at a third of its size. */
     private fun captureWindow(activity: Activity, mode: AppViewMode) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val window = activity.window ?: return
-        val decor = window.peekDecorView() ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) { finishCapture(); return }
+        val window = activity.window ?: run { finishCapture(); return }
+        val decor = window.peekDecorView() ?: run { finishCapture(); return }
         val w = decor.width / DOWNSCALE
         val h = decor.height / DOWNSCALE
-        if (w <= 0 || h <= 0 || !decor.isAttachedToWindow) return
+        if (w <= 0 || h <= 0 || !decor.isAttachedToWindow) { finishCapture(); return }
         val bitmap = try {
             Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         } catch (e: OutOfMemoryError) {
+            finishCapture()
             return
         }
         try {
             // Copies the frame on screen now (the page change isn't drawn yet), scaled down into the bitmap
             PixelCopy.request(window, bitmap, { result ->
                 if (result == PixelCopy.SUCCESS) shots[mode] = bitmap.asImageBitmap() else bitmap.recycle()
+                finishCapture()
             }, mainHandler)
         } catch (e: Exception) {
             // the window has no surface yet: the card keeps its old picture
             bitmap.recycle()
+            finishCapture()
         }
     }
 }

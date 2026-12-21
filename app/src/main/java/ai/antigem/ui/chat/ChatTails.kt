@@ -242,6 +242,8 @@ internal object ChatTails {
             subst = map.takeIf { it.isNotEmpty() }
         }
         val s = subst ?: return msgs
+        // one apply only: the kept objects match the list they came from, later lists are new objects anyway
+        subst = null
         var any = false
         val out = msgs.map { m -> s[m]?.also { any = true } ?: m }
         return if (any) out else msgs

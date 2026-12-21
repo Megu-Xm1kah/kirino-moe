@@ -684,6 +684,181 @@ fun MarkdownAlertView(
 
 
 
+/**
+ * The last block parse of one text that may still be growing (a streaming reply): the blocks of the completed
+ * prefix, up to a blank-line boundary that parses on its own, are kept, so a new token only parses the tail.
+ * Any edit, open code fence, `<details>`, thought, error, footnote or app block falls back to a whole parse.
+ * The same rules as ChatFeedCache's streaming parse, kept here so this general component needs nothing from chat.
+ */
+private class StreamingBlockParse {
+    private var text = ""
+    private var toolCalls: List<ai.antigem.domain.model.ToolCall> = emptyList()
+    private var blocks: List<MarkdownBlock> = emptyList()
+    private var completedEnd = 0
+    private var completed: List<MarkdownBlock> = emptyList()
+
+    fun parse(next: String, calls: List<ai.antigem.domain.model.ToolCall>): List<MarkdownBlock> {
+        if (next == text && calls == toolCalls) return blocks
+        // appended text only: the completed prefix can be reused when the boundary is certainly safe
+        if (text.isNotEmpty() && next.length > text.length && next.startsWith(text) && calls == toolCalls) {
+            append(next, calls)?.let { return it }
+        }
+        return whole(next, calls)
+    }
+
+    private fun whole(next: String, calls: List<ai.antigem.domain.model.ToolCall>): List<MarkdownBlock> {
+        completedEnd = 0
+        completed = emptyList()
+        if (canSplit(next, calls)) {
+            var end = 0
+            val done = mutableListOf<MarkdownBlock>()
+            while (true) {
+                val nextBoundary = boundary(next, end) ?: break
+                if (!segmentSafe(next, end, nextBoundary)) break
+                done += parseMarkdownBlocks(next.substring(end, nextBoundary), calls)
+                end = nextBoundary
+            }
+            completedEnd = end
+            completed = done
+        }
+        val tail = if (completedEnd < next.length) parseMarkdownBlocks(next.substring(completedEnd), calls) else emptyList()
+        blocks = if (completedEnd == 0) tail else completed + tail
+        text = next
+        toolCalls = calls
+        return blocks
+    }
+
+    private fun append(next: String, calls: List<ai.antigem.domain.model.ToolCall>): List<MarkdownBlock>? {
+        if (!canSplit(next, calls)) return null
+        var end = completedEnd
+        // the completed blocks are copied at most once per update, then appended in place
+        var done: MutableList<MarkdownBlock>? = null
+        while (true) {
+            val nextBoundary = boundary(next, end) ?: break
+            if (!segmentSafe(next, end, nextBoundary)) break
+            val list = done ?: completed.toMutableList()
+            list += parseMarkdownBlocks(next.substring(end, nextBoundary), calls)
+            done = list
+            end = nextBoundary
+        }
+        completed = done ?: completed
+        completedEnd = end
+        val tail = if (end < next.length) parseMarkdownBlocks(next.substring(end), calls) else emptyList()
+        blocks = if (end == 0) tail else completed + tail
+        text = next
+        return blocks
+    }
+}
+
+private val SPLIT_FOOTNOTE_DEFINITION = Regex("(?m)^ {0,3}\\[\\^[^\\]]+\\]:")
+private val SPLIT_TABLE_SEPARATOR = Regex("^\\|?[\\s:|-]*-[\\s:|-]*$")
+private val SPLIT_LINK_REFERENCE = Regex("^\\[[^\\]]+\\]:")
+
+/** App languages of [APP_LANGS]. An app block and its files may be separated by blank lines: reuse would split them. */
+private val SPLIT_APP_LANGS = setOf("interactive_ui", "interactive_app", "html_app", "canvas_app", "widget", "ui", "mini_app")
+
+/** Whether a text may be parsed in pieces at all (see [StreamingBlockParse]). */
+private fun canSplit(text: String, toolCalls: List<ai.antigem.domain.model.ToolCall>): Boolean {
+    if (toolCalls.isNotEmpty()) return false
+    // footnote definitions resolve references earlier in the text, and a reference may point at a definition not in yet
+    if (text.contains("[^")) return false
+    if (SPLIT_FOOTNOTE_DEFINITION.containsMatchIn(text)) return false
+    if (text.contains("interactive_ui", true) || text.contains("render_ui", true) ||
+        text.contains("interactive_app", true) || text.contains("create_interactive_app", true)
+    ) return false
+    if (text.contains("```") || text.contains("~~~")) {
+        for (line in text.lineSequence()) {
+            val trimmed = line.trimStart()
+            if (!trimmed.startsWith("```") && !trimmed.startsWith("~~~")) continue
+            val info = trimmed.dropWhile { it == '`' || it == '~' }.trim()
+            if (info.isEmpty()) continue
+            if (info.substringBefore(':').substringBefore(' ').lowercase() in SPLIT_APP_LANGS) return false
+        }
+    }
+    return true
+}
+
+/** The start of the first non-blank line after a blank line at or after [from] (a completed block ends there). */
+private fun boundary(text: String, from: Int): Int? {
+    var lineStart = from.coerceIn(0, text.length)
+    var sawBlank = false
+    while (lineStart <= text.length) {
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        var blank = true
+        for (i in lineStart until lineEnd) if (!text[i].isWhitespace()) { blank = false; break }
+        if (blank) sawBlank = true else if (sawBlank) return lineStart
+        if (lineEnd >= text.length) break
+        lineStart = lineEnd + 1
+    }
+    return null
+}
+
+/** True when [text]`[start, end)` parses on its own at this boundary (balanced, and starting a fresh block). */
+private fun segmentSafe(text: String, start: Int, end: Int): Boolean {
+    if (end <= start) return false
+    val segment = text.substring(start, end)
+    if (!segmentBalanced(segment)) return false
+    val firstLine = segment.lineSequence().firstOrNull { it.isNotBlank() } ?: return false
+    if (firstLine.first().isWhitespace()) return false
+    val trimmed = firstLine.trimStart()
+    if (trimmed.startsWith(">")) return false
+    if (trimmed.startsWith("</")) return false
+    if (trimmed.startsWith("|")) return false
+    if (SPLIT_TABLE_SEPARATOR.matches(trimmed)) return false
+    if (trimmed.startsWith("[^")) return false
+    if (SPLIT_LINK_REFERENCE.matches(trimmed)) return false
+    return true
+}
+
+/** No multiline construct left open at the end of [segment] (code fence, display math, [ ] math, details, thought, error, comment). */
+private fun segmentBalanced(segment: String): Boolean {
+    var opener = 0
+    var doubleDollars = 0
+    var bracketOpen = 0
+    var bracketClose = 0
+    for (line in segment.lineSequence()) {
+        val trimmed = line.trimStart()
+        if (opener == 0) {
+            val ticks = trimmed.takeWhile { it == '`' }.length
+            if (ticks >= 3) {
+                opener = ticks
+                continue
+            }
+            if (trimmed.startsWith("~~~")) {
+                opener = -1
+                continue
+            }
+            // display math spans lines: a blank line inside $$ or \[ ... \] is not a boundary
+            doubleDollars += occurrences(line, "$$", false)
+            bracketOpen += occurrences(line, "\\[", false)
+            bracketClose += occurrences(line, "\\]", false)
+        } else if (opener > 0) {
+            val ticks = trimmed.takeWhile { it == '`' }.length
+            if (ticks >= opener && trimmed.substring(ticks).isBlank()) opener = 0
+        } else if (trimmed.startsWith("~~~")) {
+            opener = 0
+        }
+    }
+    if (opener != 0) return false
+    if (doubleDollars % 2 != 0) return false
+    if (bracketOpen != bracketClose) return false
+    if (occurrences(segment, "<details", true) != occurrences(segment, "</details>", true)) return false
+    if (occurrences(segment, "<thought", true) != occurrences(segment, "</thought>", true)) return false
+    if (occurrences(segment, "<error", true) != occurrences(segment, "</error>", true)) return false
+    if (occurrences(segment, "<!--", false) != occurrences(segment, "-->", false)) return false
+    return true
+}
+
+private fun occurrences(text: String, needle: String, ignoreCase: Boolean): Int {
+    var count = 0
+    var index = text.indexOf(needle, ignoreCase = ignoreCase)
+    while (index >= 0) {
+        count++
+        index = text.indexOf(needle, index + needle.length, ignoreCase = ignoreCase)
+    }
+    return count
+}
+
 @Composable
 fun MarkdownContent(
     content: String,
@@ -696,9 +871,10 @@ fun MarkdownContent(
     onSkipChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>) -> Unit)? = null
 ) {
     val t0 = System.nanoTime()
+    val parseMemo = remember { StreamingBlockParse() }
     val blocks = remember(content, toolCalls) {
         val bStart = System.nanoTime()
-        val parsed = parseMarkdownBlocks(content, toolCalls)
+        val parsed = parseMemo.parse(content, toolCalls)
         val bDt = (System.nanoTime() - bStart) / 1_000_000.0
         Log.d("PERF_TRACE", "  🔨 [Markdown Parse] len=${content.length}, blocks=${parsed.size}, took=${"%.2f".format(bDt)}ms")
         parsed
@@ -2537,6 +2713,9 @@ object MarkdownTextCache {
     /** Room for formatted text, in estimated bytes: thousands of normal paragraphs, few giant ones. */
     private const val MAX_BYTES = 8 * 1024 * 1024
 
+    /** Texts still changing kept at once (one streaming reply, maybe a summary and a details body). */
+    private const val MAX_PENDING = 4
+
     /** The exact text and style flags (not a hash: two texts whose hashes collide never share a result). */
     private data class Key(val text: String, val isDark: Boolean, val isStrikethrough: Boolean)
 
@@ -2549,9 +2728,26 @@ object MarkdownTextCache {
         }
     }
 
+    /**
+     * Texts that may still be growing (a streaming reply asks for a new version per token). A version waits here,
+     * not in [cache], until the very same text is asked for again (it settled): then it is cached. So the 8 MB
+     * cache keeps final versions instead of every intermediate one, and a growing text reuses its completed prefix.
+     */
+    private class Pending(
+        val key: Key,
+        val text: String,
+        val result: FormattedInlineResult,
+        /** End of the part formatted for good, and its result. */
+        val stableEnd: Int,
+        val stable: FormattedInlineResult
+    )
+
+    private val pending = ArrayDeque<Pending>()
+
     /** Drops part of the cache (Android is short of memory): [fraction] of the room is kept. */
     fun trim(fraction: Float) {
         cache.trimToSize((MAX_BYTES * fraction).toInt())
+        synchronized(pending) { pending.clear() }
     }
 
     fun prewarm(text: String, isDark: Boolean = true) {
@@ -2579,12 +2775,94 @@ object MarkdownTextCache {
             return FormattedInlineResult(str, emptyMap())
         }
 
-        val cacheKey = Key(text, isDark, isStrikethrough)
-        return cache.get(cacheKey) ?: run {
-            val res = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler)
-            cache.put(cacheKey, res)
-            res
+        val key = Key(text, isDark, isStrikethrough)
+        cache.get(key)?.let { return it }
+
+        val base = synchronized(pending) {
+            // asked again unchanged: it settled, keep it
+            val settled = pending.firstOrNull { it.key == key }
+            if (settled != null) {
+                pending.remove(settled)
+                cache.put(key, settled.result)
+                return settled.result
+            }
+            // still growing: the newest version this text extends
+            pending.lastOrNull {
+                it.key.isDark == isDark && it.key.isStrikethrough == isStrikethrough &&
+                    text.length > it.text.length && text.startsWith(it.text)
+            }
         }
+
+        if (base != null) {
+            grow(base, text, key, isStrikethrough, isDark, density, fileLinkHandler)?.let { grown ->
+                synchronized(pending) {
+                    if (pending.size >= MAX_PENDING) pending.removeFirst()
+                    pending.addLast(grown)
+                }
+                return grown.result
+            }
+        }
+
+        val result = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler)
+        // nothing it extends: not a text still growing, so the usual cache keeps it
+        if (base == null) cache.put(key, result)
+        val end = stableBoundary(text)
+        val stable = if (end in 1 until text.length) {
+            buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler)
+        } else result
+        synchronized(pending) {
+            pending.removeAll { it.key == key }
+            if (pending.size >= MAX_PENDING) pending.removeFirst()
+            pending.addLast(Pending(key, text, result, end, stable))
+        }
+        return result
+    }
+
+    /** The end of the last blank-line-separated part: the prefix ending there can be formatted on its own. */
+    private fun stableBoundary(text: String): Int {
+        val at = text.lastIndexOf("\n\n")
+        return if (at < 0) 0 else at + 2
+    }
+
+    /** [base]'s text with [text] appended: only what follows its completed prefix is formatted again. */
+    private fun grow(
+        base: Pending,
+        text: String,
+        key: Key,
+        isStrikethrough: Boolean,
+        isDark: Boolean,
+        density: Density?,
+        fileLinkHandler: FileLinkHandler?
+    ): Pending? {
+        if (base.stable.inlineContent.isNotEmpty()) return null
+        val tail = buildRichAnnotatedString(text.substring(base.stableEnd), isStrikethrough, isDark, density, fileLinkHandler)
+        val result = append(base.stable, tail) ?: return null
+        val end = stableBoundary(text)
+        // no new completed part, or it may still hold an open inline span: the prefix stays where it was
+        if (end <= base.stableEnd) return Pending(key, text, result, base.stableEnd, base.stable)
+        val segmentText = text.substring(base.stableEnd, end)
+        if (!balancedInline(segmentText)) return Pending(key, text, result, base.stableEnd, base.stable)
+        val segment = buildRichAnnotatedString(segmentText, isStrikethrough, isDark, density, fileLinkHandler)
+        val stable = append(base.stable, segment) ?: return Pending(key, text, result, base.stableEnd, base.stable)
+        return Pending(key, text, result, end, stable)
+    }
+
+    /** Two formatted parts as one; null when both bring inline content (their ids would collide). */
+    private fun append(prefix: FormattedInlineResult, suffix: FormattedInlineResult): FormattedInlineResult? {
+        if (prefix.inlineContent.isNotEmpty() && suffix.inlineContent.isNotEmpty()) return null
+        val builder = AnnotatedString.Builder(prefix.annotatedString)
+        builder.append(suffix.annotatedString)
+        val inline = if (suffix.inlineContent.isEmpty()) prefix.inlineContent else suffix.inlineContent
+        return FormattedInlineResult(builder.toAnnotatedString(), inline)
+    }
+
+    /** No inline span left open at the end of [text]: its markers pair up (an even count of each). */
+    private fun balancedInline(text: String): Boolean {
+        if (text.count { it == '`' } % 2 != 0) return false
+        if (text.count { it == '$' } % 2 != 0) return false
+        if (occurrences(text, "**", false) % 2 != 0) return false
+        if (occurrences(text, "__", false) % 2 != 0) return false
+        return true
     }
 }
 
@@ -3545,7 +3823,7 @@ internal fun parseMarkdownBlocksKotlin(
         // Fast-path for tool tags, errors & thoughts
         if (line.contains('<')) {
             // -0.5. Structured Agent Error Block <!-- error -->...<!-- /error -->
-            val errorStartMatch = ERROR_START_REGEX.find(line)
+            val errorStartMatch = if (line.contains("error", ignoreCase = true)) ERROR_START_REGEX.find(line) else null
             if (errorStartMatch != null) {
                 val errorLines = mutableListOf<String>()
                 if (line.contains("</error>", ignoreCase = true) || line.contains("<!-- /error -->", ignoreCase = true)) {
@@ -3581,7 +3859,7 @@ internal fun parseMarkdownBlocksKotlin(
             }
 
             // -1. Sequential Agent Thought Block <!-- thought -->...<!-- /thought --> or <thought>
-            val thoughtStartMatch = THOUGHT_START_REGEX.find(line)
+            val thoughtStartMatch = if (line.contains("thought", ignoreCase = true)) THOUGHT_START_REGEX.find(line) else null
             if (thoughtStartMatch != null) {
                 val isExplicitStreaming = line.contains(":streaming", ignoreCase = true) || line.contains(" streaming", ignoreCase = true)
                 val durationMs = THOUGHT_DURATION_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
@@ -3626,7 +3904,7 @@ internal fun parseMarkdownBlocksKotlin(
             }
 
             // 0. Inline Agent Tool Call Marker <!-- tool_call:ID --> or <tool_call>
-            val toolMarkerMatch = TOOL_MARKER_REGEX.find(line)
+            val toolMarkerMatch = if (line.contains("tool_call")) TOOL_MARKER_REGEX.find(line) else null
             if (toolMarkerMatch != null) {
                 val toolId = toolMarkerMatch.groupValues[1]
                 // the ids of the cards placed so far (only new blocks are looked at: the list only grows here)
@@ -3651,7 +3929,7 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            val unifiedToolMatch = UNIFIED_TOOL_REGEX.find(line)
+            val unifiedToolMatch = if (line.contains("<tool_call", ignoreCase = true)) UNIFIED_TOOL_REGEX.find(line) else null
             if (unifiedToolMatch != null) {
                 val name = unifiedToolMatch.groupValues[1].trim().lowercase()
                 val payload = unifiedToolMatch.groupValues[2].trim()
@@ -3667,7 +3945,7 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            val choiceMatch = CHOICE_REGEX.find(line)
+            val choiceMatch = if (line.contains("ask_choices") || line.contains("user_choice")) CHOICE_REGEX.find(line) else null
             if (choiceMatch != null) {
                 val json = choiceMatch.groupValues[2].trim()
                 val matchedTool = toolCalls.find { it.command == json && (it.name == "ask_choices" || it.name == "user_choice") }
@@ -3677,7 +3955,7 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            val execCmdMatch = EXEC_CMD_REGEX.find(line)
+            val execCmdMatch = if (line.contains("execute_command")) EXEC_CMD_REGEX.find(line) else null
             if (execCmdMatch != null) {
                 val cmd = execCmdMatch.groupValues[1].trim()
                 val matchedTool = toolCalls.find { it.command == cmd } ?: ai.antigem.domain.model.ToolCall(command = cmd, status = "RUNNING")
@@ -3686,7 +3964,7 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            val webSearchMatch = WEB_SEARCH_REGEX.find(line)
+            val webSearchMatch = if (line.contains("web_search")) WEB_SEARCH_REGEX.find(line) else null
             if (webSearchMatch != null) {
                 val query = webSearchMatch.groupValues[1].trim()
                 val matchedTool = toolCalls.find { it.command == query && it.name == "web_search" } ?: ai.antigem.domain.model.ToolCall(name = "web_search", command = query, status = "RUNNING")
@@ -3695,7 +3973,7 @@ internal fun parseMarkdownBlocksKotlin(
                 continue
             }
 
-            val readUrlMatch = READ_URL_REGEX.find(line)
+            val readUrlMatch = if (line.contains("read_url")) READ_URL_REGEX.find(line) else null
             if (readUrlMatch != null) {
                 val url = readUrlMatch.groupValues[1].trim()
                 val matchedTool = toolCalls.find { it.command == url && it.name == "read_url" } ?: ai.antigem.domain.model.ToolCall(name = "read_url", command = url, status = "RUNNING")
@@ -3810,7 +4088,7 @@ internal fun parseMarkdownBlocksKotlin(
         }
 
         // 4. <details> and <summary> Collapsible Sections (nested ones stay in the body; see parseDetailsAt)
-        if (DETAILS_OPEN_TAG.containsMatchIn(line)) {
+        if (line.contains("<details", ignoreCase = true) && DETAILS_OPEN_TAG.containsMatchIn(line)) {
             val details = parseDetailsAt(lines, i)
             result.add(details.block)
             i = details.next
@@ -3839,7 +4117,7 @@ internal fun parseMarkdownBlocksKotlin(
         }
 
         // 5a. Linked Markdown Images: [![alt](imgUrl)](linkUrl)
-        val linkedImageMatch = LINKED_IMAGE_LINE_REGEX.find(line)
+        val linkedImageMatch = if (line.contains("![")) LINKED_IMAGE_LINE_REGEX.find(line) else null
         if (linkedImageMatch != null) {
             val alt = linkedImageMatch.groupValues[1]
             val imgUrl = linkedImageMatch.groupValues[2]
@@ -3863,7 +4141,7 @@ internal fun parseMarkdownBlocksKotlin(
 
         // 5a-2. Video files: ![alt](path.mp4) plays; a link [alt](path.mp4) stays a link (models often write both).
         // .m3u8 = an HLS stream (e.g. a ClipPolish preview that plays while it renders); Android's player streams it.
-        val videoMatch = VIDEO_LINE_REGEX.find(line)
+        val videoMatch = if (line.contains("![")) VIDEO_LINE_REGEX.find(line) else null
         if (videoMatch != null) {
             result.add(MarkdownBlock.Video(alt = videoMatch.groupValues[1], url = videoMatch.groupValues[2]))
             i++
@@ -3871,7 +4149,7 @@ internal fun parseMarkdownBlocksKotlin(
         }
 
         // 5b. Standalone Markdown Images: ![alt](url)
-        val imageMatch = IMAGE_URL_LINE_REGEX.find(line)
+        val imageMatch = if (line.contains("![")) IMAGE_URL_LINE_REGEX.find(line) else null
         if (imageMatch != null) {
             val alt = imageMatch.groupValues[1]
             val url = imageMatch.groupValues[2]
@@ -3894,7 +4172,7 @@ internal fun parseMarkdownBlocksKotlin(
 
         // 5b. Standalone image markdown with a plain path: ![alt](path.jpg). A link [alt](path.jpg) stays a link: models
         // often write the image and a link to the same file, which would show the picture twice
-        val linkImgMatch = IMAGE_PATH_LINE_REGEX.find(line)
+        val linkImgMatch = if (line.contains("![")) IMAGE_PATH_LINE_REGEX.find(line) else null
         if (linkImgMatch != null) {
             val alt = linkImgMatch.groupValues[1]
             val url = linkImgMatch.groupValues[2]
@@ -3914,14 +4192,15 @@ internal fun parseMarkdownBlocksKotlin(
         }
 
         // 7. Headers: # to ######
-        val headerMatch = HEADER_LINE_REGEX.find(line.trimStart())
+        val startTrimmed = line.trimStart()
+        val headerMatch = if (startTrimmed.startsWith("#")) HEADER_LINE_REGEX.find(startTrimmed) else null
         if (headerMatch != null) {
             val level = headerMatch.groupValues[1].length
             val title = headerMatch.groupValues[2].trim()
             result.add(MarkdownBlock.Header(level, title))
         }
         // 8. Task List: - [ ] or - [x]
-        else if (line.trimStart().matches(TASK_LINE_REGEX)) {
+        else if (line.contains('[') && line.trimStart().matches(TASK_LINE_REGEX)) {
             val taskMatch = TASK_PARTS_REGEX.find(line.trimStart())
             if (taskMatch != null) {
                 val isChecked = taskMatch.groupValues[1].trim().lowercase() == "x"
@@ -3971,7 +4250,7 @@ internal fun parseMarkdownBlocksKotlin(
             continue
         }
         // 9b. Standalone Alert Callout: [!NOTE], [!TIP], etc. without >
-        else if (line.trimStart().matches(ALERT_LINE_REGEX)) {
+        else if (line.trimStart().startsWith("[!") && line.trimStart().matches(ALERT_LINE_REGEX)) {
             val alertMatch = ALERT_TAG_REGEX.find(line.trimStart())
             if (alertMatch != null) {
                 val tag = alertMatch.groupValues[1].uppercase()
@@ -4002,7 +4281,7 @@ internal fun parseMarkdownBlocksKotlin(
             result.add(MarkdownBlock.HorizontalRule)
         }
         // 11. Numbered Lists: 1. , 2. 
-        else if (line.trimStart().matches(NUMBERED_LINE_REGEX)) {
+        else if (line.trimStart().firstOrNull()?.isDigit() == true && line.trimStart().matches(NUMBERED_LINE_REGEX)) {
             val match = NUMBERED_PARTS_REGEX.find(line.trimStart())
             if (match != null) {
                 val num = match.groupValues[1]

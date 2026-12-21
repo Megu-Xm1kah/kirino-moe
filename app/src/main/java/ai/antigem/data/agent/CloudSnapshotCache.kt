@@ -74,6 +74,10 @@ object CloudSnapshotCache {
     // accessOrder = true: a read or a write moves the entry to the end, so the eldest is the LRU one
     private val entries = object : LinkedHashMap<String, Snapshot>(16, 0.75f, true) {}
 
+    // the totals of what entries holds, kept as entries come and go: trim() and totalBytes() never rescan them
+    private var messagesTotal = 0
+    private var bytesTotal = 0L
+
     /** The cache key of one conversation on one harness of one box. */
     fun key(boxKey: String, harness: String, conversationId: String): String =
         "$boxKey|${harness.lowercase()}|$conversationId"
@@ -90,11 +94,14 @@ object CloudSnapshotCache {
     @Synchronized
     fun put(key: String, messages: List<ChatMessage>): Boolean {
         if (key.isBlank() || messages.isEmpty()) return false
+        val old = entries[key]
+        // the very list, or the same content: nothing to replace (the deep compare only runs when it can differ)
+        if (old != null && (old.messages === messages || old.messages == messages)) return false
         val bytes = estimatedBytes(messages)
         if (bytes > MAX_SNAPSHOT_BYTES) return false
-        val old = entries[key]
-        if (old != null && old.messages == messages) return false
         entries[key] = Snapshot(messages, System.currentTimeMillis(), bytes)
+        messagesTotal += messages.size - (old?.messages?.size ?: 0)
+        bytesTotal += bytes - (old?.bytes ?: 0L)
         trim()
         return true
     }
@@ -113,17 +120,34 @@ object CloudSnapshotCache {
 
     /** Drops one conversation's snapshot (deleted, or the server says it is empty). */
     @Synchronized
-    fun invalidate(key: String): Boolean = entries.remove(key) != null
+    fun invalidate(key: String): Boolean {
+        val old = entries.remove(key) ?: return false
+        messagesTotal -= old.messages.size
+        bytesTotal -= old.bytes
+        return true
+    }
 
     /** Drops every snapshot of [boxKey] (its chats changed host), leaving other boxes' alone. */
     @Synchronized
     fun clearBox(boxKey: String) {
-        entries.keys.removeAll { it.startsWith("$boxKey|") }
+        val prefix = "$boxKey|"
+        val it = entries.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (!entry.key.startsWith(prefix)) continue
+            messagesTotal -= entry.value.messages.size
+            bytesTotal -= entry.value.bytes
+            it.remove()
+        }
     }
 
     /** Drops every snapshot. */
     @Synchronized
-    fun clear() = entries.clear()
+    fun clear() {
+        entries.clear()
+        messagesTotal = 0
+        bytesTotal = 0L
+    }
 
     /** How many conversations are cached (diagnostics and tests). */
     @Synchronized
@@ -131,18 +155,18 @@ object CloudSnapshotCache {
 
     /** The estimated bytes cached in total (diagnostics and tests). */
     @Synchronized
-    fun totalBytes(): Int = entries.values.sumOf { it.bytes }
+    fun totalBytes(): Int = bytesTotal.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     /** Drops the least recently used entries until every cap holds. */
     private fun trim() {
         val it = entries.entries.iterator()
-        while (it.hasNext() && (entries.size > MAX_CONVERSATIONS || totalMessages() > MAX_MESSAGES || totalBytes() > MAX_BYTES)) {
-            it.next()
+        while (it.hasNext() && (entries.size > MAX_CONVERSATIONS || messagesTotal > MAX_MESSAGES || bytesTotal > MAX_BYTES)) {
+            val entry = it.next()
+            messagesTotal -= entry.value.messages.size
+            bytesTotal -= entry.value.bytes
             it.remove()
         }
     }
-
-    private fun totalMessages(): Int = entries.values.sumOf { it.messages.size }
 
     /** UTF-16 estimate (2 bytes per char) of the text one snapshot retains. */
     internal fun estimatedBytes(messages: List<ChatMessage>): Int {

@@ -1215,11 +1215,13 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 val name = o.str("name")?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "image_${i + 1}"
                 val id = safeId("${idBase}_img_$i")
                 when {
-                    uri.startsWith("data:") && uri.contains(";base64,") -> ai.antigem.data.media.InlineMediaStore.stored(
-                        ai.antigem.domain.model.ChatAttachment(
-                            id = id, name = name, path = "", isImage = true, mimeType = mime, base64 = uri.substringAfter(";base64,")
+                    uri.startsWith("data:") && uri.contains(";base64,") -> memoImage(o, id) {
+                        ai.antigem.data.media.InlineMediaStore.stored(
+                            ai.antigem.domain.model.ChatAttachment(
+                                id = id, name = name, path = "", isImage = true, mimeType = mime, base64 = uri.substringAfter(";base64,")
+                            )
                         )
-                    )
+                    }
                     uri.startsWith("file://") || uri.startsWith("http://") || uri.startsWith("https://") ->
                         ai.antigem.domain.model.ChatAttachment(id = id, name = name, path = "", isImage = true, mimeType = mime, localUri = uri)
                     uri.startsWith("/") ->
@@ -1227,6 +1229,24 @@ class OpenCodeTranscript(var sessionId: String = "") {
                     else -> null
                 }
             }
+
+        /**
+         * The attachment made for a content item, kept: a message applied again hands the same JSON objects, and
+         * cutting the base64 payload out of its uri again would copy the whole picture per update.
+         */
+        private val imageMemo = java.util.IdentityHashMap<JsonObject, ai.antigem.domain.model.ChatAttachment>()
+
+        private fun memoImage(item: JsonObject, id: String, make: () -> ai.antigem.domain.model.ChatAttachment?): ai.antigem.domain.model.ChatAttachment? {
+            synchronized(imageMemo) {
+                imageMemo[item]?.let { if (it.id == id) return it }
+            }
+            val made = make() ?: return null
+            synchronized(imageMemo) {
+                if (imageMemo.size >= 32) imageMemo.clear()
+                imageMemo[item] = made
+            }
+            return made
+        }
 
         /** What the card shows of a tool's metadata (see [ToolMeta]); null when there is nothing. */
         fun toolMetaOf(md: JsonObject?): ToolMeta? {

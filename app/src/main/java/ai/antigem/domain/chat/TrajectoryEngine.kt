@@ -816,30 +816,44 @@ class TrajectoryEngine(
      * Only considers completed PLANNER_RESPONSE steps with valid modelUsage.
      */
     private fun computeTokenUsage(steps: Iterable<Step>): TokenUsage? {
-        val allStepsList = steps.toList()
-        val plannerSteps = allStepsList.filter {
-            it.type == CortexStepType.CORTEX_STEP_TYPE_PLANNER_RESPONSE &&
-            it.status == CortexStepStatus.CORTEX_STEP_STATUS_DONE &&
-            it.metadata?.model_usage != null
+        // one pass over the steps: this runs for the running turn on every frame
+        var plannerCount = 0
+        var outputTokens = 0
+        var promptTokens = 0
+        var cachedTokens = 0
+        var reasoningTokens = 0
+        var minStart = Long.MAX_VALUE
+        var maxEnd = Long.MIN_VALUE
+        val apiCalls = mutableListOf<ai.antigem.domain.model.ApiCallUsage>()
+        for (step in steps) {
+            val meta = step.metadata
+            if (meta != null) {
+                (parseTimestampToMillis(meta.created_at) ?: parseTimestampToMillis(meta.started_at))
+                    ?.let { if (it < minStart) minStart = it }
+                (parseTimestampToMillis(meta.completed_at) ?: parseTimestampToMillis(meta.finished_generating_at))
+                    ?.let { if (it > maxEnd) maxEnd = it }
+            }
+            val u = meta?.model_usage
+            if (step.type != CortexStepType.CORTEX_STEP_TYPE_PLANNER_RESPONSE ||
+                step.status != CortexStepStatus.CORTEX_STEP_STATUS_DONE || u == null
+            ) continue
+            plannerCount++
+            outputTokens += u.output_tokens.toInt()
+            // the last planner step's prompt is the one the reply was made from
+            promptTokens = u.input_tokens.toInt()
+            cachedTokens += u.cache_read_tokens.toInt()
+            reasoningTokens += u.thinking_output_tokens.toInt()
+            apiCalls.add(ai.antigem.domain.model.ApiCallUsage(
+                input = u.input_tokens.toInt(),
+                output = u.output_tokens.toInt(),
+                cacheRead = u.cache_read_tokens.toInt(),
+                cacheWrite = u.cache_write_tokens.toInt(),
+                requestId = u.response_id.takeIf { id -> id.isNotBlank() }
+            ))
         }
+        val durationMs = if (minStart != Long.MAX_VALUE && maxEnd != Long.MIN_VALUE && maxEnd >= minStart) maxEnd - minStart else 0L
 
-        val startTimes = allStepsList.mapNotNull {
-            parseTimestampToMillis(it.metadata?.created_at) ?: parseTimestampToMillis(it.metadata?.started_at)
-        }
-        val endTimes = allStepsList.mapNotNull {
-            parseTimestampToMillis(it.metadata?.completed_at) ?: parseTimestampToMillis(it.metadata?.finished_generating_at)
-        }
-        val durationMs = if (startTimes.isNotEmpty() && endTimes.isNotEmpty()) {
-            val start = startTimes.minOrNull() ?: 0L
-            val end = endTimes.maxOrNull() ?: 0L
-            if (end >= start) end - start else 0L
-        } else 0L
-
-        if (plannerSteps.isEmpty() && durationMs == 0L) return null
-
-        val outputTokens = plannerSteps.sumOf { (it.metadata?.model_usage?.output_tokens ?: 0L).toInt() }
-        val promptTokens = (plannerSteps.lastOrNull()?.metadata?.model_usage?.input_tokens ?: 0L).toInt()
-        val cachedTokens = plannerSteps.sumOf { (it.metadata?.model_usage?.cache_read_tokens ?: 0L).toInt() }
+        if (plannerCount == 0 && durationMs == 0L) return null
 
         if (outputTokens == 0 && promptTokens == 0 && cachedTokens == 0 && durationMs == 0L) return null
 
@@ -849,17 +863,9 @@ class TrajectoryEngine(
             cachedTokens = cachedTokens,
             totalTokens = promptTokens + outputTokens,
             durationMs = durationMs,
-            reasoningTokens = plannerSteps.sumOf { (it.metadata?.model_usage?.thinking_output_tokens ?: 0L).toInt() },
+            reasoningTokens = reasoningTokens,
             // what each model call of the reply used, when it took more than one (a reply that ran tools)
-            apiCalls = plannerSteps.takeIf { it.size > 1 }?.mapNotNull { it.metadata?.model_usage }?.map { u ->
-                ai.antigem.domain.model.ApiCallUsage(
-                    input = u.input_tokens.toInt(),
-                    output = u.output_tokens.toInt(),
-                    cacheRead = u.cache_read_tokens.toInt(),
-                    cacheWrite = u.cache_write_tokens.toInt(),
-                    requestId = u.response_id.takeIf { id -> id.isNotBlank() }
-                )
-            }.orEmpty()
+            apiCalls = if (plannerCount > 1) apiCalls else emptyList()
         )
     }
 
@@ -869,22 +875,24 @@ class TrajectoryEngine(
     private fun finalizeActiveTurn() {
         if (activeStepsMap.isEmpty()) return
 
+        val sortedActive = activeStepsMap.toSortedMap()
         val blocks = mutableListOf<TurnBlock>()
-        for ((stepIndex, step) in activeStepsMap.toSortedMap()) {
+        for ((stepIndex, step) in sortedActive) {
             extractStepBlocks(step, stepIndex, isStreaming = false, blocks = blocks)
         }
 
         if (blocks.isNotEmpty()) {
             val turnId = "${conversationId}_$activeTurnStartStep"
-            val tokenUsage = computeTokenUsage(activeStepsMap.values)
+            val tokenUsage = computeTokenUsage(sortedActive.values)
             val existingIndex = completedTurns.indexOfLast { it is ChatTurn.Assistant && it.turnId == turnId }
             if (existingIndex >= 0) {
                 val existingTurn = completedTurns[existingIndex] as ChatTurn.Assistant
-                val mergedBlocks = (existingTurn.blocks.filterNot { eb -> blocks.any { it.stepIndex == eb.stepIndex } } + blocks)
+                val blockStepIndices = blocks.mapTo(HashSet(blocks.size)) { it.stepIndex }
+                val mergedBlocks = (existingTurn.blocks.filterNot { it.stepIndex in blockStepIndices } + blocks)
                     .sortedBy { it.stepIndex }
-                completedTurns[existingIndex] = existingTurn.copy(blocks = mergedBlocks, isStreaming = false, tokenUsage = tokenUsage ?: existingTurn.tokenUsage, modelId = turnModel(activeStepsMap.values) ?: existingTurn.modelId, createdAt = existingTurn.createdAt ?: turnTime(activeStepsMap.toSortedMap().values))
+                completedTurns[existingIndex] = existingTurn.copy(blocks = mergedBlocks, isStreaming = false, tokenUsage = tokenUsage ?: existingTurn.tokenUsage, modelId = turnModel(sortedActive.values) ?: existingTurn.modelId, createdAt = existingTurn.createdAt ?: turnTime(sortedActive.values))
             } else {
-                completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = blocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(activeStepsMap.values), createdAt = turnTime(activeStepsMap.toSortedMap().values)))
+                completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = blocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(sortedActive.values), createdAt = turnTime(sortedActive.values)))
             }
         }
 
@@ -977,8 +985,10 @@ class TrajectoryEngine(
         var waitingFound = false
         val lastBlocks = stepBlocksCache
         val nextBlocks = java.util.IdentityHashMap<Step, StepBlocks>(activeStepsMap.size * 2)
+        // sorted once: the loop, the reply's time and its merge below all read the same order
+        val sortedActive = activeStepsMap.toSortedMap()
 
-        for ((stepIndex, step) in activeStepsMap.toSortedMap()) {
+        for ((stepIndex, step) in sortedActive) {
             val isStepRunning = step.status == CortexStepStatus.CORTEX_STEP_STATUS_RUNNING ||
                     step.status == CortexStepStatus.CORTEX_STEP_STATUS_PENDING ||
                     step.status == CortexStepStatus.CORTEX_STEP_STATUS_GENERATING ||
@@ -1016,21 +1026,23 @@ class TrajectoryEngine(
 
         val finalBlocks = if (existingAssistantIdx >= 0) {
             val existingTurn = baseTurns[existingAssistantIdx] as ChatTurn.Assistant
-            (existingTurn.blocks.filterNot { eb -> activeBlocks.any { it.stepIndex == eb.stepIndex } } + activeBlocks)
+            // the steps the active turn shows now replace their old blocks: a set, not a scan per block
+            val activeStepIndices = activeBlocks.mapTo(HashSet(activeBlocks.size)) { it.stepIndex }
+            (existingTurn.blocks.filterNot { it.stepIndex in activeStepIndices } + activeBlocks)
                 .sortedBy { it.stepIndex }
         } else {
             activeBlocks.toList()
         }
 
-        val activeTokenUsage = computeTokenUsage(activeStepsMap.values)
+        val activeTokenUsage = computeTokenUsage(sortedActive.values)
         return if (finalBlocks.isNotEmpty() || (isRunning && !isWaitingInteraction)) {
             val activeTurn = ChatTurn.Assistant(
                 turnId = turnId,
                 blocks = finalBlocks,
                 isStreaming = isRunning && !isWaitingInteraction,
                 tokenUsage = activeTokenUsage,
-                modelId = turnModel(activeStepsMap.values),
-                createdAt = turnTime(activeStepsMap.toSortedMap().values)
+                modelId = turnModel(sortedActive.values),
+                createdAt = turnTime(sortedActive.values)
             )
             if (existingAssistantIdx >= 0) {
                 baseTurns.toMutableList().apply {

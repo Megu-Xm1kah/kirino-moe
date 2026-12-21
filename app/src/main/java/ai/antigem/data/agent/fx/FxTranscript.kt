@@ -37,6 +37,14 @@ class FxTranscript(var conversationId: String = "") {
         val pending = StringBuilder()
         var sawDiagnostic = false
         var diagnosticsDone = false
+
+        // the message made last time (see toMessage): made again only after a change touched this entry
+        var version = 0
+        var cached: ChatMessage? = null
+        var cachedVersion = -1
+        fun touch() {
+            version++
+        }
     }
 
     private val entries = ArrayList<Entry>()
@@ -49,7 +57,10 @@ class FxTranscript(var conversationId: String = "") {
 
     /** The chat got its ACP id (a fresh chat's first message): the messages follow it. */
     fun retag(conversationId: String) {
+        if (this.conversationId == conversationId) return
         this.conversationId = conversationId
+        // every message carries the conversation id: the ones made before it are stale
+        entries.forEach { it.touch() }
     }
 
     /** Nothing is streaming any more (the turn ended, was stopped or the connection closed). */
@@ -57,6 +68,7 @@ class FxTranscript(var conversationId: String = "") {
         entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
             flushPending(it)
             it.streaming = false
+            it.touch()
         }
     }
 
@@ -66,10 +78,12 @@ class FxTranscript(var conversationId: String = "") {
         entry.text.append(text)
         entry.attachments.addAll(attachments)
         entry.streaming = false
+        entry.touch()
         // a reply that follows is a new message
         entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
             flushPending(it)
             it.streaming = false
+            it.touch()
         }
         entries.add(entry)
     }
@@ -81,6 +95,7 @@ class FxTranscript(var conversationId: String = "") {
             entries.lastOrNull { e -> e.role == MessageRole.ASSISTANT }?.let { prev ->
                 flushPending(prev)
                 prev.streaming = false
+                prev.touch()
             }
             entries.add(it)
         }
@@ -106,6 +121,7 @@ class FxTranscript(var conversationId: String = "") {
             "text" -> entry.thought.append(content.str("text").orEmpty())
             else -> content.str("text")?.let { entry.thought.append(it) }
         }
+        entry.touch()
     }
 
     /** `tool_call`: a new card (or the same id sent again with more fields). */
@@ -113,6 +129,7 @@ class FxTranscript(var conversationId: String = "") {
         val entry = assistant()
         val id = update.str("toolCallId") ?: "fxt_" + UUID.randomUUID()
         entry.tools[id] = mergeTool(entry.tools[id], update)
+        entry.touch()
         entry.marker(id)
     }
 
@@ -122,11 +139,13 @@ class FxTranscript(var conversationId: String = "") {
         for (entry in entries) {
             val existing = entry.tools[id] ?: continue
             entry.tools[id] = mergeTool(existing, update)
+            entry.touch()
             return
         }
         // an update for a call whose tool_call was not shown (an old history page): keep it as its own card
         val entry = assistant()
         entry.tools[id] = mergeTool(null, update)
+        entry.touch()
         entry.marker(id)
     }
 
@@ -140,6 +159,7 @@ class FxTranscript(var conversationId: String = "") {
         val entry = assistant()
         entry.tools["plan"] = ToolCall(id = "plan", name = "plan", toolType = ToolType.UNKNOWN,
             command = "Plan", status = "SUCCESS", output = lines.joinToString("\n"))
+        entry.touch()
         entry.marker("plan")
     }
 
@@ -174,6 +194,7 @@ class FxTranscript(var conversationId: String = "") {
             questionnaire = questionnaire,
             filePath = filePath
         )
+        entry.touch()
         entry.marker(cardId)
         return cardId
     }
@@ -191,6 +212,7 @@ class FxTranscript(var conversationId: String = "") {
                 output = quoted,
                 permission = if (allowed) "Allowed" else "Declined"
             )
+            entry.touch()
             return
         }
     }
@@ -200,6 +222,7 @@ class FxTranscript(var conversationId: String = "") {
         entries.lastOrNull { it.role == MessageRole.ASSISTANT }?.let {
             flushPending(it)
             it.streaming = false
+            it.touch()
         }
         val entry = Entry("fxe_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis(), local = true)
         entry.text.append(title)
@@ -208,6 +231,7 @@ class FxTranscript(var conversationId: String = "") {
             entry.text.append(detail)
         }
         entry.streaming = false
+        entry.touch()
         entries.add(entry)
     }
 
@@ -240,6 +264,7 @@ class FxTranscript(var conversationId: String = "") {
             for (call in message.toolCalls) entry.tools[call.id] = call
             entry.attachments.addAll(message.attachments)
             entry.streaming = false
+            entry.touch()
         }
     }
 
@@ -257,17 +282,23 @@ class FxTranscript(var conversationId: String = "") {
 
     fun toChatMessages(): List<ChatMessage> = entries.map { toMessage(it) }
 
-    private fun toMessage(entry: Entry) = ChatMessage(
-        id = entry.id,
-        conversationId = conversationId,
-        role = entry.role,
-        content = entry.text.toString() + entry.pending,
-        thoughtText = entry.thought.toString().takeIf { it.isNotBlank() },
-        toolCalls = entry.tools.values.toList(),
-        isStreaming = entry.streaming && entry.role == MessageRole.ASSISTANT,
-        attachments = entry.attachments.toList(),
-        createdAt = entry.at
-    )
+    private fun toMessage(entry: Entry): ChatMessage {
+        entry.cached?.let { if (entry.cachedVersion == entry.version) return it }
+        val message = ChatMessage(
+            id = entry.id,
+            conversationId = conversationId,
+            role = entry.role,
+            content = entry.text.toString() + entry.pending,
+            thoughtText = entry.thought.toString().takeIf { it.isNotBlank() },
+            toolCalls = entry.tools.values.toList(),
+            isStreaming = entry.streaming && entry.role == MessageRole.ASSISTANT,
+            attachments = entry.attachments.toList(),
+            createdAt = entry.at
+        )
+        entry.cached = message
+        entry.cachedVersion = entry.version
+        return message
+    }
 
     private fun assistant(): Entry = entries.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT && it.streaming }
         ?: Entry("fxa_" + UUID.randomUUID(), MessageRole.ASSISTANT, System.currentTimeMillis()).also { entries.add(it) }
@@ -280,6 +311,7 @@ class FxTranscript(var conversationId: String = "") {
         if (text.contains(tag)) return
         if (text.isNotEmpty() && !text.endsWith("\n")) text.append('\n')
         text.append(tag).append('\n')
+        touch()
     }
 
     private fun appendContent(entry: Entry, content: JsonObject?) {
@@ -294,6 +326,7 @@ class FxTranscript(var conversationId: String = "") {
             }
             else -> content.str("text")?.let { entry.text.append(it) }
         }
+        entry.touch()
     }
 
     /**
@@ -305,6 +338,7 @@ class FxTranscript(var conversationId: String = "") {
     private fun appendAgentText(entry: Entry, chunk: String) {
         if (entry.diagnosticsDone) {
             entry.text.append(chunk)
+            entry.touch()
             return
         }
         entry.pending.append(chunk)
@@ -333,6 +367,7 @@ class FxTranscript(var conversationId: String = "") {
             entry.text.append(entry.pending)
             entry.pending.clear()
         }
+        entry.touch()
     }
 
     /** Ends the interception: what is still held goes to the thought block if it is a notice, else the reply. */
@@ -350,6 +385,7 @@ class FxTranscript(var conversationId: String = "") {
             entry.text.append(rest)
         }
         entry.diagnosticsDone = true
+        entry.touch()
     }
 
     /**

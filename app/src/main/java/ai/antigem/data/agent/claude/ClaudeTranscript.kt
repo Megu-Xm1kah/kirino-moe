@@ -100,8 +100,30 @@ class ClaudeTranscript {
     }
 
     private sealed class Part {
-        class Thinking(val text: StringBuilder = StringBuilder(), var streaming: Boolean = false) : Part()
-        class Text(val text: StringBuilder = StringBuilder()) : Part()
+        class Thinking(val text: StringBuilder = StringBuilder(), var streaming: Boolean = false) : Part() {
+            private var trimmedCache: String? = null
+            private var trimmedLength = -1
+            /** [text] trimmed, made again only when more text arrived (the reply is remade on every token). */
+            fun trimmed(): String {
+                if (trimmedCache == null || trimmedLength != text.length) {
+                    trimmedCache = text.toString().trim()
+                    trimmedLength = text.length
+                }
+                return trimmedCache!!
+            }
+        }
+        class Text(val text: StringBuilder = StringBuilder()) : Part() {
+            private var trimmedCache: String? = null
+            private var trimmedLength = -1
+            /** [text] trimmed, made again only when more text arrived (the reply is remade on every token). */
+            fun trimmed(): String {
+                if (trimmedCache == null || trimmedLength != text.length) {
+                    trimmedCache = text.toString().trim()
+                    trimmedLength = text.length
+                }
+                return trimmedCache!!
+            }
+        }
         class Tool(val toolUseId: String) : Part()
         class Error(val title: String, val message: String) : Part()
     }
@@ -903,14 +925,14 @@ class ClaudeTranscript {
         for (part in turn.parts) {
             when (part) {
                 is Part.Thinking -> {
-                    val t = part.text.toString().trim()
+                    val t = part.trimmed()
                     if (t.isNotBlank()) {
                         val tag = if (part.streaming && turn.isStreaming) ":streaming" else ""
                         contentParts.add("<!-- thought$tag -->\n$t\n<!-- /thought -->")
                         thoughts.add(t)
                     }
                 }
-                is Part.Text -> part.text.toString().trim().takeIf { it.isNotBlank() }?.let { contentParts.add(it) }
+                is Part.Text -> part.trimmed().takeIf { it.isNotBlank() }?.let { contentParts.add(it) }
                 is Part.Tool -> {
                     val tool = tools[part.toolUseId] ?: continue
                     if (tool.name in HIDDEN_TOOLS) continue
