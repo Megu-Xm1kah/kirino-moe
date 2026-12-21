@@ -177,9 +177,13 @@ func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([
 				Next string `json:"next"`
 			} `json:"cursor"`
 		}
-		path := "/api/session/" + url.PathEscape(id) + "/message?limit=" + strconv.Itoa(pageSize) + "&order=desc"
+		// The cursor already carries the order: the API rejects "cursor cannot be combined with order",
+		// so order is only sent for the first page.
+		path := "/api/session/" + url.PathEscape(id) + "/message?limit=" + strconv.Itoa(pageSize)
 		if cursor != "" {
 			path += "&cursor=" + url.QueryEscape(cursor)
+		} else {
+			path += "&order=desc"
 		}
 		if err := c.m.Call(ctx, http.MethodGet, path, nil, &res); err != nil {
 			return nil, err
@@ -195,6 +199,11 @@ func (c *Cloud) Messages(ctx context.Context, id string, limit, maxChars int) ([
 		out = out[len(out)-limit:]
 	}
 	return out, nil
+}
+
+// Stop interrupts the session's running turn (the same call the app's stop button makes).
+func (c *Cloud) Stop(ctx context.Context, id string) error {
+	return c.m.Call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(id)+"/interrupt", nil, nil)
 }
 
 // Model switches a session's model and optional reasoning effort (OpenCode calls the effort a variant).
