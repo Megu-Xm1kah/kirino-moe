@@ -234,7 +234,10 @@ func TestToolsList(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &out); err != nil {
 		t.Fatalf("decode tools: %v", err)
 	}
-	want := []string{"cloud_chat_list", "cloud_chat_new", "cloud_chat_prompt", "cloud_chat_status", "cloud_chat_messages", "cloud_chat_model"}
+	want := []string{
+		"cloud_chat_list", "cloud_chat_new", "cloud_chat_prompt", "cloud_chat_status", "cloud_chat_messages", "cloud_chat_model",
+		"cloud_chat_stop", "cloud_chat_children", "cloud_inbox_list", "cloud_inbox_read", "cloud_inbox_ack",
+	}
 	if len(out.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d: %+v", len(out.Tools), len(want), out.Tools)
 	}
@@ -418,6 +421,11 @@ func TestToolDispatchInvalidParams(t *testing.T) {
 		{"cloud_chat_prompt", map[string]interface{}{"id": 5, "agent": "opencode", "text": "hi"}, "invalid params"},
 		{"cloud_chat_messages", map[string]interface{}{"id": "x", "agent": "opencode", "limit": "many"}, "invalid params"},
 		{"cloud_chat_model", map[string]interface{}{"id": "x", "agent": "opencode"}, "missing required argument: model"},
+		{"cloud_chat_stop", map[string]interface{}{"id": "x"}, "missing required argument: agent"},
+		{"cloud_chat_children", nil, "missing required argument: id"},
+		{"cloud_inbox_read", map[string]interface{}{}, "missing required argument: id"},
+		{"cloud_inbox_ack", map[string]interface{}{}, "missing required argument: ids"},
+		{"cloud_inbox_ack", map[string]interface{}{"ids": "cb_1"}, "invalid params"},
 	}
 	for _, c := range cases {
 		resp := callToolResponse(t, s, c.name, c.args)
@@ -1192,5 +1200,426 @@ func TestConcurrentToolCalls(t *testing.T) {
 	}
 	if got := atomic.LoadInt64(&calls); got != n {
 		t.Fatalf("status calls = %d, want %d", got, n)
+	}
+}
+
+// fakeIndex is a ChatIndex for tool tests: a record map, a fixed children
+// listing and every upsert recorded.
+type fakeIndex struct {
+	mu        sync.Mutex
+	records   map[string]ChatRecord
+	children  map[string][]ChatRecord
+	upserts   []ChatRecord
+	upsertErr error
+}
+
+func newFakeIndex() *fakeIndex {
+	return &fakeIndex{records: map[string]ChatRecord{}, children: map[string][]ChatRecord{}}
+}
+
+func (f *fakeIndex) Upsert(rec ChatRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.upsertErr != nil {
+		return f.upsertErr
+	}
+	f.records[rec.ID] = rec
+	f.upserts = append(f.upserts, rec)
+	return nil
+}
+
+func (f *fakeIndex) Get(id string) (ChatRecord, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec, ok := f.records[id]
+	return rec, ok
+}
+
+func (f *fakeIndex) List() []ChatRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]ChatRecord, 0, len(f.records))
+	for _, rec := range f.records {
+		out = append(out, rec)
+	}
+	return out
+}
+
+func (f *fakeIndex) Children(parent string) []ChatRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.children[parent]
+}
+
+func (f *fakeIndex) Delete(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.records, id)
+	return nil
+}
+
+// inboxListCall records one List call's arguments.
+type inboxListCall struct {
+	parent       string
+	includeAcked bool
+}
+
+// fakeInbox is a MessageInbox for tool tests: entries in insertion order.
+type fakeInbox struct {
+	mu      sync.Mutex
+	entries []InboxEntry
+	lists   []inboxListCall
+	ackErr  error
+}
+
+func (f *fakeInbox) Add(entry InboxEntry) (InboxEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries = append(f.entries, entry)
+	return entry, nil
+}
+
+func (f *fakeInbox) List(parent string, includeAcked bool) []InboxEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lists = append(f.lists, inboxListCall{parent: parent, includeAcked: includeAcked})
+	var out []InboxEntry
+	for _, entry := range f.entries {
+		if parent != "" && entry.Parent != parent {
+			continue
+		}
+		if !includeAcked && entry.Acked {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func (f *fakeInbox) Unacked(parent string) []InboxEntry { return f.List(parent, false) }
+
+func (f *fakeInbox) Ack(ids []string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ackErr != nil {
+		return 0, f.ackErr
+	}
+	acked := 0
+	for _, id := range ids {
+		for i := range f.entries {
+			if f.entries[i].ID == id && !f.entries[i].Acked {
+				f.entries[i].Acked = true
+				acked++
+			}
+		}
+	}
+	return acked, nil
+}
+
+// stopperHarness is a fakeHarness that also implements Stopper.
+type stopperHarness struct {
+	*fakeHarness
+	stopFn func(ctx context.Context, id string) error
+}
+
+func (f *stopperHarness) Stop(ctx context.Context, id string) error {
+	if f.stopFn != nil {
+		return f.stopFn(ctx, id)
+	}
+	return nil
+}
+
+func TestAgentPropEnum(t *testing.T) {
+	enum, ok := agentProp()["enum"].([]string)
+	if !ok {
+		t.Fatal("agent enum is not []string")
+	}
+	want := []string{"opencode", "codex", "dsh", "agy", "claude", "fx"}
+	if len(enum) != len(want) {
+		t.Fatalf("enum = %v, want %v", enum, want)
+	}
+	for i := range want {
+		if enum[i] != want[i] {
+			t.Fatalf("enum = %v, want %v", enum, want)
+		}
+	}
+}
+
+func TestOrchestrationToolsWithoutStores(t *testing.T) {
+	s := NewServer(&fakeHarness{agent: "opencode"})
+
+	res := callTool(t, s, "cloud_chat_children", map[string]interface{}{"id": "p"})
+	if res.IsError {
+		t.Fatalf("children without index: %s", res.Content[0].Text)
+	}
+	if !strings.Contains(res.Content[0].Text, `"children":[]`) {
+		t.Fatalf("text = %s, want children:[]", res.Content[0].Text)
+	}
+
+	for _, c := range []struct {
+		name string
+		args interface{}
+	}{
+		{"cloud_inbox_list", nil},
+		{"cloud_inbox_read", map[string]interface{}{"id": "cb_1"}},
+		{"cloud_inbox_ack", map[string]interface{}{"ids": []string{"cb_1"}}},
+	} {
+		res := callTool(t, s, c.name, c.args)
+		if !res.IsError || res.Content[0].Text != "unsupported: orchestration store not configured" {
+			t.Errorf("%s = %+v, want the no-store tool error", c.name, res)
+		}
+	}
+
+	// Without an index, new keeps its plain behavior.
+	res = callTool(t, s, "cloud_chat_new", map[string]interface{}{"agent": "opencode"})
+	if res.IsError {
+		t.Fatalf("new without index: %s", res.Content[0].Text)
+	}
+}
+
+func TestChatStopTool(t *testing.T) {
+	var stoppedID string
+	h := &stopperHarness{
+		fakeHarness: &fakeHarness{
+			agent: "opencode",
+			statusFn: func(_ context.Context, id string) (Status, error) {
+				return Status{Session: Session{ID: id, Agent: "opencode"}, State: "idle"}, nil
+			},
+		},
+		stopFn: func(_ context.Context, id string) error {
+			stoppedID = id
+			return nil
+		},
+	}
+
+	res := callTool(t, NewServer(h), "cloud_chat_stop", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if res.IsError {
+		t.Fatalf("isError: %s", res.Content[0].Text)
+	}
+	var out struct {
+		ID      string `json:"id"`
+		Agent   string `json:"agent"`
+		Stopped bool   `json:"stopped"`
+		State   string `json:"state"`
+	}
+	toolJSON(t, res, &out)
+	if stoppedID != "x" || out.ID != "x" || out.Agent != "opencode" || !out.Stopped || out.State != "idle" {
+		t.Fatalf("stopped %q, result %+v", stoppedID, out)
+	}
+
+	// A harness without Stopper degrades with an explicit note, not an error.
+	res = callTool(t, NewServer(&fakeHarness{agent: "opencode"}), "cloud_chat_stop", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if res.IsError {
+		t.Fatalf("unsupported stop is an error: %s", res.Content[0].Text)
+	}
+	var unsupported struct {
+		Stopped bool   `json:"stopped"`
+		Note    string `json:"note"`
+	}
+	toolJSON(t, res, &unsupported)
+	if unsupported.Stopped || unsupported.Note != "unsupported: opencode cannot stop chats" {
+		t.Fatalf("result = %+v", unsupported)
+	}
+
+	// A Stop failure is a tool error.
+	failing := &stopperHarness{
+		fakeHarness: &fakeHarness{agent: "opencode"},
+		stopFn:      func(context.Context, string) error { return errors.New("cannot stop") },
+	}
+	res = callTool(t, NewServer(failing), "cloud_chat_stop", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "cannot stop") {
+		t.Fatalf("result = %+v, want the stop error", res)
+	}
+}
+
+func TestChatChildrenTool(t *testing.T) {
+	index := newFakeIndex()
+	index.children["p"] = []ChatRecord{
+		{ID: "c2", Agent: "codex", Parent: "p", UpdatedAt: 2},
+		{ID: "c1", Agent: "opencode", Parent: "p", UpdatedAt: 1},
+	}
+	s := NewServer()
+	s.SetOrchestration(index, nil)
+
+	var out struct {
+		Children []ChatRecord `json:"children"`
+	}
+	res := callTool(t, s, "cloud_chat_children", map[string]interface{}{"id": "p"})
+	toolJSON(t, res, &out)
+	if len(out.Children) != 2 || out.Children[0].ID != "c2" || out.Children[1].ID != "c1" {
+		t.Fatalf("children = %+v", out.Children)
+	}
+
+	res = callTool(t, s, "cloud_chat_children", map[string]interface{}{"id": "p", "agent": "opencode"})
+	toolJSON(t, res, &out)
+	if len(out.Children) != 1 || out.Children[0].ID != "c1" {
+		t.Fatalf("filtered children = %+v", out.Children)
+	}
+}
+
+func TestInboxTools(t *testing.T) {
+	inbox := &fakeInbox{entries: []InboxEntry{
+		{ID: "cb_1", ChatID: "c1", Parent: "p", Kind: "finished", Summary: "done", CreatedAt: 1},
+		{ID: "cb_2", ChatID: "c2", Parent: "q", Kind: "error", Summary: "boom", CreatedAt: 2, Acked: true},
+	}}
+	s := NewServer()
+	s.SetOrchestration(nil, inbox)
+
+	// list filters by parent and hides acked entries by default.
+	res := callTool(t, s, "cloud_inbox_list", map[string]interface{}{"parent": "p"})
+	var list struct {
+		Entries []InboxEntry `json:"entries"`
+	}
+	toolJSON(t, res, &list)
+	if len(list.Entries) != 1 || list.Entries[0].ID != "cb_1" {
+		t.Fatalf("entries = %+v, want cb_1", list.Entries)
+	}
+	if len(inbox.lists) != 1 || inbox.lists[0] != (inboxListCall{parent: "p"}) {
+		t.Fatalf("List args = %+v", inbox.lists)
+	}
+
+	callTool(t, s, "cloud_inbox_list", map[string]interface{}{"parent": "p", "include_acked": true})
+	if got := inbox.lists[len(inbox.lists)-1]; got != (inboxListCall{parent: "p", includeAcked: true}) {
+		t.Fatalf("List args = %+v, want include_acked", got)
+	}
+
+	// No entries is an empty array, not null.
+	res = callTool(t, s, "cloud_inbox_list", map[string]interface{}{"parent": "none"})
+	if !strings.Contains(res.Content[0].Text, `"entries":[]`) {
+		t.Fatalf("text = %s, want entries:[]", res.Content[0].Text)
+	}
+
+	// read returns one entry and marks nothing.
+	res = callTool(t, s, "cloud_inbox_read", map[string]interface{}{"id": "cb_1"})
+	var entry InboxEntry
+	toolJSON(t, res, &entry)
+	if entry.ID != "cb_1" || entry.Summary != "done" {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if inbox.entries[0].Acked {
+		t.Fatal("read marked the entry acked")
+	}
+
+	// ack marks ids, counts newly acked ones and ignores unknown ids.
+	res = callTool(t, s, "cloud_inbox_ack", map[string]interface{}{"ids": []string{"cb_1", "cb_2", "nope"}})
+	var ack struct {
+		Acked int `json:"acked"`
+	}
+	toolJSON(t, res, &ack)
+	if ack.Acked != 1 {
+		t.Fatalf("acked = %d, want 1 (cb_1; cb_2 was already acked)", ack.Acked)
+	}
+	if !inbox.entries[0].Acked {
+		t.Fatal("cb_1 not acked")
+	}
+}
+
+func TestInboxToolErrors(t *testing.T) {
+	inbox := &fakeInbox{ackErr: errors.New("disk full")}
+	s := NewServer()
+	s.SetOrchestration(nil, inbox)
+
+	res := callTool(t, s, "cloud_inbox_read", map[string]interface{}{"id": "missing"})
+	if !res.IsError || res.Content[0].Text != "not_found: missing" {
+		t.Fatalf("read = %+v, want not_found", res)
+	}
+	res = callTool(t, s, "cloud_inbox_ack", map[string]interface{}{"ids": []string{"cb_1"}})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "inbox: disk full") {
+		t.Fatalf("ack = %+v, want the inbox error", res)
+	}
+}
+
+func TestChatNewRecordsParent(t *testing.T) {
+	index := newFakeIndex()
+	h := &fakeHarness{
+		agent: "opencode",
+		newFn: func(_ context.Context, p NewParams) (Session, error) {
+			return Session{ID: "n1", Agent: "opencode", Title: p.Title, Directory: p.Workspace, Model: p.Model, Parent: p.Parent}, nil
+		},
+		statusFn: func(_ context.Context, id string) (Status, error) {
+			return Status{Session: Session{ID: id, Agent: "opencode"}, State: "running"}, nil
+		},
+	}
+	s := NewServer(h)
+	s.SetOrchestration(index, nil)
+
+	res := callTool(t, s, "cloud_chat_new", map[string]interface{}{
+		"agent": "opencode", "workspace": "/w", "model": "m1", "title": "T", "parent": "p",
+	})
+	if res.IsError {
+		t.Fatalf("isError: %s", res.Content[0].Text)
+	}
+	var sess Session
+	toolJSON(t, res, &sess)
+	if sess.Parent != "p" {
+		t.Fatalf("session parent = %q, want p", sess.Parent)
+	}
+	rec, ok := index.Get("n1")
+	if !ok {
+		t.Fatal("chat not recorded")
+	}
+	if rec.ID != "n1" || rec.Agent != "opencode" || rec.Workspace != "/w" || rec.Parent != "p" ||
+		rec.Title != "T" || rec.State != "running" || rec.Model != "m1" || rec.UpdatedAt == 0 {
+		t.Fatalf("record = %+v, want the created chat with parent, state and a timestamp", rec)
+	}
+}
+
+func TestChatNewRegistryFailureKeepsSession(t *testing.T) {
+	index := newFakeIndex()
+	index.upsertErr = errors.New("disk full")
+	s := NewServer(&fakeHarness{agent: "opencode"})
+	s.SetOrchestration(index, nil)
+
+	res := callTool(t, s, "cloud_chat_new", map[string]interface{}{"agent": "opencode"})
+	if !res.IsError {
+		t.Fatalf("result = %+v, want a tool error", res)
+	}
+	var out struct {
+		ID   string `json:"id"`
+		Note string `json:"note"`
+	}
+	toolJSON(t, res, &out)
+	if out.ID != "new-1" {
+		t.Fatalf("created session lost: %+v", out)
+	}
+	if !strings.Contains(out.Note, "registry: disk full") {
+		t.Fatalf("note = %q, want the registry error", out.Note)
+	}
+}
+
+func TestStatusAndPromptRefreshRecord(t *testing.T) {
+	index := newFakeIndex()
+	index.records["x"] = ChatRecord{ID: "x", Agent: "opencode", State: "running", UpdatedAt: 1}
+	state := "waiting"
+	h := &fakeHarness{agent: "opencode", statusFn: func(_ context.Context, id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "opencode"}, State: state}, nil
+	}}
+	s := NewServer(h)
+	s.SetOrchestration(index, nil)
+
+	callTool(t, s, "cloud_chat_status", map[string]interface{}{"id": "x", "agent": "opencode"})
+	rec, _ := index.Get("x")
+	if rec.State != "waiting" || rec.UpdatedAt <= 1 {
+		t.Fatalf("record after status = %+v, want waiting and a new timestamp", rec)
+	}
+
+	state = "idle"
+	callTool(t, s, "cloud_chat_prompt", map[string]interface{}{"id": "x", "agent": "opencode", "text": "hi"})
+	rec, _ = index.Get("x")
+	if rec.State != "idle" {
+		t.Fatalf("record after prompt = %+v, want idle", rec)
+	}
+
+	// A chat that is not indexed stays unindexed.
+	callTool(t, s, "cloud_chat_status", map[string]interface{}{"id": "y", "agent": "opencode"})
+	if _, ok := index.Get("y"); ok {
+		t.Fatal("status indexed an unknown chat")
+	}
+
+	// A registry failure never fails the tool whose result is already known.
+	index.upsertErr = errors.New("disk full")
+	res := callTool(t, s, "cloud_chat_status", map[string]interface{}{"id": "x", "agent": "opencode"})
+	if res.IsError {
+		t.Fatalf("isError: %s", res.Content[0].Text)
 	}
 }

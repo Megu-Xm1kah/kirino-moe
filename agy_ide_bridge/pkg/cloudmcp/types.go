@@ -34,6 +34,7 @@ type Harness interface {
 type Session struct {
 	ID        string `json:"id"`
 	Agent     string `json:"agent"`
+	Parent    string `json:"parent,omitempty"` // parent chat id when the harness knows it
 	Title     string `json:"title,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -46,6 +47,7 @@ type NewParams struct {
 	Model     string `json:"model,omitempty"`
 	Effort    string `json:"effort,omitempty"`
 	Title     string `json:"title,omitempty"`
+	Parent    string `json:"parent,omitempty"`
 }
 
 // Status is one session's state. State is "running", "waiting", "idle" or "error";
