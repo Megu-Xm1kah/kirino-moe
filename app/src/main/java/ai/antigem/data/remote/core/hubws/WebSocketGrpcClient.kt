@@ -266,7 +266,7 @@ private class WsStreamingCall<S : Any, R : Any>(
                 }
             }
             // decodes the frames in order, off the reader thread, one call at a time
-            decodeJob = scope.launch(decodeDispatcher) {
+            val decoder = scope.launch(decodeDispatcher) {
                 for (item in incoming) {
                     if (ended.get()) return@launch
                     when (item) {
@@ -291,6 +291,10 @@ private class WsStreamingCall<S : Any, R : Any>(
                     }
                 }
             }
+            decodeJob = decoder
+            // whatever ends the decoder (finish, or the caller's cancelled scope) also closes the queue: that is
+            // what unblocks a reader thread waiting in onEnd/onSocketClosed after the outer job completed
+            decoder.invokeOnCompletion { incoming.close() }
             stop = {
                 // the reader stopped listening (or the call was cancelled): the hub is told to stop sending
                 if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))

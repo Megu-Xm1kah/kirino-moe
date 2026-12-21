@@ -103,11 +103,20 @@ class ClaudeTranscript {
         class Thinking(val text: StringBuilder = StringBuilder(), var streaming: Boolean = false) : Part() {
             private var trimmedCache: String? = null
             private var trimmedLength = -1
-            /** [text] trimmed, made again only when more text arrived (the reply is remade on every token). */
+            private var version = 0
+            private var trimmedVersion = -1
+            /** The builder rewritten (not appended to): the cached text is stale even at the same length. */
+            fun replace(newText: String) {
+                text.setLength(0)
+                text.append(newText)
+                version++
+            }
+            /** [text] trimmed, made again only when it changed (the reply is remade on every token). */
             fun trimmed(): String {
-                if (trimmedCache == null || trimmedLength != text.length) {
+                if (trimmedCache == null || trimmedLength != text.length || trimmedVersion != version) {
                     trimmedCache = text.toString().trim()
                     trimmedLength = text.length
+                    trimmedVersion = version
                 }
                 return trimmedCache!!
             }
@@ -115,11 +124,20 @@ class ClaudeTranscript {
         class Text(val text: StringBuilder = StringBuilder()) : Part() {
             private var trimmedCache: String? = null
             private var trimmedLength = -1
-            /** [text] trimmed, made again only when more text arrived (the reply is remade on every token). */
+            private var version = 0
+            private var trimmedVersion = -1
+            /** The builder rewritten (not appended to): the cached text is stale even at the same length. */
+            fun replace(newText: String) {
+                text.setLength(0)
+                text.append(newText)
+                version++
+            }
+            /** [text] trimmed, made again only when it changed (the reply is remade on every token). */
             fun trimmed(): String {
-                if (trimmedCache == null || trimmedLength != text.length) {
+                if (trimmedCache == null || trimmedLength != text.length || trimmedVersion != version) {
                     trimmedCache = text.toString().trim()
                     trimmedLength = text.length
+                    trimmedVersion = version
                 }
                 return trimmedCache!!
             }
@@ -463,16 +481,12 @@ class ClaudeTranscript {
                 "thinking" -> {
                     val text = block.thinking.orEmpty()
                     val part = existing as? Part.Thinking ?: Part.Thinking().also { turn.partByKey[key] = it; turn.parts.add(it) }
-                    if (text.isNotEmpty()) {
-                        part.text.setLength(0)
-                        part.text.append(text)
-                    }
+                    if (text.isNotEmpty()) part.replace(text)
                     part.streaming = false
                 }
                 "text" -> {
                     val part = existing as? Part.Text ?: Part.Text().also { turn.partByKey[key] = it; turn.parts.add(it) }
-                    part.text.setLength(0)
-                    part.text.append(block.text.orEmpty())
+                    part.replace(block.text.orEmpty())
                 }
                 "tool_use" -> {
                     val id = block.id ?: continue

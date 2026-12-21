@@ -2807,9 +2807,12 @@ object MarkdownTextCache {
         // nothing it extends: not a text still growing, so the usual cache keeps it
         if (base == null) cache.put(key, result)
         val end = stableBoundary(text)
-        val stable = if (end in 1 until text.length) {
-            buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler)
-        } else result
+        val stable = when {
+            // nothing completed yet: the prefix is empty, never the whole text (grow() would append to it)
+            end == 0 -> FormattedInlineResult(AnnotatedString(""), emptyMap())
+            end < text.length -> buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler)
+            else -> result
+        }
         synchronized(pending) {
             pending.removeAll { it.key == key }
             if (pending.size >= MAX_PENDING) pending.removeFirst()

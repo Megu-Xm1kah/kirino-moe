@@ -528,7 +528,7 @@ class AntiGemDocumentsProvider : DocumentsProvider() {
             else -> {
                 val ch = chroot()
                 val dir = chrootPath(parentId, ch)
-                val existing = listRemote(ch, dir, cached = false).map { it.name }.toSet()
+                val existing = listRemote(ch, dir, cached = false).entries.map { it.name }.toSet()
                 val name = uniqueName(cleanName(displayName, mime), isDir) { it in existing }
                 requireVisibleName(name)
                 val o = bridgePost(ch, "/api/fs/new", JSONObject().put("dir", dir).put("name", name).put("isDir", isDir))
