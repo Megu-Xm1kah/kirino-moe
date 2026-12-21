@@ -67,9 +67,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // long tool outputs as previews (read whole when a card is opened), as for the other agents below
         toolPreviews = true
     )
-    private val mcpManager = ai.antigem.data.agent.agy.AgyMcpManager(viewModelScope, agyBackend.agyHubClient)
-    private val pluginsManager = ai.antigem.data.agent.agy.AgyPluginsManager(viewModelScope, agyBackend.agyHubClient, store, mcpManager)
-    private val securityManager = ai.antigem.data.agent.agy.AgySecuritySettingsManager(viewModelScope, agyBackend.agyHubClient, authPrefs, store)
+    /** MCP servers and agent plugins (their managers, state and actions). */
+    private val pluginsFacade = ai.antigem.ui.chat.state.PluginsFacade(viewModelScope, agyBackend.agyHubClient, store)
+    /** Antigravity's security and project settings. */
+    private val securityFacade = ai.antigem.ui.chat.state.SecurityFacade(viewModelScope, agyBackend.agyHubClient, authPrefs, store)
     private val agyHubClient get() = agyBackend.agyHubClient
     private val agyBridgeService get() = agyBackend.agyBridgeService
 
@@ -1828,61 +1829,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun skipUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String, responses: List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto> = emptyList()) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isFxActive) fxBackendForScreen.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.skipChoices(toolCall) else if (agyRemoteOnScreen) Unit else agyBackend.skipUserChoices(toolCall, messageId, responses)
     fun cancelUserChoices(toolCall: ai.antigem.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.cancelChoices(toolCall) else if (isFxActive) fxBackendForScreen.cancelChoices(toolCall) else if (isCodexActive) routedCodexBackend.cancelChoices(toolCall) else if (isOpenCodeActive) routedOpenCodeBackend.cancelChoices(toolCall) else if (isClaudeActive) claudeBackend.cancelChoices(toolCall) else if (agyRemoteOnScreen) Unit else agyBackend.cancelUserChoices(toolCall, messageId)
 
-    val mcpServers = mcpManager.mcpServers
-    val isMcpLoading = mcpManager.isMcpLoading
-    val isMcpRefreshing = mcpManager.isMcpRefreshing
-    val refreshingMcpServer = mcpManager.refreshingMcpServer
-    val mcpErrorMessage = mcpManager.mcpErrorMessage
-    val mcpStatusMessage = mcpManager.mcpStatusMessage
-    fun clearMcpStatus() = mcpManager.clearMcpStatus()
-    val availableCascadePlugins = mcpManager.availableCascadePlugins
-    val isCascadePluginsLoading = mcpManager.isCascadePluginsLoading
-    val installingCascadePluginId = mcpManager.installingCascadePluginId
-    fun loadMcpServers() = mcpManager.loadMcpServers()
-    fun refreshMcpServers(targetServer: String? = null) = mcpManager.refreshMcpServers(targetServer)
-    fun toggleMcpServer(serverName: String, enabled: Boolean) = mcpManager.toggleMcpServer(serverName, enabled)
-    fun saveMcpServer(spec: ai.antigem.domain.model.McpServerSpec, rawJsonString: String? = null) = mcpManager.saveMcpServer(spec, rawJsonString)
-    fun deleteMcpServer(serverName: String) = mcpManager.deleteMcpServer(serverName)
-    fun loadAvailableCascadePlugins(query: String = "") = mcpManager.loadAvailableCascadePlugins(query)
-    fun installCascadeMcpPlugin(plugin: ai.antigem.data.remote.dto.AvailableCascadePluginDto) = mcpManager.installCascadeMcpPlugin(plugin)
+    // ==================== MCP, PLUGINS, SECURITY (delegated to ui/chat/state facades) ====================
 
-    val allSkills = pluginsManager.allSkills
-    val isSkillsLoading = pluginsManager.isSkillsLoading
-    val skillsFilterScope = pluginsManager.skillsFilterScope
-    val installedPlugins = pluginsManager.installedPlugins
-    val isInstalledPluginsLoading = pluginsManager.isInstalledPluginsLoading
-    val googlePluginsCatalog = pluginsManager.googlePluginsCatalog
-    val isGooglePluginsLoading = pluginsManager.isGooglePluginsLoading
-    val installingGooglePluginId = pluginsManager.installingGooglePluginId
-    val deletingPluginId = pluginsManager.deletingPluginId
-    val pluginActionStatusMessage = pluginsManager.pluginActionStatusMessage
-    val pluginActionErrorMessage = pluginsManager.pluginActionErrorMessage
-    fun clearPluginActionStatus() = pluginsManager.clearPluginActionStatus()
-    fun setSkillsFilterScope(scope: String) = pluginsManager.setSkillsFilterScope(scope)
-    fun loadAllSkills(scope: String = skillsFilterScope.value) = pluginsManager.loadAllSkills(scope)
-    fun loadAllInstalledPlugins() = pluginsManager.loadAllInstalledPlugins()
-    fun loadGooglePluginsCatalog() = pluginsManager.loadGooglePluginsCatalog()
-    fun installGooglePlugin(pluginId: String, pluginName: String = pluginId) = pluginsManager.installGooglePlugin(pluginId, pluginName)
-    fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) = pluginsManager.deleteInstalledPlugin(pluginId, pluginName)
+    val mcpServers get() = pluginsFacade.mcpServers
+    val isMcpLoading get() = pluginsFacade.isMcpLoading
+    val isMcpRefreshing get() = pluginsFacade.isMcpRefreshing
+    val refreshingMcpServer get() = pluginsFacade.refreshingMcpServer
+    val mcpErrorMessage get() = pluginsFacade.mcpErrorMessage
+    val mcpStatusMessage get() = pluginsFacade.mcpStatusMessage
+    fun clearMcpStatus() = pluginsFacade.clearMcpStatus()
+    val availableCascadePlugins get() = pluginsFacade.availableCascadePlugins
+    val isCascadePluginsLoading get() = pluginsFacade.isCascadePluginsLoading
+    val installingCascadePluginId get() = pluginsFacade.installingCascadePluginId
+    fun loadMcpServers() = pluginsFacade.loadMcpServers()
+    fun refreshMcpServers(targetServer: String? = null) = pluginsFacade.refreshMcpServers(targetServer)
+    fun toggleMcpServer(serverName: String, enabled: Boolean) = pluginsFacade.toggleMcpServer(serverName, enabled)
+    fun saveMcpServer(spec: ai.antigem.domain.model.McpServerSpec, rawJsonString: String? = null) = pluginsFacade.saveMcpServer(spec, rawJsonString)
+    fun deleteMcpServer(serverName: String) = pluginsFacade.deleteMcpServer(serverName)
+    fun loadAvailableCascadePlugins(query: String = "") = pluginsFacade.loadAvailableCascadePlugins(query)
+    fun installCascadeMcpPlugin(plugin: ai.antigem.data.remote.dto.AvailableCascadePluginDto) = pluginsFacade.installCascadeMcpPlugin(plugin)
 
-    val globalSecuritySettings = securityManager.globalSecuritySettings
-    val globalSettingsError = securityManager.globalSettingsError
-    val isGlobalSettingsLoading = securityManager.isGlobalSettingsLoading
-    val projectsList = securityManager.projectsList
-    val isProjectsLoading = securityManager.isProjectsLoading
-    fun loadSecurityAndProjectSettings() = securityManager.loadSecurityAndProjectSettings()
-    fun addGlobalPermissionGrant(action: String, pattern: String, decision: String) = securityManager.addGlobalPermissionGrant(action, pattern, decision)
-    fun removeGlobalPermissionGrant(rawRule: String) = securityManager.removeGlobalPermissionGrant(rawRule)
-    fun changeGlobalPermissionGrantDecision(rawRule: String, newDecision: String) = securityManager.changeGlobalPermissionGrantDecision(rawRule, newDecision)
-    fun updateGlobalArtifactReviewMode(mode: String) = securityManager.updateGlobalArtifactReviewMode(mode)
-    fun updateGlobalSecurityPreset(autoExec: String, fileAccess: String) = securityManager.updateGlobalSecurityPreset(autoExec, fileAccess)
-    fun updateGlobalCustomTerminalPolicy(policy: String) = securityManager.updateGlobalCustomTerminalPolicy(policy)
-    fun updateGlobalCustomFileAccessPolicy(policy: String) = securityManager.updateGlobalCustomFileAccessPolicy(policy)
-    fun updateGlobalTerminalSandbox(enabled: Boolean) = securityManager.updateGlobalTerminalSandbox(enabled)
-    fun setProjectInheritGlobal(project: ai.antigem.data.remote.AgyHubClient.ProjectItem) = securityManager.setProjectInheritGlobal(project)
-    fun updateProjectPreset(project: ai.antigem.data.remote.AgyHubClient.ProjectItem, autoExec: String, fileAccess: String, artifactReview: String? = null) = securityManager.updateProjectPreset(project, autoExec, fileAccess, artifactReview)
-    fun setCommandAutoExecutionPolicy(policy: String) = securityManager.setCommandAutoExecutionPolicy(policy)
-    fun setCommandSandboxEnabled(enabled: Boolean) = securityManager.setCommandSandboxEnabled(enabled)
+    val allSkills get() = pluginsFacade.allSkills
+    val isSkillsLoading get() = pluginsFacade.isSkillsLoading
+    val skillsFilterScope get() = pluginsFacade.skillsFilterScope
+    val installedPlugins get() = pluginsFacade.installedPlugins
+    val isInstalledPluginsLoading get() = pluginsFacade.isInstalledPluginsLoading
+    val googlePluginsCatalog get() = pluginsFacade.googlePluginsCatalog
+    val isGooglePluginsLoading get() = pluginsFacade.isGooglePluginsLoading
+    val installingGooglePluginId get() = pluginsFacade.installingGooglePluginId
+    val deletingPluginId get() = pluginsFacade.deletingPluginId
+    val pluginActionStatusMessage get() = pluginsFacade.pluginActionStatusMessage
+    val pluginActionErrorMessage get() = pluginsFacade.pluginActionErrorMessage
+    fun clearPluginActionStatus() = pluginsFacade.clearPluginActionStatus()
+    fun setSkillsFilterScope(scope: String) = pluginsFacade.setSkillsFilterScope(scope)
+    fun loadAllSkills(scope: String = skillsFilterScope.value) = pluginsFacade.loadAllSkills(scope)
+    fun loadAllInstalledPlugins() = pluginsFacade.loadAllInstalledPlugins()
+    fun loadGooglePluginsCatalog() = pluginsFacade.loadGooglePluginsCatalog()
+    fun installGooglePlugin(pluginId: String, pluginName: String = pluginId) = pluginsFacade.installGooglePlugin(pluginId, pluginName)
+    fun deleteInstalledPlugin(pluginId: String, pluginName: String = pluginId) = pluginsFacade.deleteInstalledPlugin(pluginId, pluginName)
+
+    val globalSecuritySettings get() = securityFacade.globalSecuritySettings
+    val globalSettingsError get() = securityFacade.globalSettingsError
+    val isGlobalSettingsLoading get() = securityFacade.isGlobalSettingsLoading
+    val projectsList get() = securityFacade.projectsList
+    val isProjectsLoading get() = securityFacade.isProjectsLoading
+    fun loadSecurityAndProjectSettings() = securityFacade.loadSecurityAndProjectSettings()
+    fun addGlobalPermissionGrant(action: String, pattern: String, decision: String) = securityFacade.addGlobalPermissionGrant(action, pattern, decision)
+    fun removeGlobalPermissionGrant(rawRule: String) = securityFacade.removeGlobalPermissionGrant(rawRule)
+    fun changeGlobalPermissionGrantDecision(rawRule: String, newDecision: String) = securityFacade.changeGlobalPermissionGrantDecision(rawRule, newDecision)
+    fun updateGlobalArtifactReviewMode(mode: String) = securityFacade.updateGlobalArtifactReviewMode(mode)
+    fun updateGlobalSecurityPreset(autoExec: String, fileAccess: String) = securityFacade.updateGlobalSecurityPreset(autoExec, fileAccess)
+    fun updateGlobalCustomTerminalPolicy(policy: String) = securityFacade.updateGlobalCustomTerminalPolicy(policy)
+    fun updateGlobalCustomFileAccessPolicy(policy: String) = securityFacade.updateGlobalCustomFileAccessPolicy(policy)
+    fun updateGlobalTerminalSandbox(enabled: Boolean) = securityFacade.updateGlobalTerminalSandbox(enabled)
+    fun setProjectInheritGlobal(project: ai.antigem.data.remote.AgyHubClient.ProjectItem) = securityFacade.setProjectInheritGlobal(project)
+    fun updateProjectPreset(project: ai.antigem.data.remote.AgyHubClient.ProjectItem, autoExec: String, fileAccess: String, artifactReview: String? = null) = securityFacade.updateProjectPreset(project, autoExec, fileAccess, artifactReview)
+    fun setCommandAutoExecutionPolicy(policy: String) = securityFacade.setCommandAutoExecutionPolicy(policy)
+    fun setCommandSandboxEnabled(enabled: Boolean) = securityFacade.setCommandSandboxEnabled(enabled)
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -1972,41 +1975,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Which window a request is for: the main activity or the floating chat. Each consumes only its own. */
     enum class Surface { MAIN, FLOATING }
 
-    val requestedViewMode = MutableStateFlow<String?>(null)
+    private val navRequests = ai.antigem.ui.chat.state.NavRequests()
+
+    val requestedViewMode get() = navRequests.requestedViewMode
     /** The floating window's page request; the main one keeps [requestedViewMode]. */
-    val requestedViewModeFloating = MutableStateFlow<String?>(null)
+    val requestedViewModeFloating get() = navRequests.requestedViewModeFloating
 
-    fun requestViewMode(mode: String, surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedViewModeFloating.value = mode else requestedViewMode.value = mode
-    }
+    fun requestViewMode(mode: String, surface: Surface = Surface.MAIN) = navRequests.requestViewMode(mode, surface == Surface.FLOATING)
 
-    fun consumeRequestedViewMode(surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedViewModeFloating.value = null else requestedViewMode.value = null
-    }
+    fun consumeRequestedViewMode(surface: Surface = Surface.MAIN) = navRequests.consumeRequestedViewMode(surface == Surface.FLOATING)
 
     /** A settings page another screen wants shown (a SettingsSection name, e.g. the terminal drawer's gear); ChatScreen opens it. */
-    val requestedSettingsSection = MutableStateFlow<String?>(null)
-    val requestedSettingsSectionFloating = MutableStateFlow<String?>(null)
+    val requestedSettingsSection get() = navRequests.requestedSettingsSection
+    val requestedSettingsSectionFloating get() = navRequests.requestedSettingsSectionFloating
 
-    fun requestSettingsSection(section: String, surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedSettingsSectionFloating.value = section else requestedSettingsSection.value = section
-    }
+    fun requestSettingsSection(section: String, surface: Surface = Surface.MAIN) = navRequests.requestSettingsSection(section, surface == Surface.FLOATING)
 
-    fun consumeRequestedSettingsSection(surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedSettingsSectionFloating.value = null else requestedSettingsSection.value = null
-    }
+    fun consumeRequestedSettingsSection(surface: Surface = Surface.MAIN) = navRequests.consumeRequestedSettingsSection(surface == Surface.FLOATING)
 
     /** app_mcp's app_back: one level back, the same steps the Back button takes. The window does them and resets to 0. */
-    val requestedBack = MutableStateFlow(0)
-    val requestedBackFloating = MutableStateFlow(0)
+    val requestedBack get() = navRequests.requestedBack
+    val requestedBackFloating get() = navRequests.requestedBackFloating
 
-    fun requestBack(surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedBackFloating.value += 1 else requestedBack.value += 1
-    }
+    fun requestBack(surface: Surface = Surface.MAIN) = navRequests.requestBack(surface == Surface.FLOATING)
 
-    fun consumeRequestedBack(surface: Surface = Surface.MAIN) {
-        if (surface == Surface.FLOATING) requestedBackFloating.value = 0 else requestedBack.value = 0
-    }
+    fun consumeRequestedBack(surface: Surface = Surface.MAIN) = navRequests.consumeRequestedBack(surface == Surface.FLOATING)
 
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */
     private val _messages = store.messages
@@ -2670,213 +2663,119 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _conversations.value = _conversations.value.map { if (it.id == updated.id) updated else it }
     }
 
-    val chatFontScale = authPrefs.chatFontScale
-    val themeMode: StateFlow<String> = authPrefs.themeMode
-        .stateIn(viewModelScope, SharingStarted.Eagerly, authPreferences.getThemeModeSync())
+    // ==================== APPEARANCE, TERMINAL, SWITCHER PREFS (delegated to ui/chat/state facades) ====================
+
+    private val appearanceFacade = ai.antigem.ui.chat.state.AppearanceFacade(authPrefs, viewModelScope)
+    private val terminalFacade = ai.antigem.ui.chat.state.TerminalFacade(authPrefs, viewModelScope)
+
+    val chatFontScale get() = appearanceFacade.chatFontScale
+    val themeMode get() = appearanceFacade.themeMode
     val agyHubUrl = authPrefs.agyHubUrl
     val agyBridgeHttpUrl = authPrefs.agyBridgeHttpUrl
-    val terminalFontSize = authPrefs.terminalFontSize
-    val terminalCursorStyle = authPrefs.terminalCursorStyle
-    val terminalBufferSize = authPrefs.terminalBufferSize
-    val terminalTheme = authPrefs.terminalTheme
+    val terminalFontSize get() = terminalFacade.terminalFontSize
+    val terminalCursorStyle get() = terminalFacade.terminalCursorStyle
+    val terminalBufferSize get() = terminalFacade.terminalBufferSize
+    val terminalTheme get() = terminalFacade.terminalTheme
 
-    val useSshTerminal = authPrefs.useSshTerminal
-    val termuxSshHost = authPrefs.termuxSshHost
-    val termuxSshPort = authPrefs.termuxSshPort
-    val termuxSshUser = authPrefs.termuxSshUser
-    val termuxSshPass = authPrefs.termuxSshPass
-    val isLocalToolsEnabled = authPrefs.isLocalToolsEnabled
-    val isLocalToolsInstalled = authPrefs.isLocalToolsInstalled
+    val useSshTerminal get() = terminalFacade.useSshTerminal
+    val termuxSshHost get() = terminalFacade.termuxSshHost
+    val termuxSshPort get() = terminalFacade.termuxSshPort
+    val termuxSshUser get() = terminalFacade.termuxSshUser
+    val termuxSshPass get() = terminalFacade.termuxSshPass
+    val isLocalToolsEnabled get() = terminalFacade.isLocalToolsEnabled
+    val isLocalToolsInstalled get() = terminalFacade.isLocalToolsInstalled
 
     val commandAutoExecutionPolicy = authPrefs.commandAutoExecutionPolicy
     val commandSandboxEnabled = authPrefs.commandSandboxEnabled
     val requireApprovalForFileEdits = authPrefs.requireApprovalForFileEdits
     val defaultApprovalScope = authPrefs.defaultApprovalScope
-    val groupChatsByWorkspace: StateFlow<Boolean> = authPrefs.groupChatsByWorkspace
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val switcherFacade = ai.antigem.ui.chat.state.SwitcherFacade(authPrefs, viewModelScope)
+
+    val groupChatsByWorkspace get() = appearanceFacade.groupChatsByWorkspace
 
     /** Drawer filter pills order and wrapping, shared by every drawer open. */
-    val drawerFilterOrder: StateFlow<List<String>> = authPrefs.drawerFilterOrder
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val drawerFilterWrap: StateFlow<Boolean> = authPrefs.drawerFilterWrap
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    val drawerFilterOrder get() = appearanceFacade.drawerFilterOrder
+    val drawerFilterWrap get() = appearanceFacade.drawerFilterWrap
 
-    val isFloatingBubbleEnabled: StateFlow<Boolean> = authPrefs.isFloatingBubbleEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingBubbleEnabledSync())
+    val isFloatingBubbleEnabled get() = switcherFacade.isFloatingBubbleEnabled
 
-    val autoShowFloatingBubbleOnMinimize: StateFlow<Boolean> = authPrefs.autoShowFloatingBubbleOnMinimize
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getAutoShowFloatingBubbleOnMinimizeSync())
+    val autoShowFloatingBubbleOnMinimize get() = switcherFacade.autoShowFloatingBubbleOnMinimize
 
-    val isFloatingSwitcherEnabled: StateFlow<Boolean> = authPrefs.isFloatingSwitcherEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherEnabledSync())
+    val isFloatingSwitcherEnabled get() = switcherFacade.isFloatingSwitcherEnabled
 
-    val floatingSwitcherOrientation: StateFlow<String> = authPrefs.floatingSwitcherOrientation
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherOrientationSync())
+    val floatingSwitcherOrientation get() = switcherFacade.floatingSwitcherOrientation
 
-    val floatingSwitcherHandleIcon: StateFlow<String> = authPrefs.floatingSwitcherHandleIcon
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherHandleIconSync())
+    val floatingSwitcherHandleIcon get() = switcherFacade.floatingSwitcherHandleIcon
 
-    val floatingSwitcherItems: StateFlow<List<String>> = authPrefs.floatingSwitcherItems
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherItemsSync())
+    val floatingSwitcherItems get() = switcherFacade.floatingSwitcherItems
 
-    val chatHeaderItems: StateFlow<List<String>> = authPrefs.chatHeaderItems
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderItemsSync())
+    val chatHeaderItems get() = switcherFacade.chatHeaderItems
 
-    val chatHeaderHidden: StateFlow<Boolean> = authPrefs.chatHeaderHidden
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderHiddenSync())
+    val chatHeaderHidden get() = switcherFacade.chatHeaderHidden
 
-    val chatHeaderLabels: StateFlow<Map<String, String>> = authPrefs.chatHeaderLabels
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getChatHeaderLabelsSync())
+    val chatHeaderLabels get() = switcherFacade.chatHeaderLabels
 
-    val floatingSwitcherAutoCollapseSec: StateFlow<Int> = authPrefs.floatingSwitcherAutoCollapseSec
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherAutoCollapseSecSync())
+    val floatingSwitcherAutoCollapseSec get() = switcherFacade.floatingSwitcherAutoCollapseSec
 
-    val floatingSwitcherPosX: StateFlow<Float> = authPrefs.floatingSwitcherPosX
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherPositionSync().first)
+    val floatingSwitcherPosX get() = switcherFacade.floatingSwitcherPosX
 
-    val floatingSwitcherPosY: StateFlow<Float> = authPrefs.floatingSwitcherPosY
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingSwitcherPositionSync().second)
+    val floatingSwitcherPosY get() = switcherFacade.floatingSwitcherPosY
 
-    fun setFloatingSwitcherEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherEnabled(enabled)
-        }
-    }
+    fun setFloatingSwitcherEnabled(enabled: Boolean) = switcherFacade.setFloatingSwitcherEnabled(enabled)
 
-    fun setFloatingSwitcherOrientation(orientation: String) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherOrientation(orientation)
-        }
-    }
+    fun setFloatingSwitcherOrientation(orientation: String) = switcherFacade.setFloatingSwitcherOrientation(orientation)
 
-    fun setFloatingSwitcherHandleIcon(icon: String) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherHandleIcon(icon)
-        }
-    }
+    fun setFloatingSwitcherHandleIcon(icon: String) = switcherFacade.setFloatingSwitcherHandleIcon(icon)
 
-    fun setFloatingSwitcherItems(items: List<String>) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherItems(items)
-        }
-    }
+    fun setFloatingSwitcherItems(items: List<String>) = switcherFacade.setFloatingSwitcherItems(items)
 
-    fun setChatHeaderItems(items: List<String>) {
-        viewModelScope.launch {
-            authPrefs.saveChatHeaderItems(items)
-        }
-    }
+    fun setChatHeaderItems(items: List<String>) = switcherFacade.setChatHeaderItems(items)
 
-    fun setChatHeaderHidden(hidden: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveChatHeaderHidden(hidden)
-        }
-    }
+    fun setChatHeaderHidden(hidden: Boolean) = switcherFacade.setChatHeaderHidden(hidden)
 
-    fun setChatHeaderLabels(labels: Map<String, String>) {
-        viewModelScope.launch {
-            authPrefs.saveChatHeaderLabels(labels)
-        }
-    }
+    fun setChatHeaderLabels(labels: Map<String, String>) = switcherFacade.setChatHeaderLabels(labels)
 
-    fun setFloatingSwitcherAutoCollapseSec(sec: Int) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherAutoCollapseSec(sec)
-        }
-    }
+    fun setFloatingSwitcherAutoCollapseSec(sec: Int) = switcherFacade.setFloatingSwitcherAutoCollapseSec(sec)
 
-    private var saveFloatingSwitcherJob: kotlinx.coroutines.Job? = null
+    fun saveFloatingSwitcherPosition(x: Float, y: Float) = switcherFacade.saveFloatingSwitcherPosition(x, y)
 
-    fun saveFloatingSwitcherPosition(x: Float, y: Float) {
-        saveFloatingSwitcherJob?.cancel()
-        saveFloatingSwitcherJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(250)
-            authPrefs.saveFloatingSwitcherPosition(x, y)
-        }
-    }
+    fun resetFloatingSwitcherPosition() = switcherFacade.resetFloatingSwitcherPosition()
 
-    fun resetFloatingSwitcherPosition() {
-        saveFloatingSwitcherJob?.cancel()
-        viewModelScope.launch {
-            authPrefs.saveFloatingSwitcherPosition(0.95f, 0.50f)
-        }
-    }
+    fun setGroupChatsByWorkspace(enabled: Boolean) = appearanceFacade.setGroupChatsByWorkspace(enabled)
 
-    fun setGroupChatsByWorkspace(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveGroupChatsByWorkspace(enabled)
-        }
-    }
+    fun setDrawerFilterOrder(keys: List<String>) = appearanceFacade.setDrawerFilterOrder(keys)
 
-    fun setDrawerFilterOrder(keys: List<String>) {
-        viewModelScope.launch { authPrefs.saveDrawerFilterOrder(keys) }
-    }
-
-    fun setDrawerFilterWrap(enabled: Boolean) {
-        viewModelScope.launch { authPrefs.saveDrawerFilterWrap(enabled) }
-    }
+    fun setDrawerFilterWrap(enabled: Boolean) = appearanceFacade.setDrawerFilterWrap(enabled)
 
     /** Fold runs of agent steps into pills: see [ai.antigem.ui.chat.StepGroups]. */
-    val groupAgentSteps: StateFlow<Boolean> = authPrefs.groupAgentSteps
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getGroupAgentStepsSync())
+    val groupAgentSteps get() = appearanceFacade.groupAgentSteps
 
-    fun setGroupAgentSteps(enabled: Boolean) {
-        viewModelScope.launch { authPrefs.saveGroupAgentSteps(enabled) }
-    }
+    fun setGroupAgentSteps(enabled: Boolean) = appearanceFacade.setGroupAgentSteps(enabled)
 
     /** How many steps in a row fold into a pill (Group Agent Steps → Fold after). */
-    val groupStepsMin: StateFlow<Int> = authPrefs.groupStepsMin
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getGroupStepsMinSync())
+    val groupStepsMin get() = appearanceFacade.groupStepsMin
 
-    fun setGroupStepsMin(steps: Int) {
-        viewModelScope.launch { authPrefs.saveGroupStepsMin(steps) }
-    }
+    fun setGroupStepsMin(steps: Int) = appearanceFacade.setGroupStepsMin(steps)
 
-    val showMessageStats: StateFlow<Boolean> = authPrefs.showMessageStats
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getShowMessageStatsSync())
+    val showMessageStats get() = appearanceFacade.showMessageStats
 
-    fun setShowMessageStats(show: Boolean) {
-        viewModelScope.launch { authPrefs.saveShowMessageStats(show) }
-    }
+    fun setShowMessageStats(show: Boolean) = appearanceFacade.setShowMessageStats(show)
 
-    fun setFloatingBubbleEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingBubbleEnabled(enabled)
-        }
-    }
+    fun setFloatingBubbleEnabled(enabled: Boolean) = switcherFacade.setFloatingBubbleEnabled(enabled)
 
-    fun setAutoShowFloatingBubbleOnMinimize(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveAutoShowFloatingBubbleOnMinimize(enabled)
-        }
-    }
+    fun setAutoShowFloatingBubbleOnMinimize(enabled: Boolean) = switcherFacade.setAutoShowFloatingBubbleOnMinimize(enabled)
 
-    val isFloatingDiagnosticsEnabled: StateFlow<Boolean> = authPrefs.isFloatingDiagnosticsEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingDiagnosticsEnabledSync())
+    val isFloatingDiagnosticsEnabled get() = switcherFacade.isFloatingDiagnosticsEnabled
 
-    fun setFloatingDiagnosticsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingDiagnosticsEnabled(enabled)
-        }
-    }
+    fun setFloatingDiagnosticsEnabled(enabled: Boolean) = switcherFacade.setFloatingDiagnosticsEnabled(enabled)
 
-    val isNetworkInspectorEnabled: StateFlow<Boolean> = authPrefs.isNetworkInspectorEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getNetworkInspectorEnabledSync())
+    val isNetworkInspectorEnabled get() = switcherFacade.isNetworkInspectorEnabled
 
-    fun setNetworkInspectorEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveNetworkInspectorEnabled(enabled)
-        }
-    }
+    fun setNetworkInspectorEnabled(enabled: Boolean) = switcherFacade.setNetworkInspectorEnabled(enabled)
 
-    val isFloatingNetworkInspectorEnabled: StateFlow<Boolean> = authPrefs.isFloatingNetworkInspectorEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authPrefs.getFloatingNetworkInspectorEnabledSync())
+    val isFloatingNetworkInspectorEnabled get() = switcherFacade.isFloatingNetworkInspectorEnabled
 
-    fun setFloatingNetworkInspectorEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.saveFloatingNetworkInspectorEnabled(enabled)
-        }
-    }
+    fun setFloatingNetworkInspectorEnabled(enabled: Boolean) = switcherFacade.setFloatingNetworkInspectorEnabled(enabled)
 
 
     fun setRequireApprovalForFileEdits(enabled: Boolean) {
@@ -2891,11 +2790,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setThemeMode(mode: String) {
-        viewModelScope.launch {
-            authPrefs.saveThemeMode(mode)
-        }
-    }
+    fun setThemeMode(mode: String) = appearanceFacade.setThemeMode(mode)
 
     /** Remote hub sign-in: hands the pasted localhost redirect address to the server (see AgyBridgeService.forwardLoginCallback). */
     fun forwardLoginCallback(url: String, onResult: (Result<String>) -> Unit) {
@@ -2918,50 +2813,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveTerminalPreferences(fontSize: Int, cursorStyle: String, bufferSize: Int, theme: String) {
-        viewModelScope.launch {
-            authPrefs.saveTerminalPreferences(fontSize, cursorStyle, bufferSize, theme)
-        }
-    }
+    fun saveTerminalPreferences(fontSize: Int, cursorStyle: String, bufferSize: Int, theme: String) = terminalFacade.saveTerminalPreferences(fontSize, cursorStyle, bufferSize, theme)
 
-    fun setUseSshTerminal(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.setUseSshTerminal(enabled)
-            if (enabled) {
-                authPrefs.setTerminalToolEnabled(true)
-            }
-        }
-    }
+    fun setUseSshTerminal(enabled: Boolean) = terminalFacade.setUseSshTerminal(enabled)
 
-    fun saveSshSettings(host: String, port: Int, user: String, pass: String) {
-        viewModelScope.launch {
-            authPrefs.saveSshSettings(host, port, user, pass)
-        }
-    }
+    fun saveSshSettings(host: String, port: Int, user: String, pass: String) = terminalFacade.saveSshSettings(host, port, user, pass)
 
-    fun setLocalToolsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            authPrefs.setLocalToolsEnabled(enabled)
-            if (enabled) {
-                authPrefs.setTerminalToolEnabled(true)
-            }
-        }
-    }
+    fun setLocalToolsEnabled(enabled: Boolean) = terminalFacade.setLocalToolsEnabled(enabled)
 
-    fun setChatFontScale(scale: Float) {
-        viewModelScope.launch {
-            authPrefs.saveChatFontScale(scale)
-        }
-    }
+    fun setChatFontScale(scale: Float) = appearanceFacade.setChatFontScale(scale)
 
     /** Settings → Appearance → App text size; the caller restarts the activity right after (AppFontScale.restart). */
-    fun setAppFontScale(scale: Float) {
-        val v = scale.coerceIn(ai.antigem.theme.AppFontScale.MIN, ai.antigem.theme.AppFontScale.MAX)
-        authPrefs.saveAppFontScaleSync(v)
-        viewModelScope.launch {
-            authPrefs.saveAppFontScale(v)
-        }
-    }
+    fun setAppFontScale(scale: Float) = appearanceFacade.setAppFontScale(scale)
 
     fun setContextWindowLimit(limit: Int) {
         viewModelScope.launch {
