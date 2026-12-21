@@ -4,7 +4,6 @@ import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
 import ai.antigem.ui.chat.ChatPerf
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.Flow
@@ -346,30 +345,36 @@ class ClaudeBridgeClient(
             }
             .build()
         val request = Request.Builder().url(httpUrl.toString().replaceFirst("http", "ws")).build()
+        // Bounded instead of unlimited: a slower consumer ends the flow rather than growing the heap, and the caller
+        // reconnects from `since`, so the bridge replays what was not read (never a lost `result`).
+        fun emit(event: ClaudeSocketEvent, socket: WebSocket? = null) {
+            if (trySend(event).isSuccess) return
+            runCatching { socket?.close(1000, null) }
+            close()
+        }
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                trySend(ClaudeSocketEvent.Opened(ClaudeSocket(webSocket)))
+                emit(ClaudeSocketEvent.Opened(ClaudeSocket(webSocket)), webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 runCatching { ClaudeJson.decodeFromString<BridgeFrame>(text) }
-                    .onSuccess { trySend(ClaudeSocketEvent.Frame(it)) }
+                    .onSuccess { emit(ClaudeSocketEvent.Frame(it), webSocket) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                trySend(ClaudeSocketEvent.Closed(null))
+                emit(ClaudeSocketEvent.Closed(null), webSocket)
                 close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                trySend(ClaudeSocketEvent.Closed(t.message ?: "connection failed"))
+                emit(ClaudeSocketEvent.Closed(t.message ?: "connection failed"), webSocket)
                 close()
             }
         }
         val ws = bridge.wsClient.newWebSocket(request, listener)
         awaitClose { ws.close(1000, null) }
-        // never drop a frame: a lost `result` would leave the turn running forever
-    }.buffer(Channel.UNLIMITED)
+    }.buffer(256)
 }
 
 /** Nothing answered at the bridge address (not running yet, stopped, or unreachable). */

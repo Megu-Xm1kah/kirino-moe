@@ -15,7 +15,6 @@ import ai.antigem.data.agent.dsh.dshRouteParts
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
@@ -206,28 +205,36 @@ class CodexBridgeClient(
      */
     fun events(since: Long): Flow<CodexSocketEvent> = callbackFlow {
         val wsUrl = url("/ws?since=$since").replaceFirst("http", "ws")
+        // Bounded instead of unlimited: a slower consumer ends the flow rather than growing the heap, and the caller
+        // reconnects from its last sequence number, so the bridge replays what was not read (never a lost turn/end).
+        fun emit(event: CodexSocketEvent, socket: WebSocket? = null) {
+            if (trySend(event).isSuccess) return
+            runCatching { socket?.close(1000, null) }
+            close()
+        }
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                trySend(CodexSocketEvent.Opened)
+                emit(CodexSocketEvent.Opened, webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                runCatching { CodexJson.parseToJsonElement(text).obj() }.getOrNull()?.let { trySend(CodexSocketEvent.Frame(it)) }
+                runCatching { CodexJson.parseToJsonElement(text).obj() }.getOrNull()?.let { emit(CodexSocketEvent.Frame(it), webSocket) }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                trySend(CodexSocketEvent.Closed(null))
+                emit(CodexSocketEvent.Closed(null), webSocket)
                 close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val body = runCatching { response?.peekBody(4096)?.string() }.getOrNull().orEmpty()
-                trySend(
+                emit(
                     CodexSocketEvent.Closed(
                         t.message ?: "connection failed",
                         disabled = response?.code == 503 && body.contains("\"disabled\":true"),
                         outdated = response?.code == 404
-                    )
+                    ),
+                    webSocket
                 )
                 close()
             }
@@ -235,8 +242,7 @@ class CodexBridgeClient(
         val ws = if (remote) remoteWsClient.newWebSocket(authBuilder("/ws?since=$since").build(), listener)
             else bridge.wsClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
         awaitClose { ws.close(1000, null) }
-        // never drop a frame: a lost turn/completed would leave the chat running forever
-    }.buffer(Channel.UNLIMITED)
+    }.buffer(256)
 
     /** Each turn's model, effort, token use and duration (read by the bridge from the thread's record on disk). */
     suspend fun turnsMeta(threadId: String): Result<Map<String, CodexTurnMeta>> = runCatching {

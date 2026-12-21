@@ -294,29 +294,30 @@ object RemoteServerManager {
         channel.connect(10_000)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
-        val deadline = System.currentTimeMillis() + timeoutMs
+        // The read blocks until data arrives; a timer disconnects the channel at the deadline. Before this the
+        // loop woke every 40 ms to check available() and the clock, on every exec.
+        val timeout = scope.launch {
+            delay(timeoutMs)
+            runCatching { channel.disconnect() }
+        }
         try {
             while (true) {
-                while (input.available() > 0) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
+                val n = try {
+                    input.read(buf)
+                } catch (e: Exception) {
+                    // disconnected at the deadline (or by the server): keep what was read
+                    val text = out.toString(Charsets.UTF_8.name())
+                    return -1 to (text + "\n[${e.message ?: "connection lost"}]").trim()
                 }
-                if (channel.isClosed) {
-                    while (input.available() > 0) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                    }
-                    break
-                }
-                if (System.currentTimeMillis() > deadline) {
-                    return -1 to (out.toString(Charsets.UTF_8.name()) + "\n[timed out]").trim()
-                }
-                Thread.sleep(40)
+                if (n < 0) break
+                out.write(buf, 0, n)
             }
-            return channel.exitStatus to out.toString(Charsets.UTF_8.name()).trim()
+            val text = out.toString(Charsets.UTF_8.name())
+            val status = runCatching { channel.exitStatus }.getOrDefault(-1)
+            return if (status >= 0) status to text.trim()
+            else -1 to (text + "\n[timed out]").trim()
         } finally {
+            timeout.cancel()
             channel.disconnect()
         }
     }

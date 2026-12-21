@@ -14,7 +14,28 @@ object AgyOkHttpClient {
     // how long a request waits for the hub's CSRF token when the hub is starting / just came up
     private const val CSRF_WAIT_MS = 10_000L
 
-    val client: OkHttpClient by lazy {
+    @Volatile
+    private var cached: Pair<String, OkHttpClient>? = null
+
+    /**
+     * The client for the current hub URL. Protocol, ping interval and interceptors are read from that URL, so a hub
+     * switch (another PC, local ↔ remote) builds a new client instead of keeping the first URL's config forever.
+     */
+    val client: OkHttpClient
+        get() {
+            val hubUrl = AuthPreferences.currentHubUrl
+            cached?.let { (url, client) -> if (url == hubUrl) return client }
+            synchronized(this) {
+                cached?.let { (url, client) -> if (url == hubUrl) return client }
+                val built = buildClient(hubUrl)
+                // the old hub's idle connections are useless now; calls still running keep theirs until they end
+                cached?.second?.let { old -> runCatching { old.connectionPool.evictAll() } }
+                cached = hubUrl to built
+                return built
+            }
+        }
+
+    private fun buildClient(hubUrl: String): OkHttpClient {
         val dispatcher = Dispatcher().apply {
             maxRequests = 256
             maxRequestsPerHost = 256
@@ -24,9 +45,8 @@ object AgyOkHttpClient {
         // A hub on this phone (or an http:// address) speaks HTTP/2 without TLS ("prior knowledge"). A hub behind
         // nginx/Apache on https:// negotiates HTTP/2 through TLS (ALPN) like any web server, so it needs the
         // normal protocol list. OkHttp does not allow mixing the two.
-        val hubUrl0 = AuthPreferences.currentHubUrl
-        val hubIsTls = hubUrl0.startsWith("https://", ignoreCase = true)
-        val hubIsRemote = !AuthPreferences.isLoopbackHost(AuthPreferences.hostOf(hubUrl0))
+        val hubIsTls = hubUrl.startsWith("https://", ignoreCase = true)
+        val hubIsRemote = !AuthPreferences.isLoopbackHost(AuthPreferences.hostOf(hubUrl))
 
         val builder = OkHttpClient.Builder().proxySelector(ai.antigem.data.remote.core.LocalDirectProxySelector)
             .dispatcher(dispatcher)
@@ -46,37 +66,75 @@ object AgyOkHttpClient {
             builder.addInterceptor(ai.antigem.data.remote.inspector.NetworkInspectorInterceptor("AGY Daemon (gRPC)"))
         }
 
-        builder.addInterceptor { chain ->
-                val hubUrl = AuthPreferences.currentHubUrl
-                val token = resolveCsrfToken()
+        return builder.addInterceptor { chain ->
+            val requestHubUrl = AuthPreferences.currentHubUrl
+            val token = resolveCsrfToken()
 
-                val requestBuilder = chain.request().newBuilder()
-                    .header("User-Agent", "antiGem-Android-Native")
-                    .header("X-Grpc-Web", "1")
-                    .header(AuthPreferences.currentFramedHeader, token.ifBlank { "true" })
-                // Connect to PC: VS Code runs the standard agy (not patched like this app's), which reads the usual header
-                if (AuthPreferences.pcOverride != null && token.isNotBlank()) requestBuilder.header("x-codeium-csrf-token", token)
-                AuthPreferences.edgeHeader()?.let { (n, v) -> requestBuilder.header(n, v) }
-                val request = requestBuilder.build()
+            val requestBuilder = chain.request().newBuilder()
+                .header("User-Agent", "antiGem-Android-Native")
+                .header("X-Grpc-Web", "1")
+                .header(AuthPreferences.currentFramedHeader, token.ifBlank { "true" })
+            // Connect to PC: VS Code runs the standard agy (not patched like this app's), which reads the usual header
+            if (AuthPreferences.pcOverride != null && token.isNotBlank()) requestBuilder.header("x-codeium-csrf-token", token)
+            AuthPreferences.edgeHeader()?.let { (n, v) -> requestBuilder.header(n, v) }
+            val request = requestBuilder.build()
 
-                val response = chain.proceed(request)
+            val response = chain.proceed(request)
 
-                // Check for CSRF expiry (HTTP 401/403 or gRPC status 16 UNAUTHENTICATED)
-                val isCsrfError = response.code == 401 || response.code == 403 || response.header("grpc-status") == "16"
-                if (isCsrfError) {
-                    AgyCsrfManager.instance.notifyCsrfExpired(hubUrl, chain.request().url.encodedPath, usedToken = token)
-                }
-
-                response
+            // Check for CSRF expiry (HTTP 401/403 or gRPC status 16 UNAUTHENTICATED)
+            val isCsrfError = response.code == 401 || response.code == 403 || response.header("grpc-status") == "16"
+            if (isCsrfError) {
+                AgyCsrfManager.instance.notifyCsrfExpired(hubUrl, chain.request().url.encodedPath, usedToken = token)
             }
-            .build()
+
+            response
+        }.build()
     }
+
+    private val csrfLock = Any()
+
+    /** The token resolution in flight, shared by every request waiting at the same time (one status call, not N). */
+    private var csrfPending: kotlinx.coroutines.CompletableDeferred<String>? = null
 
     /**
      * The hub's CSRF token for a request (blocking: call it off the main thread). Shared by the gRPC requests above and
      * the calls over the hub's WebSocket (hubws), which carry it inside each call instead of as an HTTP header.
      */
     fun resolveCsrfToken(): String {
+        AgyCsrfManager.instance.token.let { if (it.isNotBlank()) return it }
+        val pending: kotlinx.coroutines.CompletableDeferred<String>
+        val leader: Boolean
+        synchronized(csrfLock) {
+            val current = csrfPending
+            if (current != null && !current.isCompleted) {
+                pending = current
+                leader = false
+            } else {
+                pending = kotlinx.coroutines.CompletableDeferred()
+                csrfPending = pending
+                leader = true
+            }
+        }
+        if (!leader) {
+            // the same answer as the leader: no second status round trip and no second 10 s wait
+            return try {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(CSRF_WAIT_MS + 20_000L) { pending.await() }
+                } ?: AgyCsrfManager.instance.token
+            } catch (_: Exception) {
+                AgyCsrfManager.instance.token
+            }
+        }
+        var token = ""
+        try {
+            token = resolveCsrfTokenOnce()
+        } finally {
+            pending.complete(token)
+        }
+        return token
+    }
+
+    private fun resolveCsrfTokenOnce(): String {
         var token = AgyCsrfManager.instance.token
         if (token.isBlank()) {
             try {

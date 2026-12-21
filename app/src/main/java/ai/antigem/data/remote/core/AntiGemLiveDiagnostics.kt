@@ -36,7 +36,8 @@ object AntiGemLiveDiagnostics {
                 try {
                     updateSnapshot()
                 } catch (_: Exception) {}
-                delay(500)
+                // 2 s: a diagnostics card does not need to enumerate threads twice a second
+                delay(2_000)
             }
         }
     }
@@ -58,10 +59,10 @@ object AntiGemLiveDiagnostics {
             lag = -1L
         }
 
-        val allThreads = Thread.getAllStackTraces()
-        val totalThreads = allThreads.size
+        val threads = liveThreads()
+        val totalThreads = threads.size
 
-        val summary = allThreads.keys.groupBy { t ->
+        val summary = threads.groupBy { t ->
             when {
                 t.name.startsWith("OkHttp") -> "OkHttp"
                 t.name.startsWith("DefaultDispatcher-worker") -> "Coroutines-IO"
@@ -71,15 +72,16 @@ object AntiGemLiveDiagnostics {
             }
         }.map { (group, list) -> "$group: ${list.size}" }.joinToString(" | ")
 
-        // Identify any thread blocked or waiting in socket read
+        // Identify any thread blocked or waiting in socket read. Only these few get their stack read:
+        // Thread.getAllStackTraces() captured every thread's stack for the same list.
         val blockedList = mutableListOf<String>()
-        allThreads.forEach { (t, stack) ->
-            if (t.name.startsWith("DefaultDispatcher") || t.name.startsWith("OkHttp")) {
-                val hasSocketRead = stack.any { it.methodName.contains("read", ignoreCase = true) || it.className.contains("Socket", ignoreCase = true) }
-                if (hasSocketRead) {
-                    val frame = stack.firstOrNull { !it.className.startsWith("java.") && !it.className.startsWith("kotlin.") }
-                    blockedList.add("${t.name} -> ${frame?.className?.substringAfterLast('.') ?: "Socket"}.${frame?.methodName ?: "read"}:${frame?.lineNumber ?: 0}")
-                }
+        for (t in threads) {
+            if (!t.name.startsWith("DefaultDispatcher") && !t.name.startsWith("OkHttp")) continue
+            val stack = runCatching { t.stackTrace }.getOrDefault(emptyArray())
+            val hasSocketRead = stack.any { it.methodName.contains("read", ignoreCase = true) || it.className.contains("Socket", ignoreCase = true) }
+            if (hasSocketRead) {
+                val frame = stack.firstOrNull { !it.className.startsWith("java.") && !it.className.startsWith("kotlin.") }
+                blockedList.add("${t.name} -> ${frame?.className?.substringAfterLast('.') ?: "Socket"}.${frame?.methodName ?: "read"}:${frame?.lineNumber ?: 0}")
             }
         }
 
@@ -104,5 +106,20 @@ object AntiGemLiveDiagnostics {
             isLagging = lag > 150,
             topBlockedThreads = blockedList.take(6)
         )
+    }
+
+    /** Every live thread, from the root group (cheap: no stack capture). */
+    private fun liveThreads(): List<Thread> {
+        var group = Thread.currentThread().threadGroup
+        while (true) {
+            val parent = group?.parent ?: break
+            group = parent
+        }
+        val root = group ?: return emptyList()
+        val list = ArrayList<Thread>()
+        val slots = arrayOfNulls<Thread>(root.activeCount() + 16)
+        val n = root.enumerate(slots, true)
+        for (i in 0 until n) slots[i]?.let { list.add(it) }
+        return list
     }
 }

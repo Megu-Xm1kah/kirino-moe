@@ -286,7 +286,9 @@ object DshMcpRelayClient {
     private suspend fun runConnection(base: okhttp3.HttpUrl, token: String, hostKey: String): ConnectionOutcome {
         // merged URL (instabox `_token` stripped into headers by dshApplyAuth below — a 303 would break the upgrade)
         val wsUrl = dshRemoteUrl(base, "/api/dsh/mcp-relay").toString().replaceFirst("http", "ws")
-        val messages = Channel<String>(Channel.UNLIMITED)
+        // Bounded: when the local calls fall behind, the reader waits for room (the daemon slows down) instead of
+        // the phone retaining every frame it can receive.
+        val messages = Channel<String>(64)
         var opened = false
         return suspendCancellableCoroutine { cont ->
             val listener = object : WebSocketListener() {
@@ -298,7 +300,9 @@ object DshMcpRelayClient {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    messages.trySend(text)
+                    if (messages.trySend(text).isSuccess) return
+                    // no frame is dropped: wait for the handler loop to make room
+                    kotlinx.coroutines.runBlocking { runCatching { messages.send(text) } }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -331,8 +335,13 @@ object DshMcpRelayClient {
             }
             // handler loop for this socket's lifetime (child of the calling coroutine via scope)
             scope.launch {
+                // at most 4 local MCP calls at once: a queued frame costs a channel slot, not a thread
+                val handlers = kotlinx.coroutines.sync.Semaphore(4)
                 for (text in messages) {
-                    launch { handleFrame(webSocket, text) }
+                    handlers.acquire()
+                    launch {
+                        try { handleFrame(webSocket, text) } finally { handlers.release() }
+                    }
                 }
             }
         }

@@ -203,12 +203,24 @@ private class WsStreamingCall<S : Any, R : Any>(
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     override fun execute(): Pair<SendChannel<S>, ReceiveChannel<R>> = executeIn(GlobalScope)
 
+    /** One reply waiting for its decode off the socket's reader thread, or the end of the stream. */
+    private sealed interface Incoming {
+        class Data(val text: String, val start: Int, val end: Int) : Incoming
+        class End(val statusCode: Int, val errorCode: String?, val errorMessage: String?) : Incoming
+        class Closed(val error: GrpcException) : Incoming
+    }
+
     override fun executeIn(scope: CoroutineScope): Pair<SendChannel<S>, ReceiveChannel<R>> {
         check(executed.compareAndSet(false, true)) { "already executed" }
         val requests = Channel<S>(1)
         // the socket's reader thread must never wait on a slow reader: the replies queue here, up to RESPONSE_BUFFER
         val responses = Channel<R>(RESPONSE_BUFFER)
+        // frames wait here for their decode: the reader thread only hands them over (decoding a 30 MB frame
+        // there blocked every other call multiplexed on the same socket)
+        val incoming = Channel<Incoming>(2)
+        val decodeDispatcher = Dispatchers.Default.limitedParallelism(1)
         val timeoutMs = timeout.millisOrNull()
+        var decodeJob: Job? = null
 
         job = scope.launch(Dispatchers.IO) {
             // the one request message the WebSocket carries per call (asFlowSafely sends one and closes)
@@ -225,33 +237,59 @@ private class WsStreamingCall<S : Any, R : Any>(
             fun finish(error: Throwable?, statusCode: Int = 200, status: GrpcStatus = GrpcStatus.OK) {
                 if (!ended.compareAndSet(false, true)) return
                 timer?.cancel()
+                decodeJob?.cancel()
+                incoming.close()
                 socket.inspectorEnd(id, startedAt, statusCode, status, error?.message)
                 responses.close(error)
+            }
+            fun failTooSlow() {
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                finish(GrpcException(GrpcStatus.RESOURCE_EXHAUSTED,
+                    "the stream's reader is too slow ($RESPONSE_BUFFER replies waiting)", null, socket.url), 0, GrpcStatus.RESOURCE_EXHAUSTED)
             }
             conn.calls[id] = object : HubWebSocket.CallSink {
                 override fun onData(text: String, start: Int, end: Int) {
                     if (ended.get()) return
-                    try {
-                        val message = HubProtoJson.decode(method.responseAdapter, text, start, end)
-                        // a reader that stopped reading fails the call instead of buffering the whole stream in memory
-                        if (responses.trySend(message).isFailure) {
-                            if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
-                            finish(GrpcException(GrpcStatus.RESOURCE_EXHAUSTED,
-                                "the stream's reader is too slow ($RESPONSE_BUFFER replies waiting)", null, socket.url), 0, GrpcStatus.RESOURCE_EXHAUSTED)
-                        }
-                    } catch (e: Throwable) {
-                        if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
-                        finish(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${e.message}", null, socket.url), 200, GrpcStatus.INTERNAL)
-                    }
+                    // never wait on the reader thread: a full decode queue fails the call, like a full response buffer
+                    if (incoming.trySend(Incoming.Data(text, start, end)).isFailure) failTooSlow()
                 }
 
                 override fun onEnd(statusCode: Int, errorCode: String?, errorMessage: String?) {
-                    val status = HubWebSocket.statusOf(statusCode, errorCode)
-                    responseMetadata = emptyMap()
-                    finish(if (status == GrpcStatus.OK) null else error(socket, statusCode, errorCode, errorMessage), statusCode, status)
+                    if (ended.get()) return
+                    // never dropped: the stream is ending, so waiting for the decoder to drain is fine
+                    runBlocking { runCatching { incoming.send(Incoming.End(statusCode, errorCode, errorMessage)) } }
                 }
 
-                override fun onSocketClosed(error: GrpcException) = finish(error, 0, error.grpcStatus)
+                override fun onSocketClosed(error: GrpcException) {
+                    if (ended.get()) return
+                    runBlocking { runCatching { incoming.send(Incoming.Closed(error)) } }
+                }
+            }
+            // decodes the frames in order, off the reader thread, one call at a time
+            decodeJob = scope.launch(decodeDispatcher) {
+                for (item in incoming) {
+                    if (ended.get()) return@launch
+                    when (item) {
+                        is Incoming.Data -> try {
+                            val message = HubProtoJson.decode(method.responseAdapter, item.text, item.start, item.end)
+                            // a reader that stopped reading fails the call instead of buffering the whole stream in memory
+                            if (responses.trySend(message).isFailure) { failTooSlow(); return@launch }
+                        } catch (e: Throwable) {
+                            if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                            finish(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${e.message}", null, socket.url), 200, GrpcStatus.INTERNAL)
+                            return@launch
+                        }
+
+                        is Incoming.End -> {
+                            val status = HubWebSocket.statusOf(item.statusCode, item.errorCode)
+                            responseMetadata = emptyMap()
+                            finish(if (status == GrpcStatus.OK) null else error(socket, item.statusCode, item.errorCode, item.errorMessage), item.statusCode, status)
+                            return@launch
+                        }
+
+                        is Incoming.Closed -> { finish(item.error, 0, item.error.grpcStatus); return@launch }
+                    }
+                }
             }
             stop = {
                 // the reader stopped listening (or the call was cancelled): the hub is told to stop sending

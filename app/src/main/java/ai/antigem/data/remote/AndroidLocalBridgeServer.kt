@@ -152,6 +152,10 @@ class AndroidLocalBridgeServer private constructor() {
     private fun readHead(input: InputStream): HttpHead? {
         val head = ByteArrayOutputStream()
         val startedAt = System.currentTimeMillis()
+        // the last three bytes: a line ending is recognized without copying the whole head at every newline
+        var prev1 = -1
+        var prev2 = -1
+        var prev3 = -1
         while (true) {
             val b = input.read()
             // a total deadline, not only the socket's per-read timeout: a dribbling client can't hold a worker
@@ -159,15 +163,18 @@ class AndroidLocalBridgeServer private constructor() {
             if (b == -1) return null
             head.write(b)
             if (head.size() > MAX_HEADER_BYTES) throw java.io.IOException("request headers too large")
-            val bytes = head.size()
             if (b == '\n'.code) {
-                val arr = head.toByteArray()
-                val endsCrlf = bytes >= 4 && arr[bytes - 2] == '\r'.code.toByte() && arr[bytes - 3] == '\n'.code.toByte() && arr[bytes - 4] == '\r'.code.toByte()
-                val endsLf = bytes >= 2 && arr[bytes - 2] == '\n'.code.toByte()
+                val endsCrlf = prev1 == '\r'.code && prev2 == '\n'.code && prev3 == '\r'.code
+                val endsLf = prev1 == '\n'.code
                 if (endsCrlf || endsLf) break
                 // a request may start with stray blank lines
-                if (bytes <= 2 && arr.all { it == '\r'.code.toByte() || it == '\n'.code.toByte() }) head.reset()
+                if (head.size() <= 2 && (prev1 == -1 || prev1 == '\r'.code || prev1 == '\n'.code)) {
+                    head.reset()
+                    prev1 = -1; prev2 = -1; prev3 = -1
+                    continue
+                }
             }
+            prev3 = prev2; prev2 = prev1; prev1 = b
         }
         val lines = String(head.toByteArray(), Charsets.UTF_8).split('\n').map { it.trimEnd('\r') }
         val requestLine = lines.firstOrNull()?.split(" ")?.takeIf { it.size >= 2 } ?: return null
@@ -783,7 +790,8 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     private suspend fun runMcpRequest(req: JSONObject, endpoint: McpEndpoint): JSONObject = try {
-        handleMcpJsonRpc(req.toString(), endpoint)
+        // the request is already parsed: no toString() + re-parse per call
+        handleMcpJsonRpc(req, endpoint)
     } catch (e: CancellationException) {
         throw e
     } catch (t: Throwable) {
@@ -837,8 +845,7 @@ class AndroidLocalBridgeServer private constructor() {
     // MCP JSON-RPC 2.0 PROTOCOL HANDLER
     // ==========================================
 
-    private suspend fun handleMcpJsonRpc(body: String, endpoint: McpEndpoint): JSONObject {
-        val req = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+    private suspend fun handleMcpJsonRpc(req: JSONObject, endpoint: McpEndpoint, rawBody: String? = null): JSONObject {
         val id = req.opt("id")
         val jsonrpc = req.optString("jsonrpc", "2.0")
         val method = req.optString("method", "")
@@ -851,7 +858,7 @@ class AndroidLocalBridgeServer private constructor() {
         // Teams' calls keep the whole request: identity comes from the path token, `me`, or OpenCode's `_meta` session id,
         // and only a live member turn counts (TeamMcp). Its tools are the member ones; the admin tools stay on /team/admin.
         if (endpoint == McpEndpoint.TEAM && method == "tools/call") {
-            val (_, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp("/team", "POST", body)
+            val (_, text) = ai.antigem.data.teams.mcp.TeamMcp.handleHttp("/team", "POST", rawBody ?: req.toString())
             return runCatching { JSONObject(text) }.getOrElse {
                 jsonRpcError(id, -32603, "Teams tools failed: ${it.message ?: it.javaClass.simpleName}")
             }
@@ -883,10 +890,8 @@ class AndroidLocalBridgeServer private constructor() {
             "tools/call" -> {
                 val params = req.optJSONObject("params") ?: JSONObject()
                 val toolName = params.optString("name", "")
-                val availableTools = getMcpToolsList(endpoint)
-                val toolExists = (0 until availableTools.length()).any {
-                    availableTools.getJSONObject(it).getString("name") == toolName
-                } || (endpoint == McpEndpoint.BROWSER && ai.antigem.ui.browser.mcp.BrowserMcp.isHiddenTool(toolName))
+                val toolExists = toolName in mcpToolsEntry(endpoint).names ||
+                    (endpoint == McpEndpoint.BROWSER && ai.antigem.ui.browser.mcp.BrowserMcp.isHiddenTool(toolName))
                 if (!toolExists) {
                     res.put("error", JSONObject().apply {
                         put("code", -32601)
@@ -907,15 +912,22 @@ class AndroidLocalBridgeServer private constructor() {
         return res
     }
 
-    /** Serialized tool lists per endpoint: every endpoint's list is static, so this is computed once. */
-    private val mcpToolsCache = java.util.concurrent.ConcurrentHashMap<McpEndpoint, String>()
+    /** One endpoint's tool list, parsed once, with its names for tools/call. */
+    private class ToolList(val tools: JSONArray, val names: Set<String>)
 
-    /** Cached tool list for [endpoint]; callers get a fresh JSONArray so the cache can never be mutated. */
-    private suspend fun getMcpToolsList(endpoint: McpEndpoint): JSONArray {
-        mcpToolsCache[endpoint]?.let { return JSONArray(it) }
+    /** Tool lists per endpoint: every endpoint's list is static, so this is computed once (never re-parsed). */
+    private val mcpToolsCache = java.util.concurrent.ConcurrentHashMap<McpEndpoint, ToolList>()
+
+    /** Cached tool list for [endpoint]; read-only for callers (they list it or share its entries, never change it). */
+    private suspend fun getMcpToolsList(endpoint: McpEndpoint): JSONArray = mcpToolsEntry(endpoint).tools
+
+    private suspend fun mcpToolsEntry(endpoint: McpEndpoint): ToolList {
+        mcpToolsCache[endpoint]?.let { return it }
         val fresh = buildMcpToolsList(endpoint)
-        mcpToolsCache.putIfAbsent(endpoint, fresh.toString())
-        return fresh
+        val names = HashSet<String>(fresh.length())
+        for (i in 0 until fresh.length()) fresh.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let(names::add)
+        val entry = ToolList(fresh, names)
+        return mcpToolsCache.putIfAbsent(endpoint, entry) ?: entry
     }
 
     private suspend fun buildMcpToolsList(endpoint: McpEndpoint): JSONArray {

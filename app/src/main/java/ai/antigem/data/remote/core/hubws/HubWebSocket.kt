@@ -237,7 +237,13 @@ internal class HubWebSocket(hubHttpUrl: String, private val client: OkHttpClient
                 when (c.nextKey() ?: break) {
                     "streamId" -> id = c.readScalarText()
                     "type" -> type = c.readScalarText()
-                    "payload" -> { c.skipWs(); payloadStart = c.pos; c.skipValue(); payloadEnd = c.pos }
+                    "payload" -> {
+                        c.skipWs(); payloadStart = c.pos
+                        // A data frame's payload is the last big field: its call decodes it and stops at the value's
+                        // own end, so it is not scanned here a second time. Other frames still need their end.
+                        if (type == "data" && id != null) { payloadEnd = text.length; break }
+                        c.skipValue(); payloadEnd = c.pos
+                    }
                     "statusCode" -> statusCode = c.readScalarText()?.toIntOrNull() ?: 0
                     "error" -> if (c.peek() == '{') {
                         c.beginObject()

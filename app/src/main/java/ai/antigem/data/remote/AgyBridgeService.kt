@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -277,10 +278,11 @@ class AgyBridgeService(
         currentAuthChecking = false
         _systemConnectionState.value = SystemConnectionState.Offline
         AgyCsrfManager.instance.clearToken()
-        try {
-            activeWebSocket?.cancel()
-        } catch (_: Exception) {}
-        activeWebSocket = null
+        // every stream's socket, not just the last one opened
+        for (ws in activeSockets) {
+            try { ws.cancel() } catch (_: Exception) {}
+        }
+        activeSockets.clear()
     }
 
     fun notifyLocalStopped() {
@@ -288,7 +290,8 @@ class AgyBridgeService(
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private var activeWebSocket: WebSocket? = null
+    /** Every live streaming socket: one per flow, so a closing flow never clears another's and abort finds them all. */
+    private val activeSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<WebSocket>()
 
     suspend fun fetchModels(httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl): Result<List<AiModel>> =
         withContext(Dispatchers.IO) {
@@ -1033,7 +1036,7 @@ class AgyBridgeService(
         val wsListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.d(TAG, "[WS] Connected to AGY daemon bridge")
-                activeWebSocket = webSocket
+                activeSockets.add(webSocket)
                 _connectionState.value = BridgeConnectionState.CONNECTED_READY
 
                 // Send prompt payload
@@ -1277,9 +1280,10 @@ class AgyBridgeService(
 
         awaitClose {
             ws.cancel()
-            activeWebSocket = null
+            activeSockets.remove(ws)
         }
-    }.flowOn(Dispatchers.IO)
+        // a bigger buffer for the deltas: with 64 slots a slow collector silently lost text
+    }.buffer(512).flowOn(Dispatchers.IO)
 
     fun attachToConversation(
         conversationId: String,
@@ -1296,7 +1300,7 @@ class AgyBridgeService(
 
         val wsListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                activeWebSocket = webSocket
+                activeSockets.add(webSocket)
                 _connectionState.value = BridgeConnectionState.CONNECTED_READY
                 val payload = JSONObject().apply {
                     put("type", "attach_session")
@@ -1502,9 +1506,10 @@ class AgyBridgeService(
 
         awaitClose {
             ws.cancel()
-            activeWebSocket = null
+            activeSockets.remove(ws)
         }
-    }.flowOn(Dispatchers.IO)
+        // a bigger buffer for the deltas: with 64 slots a slow collector silently lost text
+    }.buffer(512).flowOn(Dispatchers.IO)
 
     suspend fun updateConversationTitle(
         conversationId: String,
@@ -1548,15 +1553,14 @@ class AgyBridgeService(
 
     fun abort(conversationId: String? = null, httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl) {
         try {
-            activeWebSocket?.let { ws ->
-                val payload = JSONObject().apply {
-                    put("type", "abort")
-                    if (!conversationId.isNullOrBlank()) {
-                        put("conversationId", conversationId)
-                    }
+            val payload = JSONObject().apply {
+                put("type", "abort")
+                if (!conversationId.isNullOrBlank()) {
+                    put("conversationId", conversationId)
                 }
-                ws.send(payload.toString())
-            }
+            }.toString()
+            // every live stream, not just the last socket opened (each bridge ignores an abort for another chat)
+            for (ws in activeSockets) runCatching { ws.send(payload) }
 
             CoroutineScope(Dispatchers.IO).launch {
                 try {
