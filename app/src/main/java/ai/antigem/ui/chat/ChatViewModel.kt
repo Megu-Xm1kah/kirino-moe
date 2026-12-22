@@ -3077,6 +3077,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             for (agent in listOf(AgentKind.AGY, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.FX)) {
                 ensureRemoteBackendStarted(agent)
             }
+            if (isDshEnabled && dshBackend.state.value != ai.antigem.data.agent.dsh.DshState.READY) {
+                dshBackend.retryConnections()
+            }
         }
         // the first chat follows the new-chat agent (Antigravity's own start-up chat only fills in when it is AGY)
         if ((isClaudeEnabled || isOpenCodeEnabled || isCodexEnabled || isLocalEnabled || isDshEnabled || isFxEnabled) && (newChatAgent.value != AgentKind.AGY || AgentKind.AGY !in enabledAgents.value)) startNewChat()

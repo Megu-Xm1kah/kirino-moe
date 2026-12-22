@@ -584,8 +584,16 @@ class RemoteAgyBackend(
     }
 
     override fun onAppForegrounded() {
-        val id = attachedId ?: return
-        if (isDraft(id)) return
+        val id = attachedId
+        if (id == null || isDraft(id)) {
+            if (!prefs.autoConnectCloud.value) return
+            if (CloudCooldownTracker.remainingMs(hostKey()) > 0L) return
+            backendScope.launch {
+                refreshStatus()
+                if (_state.value == RemoteAgyState.READY) refreshSessions()
+            }
+            return
+        }
         backendScope.launch {
             refreshStatus()
             refreshSessionNow(id)
