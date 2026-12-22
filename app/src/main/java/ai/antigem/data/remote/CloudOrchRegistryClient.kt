@@ -313,7 +313,7 @@ class CloudOrchRegistryClient(
 
             // rows this merge owns: follow the snapshot, or go when the record is gone or the real owner lists it
             for (id in owned.keys.toList()) {
-                val mine = owned[id] ?: continue
+                var mine = owned[id] ?: continue
                 val current = byId[id]
                 if (current == null) {
                     // deleted in the app: not resurrected while the daemon still lists it
@@ -322,13 +322,20 @@ class CloudOrchRegistryClient(
                     forgotten.add(id)
                     continue
                 }
-                // A placeholder maps to the row itself, never to a daemon view: a different instance
-                // is another writer's (the AGY hub listed the chat), so relinquish it instead of
-                // reconciling over it, and never remove it.
+                // A placeholder maps to the row itself, never to a daemon view, so a different
+                // instance is another writer's copy of it. If that copy changed what the daemon owns
+                // (state, running flags, time, workspace) it is the AGY hub's row: relinquish it
+                // instead of reconciling over it, and never remove it. A copy that only changed
+                // user-editable fields (title, model, archived, parent) is an in-place edit: keep it
+                // owned, re-baselined on the copy so it is not read as a permanent user change.
                 if (id in placeholders && current !== mine) {
-                    owned.remove(id)
-                    placeholders.remove(id)
-                    continue
+                    if (current.changedDaemonFields(mine)) {
+                        owned.remove(id)
+                        placeholders.remove(id)
+                        continue
+                    }
+                    mine = current
+                    owned[id] = current
                 }
                 val record = records[id]
                 if (record == null || isOwnedElsewhere(id)) {
@@ -385,6 +392,13 @@ class CloudOrchRegistryClient(
             // backend is not resurrected), and one level only: a placeholder's own parent is not
             // chased. A placeholder follows its children: it is dropped when none nests under it, and
             // its agent is the record's, or when that maps to nothing the children's (see deriveAgent).
+            //
+            // A placeholder whose record's agent maps now is promoted to a plain owned row in place:
+            // kept a placeholder, it would be dropped (with its pin) for one pull once its last child
+            // leaves, then re-added as a full row on the next.
+            for (id in placeholders.toList()) {
+                if (records[id]?.let { agentKind(it.agent) } != null) placeholders.remove(id)
+            }
             val children = LinkedHashMap<String, MutableList<Conversation>>()
             for (id in owned.keys) {
                 if (id in placeholders) continue
@@ -427,6 +441,15 @@ class CloudOrchRegistryClient(
 
             return if (!changed) existing else byId.values.sortedByDescending { it.updatedAt }
         }
+
+        /**
+         * Whether [current] changed a field the daemon owns compared to [mine]: the state (as its running
+         * flags), the time and the workspace. Title, model, archive and parent are the user-editable ones.
+         */
+        private fun Conversation.changedDaemonFields(mine: Conversation): Boolean =
+            updatedAt != mine.updatedAt || workspaceUri != mine.workspaceUri ||
+                isRunning != mine.isRunning || notFullyIdle != mine.notFullyIdle ||
+                hasActivity != mine.hasActivity
 
         /** A placeholder's agent when its record's maps to nothing: its children's, the lowest id's when they differ. */
         private fun deriveAgent(children: List<Conversation>): AgentKind =
