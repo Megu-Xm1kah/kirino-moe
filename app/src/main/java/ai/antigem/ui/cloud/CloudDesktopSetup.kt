@@ -845,6 +845,7 @@ internal fun SetupScreen(
             Spacer(Modifier.height(14.dp))
         } else {
         // Box selector: every machine the app knows; the active one drives the card below.
+        var showAddBoxDialog by remember { mutableStateOf(false) }
         if (boxes.isNotEmpty()) {
             Text("Machines", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(6.dp))
@@ -859,8 +860,67 @@ internal fun SetupScreen(
                         label = { Text(box.name) }
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = { showAddBoxDialog = true },
+                    label = { Text("+ Add") }
+                )
             }
             Spacer(Modifier.height(14.dp))
+        }
+        if (showAddBoxDialog) {
+            var newName by remember { mutableStateOf("") }
+            var newKey by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showAddBoxDialog = false },
+                title = { Text("Add InstaBox machine") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            label = { Text("Machine name") },
+                            placeholder = { Text("windy-canyon-0745") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newKey,
+                            onValueChange = { newKey = it },
+                            label = { Text("InstaBox API key") },
+                            placeholder = { Text("ibk_...") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = newName.trim().isNotEmpty(),
+                        onClick = {
+                            val trimmedName = newName.trim()
+                            val slug = trimmedName.lowercase().replace(Regex("[^a-z0-9_-]"), "-").trim('-').ifBlank { "box-${System.currentTimeMillis()}" }
+                            boxRegistry.upsert(
+                                ai.antigem.data.box.Box(
+                                    id = slug,
+                                    name = trimmedName,
+                                    instaboxMachine = trimmedName,
+                                    dshUrl = "",
+                                    dshToken = ""
+                                )
+                            )
+                            val trimmedKey = newKey.trim()
+                            if (trimmedKey.isNotEmpty()) boxRegistry.saveInstaBoxKey(slug, trimmedKey)
+                            selectBox(slug)
+                            showAddBoxDialog = false
+                        }
+                    ) { Text("Add") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddBoxDialog = false }) { Text("Cancel") }
+                }
+            )
         }
         // Live status: Kirino's own session plus the InstaBox machine, with the actions.
         val desktopState = CloudDesktopSessionManager.state
