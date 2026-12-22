@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -345,11 +346,19 @@ func runCallbacksPass(ctx context.Context, index ChatIndex, inbox MessageInbox, 
 			state.fail(entry.ID, every)
 			continue
 		}
-		agent := ""
-		if child, ok := index.Get(entry.ChatID); ok {
-			agent = child.Agent
+		child := ChatRecord{ID: entry.ChatID}
+		if c, ok := index.Get(entry.ChatID); ok {
+			child = c
 		}
-		if err := h.Prompt(ctx, rec.ID, callbackText(entry, agent)); err != nil {
+		waitingOn := ""
+		if child.State == "waiting" {
+			if ch, ok := lookup(child.Agent); ok && ch != nil {
+				if cst, err := ch.Status(ctx, child.ID); err == nil {
+					waitingOn = cst.WaitingOn
+				}
+			}
+		}
+		if err := h.Prompt(ctx, rec.ID, callbackText(entry, child, waitingOn)); err != nil {
 			state.fail(entry.ID, every)
 			continue
 		}
@@ -366,9 +375,75 @@ func runCallbacksPass(ctx context.Context, index ChatIndex, inbox MessageInbox, 
 	}
 }
 
-// callbackText is the prompt injected into a parent chat for one callback.
-func callbackText(e InboxEntry, agent string) string {
-	return "[kirino callback] " + e.Kind + ": " + e.Summary + "\nchat: " + e.ChatID + "\nagent: " + agent
+// callbackText is the prompt injected into a parent chat for one callback. It
+// mirrors the phone's callback structure exactly, as ChatMcp.callbackPrompt
+// writes it and AgentPromptView parses it:
+//
+//	[from <agent> chat <id>] [callback] settled: <title>
+//	chat: <id>
+//	status: <state>
+//	waiting: <waiting_on>
+//	Details: chat_status with id <id>; continue: chat_prompt with id <id>.
+//
+// The waiting line only appears for a waiting child, and the optional
+// "latest reply:" line is never written: the daemon has no reply text here and
+// must not fake one.
+func callbackText(e InboxEntry, child ChatRecord, waitingOn string) string {
+	chatID := child.ID
+	if chatID == "" {
+		chatID = e.ChatID
+	}
+	agent := strings.ToLower(strings.TrimSpace(child.Agent))
+	if agent == "" {
+		agent = "daemon"
+	}
+	title := strings.TrimSpace(child.Title)
+	if title == "" {
+		title = chatID
+	}
+	status := child.State
+	if status == "" {
+		status = callbackStatus(e.Kind)
+	}
+	var b strings.Builder
+	b.WriteString("[from " + agent + " chat " + chatID + "] [callback] settled: " + title)
+	b.WriteString("\nchat: " + chatID)
+	b.WriteString("\nstatus: " + status)
+	if status == "waiting" {
+		if reason := callbackWaitingOn(waitingOn); reason != "" {
+			b.WriteString("\nwaiting: " + reason)
+		}
+	}
+	b.WriteString("\nDetails: chat_status with id " + chatID + "; continue: chat_prompt with id " + chatID + ".")
+	return b.String()
+}
+
+// callbackStatus is the status line for an entry whose child record is gone:
+// the entry kind still says what happened to the chat.
+func callbackStatus(kind string) string {
+	switch kind {
+	case "finished":
+		return "idle"
+	case "error":
+		return "error"
+	case "waiting":
+		return "waiting"
+	default:
+		return kind
+	}
+}
+
+// callbackWaitingOn keeps the waiting reason to one short line: the phone
+// shows it after "waiting: " and caps it at 300 characters itself.
+func callbackWaitingOn(waitingOn string) string {
+	line := strings.TrimSpace(waitingOn)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if r := []rune(line); len(r) > 300 {
+		line = strings.TrimSpace(string(r[:300]))
+	}
+	return line
 }
 
 // fail records one unsuccessful attempt and backs the entry off.
