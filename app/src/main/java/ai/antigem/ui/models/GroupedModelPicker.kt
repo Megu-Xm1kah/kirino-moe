@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.QuotaWindowUi
 
 /** Top-level tab for multi-provider model sheets (OpenCode, DSH). */
 enum class ModelPickerTab(val key: String, val label: String) {
