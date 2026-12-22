@@ -533,9 +533,9 @@ func TestCallbackText(t *testing.T) {
 			name:      "waiting child",
 			entry:     InboxEntry{ChatID: "ses_child", Parent: "ses_parent", Kind: "waiting"},
 			child:     ChatRecord{ID: "ses_child", Agent: "claude", Title: "Deploy", State: "waiting"},
-			waitingOn: "approval \"bash\"\nsecond line",
+			waitingOn: "approval \"bash\"\rsecond line",
 			want: "[from claude chat ses_child] [callback] settled: Deploy\n" +
-				"chat: ses_child\nstatus: waiting\nwaiting: approval \"bash\"\n" + details("ses_child"),
+				"chat: ses_child\nstatus: waiting\nwaiting: approval \"bash\" second line\n" + details("ses_child"),
 		},
 		{
 			name:  "waiting child without a reason has no waiting line",
@@ -545,10 +545,44 @@ func TestCallbackText(t *testing.T) {
 				"chat: ses_child\nstatus: waiting\n" + details("ses_child"),
 		},
 		{
-			name:  "missing child record falls back to the entry",
+			name:  "multi-line title is one line",
 			entry: InboxEntry{ChatID: "ses_child", Kind: "finished"},
-			want: "[from daemon chat ses_child] [callback] settled: ses_child\n" +
+			child: ChatRecord{ID: "ses_child", Agent: "opencode", Title: "Fix\r\nthe\ttests", State: "idle"},
+			want: "[from opencode chat ses_child] [callback] settled: Fix the tests\n" +
 				"chat: ses_child\nstatus: idle\n" + details("ses_child"),
+		},
+		{
+			name:  "missing child record is inferred from the id",
+			entry: InboxEntry{ChatID: "ses_child", Kind: "finished"},
+			want: "[from opencode chat ses_child] [callback] settled: ses_child\n" +
+				"chat: ses_child\nstatus: idle\n" + details("ses_child"),
+		},
+		{
+			name:  "unknown agent is inferred from the id",
+			entry: InboxEntry{ChatID: "thr_child", Kind: "finished"},
+			child: ChatRecord{ID: "thr_child", Agent: "mystery"},
+			want: "[from codex chat thr_child] [callback] settled: thr_child\n" +
+				"chat: thr_child\nstatus: idle\n" + details("thr_child"),
+		},
+		{
+			name:  "uuid id is codex",
+			entry: InboxEntry{ChatID: "01234567-89ab-cdef-0123-456789abcdef", Kind: "error"},
+			want: "[from codex chat 01234567-89ab-cdef-0123-456789abcdef] [callback] settled: 01234567-89ab-cdef-0123-456789abcdef\n" +
+				"chat: 01234567-89ab-cdef-0123-456789abcdef\nstatus: error\n" + details("01234567-89ab-cdef-0123-456789abcdef"),
+		},
+		{
+			name:  "unknown id falls back to a known token",
+			entry: InboxEntry{ChatID: "chat-1234", Kind: "finished"},
+			want: "[from opencode chat chat-1234] [callback] settled: chat-1234\n" +
+				"chat: chat-1234\nstatus: idle\n" + details("chat-1234"),
+		},
+		{
+			name:      "long waiting reason is capped",
+			entry:     InboxEntry{ChatID: "ses_child", Kind: "waiting"},
+			child:     ChatRecord{ID: "ses_child", Agent: "dsh", State: "waiting"},
+			waitingOn: strings.Repeat("x", 400),
+			want: "[from dsh chat ses_child] [callback] settled: ses_child\n" +
+				"chat: ses_child\nstatus: waiting\nwaiting: " + strings.Repeat("x", 300) + "\n" + details("ses_child"),
 		},
 	}
 	for _, tt := range tests {
@@ -560,6 +594,20 @@ func TestCallbackText(t *testing.T) {
 				t.Fatal("callbackText faked a latest reply line")
 			}
 		})
+	}
+}
+
+func TestCallbackCapUTF16(t *testing.T) {
+	// 299 ASCII units then an emoji (2 UTF-16 units): the emoji crosses the cap.
+	if got, want := callbackCapUTF16(strings.Repeat("a", 299)+"😀tail", 300), strings.Repeat("a", 299); got != want {
+		t.Fatalf("cap = %q, want the surrogate pair dropped (%q)", got, want)
+	}
+	// 298 ASCII units then the emoji: exactly 300 units, the emoji fits.
+	if got, want := callbackCapUTF16(strings.Repeat("a", 298)+"😀tail", 300), strings.Repeat("a", 298)+"😀"; got != want {
+		t.Fatalf("cap = %q, want %q", got, want)
+	}
+	if got := callbackCapUTF16("short", 300); got != "short" {
+		t.Fatalf("cap under the limit = %q, want the input", got)
 	}
 }
 
@@ -617,6 +665,38 @@ func TestRunCallbacksWaitingChildText(t *testing.T) {
 
 	want := "[from claude chat ses_child] [callback] settled: Deploy\n" +
 		"chat: ses_child\nstatus: waiting\nwaiting: approval \"bash\"\n" +
+		"Details: chat_status with id ses_child; continue: chat_prompt with id ses_child."
+	if got := parent.promptTexts()[0]; got != want {
+		t.Fatalf("prompt = %q, want %q", got, want)
+	}
+}
+
+func TestRunCallbacksWaitingKindText(t *testing.T) {
+	in := mustOpenInbox(t, filepath.Join(t.TempDir(), "inbox.json"))
+	ix := newInboxTestIndex(
+		ChatRecord{ID: "ses_parent", Agent: "opencode", State: "idle"},
+		ChatRecord{ID: "ses_child", Agent: "claude", Parent: "ses_parent", Title: "Deploy"},
+	)
+	parent := &inboxTestHarness{agent: "opencode"}
+	child := &inboxTestHarness{agent: "claude"}
+	child.setStatusFn(func(id string) (Status, error) {
+		return Status{Session: Session{ID: id, Agent: "claude"}, State: "waiting", WaitingOn: "question \"db?\""}, nil
+	})
+	// The record has no state yet: the status line comes from the entry kind,
+	// and the waiting reason must still be fetched for it.
+	if _, err := in.Add(InboxEntry{ChatID: "ses_child", Parent: "ses_parent", Kind: "waiting"}); err != nil {
+		t.Fatal(err)
+	}
+
+	inboxRun(t, func(ctx context.Context) {
+		RunCallbacks(ctx, ix, in, inboxTestLookup(parent, child), 2*time.Millisecond)
+	})
+
+	inboxEventually(t, 2*time.Second, "one prompt", func() bool { return parent.promptCount() == 1 })
+	inboxEventually(t, 2*time.Second, "the callback to be acked", func() bool { return len(in.Unacked("")) == 0 })
+
+	want := "[from claude chat ses_child] [callback] settled: Deploy\n" +
+		"chat: ses_child\nstatus: waiting\nwaiting: question \"db?\"\n" +
 		"Details: chat_status with id ses_child; continue: chat_prompt with id ses_child."
 	if got := parent.promptTexts()[0]; got != want {
 		t.Fatalf("prompt = %q, want %q", got, want)

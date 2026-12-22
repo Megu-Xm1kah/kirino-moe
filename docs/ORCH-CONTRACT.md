@@ -62,8 +62,8 @@ compiling and a harness without it degrades with an explicit message.
   and `func TrackStates(ctx context.Context, index ChatIndex, inbox MessageInbox, lookup HarnessLookup, every time.Duration)`.
   `TrackStates` polls registry chats in `running`/`waiting`, updates their state, and on settling to
   `idle`/`error` queues one `finished`/`error` entry for the parent. `RunCallbacks` prompts a parent session
-  only while it is idle, then acks the entry; a busy or unknown parent is retried later. Callback text:
-  `[kirino callback] <kind>: <summary>\nchat: <chat_id>\nagent: <agent>`.
+  only while it is idle, then acks the entry; a busy or unknown parent is retried later. Callback text, the
+  same structure the phone writes and parses: `[from <agent> chat <chat_id>] [callback] settled: <title>\nchat: <chat_id>\nstatus: <state>\n[waiting: <waiting_on>\n]Details: chat_status with id <chat_id>; continue: chat_prompt with id <chat_id>.`.
 - **C** `server.go`, `tools.go`, `types.go`: `func (s *Server) SetOrchestration(index ChatIndex, inbox MessageInbox)`
   before serving; also upserts records on `cloud_chat_new` and refreshes state on status/prompt. `Session.Parent`.
 - **D** `pkg/agy/cloud_orch.go`, `pkg/claude/cloud_orch.go`, `pkg/fx/cloud_orch.go`: harness adapters

@@ -351,7 +351,7 @@ func runCallbacksPass(ctx context.Context, index ChatIndex, inbox MessageInbox, 
 			child = c
 		}
 		waitingOn := ""
-		if child.State == "waiting" {
+		if callbackStatus(child, entry.Kind) == "waiting" {
 			if ch, ok := lookup(child.Agent); ok && ch != nil {
 				if cst, err := ch.Status(ctx, child.ID); err == nil {
 					waitingOn = cst.WaitingOn
@@ -393,20 +393,13 @@ func callbackText(e InboxEntry, child ChatRecord, waitingOn string) string {
 	if chatID == "" {
 		chatID = e.ChatID
 	}
-	agent := strings.ToLower(strings.TrimSpace(child.Agent))
-	if agent == "" {
-		agent = "daemon"
-	}
-	title := strings.TrimSpace(child.Title)
+	title := strings.Join(strings.Fields(child.Title), " ")
 	if title == "" {
 		title = chatID
 	}
-	status := child.State
-	if status == "" {
-		status = callbackStatus(e.Kind)
-	}
+	status := callbackStatus(child, e.Kind)
 	var b strings.Builder
-	b.WriteString("[from " + agent + " chat " + chatID + "] [callback] settled: " + title)
+	b.WriteString("[from " + callbackAgent(child, chatID) + " chat " + chatID + "] [callback] settled: " + title)
 	b.WriteString("\nchat: " + chatID)
 	b.WriteString("\nstatus: " + status)
 	if status == "waiting" {
@@ -418,9 +411,12 @@ func callbackText(e InboxEntry, child ChatRecord, waitingOn string) string {
 	return b.String()
 }
 
-// callbackStatus is the status line for an entry whose child record is gone:
-// the entry kind still says what happened to the chat.
-func callbackStatus(kind string) string {
+// callbackStatus is the status line of a callback: the child record's state
+// when it has one, else what the entry kind says happened to the chat.
+func callbackStatus(child ChatRecord, kind string) string {
+	if child.State != "" {
+		return child.State
+	}
 	switch kind {
 	case "finished":
 		return "idle"
@@ -433,17 +429,79 @@ func callbackStatus(kind string) string {
 	}
 }
 
-// callbackWaitingOn keeps the waiting reason to one short line: the phone
-// shows it after "waiting: " and caps it at 300 characters itself.
+// callbackHarnesses are the sender tokens the phone's callback parser knows
+// (AgentPromptView.HARNESS_NAMES). Anything else renders as a plain message.
+var callbackHarnesses = map[string]bool{
+	"agy": true, "codex": true, "opencode": true, "claude": true, "dsh": true, "fx": true,
+}
+
+// callbackAgent is the harness token of the sender tag: the child's recorded
+// agent when the phone knows it, else inferred from the chat id the way
+// ChatMcp.agentOfId does it. The last resort is a token the phone knows, so a
+// callback always renders as one.
+func callbackAgent(child ChatRecord, chatID string) string {
+	agent := strings.ToLower(strings.TrimSpace(child.Agent))
+	if agent == "antigravity" {
+		agent = "agy"
+	}
+	if callbackHarnesses[agent] {
+		return agent
+	}
+	id := strings.ToLower(chatID)
+	switch {
+	case strings.HasPrefix(id, "ses_"):
+		return "opencode"
+	case strings.HasPrefix(id, "thr_"):
+		return "codex"
+	case strings.HasPrefix(id, "agent-"):
+		return "claude"
+	case strings.HasPrefix(id, "dsh_"), strings.HasPrefix(id, "session-"):
+		return "dsh"
+	case strings.HasPrefix(id, "fxl_"):
+		return "fx"
+	case callbackUUID(id):
+		return "codex"
+	}
+	return "opencode"
+}
+
+// callbackUUID mirrors the phone's loose UUID rule for an unlisted chat:
+// exactly 36 characters of hex digits and dashes.
+func callbackUUID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for _, r := range id {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// callbackWaitingOn is the waiting reason as one short line: whitespace is
+// flattened (a lone \r separates lines for the phone) and the result is capped
+// like the phone's take(300), in UTF-16 code units and never mid surrogate pair.
 func callbackWaitingOn(waitingOn string) string {
-	line := strings.TrimSpace(waitingOn)
-	if i := strings.IndexByte(line, '\n'); i >= 0 {
-		line = strings.TrimSpace(line[:i])
+	line := strings.Join(strings.Fields(waitingOn), " ")
+	return strings.TrimSpace(callbackCapUTF16(line, 300))
+}
+
+// callbackCapUTF16 returns s cut to at most n UTF-16 code units, backing off so
+// a surrogate pair is never split (Kotlin's String.take counts UTF-16 units).
+func callbackCapUTF16(s string, n int) string {
+	units := 0
+	for i, r := range s {
+		width := 1
+		if r > 0xFFFF {
+			width = 2
+		}
+		if units+width > n {
+			return s[:i]
+		}
+		units += width
 	}
-	if r := []rune(line); len(r) > 300 {
-		line = strings.TrimSpace(string(r[:300]))
-	}
-	return line
+	return s
 }
 
 // fail records one unsuccessful attempt and backs the entry off.
