@@ -1380,13 +1380,13 @@ fun ChatInputBar(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
 
-                                    // 5h or 7d share left (picked in the model sheet; 7d when the model has no 5h limit)
+                                    // 5h/7d share left or USD balance badge right beside the model name before the chevron
                                     val left = quota?.pillRemaining
                                     val pctText = quota?.pillText
-                                    if (left != null && pctText != null) {
+                                    if (pctText != null) {
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        // same colour as the model picker's meter for this limit
-                                        val badgeColor = ai.antigem.ui.models.quotaLeftColor(left)
+                                        // same colour as the model picker's meter for % limits, green for USD balance
+                                        val badgeColor = if (left != null) ai.antigem.ui.models.quotaLeftColor(left) else ai.antigem.theme.AppColors.success
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))

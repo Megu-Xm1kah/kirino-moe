@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,9 +73,15 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     val activeProviderId = selected.substringBefore('/').takeIf { selected.contains('/') }.orEmpty()
     var expandedProviders by remember { mutableStateOf(if (activeProviderId.isNotEmpty()) setOf(activeProviderId) else emptySet()) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
         backend.refreshModels()
-        customProviderIds = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+        val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+        val configCustom = ai.antigem.data.agent.opencode.OpenCodeProviderQuota
+            .readAllEndpoints(java.io.File(context.filesDir, "home"))
+            .map { it.providerId }
+            .toSet()
+        customProviderIds = bridgeCustom + configCustom
     }
 
     val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
@@ -176,11 +184,15 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     }
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
+                            val rowQuota = if (isFlatPinned) providerQuotas[m.id.substringBefore('/')] else null
+                            val rowBadge = rowQuota?.balanceText
+                                ?: rowQuota?.fiveHour?.let { ai.antigem.domain.model.quotaPercentText(it.remainingFraction, oneDecimal = true) }
                             OpenCodeModelRow(
                                 m = m,
                                 isOn = m.id == selected,
                                 isPinned = m.id in pinnedIds,
                                 showProviderPrefix = isFlatPinned,
+                                badgeText = rowBadge,
                                 onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                 onPick = {
                                     backend.selectModel(m.id)
@@ -207,6 +219,7 @@ private fun OpenCodeModelRow(
     isOn: Boolean,
     isPinned: Boolean,
     showProviderPrefix: Boolean,
+    badgeText: String? = null,
     onTogglePin: () -> Unit,
     onPick: () -> Unit
 ) {
@@ -222,9 +235,34 @@ private fun OpenCodeModelRow(
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        m.displayName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = OpenCodeAccent.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                badgeText,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OpenCodeAccent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 val subtitle = buildString {
-                    if (showProviderPrefix && m.baseName.isNotBlank()) {
+                    val alreadyPrefixed = m.baseName.isNotBlank() && m.description.startsWith(m.baseName, ignoreCase = true)
+                    if (showProviderPrefix && m.baseName.isNotBlank() && !alreadyPrefixed) {
                         append(m.baseName)
                         if (m.description.isNotBlank()) append(" · ")
                     }
@@ -240,6 +278,14 @@ private fun OpenCodeModelRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            if (m.supportsImages == true) {
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
+            }
+            if (m.supportsThinking) {
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
             }
             ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
             if (isOn) {
