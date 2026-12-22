@@ -455,9 +455,10 @@ func (s *Server) listTool(ctx context.Context) *toolResult {
 // parent, since a harness can spawn a subagent itself, and the tree must show
 // those under it too. An existing record only gains a parent it lacks - its
 // state, title, model and updated_at stay as they are - and a chat the registry
-// does not know yet is added as idle so the tree is complete. A known parent is
-// never overwritten or cleared, and only a changed record is upserted, so a
-// list that changes nothing writes nothing.
+// does not know yet is added with an unknown state (empty: nobody read its
+// status) so the tree is complete. A known parent is never overwritten or
+// cleared, and only a changed record is upserted, so a list that changes
+// nothing writes nothing.
 func (s *Server) mergeParents(sessions []Session) {
 	if s.index == nil {
 		return
@@ -472,7 +473,15 @@ func (s *Server) mergeParents(sessions []Session) {
 			if rec.Parent != "" {
 				continue
 			}
-			rec.Parent = parent
+			updated := rec
+			updated.Parent = parent
+			// Re-read right before the write: a concurrent status refresh, prompt
+			// or cloud_chat_new may have moved the record on since Get returned it
+			// (inbox.go's TrackStates skips the same way).
+			if current, ok := s.index.Get(sess.ID); !ok || current != rec {
+				continue
+			}
+			rec = updated
 		} else {
 			rec = ChatRecord{
 				ID:        sess.ID,
@@ -480,12 +489,15 @@ func (s *Server) mergeParents(sessions []Session) {
 				Workspace: sess.Directory,
 				Parent:    parent,
 				Title:     sess.Title,
-				State:     "idle",
 				UpdatedAt: sess.UpdatedAt,
 				Model:     sess.Model,
 			}
 			if rec.UpdatedAt == 0 {
 				rec.UpdatedAt = time.Now().UnixMilli()
+			}
+			// A concurrent cloud_chat_new may have indexed the chat meanwhile: its record wins.
+			if _, ok := s.index.Get(sess.ID); ok {
+				continue
 			}
 		}
 		if err := s.index.Upsert(rec); err != nil {

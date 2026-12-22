@@ -847,8 +847,8 @@ func TestListRecordsHarnessParents(t *testing.T) {
 	if rec, _ := index.Get("child-linked"); rec.Parent != "p0" {
 		t.Fatalf("linked child parent = %q, want p0 (never overwritten)", rec.Parent)
 	}
-	if rec, ok := index.Get("child-new"); !ok || rec.Parent != "top" || rec.State != "idle" || rec.Title != "New" || rec.Workspace != "/w" || rec.Model != "m2" || rec.UpdatedAt != 44 {
-		t.Fatalf("new child = %+v, %v; want it added as idle under top", rec, ok)
+	if rec, ok := index.Get("child-new"); !ok || rec.Parent != "top" || rec.State != "" || rec.Title != "New" || rec.Workspace != "/w" || rec.Model != "m2" || rec.UpdatedAt != 44 {
+		t.Fatalf("new child = %+v, %v; want it added (unknown state) under top", rec, ok)
 	}
 	if _, ok := index.Get("top"); ok {
 		t.Fatal("a session without a parent was indexed")
@@ -863,6 +863,46 @@ func TestListRecordsHarnessParents(t *testing.T) {
 	callTool(t, s, "cloud_chat_list", nil)
 	if len(index.upserts) != 2 {
 		t.Fatalf("upserts after a second list = %d, want still 2", len(index.upserts))
+	}
+}
+
+// racingIndex changes a record on the second Get of an id, like a concurrent
+// status refresh between mergeParents' read and its write.
+type racingIndex struct {
+	*fakeIndex
+	reads int
+}
+
+func (r *racingIndex) Get(id string) (ChatRecord, bool) {
+	rec, ok := r.fakeIndex.Get(id)
+	r.reads++
+	if r.reads == 2 && ok {
+		rec.State = "idle"
+		r.fakeIndex.mu.Lock()
+		r.fakeIndex.records[id] = rec
+		r.fakeIndex.mu.Unlock()
+	}
+	return r.fakeIndex.Get(id)
+}
+
+// TestListParentMergeSkipsRacedRecord: when a record changed between the read
+// and the write, mergeParents leaves it alone instead of restoring stale fields.
+func TestListParentMergeSkipsRacedRecord(t *testing.T) {
+	index := &racingIndex{fakeIndex: newFakeIndex()}
+	index.records["child"] = ChatRecord{ID: "child", Agent: "opencode", State: "running", UpdatedAt: 42}
+	h := &fakeHarness{agent: "opencode", listFn: func(context.Context) ([]Session, error) {
+		return []Session{{ID: "child", Agent: "opencode", Parent: "top"}}, nil
+	}}
+	s := NewServer(h)
+	s.SetOrchestration(index, nil)
+	callTool(t, s, "cloud_chat_list", nil)
+
+	rec, _ := index.Get("child")
+	if rec.Parent != "" {
+		t.Fatalf("raced record parent = %q, want it untouched", rec.Parent)
+	}
+	if rec.State != "idle" || len(index.upserts) != 0 {
+		t.Fatalf("raced record = %+v, upserts %d; want the concurrent change kept and no write", rec, len(index.upserts))
 	}
 }
 
