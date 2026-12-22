@@ -445,15 +445,25 @@ func sessionFromThreadResult(raw json.RawMessage) (cloudmcp.Session, bool) {
 }
 
 // sessionFromThread maps one app-server thread object. updatedAt/createdAt are epoch seconds on the wire.
+// A spawned subagent thread names its parent as parentThreadId, or inside source.subAgent.thread_spawn
+// (the same two fields the app reads); Parent carries it so the chat tree can nest it.
 func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 	var t struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		Preview   string `json:"preview"`
-		Model     string `json:"model"`
-		Cwd       string `json:"cwd"`
-		CreatedAt int64  `json:"createdAt"`
-		UpdatedAt int64  `json:"updatedAt"`
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Preview        string `json:"preview"`
+		Model          string `json:"model"`
+		Cwd            string `json:"cwd"`
+		CreatedAt      int64  `json:"createdAt"`
+		UpdatedAt      int64  `json:"updatedAt"`
+		ParentThreadID string `json:"parentThreadId"`
+		Source         struct {
+			SubAgent struct {
+				ThreadSpawn struct {
+					ParentThreadID string `json:"parent_thread_id"`
+				} `json:"thread_spawn"`
+			} `json:"subAgent"`
+		} `json:"source"`
 	}
 	if json.Unmarshal(raw, &t) != nil || strings.TrimSpace(t.ID) == "" {
 		return cloudmcp.Session{}, false
@@ -462,9 +472,14 @@ func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 	if updated == 0 {
 		updated = t.CreatedAt
 	}
+	parent := t.ParentThreadID
+	if parent == "" {
+		parent = t.Source.SubAgent.ThreadSpawn.ParentThreadID
+	}
 	s := cloudmcp.Session{
 		ID:        t.ID,
 		Agent:     "codex",
+		Parent:    parent,
 		Title:     threadTitle(t.Name, t.Preview),
 		Directory: t.Cwd,
 		Model:     t.Model,

@@ -407,10 +407,12 @@ func sessionsOf(items []sessionInfo) []cloudmcp.Session {
 }
 
 // sessionOf maps Session.Info to the cloud contract. Agent is the harness, so a mixed list says where each chat lives.
+// Parent is the session that spawned this one (a sub-agent chat), so the app can nest it under its chat.
 func sessionOf(s sessionInfo) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        s.ID,
 		Agent:     cloudAgent,
+		Parent:    s.ParentID,
 		Title:     s.Title,
 		Directory: s.Location.Directory,
 		Model:     modelRefString(s.Model),

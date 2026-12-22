@@ -261,11 +261,13 @@ func (c *Cloud) setModel(ctx context.Context, id, model, effort string) (cloudmc
 
 // --- pure mapping helpers ------------------------------------------------------------------------
 
-// cloudSession maps one chat list entry.
+// cloudSession maps one chat list entry. Parent is the chat that spawned this
+// one (dsh's parentSession, set for subagent chats).
 func cloudSession(info SessionInfo) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        info.ID,
 		Agent:     "dsh",
+		Parent:    info.ParentSession,
 		Title:     info.Title,
 		Directory: info.Cwd,
 		Model:     cloudModelID(info.Provider, info.Model),

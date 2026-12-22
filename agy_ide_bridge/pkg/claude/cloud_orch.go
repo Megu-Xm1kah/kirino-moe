@@ -72,11 +72,13 @@ func (c *OrchCloud) sessionModels() map[string]string {
 	return c.m.loadProvidersLocked().Sessions
 }
 
-// cloudSessionOf maps one sidebar entry to the cloud contract.
+// cloudSessionOf maps one sidebar entry to the cloud contract. Parent is the
+// chat or subagent that started this one (subagent transcripts carry it).
 func cloudSessionOf(sum SessionSummary, model string) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        sum.ID,
 		Agent:     cloudAgentName,
+		Parent:    sum.ParentID,
 		Title:     sum.Title,
 		Directory: sum.Cwd,
 		Model:     model,
