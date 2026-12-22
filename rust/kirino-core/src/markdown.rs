@@ -47,19 +47,37 @@ macro_rules! lazy_re {
 
 // Structured agent markers.
 lazy_re!(
-    thought_start,
-    r#"(?i)<(?:!--@W@*)?thought(?:[:@W@]+(streaming))?(?:[:@W@]+(?:duration=)?["']?([0-9]+)["']?)?(?:@W@*--)?>"#
+    thought_comment_start,
+    r#"(?i)^<!--@W@*thought(?:[:@W@]+(streaming))?(?:[:@W@]+(?:duration=)?["']?([0-9]+)["']?)?@W@*-->$"#
 );
-lazy_re!(thought_end, r"(?i)<(?:!--@W@*)?/thought(?:@W@*--)?>");
+lazy_re!(
+    thought_comment_inline,
+    r#"(?i)^<!--@W@*thought(?:[:@W@]+(streaming))?(?:[:@W@]+(?:duration=)?["']?([0-9]+)["']?)?@W@*-->([\s\S]*?)<!--@W@*/thought@W@*-->$"#
+);
+lazy_re!(thought_comment_end, r"(?i)^<!--@W@*/thought@W@*-->$");
+lazy_re!(
+    thought_tag_start,
+    r#"(?i)^<thought(?:[:@W@]+(streaming))?(?:[:@W@]+(?:duration=)?["']?([0-9]+)["']?)?>"#
+);
+lazy_re!(thought_tag_end, r"(?i)</thought>$");
 lazy_re!(thought_duration, r"(?i)(?:duration=|:)([0-9]+)");
 lazy_re!(
-    error_start,
-    r#"(?i)<(?:!--@W@*)?error(?:[:@W@]+([a-zA-Z0-9_-]+))?(?:@W@*--)?>"#
+    error_comment_start,
+    r#"(?i)^<!--@W@*error(?:[:@W@]+([a-zA-Z0-9_-]+))?@W@*-->$"#
 );
-lazy_re!(error_end, r"(?i)<(?:!--@W@*)?/error(?:@W@*--)?>");
+lazy_re!(
+    error_comment_inline,
+    r#"(?i)^<!--@W@*error(?:[:@W@]+([a-zA-Z0-9_-]+))?@W@*-->([\s\S]*?)<!--@W@*/error@W@*-->$"#
+);
+lazy_re!(error_comment_end, r"(?i)^<!--@W@*/error@W@*-->$");
+lazy_re!(
+    error_tag_start,
+    r#"(?i)^<error(?:[:@W@]+([a-zA-Z0-9_-]+))?>"#
+);
+lazy_re!(error_tag_end, r"(?i)</error>$");
 
 // Tool call markers.
-lazy_re!(tool_marker, r"<!--@W@*tool_call:([a-zA-Z0-9_-]+)@W@*-->");
+lazy_re!(tool_marker, r"^<!--@W@*tool_call:([a-zA-Z0-9_-]+)@W@*-->$");
 lazy_re!(
     unified_tool,
     r#"(?i)<tool_call@W@+name=["']?([a-zA-Z0-9_-]+)["']?@W@*>([\s\S]*?)</tool_call>"#
@@ -904,11 +922,39 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
 
         // Fast-path for tool tags, errors and thoughts.
         if line.contains('<') {
-            // Structured Agent Error Block <!-- error -->...<!-- /error -->
-            if error_start().captures(line).is_some() {
-                if contains_ic(line, "</error>") || contains_ic(line, "<!-- /error -->") {
-                    let without_start = error_start().replace_all(line, "");
-                    let without_end = error_end().replace_all(&without_start, "");
+            let trimmed_line = ktrim(line);
+
+            // Structured Agent Error Block <!-- error -->...<!-- /error --> or <error>...</error>
+            if trimmed_line.starts_with("<!--") && contains_ic(trimmed_line, "error") {
+                if let Some(m) = error_comment_inline().captures(trimmed_line) {
+                    let raw = ktrim(&m[2]);
+                    if !is_kblank(raw) {
+                        result.push(RawBlock::AgentErrorRaw(raw.to_string()));
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+            let error_comment_match = if trimmed_line.starts_with("<!--")
+                && contains_ic(trimmed_line, "error")
+            {
+                error_comment_start().captures(trimmed_line)
+            } else {
+                None
+            };
+            let error_tag_match = if error_comment_match.is_none()
+                && trimmed_line.len() >= 6
+                && trimmed_line.as_bytes()[..6].eq_ignore_ascii_case(b"<error")
+            {
+                error_tag_start().captures(trimmed_line)
+            } else {
+                None
+            };
+            if error_comment_match.is_some() || error_tag_match.is_some() {
+                let is_comment_error = error_comment_match.is_some();
+                if !is_comment_error && error_tag_end().is_match(trimmed_line) {
+                    let without_start = error_tag_start().replace(trimmed_line, "");
+                    let without_end = error_tag_end().replace(&without_start, "");
                     let raw = ktrim(&without_end);
                     if !is_kblank(raw) {
                         result.push(RawBlock::AgentErrorRaw(raw.to_string()));
@@ -917,22 +963,48 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
                     continue;
                 }
                 let mut error_lines: Vec<String> = Vec::new();
-                let first = error_start().replace_all(line, "");
-                let first = ktrim(&first);
-                if !is_kblank(first) {
-                    error_lines.push(first.to_string());
+                if !is_comment_error {
+                    let first = error_tag_start().replace(trimmed_line, "");
+                    let first = ktrim(&first);
+                    if !is_kblank(first) {
+                        error_lines.push(first.to_string());
+                    }
                 }
                 i += 1;
+                let mut fence_opener: i32 = 0;
                 while i < lines.len() {
                     let curr = lines[i];
-                    if contains_ic(curr, "</error>") || contains_ic(curr, "<!-- /error -->") {
-                        let end_content = error_end().replace_all(curr, "");
-                        let end_content = ktrim(&end_content);
-                        if !is_kblank(end_content) {
-                            error_lines.push(end_content.to_string());
+                    let curr_trimmed = ktrim(curr);
+                    if fence_opener == 0 {
+                        if let Some(ticks) = fence_length(curr) {
+                            fence_opener = ticks as i32;
+                            error_lines.push(curr.to_string());
+                            i += 1;
+                            continue;
                         }
-                        i += 1;
-                        break;
+                        if curr_trimmed.starts_with("~~~") {
+                            fence_opener = -1;
+                            error_lines.push(curr.to_string());
+                            i += 1;
+                            continue;
+                        }
+                        if is_comment_error && error_comment_end().is_match(curr_trimmed) {
+                            i += 1;
+                            break;
+                        }
+                        if !is_comment_error && error_tag_end().is_match(curr_trimmed) {
+                            let end_content = error_tag_end().replace(curr_trimmed, "");
+                            let end_content = ktrim(&end_content);
+                            if !is_kblank(end_content) {
+                                error_lines.push(end_content.to_string());
+                            }
+                            i += 1;
+                            break;
+                        }
+                    } else if fence_opener > 0 && is_fence_close(curr, fence_opener as usize) {
+                        fence_opener = 0;
+                    } else if fence_opener < 0 && curr_trimmed.starts_with("~~~") {
+                        fence_opener = 0;
                     }
                     error_lines.push(curr.to_string());
                     i += 1;
@@ -945,17 +1017,54 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
             }
 
             // Sequential Agent Thought Block <!-- thought -->...<!-- /thought --> or <thought>
-            if let Some(m) = thought_start().captures(line) {
-                let explicit_streaming =
-                    contains_ic(line, ":streaming") || contains_ic(line, " streaming");
+            if trimmed_line.starts_with("<!--") && contains_ic(trimmed_line, "thought") {
+                if let Some(m) = thought_comment_inline().captures(trimmed_line) {
+                    let explicit_streaming = contains_ic(trimmed_line, ":streaming")
+                        || contains_ic(trimmed_line, " streaming");
+                    let duration_ms = thought_duration()
+                        .captures(trimmed_line)
+                        .and_then(|c| c.get(1))
+                        .and_then(|g| g.as_str().parse::<i64>().ok())
+                        .or_else(|| m.get(2).and_then(|g| g.as_str().parse::<i64>().ok()));
+                    let raw = ktrim(&m[3]);
+                    if !is_kblank(raw) {
+                        result.push(RawBlock::AgentThought {
+                            thought: raw.to_string(),
+                            duration_ms,
+                            is_streaming: explicit_streaming,
+                        });
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+            let thought_comment_match = if trimmed_line.starts_with("<!--")
+                && contains_ic(trimmed_line, "thought")
+            {
+                thought_comment_start().captures(trimmed_line)
+            } else {
+                None
+            };
+            let thought_tag_match = if thought_comment_match.is_none()
+                && trimmed_line.len() >= 8
+                && trimmed_line.as_bytes()[..8].eq_ignore_ascii_case(b"<thought")
+            {
+                thought_tag_start().captures(trimmed_line)
+            } else {
+                None
+            };
+            let is_comment_thought = thought_comment_match.is_some();
+            if let Some(m) = thought_comment_match.or(thought_tag_match) {
+                let explicit_streaming = contains_ic(trimmed_line, ":streaming")
+                    || contains_ic(trimmed_line, " streaming");
                 let duration_ms = thought_duration()
-                    .captures(line)
+                    .captures(trimmed_line)
                     .and_then(|c| c.get(1))
                     .and_then(|g| g.as_str().parse::<i64>().ok())
                     .or_else(|| m.get(2).and_then(|g| g.as_str().parse::<i64>().ok()));
-                if contains_ic(line, "</thought>") || contains_ic(line, "<!-- /thought -->") {
-                    let without_start = thought_start().replace_all(line, "");
-                    let without_end = thought_end().replace_all(&without_start, "");
+                if !is_comment_thought && thought_tag_end().is_match(trimmed_line) {
+                    let without_start = thought_tag_start().replace(trimmed_line, "");
+                    let without_end = thought_tag_end().replace(&without_start, "");
                     let raw = ktrim(&without_end);
                     if !is_kblank(raw) {
                         result.push(RawBlock::AgentThought {
@@ -967,25 +1076,52 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
                     i += 1;
                     continue;
                 }
-                let first = thought_start().replace_all(line, "");
-                let first = ktrim(&first);
                 let mut thought_lines: Vec<String> = Vec::new();
-                if !is_kblank(first) {
-                    thought_lines.push(first.to_string());
+                if !is_comment_thought {
+                    let first = thought_tag_start().replace(trimmed_line, "");
+                    let first = ktrim(&first);
+                    if !is_kblank(first) {
+                        thought_lines.push(first.to_string());
+                    }
                 }
                 i += 1;
                 let mut closed = false;
+                let mut fence_opener: i32 = 0;
                 while i < lines.len() {
                     let curr = lines[i];
-                    if contains_ic(curr, "</thought>") || contains_ic(curr, "<!-- /thought -->") {
-                        let end_content = thought_end().replace_all(curr, "");
-                        let end_content = ktrim(&end_content);
-                        if !is_kblank(end_content) {
-                            thought_lines.push(end_content.to_string());
+                    let curr_trimmed = ktrim(curr);
+                    if fence_opener == 0 {
+                        if let Some(ticks) = fence_length(curr) {
+                            fence_opener = ticks as i32;
+                            thought_lines.push(curr.to_string());
+                            i += 1;
+                            continue;
                         }
-                        closed = true;
-                        i += 1;
-                        break;
+                        if curr_trimmed.starts_with("~~~") {
+                            fence_opener = -1;
+                            thought_lines.push(curr.to_string());
+                            i += 1;
+                            continue;
+                        }
+                        if is_comment_thought && thought_comment_end().is_match(curr_trimmed) {
+                            closed = true;
+                            i += 1;
+                            break;
+                        }
+                        if !is_comment_thought && thought_tag_end().is_match(curr_trimmed) {
+                            let end_content = thought_tag_end().replace(curr_trimmed, "");
+                            let end_content = ktrim(&end_content);
+                            if !is_kblank(end_content) {
+                                thought_lines.push(end_content.to_string());
+                            }
+                            closed = true;
+                            i += 1;
+                            break;
+                        }
+                    } else if fence_opener > 0 && is_fence_close(curr, fence_opener as usize) {
+                        fence_opener = 0;
+                    } else if fence_opener < 0 && curr_trimmed.starts_with("~~~") {
+                        fence_opener = 0;
                     }
                     thought_lines.push(curr.to_string());
                     i += 1;
@@ -1010,7 +1146,7 @@ fn parse_markdown_blocks_in_scope(text: &str, path: &[u32]) -> Vec<RawBlock> {
             }
 
             // Inline Agent Tool Call Marker <!-- tool_call:ID --> or <tool_call>
-            if let Some(c) = tool_marker().captures(line) {
+            if let Some(c) = tool_marker().captures(trimmed_line) {
                 result.push(RawBlock::AgentToolRef(ToolRef {
                     kind: ToolRefKind::Marker,
                     name: c[1].to_string(),
@@ -2152,6 +2288,21 @@ mod tests {
                 duration_ms: None,
                 is_streaming: true,
             }]
+        );
+        // Inline mentions of closing/opening markers or fenced markers inside a thought must not leak out.
+        let leaky = "<!-- thought -->\nDiscussing `<!-- /thought -->` and `</thought>` inline.\n\n```html\n<!-- /thought -->\n```\n\nStill thinking.\n<!-- /thought -->\nFinal answer citing `<!-- thought -->` and `<!-- tool_call:t1 -->`.";
+        assert_eq!(
+            parse(leaky),
+            vec![
+                RawBlock::AgentThought {
+                    thought: "Discussing `<!-- /thought -->` and `</thought>` inline.\n\n```html\n<!-- /thought -->\n```\n\nStill thinking.".into(),
+                    duration_ms: None,
+                    is_streaming: false,
+                },
+                RawBlock::Paragraph(
+                    "Final answer citing `<!-- thought -->` and `<!-- tool_call:t1 -->`.".into()
+                ),
+            ]
         );
     }
 

@@ -810,14 +810,21 @@ private fun segmentSafe(text: String, start: Int, end: Int): Boolean {
     return true
 }
 
+private val SEGMENT_THOUGHT_COMMENT_START = Regex("^<!--\\s*thought(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
+private val SEGMENT_THOUGHT_COMMENT_END = Regex("^<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
+private val SEGMENT_ERROR_COMMENT_START = Regex("^<!--\\s*error(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
+private val SEGMENT_ERROR_COMMENT_END = Regex("^<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
+
 /** No multiline construct left open at the end of [segment] (code fence, display math, [ ] math, details, thought, error, comment). */
 private fun segmentBalanced(segment: String): Boolean {
     var opener = 0
+    var inThoughtComment = false
+    var inErrorComment = false
     var doubleDollars = 0
     var bracketOpen = 0
     var bracketClose = 0
     for (line in segment.lineSequence()) {
-        val trimmed = line.trimStart()
+        val trimmed = line.trim()
         if (opener == 0) {
             val ticks = trimmed.takeWhile { it == '`' }.length
             if (ticks >= 3) {
@@ -826,6 +833,22 @@ private fun segmentBalanced(segment: String): Boolean {
             }
             if (trimmed.startsWith("~~~")) {
                 opener = -1
+                continue
+            }
+            if (inThoughtComment) {
+                if (SEGMENT_THOUGHT_COMMENT_END.matches(trimmed)) inThoughtComment = false
+                continue
+            }
+            if (inErrorComment) {
+                if (SEGMENT_ERROR_COMMENT_END.matches(trimmed)) inErrorComment = false
+                continue
+            }
+            if (SEGMENT_THOUGHT_COMMENT_START.matches(trimmed)) {
+                inThoughtComment = true
+                continue
+            }
+            if (SEGMENT_ERROR_COMMENT_START.matches(trimmed)) {
+                inErrorComment = true
                 continue
             }
             // display math spans lines: a blank line inside $$ or \[ ... \] is not a boundary
@@ -840,6 +863,7 @@ private fun segmentBalanced(segment: String): Boolean {
         }
     }
     if (opener != 0) return false
+    if (inThoughtComment || inErrorComment) return false
     if (doubleDollars % 2 != 0) return false
     if (bracketOpen != bracketClose) return false
     if (occurrences(segment, "<details", true) != occurrences(segment, "</details>", true)) return false
@@ -3558,12 +3582,18 @@ private fun htmlLinkOpenTagEnd(token: String): Int {
  * Full Markdown block parser supporting:
  * Math ($$, \[\], ```math), Fenced Code, <details><summary>, GFM Tables, Headers (1-6), Images, Task Checklists, Blockquotes, Lists, Dividers, Paragraphs.
  */
-private val THOUGHT_START_REGEX = Regex("<(?:!--\\s*)?thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?(?:\\s*--)?>", RegexOption.IGNORE_CASE)
-private val THOUGHT_END_REGEX = Regex("<(?:!--\\s*)?/thought(?:\\s*--)?>", RegexOption.IGNORE_CASE)
-private val ERROR_START_REGEX = Regex("<(?:!--\\s*)?error(?:[:\\s]+([a-zA-Z0-9_-]+))?(?:\\s*--)?>", RegexOption.IGNORE_CASE)
-private val ERROR_END_REGEX = Regex("<(?:!--\\s*)?/error(?:\\s*--)?>", RegexOption.IGNORE_CASE)
+private val THOUGHT_COMMENT_START_REGEX = Regex("^<!--\\s*thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?\\s*-->$", RegexOption.IGNORE_CASE)
+private val THOUGHT_COMMENT_INLINE_REGEX = Regex("^<!--\\s*thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?\\s*-->([\\s\\S]*?)<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
+private val THOUGHT_COMMENT_END_REGEX = Regex("^<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
+private val THOUGHT_TAG_START_REGEX = Regex("^<thought(?:[:\\s]+(streaming))?(?:[:\\s]+(?:duration=)?[\"']?([0-9]+)[\"']?)?>", RegexOption.IGNORE_CASE)
+private val THOUGHT_TAG_END_REGEX = Regex("</thought>$", RegexOption.IGNORE_CASE)
+private val ERROR_COMMENT_START_REGEX = Regex("^<!--\\s*error(?:[:\\s]+([a-zA-Z0-9_-]+))?\\s*-->$", RegexOption.IGNORE_CASE)
+private val ERROR_COMMENT_INLINE_REGEX = Regex("^<!--\\s*error(?:[:\\s]+([a-zA-Z0-9_-]+))?\\s*-->([\\s\\S]*?)<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
+private val ERROR_COMMENT_END_REGEX = Regex("^<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
+private val ERROR_TAG_START_REGEX = Regex("^<error(?:[:\\s]+([a-zA-Z0-9_-]+))?>", RegexOption.IGNORE_CASE)
+private val ERROR_TAG_END_REGEX = Regex("</error>$", RegexOption.IGNORE_CASE)
 private val TOOL_TAG_PATTERN = Regex("<\\s*(tool_call|execute_command|web_search|read_url|ask_choices|user_choice|tool_|execute_|web_|read_|ask_|user_)", RegexOption.IGNORE_CASE)
-private val TOOL_MARKER_REGEX = Regex("<!--\\s*tool_call:([a-zA-Z0-9_-]+)\\s*-->")
+private val TOOL_MARKER_REGEX = Regex("^<!--\\s*tool_call:([a-zA-Z0-9_-]+)\\s*-->$")
 private val UNIFIED_TOOL_REGEX = Regex("<tool_call\\s+name=[\"']?([a-zA-Z0-9_-]+)[\"']?\\s*>([\\s\\S]*?)</tool_call>", RegexOption.IGNORE_CASE)
 private val CHOICE_REGEX = Regex("<(ask_choices|user_choice)>([\\s\\S]*?)</(ask_choices|user_choice)>")
 private val EXEC_CMD_REGEX = Regex("<execute_command>([\\s\\S]*?)</execute_command>")
@@ -3827,12 +3857,31 @@ internal fun parseMarkdownBlocksKotlin(
 
         // Fast-path for tool tags, errors & thoughts
         if (line.contains('<')) {
-            // -0.5. Structured Agent Error Block <!-- error -->...<!-- /error -->
-            val errorStartMatch = if (line.contains("error", ignoreCase = true)) ERROR_START_REGEX.find(line) else null
-            if (errorStartMatch != null) {
+            val trimmedLine = line.trim()
+
+            // -0.5. Structured Agent Error Block <!-- error -->...<!-- /error --> or <error>...</error>
+            val errorCommentInline = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("error", ignoreCase = true)) {
+                ERROR_COMMENT_INLINE_REGEX.matchEntire(trimmedLine)
+            } else null
+            if (errorCommentInline != null) {
+                val raw = errorCommentInline.groupValues[2].trim()
+                if (raw.isNotBlank()) {
+                    result.add(parseErrorPayloadToBlock(raw))
+                }
+                i++
+                continue
+            }
+            val errorCommentStart = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("error", ignoreCase = true)) {
+                ERROR_COMMENT_START_REGEX.matchEntire(trimmedLine)
+            } else null
+            val errorTagStart = if (errorCommentStart == null && trimmedLine.startsWith("<error", ignoreCase = true)) {
+                ERROR_TAG_START_REGEX.find(trimmedLine)
+            } else null
+            if (errorCommentStart != null || errorTagStart != null) {
+                val isCommentError = errorCommentStart != null
                 val errorLines = mutableListOf<String>()
-                if (line.contains("</error>", ignoreCase = true) || line.contains("<!-- /error -->", ignoreCase = true)) {
-                    val raw = line.replace(ERROR_START_REGEX, "").replace(ERROR_END_REGEX, "").trim()
+                if (!isCommentError && ERROR_TAG_END_REGEX.containsMatchIn(trimmedLine)) {
+                    val raw = trimmedLine.replaceFirst(ERROR_TAG_START_REGEX, "").replace(ERROR_TAG_END_REGEX, "").trim()
                     if (raw.isNotBlank()) {
                         result.add(parseErrorPayloadToBlock(raw))
                     }
@@ -3840,17 +3889,44 @@ internal fun parseMarkdownBlocksKotlin(
                     continue
                 }
 
-                val firstLine = line.replace(ERROR_START_REGEX, "").trim()
-                if (firstLine.isNotBlank()) errorLines.add(firstLine)
+                if (!isCommentError) {
+                    val firstLine = trimmedLine.replaceFirst(ERROR_TAG_START_REGEX, "").trim()
+                    if (firstLine.isNotBlank()) errorLines.add(firstLine)
+                }
 
                 i++
+                var fenceOpener = 0
                 while (i < lines.size) {
                     val curr = lines[i]
-                    if (curr.contains("</error>", ignoreCase = true) || curr.contains("<!-- /error -->", ignoreCase = true)) {
-                        val endContent = curr.replace(ERROR_END_REGEX, "").trim()
-                        if (endContent.isNotBlank()) errorLines.add(endContent)
-                        i++
-                        break
+                    val currTrimmed = curr.trim()
+                    if (fenceOpener == 0) {
+                        val ticks = fenceLength(curr)
+                        if (ticks != null) {
+                            fenceOpener = ticks
+                            errorLines.add(curr)
+                            i++
+                            continue
+                        }
+                        if (currTrimmed.startsWith("~~~")) {
+                            fenceOpener = -1
+                            errorLines.add(curr)
+                            i++
+                            continue
+                        }
+                        if (isCommentError && ERROR_COMMENT_END_REGEX.matches(currTrimmed)) {
+                            i++
+                            break
+                        }
+                        if (!isCommentError && ERROR_TAG_END_REGEX.containsMatchIn(currTrimmed)) {
+                            val endContent = currTrimmed.replace(ERROR_TAG_END_REGEX, "").trim()
+                            if (endContent.isNotBlank()) errorLines.add(endContent)
+                            i++
+                            break
+                        }
+                    } else if (fenceOpener > 0 && isFenceClose(curr, fenceOpener)) {
+                        fenceOpener = 0
+                    } else if (fenceOpener < 0 && currTrimmed.startsWith("~~~")) {
+                        fenceOpener = 0
                     }
                     errorLines.add(curr)
                     i++
@@ -3864,15 +3940,36 @@ internal fun parseMarkdownBlocksKotlin(
             }
 
             // -1. Sequential Agent Thought Block <!-- thought -->...<!-- /thought --> or <thought>
-            val thoughtStartMatch = if (line.contains("thought", ignoreCase = true)) THOUGHT_START_REGEX.find(line) else null
+            val thoughtCommentInline = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("thought", ignoreCase = true)) {
+                THOUGHT_COMMENT_INLINE_REGEX.matchEntire(trimmedLine)
+            } else null
+            if (thoughtCommentInline != null) {
+                val isExplicitStreaming = trimmedLine.contains(":streaming", ignoreCase = true) || trimmedLine.contains(" streaming", ignoreCase = true)
+                val durationMs = THOUGHT_DURATION_REGEX.find(trimmedLine)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    ?: thoughtCommentInline.groupValues.getOrNull(2)?.toLongOrNull()
+                val raw = thoughtCommentInline.groupValues[3].trim()
+                if (raw.isNotBlank()) {
+                    result.add(MarkdownBlock.AgentThought(raw, durationMs, isStreaming = isExplicitStreaming))
+                }
+                i++
+                continue
+            }
+            val thoughtCommentStart = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("thought", ignoreCase = true)) {
+                THOUGHT_COMMENT_START_REGEX.matchEntire(trimmedLine)
+            } else null
+            val thoughtTagStart = if (thoughtCommentStart == null && trimmedLine.startsWith("<thought", ignoreCase = true)) {
+                THOUGHT_TAG_START_REGEX.find(trimmedLine)
+            } else null
+            val thoughtStartMatch = thoughtCommentStart ?: thoughtTagStart
             if (thoughtStartMatch != null) {
-                val isExplicitStreaming = line.contains(":streaming", ignoreCase = true) || line.contains(" streaming", ignoreCase = true)
-                val durationMs = THOUGHT_DURATION_REGEX.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                val isCommentThought = thoughtCommentStart != null
+                val isExplicitStreaming = trimmedLine.contains(":streaming", ignoreCase = true) || trimmedLine.contains(" streaming", ignoreCase = true)
+                val durationMs = THOUGHT_DURATION_REGEX.find(trimmedLine)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     ?: thoughtStartMatch.groupValues.getOrNull(2)?.toLongOrNull()
                 val thoughtLines = mutableListOf<String>()
 
-                if (line.contains("</thought>", ignoreCase = true) || line.contains("<!-- /thought -->", ignoreCase = true)) {
-                    val raw = line.replace(THOUGHT_START_REGEX, "").replace(THOUGHT_END_REGEX, "").trim()
+                if (!isCommentThought && THOUGHT_TAG_END_REGEX.containsMatchIn(trimmedLine)) {
+                    val raw = trimmedLine.replaceFirst(THOUGHT_TAG_START_REGEX, "").replace(THOUGHT_TAG_END_REGEX, "").trim()
                     if (raw.isNotBlank()) {
                         result.add(MarkdownBlock.AgentThought(raw, durationMs, isStreaming = isExplicitStreaming))
                     }
@@ -3880,19 +3977,47 @@ internal fun parseMarkdownBlocksKotlin(
                     continue
                 }
 
-                val firstLine = line.replace(THOUGHT_START_REGEX, "").trim()
-                if (firstLine.isNotBlank()) thoughtLines.add(firstLine)
+                if (!isCommentThought) {
+                    val firstLine = trimmedLine.replaceFirst(THOUGHT_TAG_START_REGEX, "").trim()
+                    if (firstLine.isNotBlank()) thoughtLines.add(firstLine)
+                }
 
                 i++
                 var closed = false
+                var fenceOpener = 0
                 while (i < lines.size) {
                     val curr = lines[i]
-                    if (curr.contains("</thought>", ignoreCase = true) || curr.contains("<!-- /thought -->", ignoreCase = true)) {
-                        val endContent = curr.replace(THOUGHT_END_REGEX, "").trim()
-                        if (endContent.isNotBlank()) thoughtLines.add(endContent)
-                        closed = true
-                        i++
-                        break
+                    val currTrimmed = curr.trim()
+                    if (fenceOpener == 0) {
+                        val ticks = fenceLength(curr)
+                        if (ticks != null) {
+                            fenceOpener = ticks
+                            thoughtLines.add(curr)
+                            i++
+                            continue
+                        }
+                        if (currTrimmed.startsWith("~~~")) {
+                            fenceOpener = -1
+                            thoughtLines.add(curr)
+                            i++
+                            continue
+                        }
+                        if (isCommentThought && THOUGHT_COMMENT_END_REGEX.matches(currTrimmed)) {
+                            closed = true
+                            i++
+                            break
+                        }
+                        if (!isCommentThought && THOUGHT_TAG_END_REGEX.containsMatchIn(currTrimmed)) {
+                            val endContent = currTrimmed.replace(THOUGHT_TAG_END_REGEX, "").trim()
+                            if (endContent.isNotBlank()) thoughtLines.add(endContent)
+                            closed = true
+                            i++
+                            break
+                        }
+                    } else if (fenceOpener > 0 && isFenceClose(curr, fenceOpener)) {
+                        fenceOpener = 0
+                    } else if (fenceOpener < 0 && currTrimmed.startsWith("~~~")) {
+                        fenceOpener = 0
                     }
                     thoughtLines.add(curr)
                     i++
@@ -3909,7 +4034,7 @@ internal fun parseMarkdownBlocksKotlin(
             }
 
             // 0. Inline Agent Tool Call Marker <!-- tool_call:ID --> or <tool_call>
-            val toolMarkerMatch = if (line.contains("tool_call")) TOOL_MARKER_REGEX.find(line) else null
+            val toolMarkerMatch = if (trimmedLine.startsWith("<!--") && trimmedLine.contains("tool_call")) TOOL_MARKER_REGEX.matchEntire(trimmedLine) else null
             if (toolMarkerMatch != null) {
                 val toolId = toolMarkerMatch.groupValues[1]
                 // the ids of the cards placed so far (only new blocks are looked at: the list only grows here)

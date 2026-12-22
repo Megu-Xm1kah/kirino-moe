@@ -277,7 +277,7 @@ object ChatFeedCache {
             }
             MessageRole.ASSISTANT -> {
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
-                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !msg.content.contains("<!-- thought") && !msg.content.contains("<thought")) {
+                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
                     "<!-- thought$durTag -->\n${msg.thoughtText}\n<!-- /thought -->\n${msg.content}"
                 } else {
                     msg.content
@@ -462,15 +462,25 @@ object ChatFeedCache {
 
     private val TABLE_SEPARATOR = Regex("^\\|?[\\s:|-]*-[\\s:|-]*$")
     private val LINK_REFERENCE = Regex("^\\[[^\\]]+\\]:")
+    private val EMBEDDED_THOUGHT_LINE = Regex("(?im)^[ \\t]*(?:<!--\\s*thought(?:[:\\s][^>]*?)?\\s*-->|<thought(?:[:\\s>]))")
+    private val THOUGHT_COMMENT_START = Regex("^<!--\\s*thought(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
+    private val THOUGHT_COMMENT_END = Regex("^<!--\\s*/thought\\s*-->$", RegexOption.IGNORE_CASE)
+    private val ERROR_COMMENT_START = Regex("^<!--\\s*error(?:[:\\s][^>]*?)?\\s*-->$", RegexOption.IGNORE_CASE)
+    private val ERROR_COMMENT_END = Regex("^<!--\\s*/error\\s*-->$", RegexOption.IGNORE_CASE)
+
+    internal fun hasEmbeddedThoughtBlock(content: String): Boolean =
+        EMBEDDED_THOUGHT_LINE.containsMatchIn(content)
 
     /** No multiline construct left open at the end of [segment]. */
     internal fun segmentBalanced(segment: String): Boolean {
         var opener = 0
+        var inThoughtComment = false
+        var inErrorComment = false
         var doubleDollars = 0
         var bracketOpen = 0
         var bracketClose = 0
         for (line in segment.lineSequence()) {
-            val trimmed = line.trimStart()
+            val trimmed = line.trim()
             if (opener == 0) {
                 val ticks = trimmed.takeWhile { it == '`' }.length
                 if (ticks >= 3) {
@@ -479,6 +489,22 @@ object ChatFeedCache {
                 }
                 if (trimmed.startsWith("~~~")) {
                     opener = -1
+                    continue
+                }
+                if (inThoughtComment) {
+                    if (THOUGHT_COMMENT_END.matches(trimmed)) inThoughtComment = false
+                    continue
+                }
+                if (inErrorComment) {
+                    if (ERROR_COMMENT_END.matches(trimmed)) inErrorComment = false
+                    continue
+                }
+                if (THOUGHT_COMMENT_START.matches(trimmed)) {
+                    inThoughtComment = true
+                    continue
+                }
+                if (ERROR_COMMENT_START.matches(trimmed)) {
+                    inErrorComment = true
                     continue
                 }
                 // display math spans lines: a blank line inside $$ or \[ ... \] is not a boundary
@@ -493,6 +519,7 @@ object ChatFeedCache {
             }
         }
         if (opener != 0) return false
+        if (inThoughtComment || inErrorComment) return false
         if (doubleDollars % 2 != 0) return false
         if (bracketOpen != bracketClose) return false
         if (countOccurrences(segment, "<details", true) != countOccurrences(segment, "</details>", true)) return false
@@ -647,7 +674,7 @@ object ChatFeedCache {
                     it.status == "RUNNING" || it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE"
                 }
                 val durTag = if (msg.thoughtDurationMs != null && msg.thoughtDurationMs > 0) ":${msg.thoughtDurationMs}" else ""
-                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !msg.content.contains("<!-- thought") && !msg.content.contains("<thought")) {
+                val contentToParse = if (!msg.thoughtText.isNullOrEmpty() && !hasEmbeddedThoughtBlock(msg.content)) {
                     if (msg.content.isBlank()) {
                         "<!-- thought:streaming$durTag -->\n${msg.thoughtText}"
                     } else {
