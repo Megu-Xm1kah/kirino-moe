@@ -240,6 +240,24 @@ func TestSessionFromThread(t *testing.T) {
 			want: cloudmcp.Session{ID: "t2", Agent: "codex", Title: "hi", UpdatedAt: 10000},
 			ok:   true,
 		},
+		{
+			name: "spawned thread carries parentThreadId",
+			raw:  `{"id":"t3","parentThreadId":"t1","createdAt":10}`,
+			want: cloudmcp.Session{ID: "t3", Agent: "codex", Parent: "t1", UpdatedAt: 10000},
+			ok:   true,
+		},
+		{
+			name: "spawn source names the parent",
+			raw:  `{"id":"t4","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"t2"}}},"createdAt":10}`,
+			want: cloudmcp.Session{ID: "t4", Agent: "codex", Parent: "t2", UpdatedAt: 10000},
+			ok:   true,
+		},
+		{
+			name: "blank or self parent is none",
+			raw:  `{"id":"t5","parentThreadId":" t5 ","createdAt":10}`,
+			want: cloudmcp.Session{ID: "t5", Agent: "codex", UpdatedAt: 10000},
+			ok:   true,
+		},
 		{name: "no id", raw: `{"name":"x"}`},
 		{name: "bad json", raw: `[`},
 	}
@@ -262,6 +280,135 @@ func TestSessionFromThreadResult(t *testing.T) {
 	}
 	if _, ok := sessionFromThreadResult(json.RawMessage(`{"thread":null}`)); ok {
 		t.Fatal("null thread should not map")
+	}
+}
+
+// TestMergeSpawned: subagent threads fetched per parent join the list once, stay linked to their
+// parent, and their own children follow breadth first; top-level threads stay parentless.
+func TestMergeSpawned(t *testing.T) {
+	tops := []cloudmcp.Session{
+		{ID: "p1", Agent: "codex", UpdatedAt: 30},
+		{ID: "p2", Agent: "codex", UpdatedAt: 20},
+	}
+	spawned := map[string][]cloudmcp.Session{
+		"p1": {
+			{ID: "c1", Agent: "codex", Parent: "p1", UpdatedAt: 40},
+			{ID: "p1", Agent: "codex", UpdatedAt: 30}, // a server that lists the parent anyway
+		},
+		"p2": {{ID: "c2", Agent: "codex", UpdatedAt: 10}}, // no parent field: the query names it
+		"c1": {{ID: "g1", Agent: "codex", Parent: "c1", UpdatedAt: 50}},
+	}
+	var asked []string
+	got, err := mergeSpawned(context.Background(), tops, func(_ context.Context, parent string) ([]cloudmcp.Session, bool, error) {
+		asked = append(asked, parent)
+		return spawned[parent], true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"g1", "c1", "p1", "p2", "c2"}
+	if len(got) != len(want) {
+		t.Fatalf("mergeSpawned() = %+v, want %v", got, want)
+	}
+	for i, id := range want {
+		if got[i].ID != id {
+			t.Fatalf("session %d = %q, want %q (all: %+v)", i, got[i].ID, id, got)
+		}
+	}
+	byID := map[string]cloudmcp.Session{}
+	for _, s := range got {
+		byID[s.ID] = s
+	}
+	if byID["p1"].Parent != "" || byID["p2"].Parent != "" {
+		t.Fatalf("a top-level thread got a parent: %+v", byID)
+	}
+	if byID["c1"].Parent != "p1" || byID["c2"].Parent != "p2" || byID["g1"].Parent != "c1" {
+		t.Fatalf("spawned threads lost their parent: %+v", byID)
+	}
+	if len(asked) != 5 {
+		t.Fatalf("asked %v, want each thread once", asked)
+	}
+}
+
+// TestMergeSpawnedBudgetAndErrors: cached answers cost nothing against the per-list budget, an
+// app-server refusal for one parent is skipped, any other error fails the list, and a canceled
+// context stops it.
+func TestMergeSpawnedBudgetAndErrors(t *testing.T) {
+	many := make([]cloudmcp.Session, spawnQueriesPerList+10)
+	for i := range many {
+		many[i] = cloudmcp.Session{ID: fmt.Sprintf("t%d", i)}
+	}
+	fetched := 0
+	got, err := mergeSpawned(context.Background(), many, func(_ context.Context, parent string) ([]cloudmcp.Session, bool, error) {
+		if parent == "t0" {
+			return nil, false, nil // cached: not an app-server read
+		}
+		fetched++
+		return nil, true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched != spawnQueriesPerList {
+		t.Fatalf("app-server reads = %d, want the cap %d", fetched, spawnQueriesPerList)
+	}
+	if len(got) != len(many) {
+		t.Fatalf("mergeSpawned() = %d sessions, want the %d listed ones", len(got), len(many))
+	}
+
+	one := []cloudmcp.Session{{ID: "p"}}
+	got, err = mergeSpawned(context.Background(), one, func(context.Context, string) ([]cloudmcp.Session, bool, error) {
+		return nil, true, &RPCError{Code: -32600, Message: "not a thread id"}
+	})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("refused parent: %v, %v; want the list kept", got, err)
+	}
+
+	if _, err := mergeSpawned(context.Background(), one, func(context.Context, string) ([]cloudmcp.Session, bool, error) {
+		return nil, true, errors.New("app-server gone")
+	}); err == nil || !strings.Contains(err.Error(), "app-server gone") {
+		t.Fatalf("real error = %v, want it returned", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := mergeSpawned(ctx, one, func(context.Context, string) ([]cloudmcp.Session, bool, error) {
+		t.Fatal("spawn called after the context was canceled")
+		return nil, true, nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled context = %v, want context.Canceled", err)
+	}
+}
+
+// TestSpawnCache: stored answers are served until they expire, and the cache stays bounded.
+func TestSpawnCache(t *testing.T) {
+	c := NewCloud(nil)
+	child := cloudmcp.Session{ID: "c1", Parent: "p1"}
+	c.storeSpawned("p1", []cloudmcp.Session{child})
+	got, ok := c.cachedSpawned("p1")
+	if !ok || len(got) != 1 || got[0] != child {
+		t.Fatalf("cachedSpawned() = %+v, %v; want the stored child", got, ok)
+	}
+	// the cached copy is not shared with the caller
+	got[0].Parent = "mutated"
+	if again, _ := c.cachedSpawned("p1"); again[0].Parent != "p1" {
+		t.Fatal("cachedSpawned returned the cache's own slice")
+	}
+	// expired entries are not served
+	c.spawnMu.Lock()
+	c.spawnCache["p1"] = spawnEntry{children: []cloudmcp.Session{child}, at: time.Now().Add(-spawnCacheTTL - time.Second)}
+	c.spawnMu.Unlock()
+	if _, ok := c.cachedSpawned("p1"); ok {
+		t.Fatal("an expired entry was served")
+	}
+	for i := 0; i < spawnCacheMax*2; i++ {
+		c.storeSpawned(fmt.Sprintf("p%d", i), nil)
+	}
+	c.spawnMu.Lock()
+	size := len(c.spawnCache)
+	c.spawnMu.Unlock()
+	if size > spawnCacheMax {
+		t.Fatalf("spawn cache holds %d entries, want <= %d", size, spawnCacheMax)
 	}
 }
 

@@ -33,6 +33,16 @@ func TestCloudSession(t *testing.T) {
 			want: cloudmcp.Session{ID: "session-2", Agent: "dsh"},
 		},
 		{
+			name: "subagent chat carries its parent",
+			in:   SessionInfo{ID: "session-child", ParentSession: "session-parent", UpdatedAt: 43},
+			want: cloudmcp.Session{ID: "session-child", Agent: "dsh", Parent: "session-parent", UpdatedAt: 43},
+		},
+		{
+			name: "blank or self parent is none",
+			in:   SessionInfo{ID: "session-self", ParentSession: " session-self "},
+			want: cloudmcp.Session{ID: "session-self", Agent: "dsh"},
+		},
+		{
 			name: "provider without a model",
 			in:   SessionInfo{ID: "session-3", Provider: "deepseek"},
 			want: cloudmcp.Session{ID: "session-3", Agent: "dsh"},

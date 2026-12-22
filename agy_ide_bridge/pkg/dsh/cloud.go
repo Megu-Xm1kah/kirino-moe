@@ -261,16 +261,28 @@ func (c *Cloud) setModel(ctx context.Context, id, model, effort string) (cloudmc
 
 // --- pure mapping helpers ------------------------------------------------------------------------
 
-// cloudSession maps one chat list entry.
+// cloudSession maps one chat list entry. Parent is the chat that spawned this
+// one (dsh's parentSession, set for subagent chats).
 func cloudSession(info SessionInfo) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        info.ID,
 		Agent:     "dsh",
+		Parent:    parentOf(info.ID, info.ParentSession),
 		Title:     info.Title,
 		Directory: info.Cwd,
 		Model:     cloudModelID(info.Provider, info.Model),
 		UpdatedAt: info.UpdatedAt,
 	}
+}
+
+// parentOf is a chat's parent id, normalized: surrounding space dropped, and blank or the chat itself
+// means none (a chat is never nested under itself).
+func parentOf(id, parent string) string {
+	parent = strings.TrimSpace(parent)
+	if parent == "" || parent == id {
+		return ""
+	}
+	return parent
 }
 
 // cloudModelID is the app's "provider/model" id ("" when one side is missing).

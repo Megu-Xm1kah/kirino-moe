@@ -72,16 +72,28 @@ func (c *OrchCloud) sessionModels() map[string]string {
 	return c.m.loadProvidersLocked().Sessions
 }
 
-// cloudSessionOf maps one sidebar entry to the cloud contract.
+// cloudSessionOf maps one sidebar entry to the cloud contract. Parent is the
+// chat or subagent that started this one (subagent transcripts carry it).
 func cloudSessionOf(sum SessionSummary, model string) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        sum.ID,
 		Agent:     cloudAgentName,
+		Parent:    parentOf(sum.ID, sum.ParentID),
 		Title:     sum.Title,
 		Directory: sum.Cwd,
 		Model:     model,
 		UpdatedAt: sum.UpdatedAt,
 	}
+}
+
+// parentOf is a chat's parent id, normalized: surrounding space dropped, and blank or the chat itself
+// means none (a chat is never nested under itself).
+func parentOf(id, parent string) string {
+	parent = strings.TrimSpace(parent)
+	if parent == "" || parent == id {
+		return ""
+	}
+	return parent
 }
 
 // New makes a chat id and its spawn options; Claude has no create call, so the

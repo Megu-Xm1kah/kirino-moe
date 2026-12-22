@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -445,7 +446,64 @@ func (s *Server) listTool(ctx context.Context) *toolResult {
 		}
 		return a > b
 	})
+	s.mergeParents(out.Sessions)
 	return textResult(out)
+}
+
+// mergeParents records the parent each harness reports for a listed chat in
+// the orchestration registry: cloud_chat_new is not the only way a chat gets a
+// parent, since a harness can spawn a subagent itself, and the tree must show
+// those under it too. An existing record only gains a parent it lacks - its
+// state, title, model and updated_at stay as they are - and a chat the registry
+// does not know yet is added with an unknown state (empty: nobody read its
+// status) so the tree is complete. A known parent is never overwritten or
+// cleared, and only a changed record is upserted, so a list that changes
+// nothing writes nothing.
+func (s *Server) mergeParents(sessions []Session) {
+	if s.index == nil {
+		return
+	}
+	for _, sess := range sessions {
+		parent := strings.TrimSpace(sess.Parent)
+		if sess.ID == "" || parent == "" || parent == sess.ID {
+			continue
+		}
+		rec, known := s.index.Get(sess.ID)
+		if known {
+			if rec.Parent != "" {
+				continue
+			}
+			updated := rec
+			updated.Parent = parent
+			// Re-read right before the write: a concurrent status refresh, prompt
+			// or cloud_chat_new may have moved the record on since Get returned it
+			// (inbox.go's TrackStates skips the same way).
+			if current, ok := s.index.Get(sess.ID); !ok || current != rec {
+				continue
+			}
+			rec = updated
+		} else {
+			rec = ChatRecord{
+				ID:        sess.ID,
+				Agent:     sess.Agent,
+				Workspace: sess.Directory,
+				Parent:    parent,
+				Title:     sess.Title,
+				UpdatedAt: sess.UpdatedAt,
+				Model:     sess.Model,
+			}
+			if rec.UpdatedAt == 0 {
+				rec.UpdatedAt = time.Now().UnixMilli()
+			}
+			// A concurrent cloud_chat_new may have indexed the chat meanwhile: its record wins.
+			if _, ok := s.index.Get(sess.ID); ok {
+				continue
+			}
+		}
+		if err := s.index.Upsert(rec); err != nil {
+			log.Printf("cloudmcp: registry parent %s: %v", sess.ID, err)
+		}
+	}
 }
 
 func (s *Server) newTool(ctx context.Context, a newArgs) *toolResult {

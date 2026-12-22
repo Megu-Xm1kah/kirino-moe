@@ -6,6 +6,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -24,6 +25,9 @@ type Cloud struct {
 	settings map[string]turnChoice     // thread id → model/effort the MCP client last set
 	usage    map[string]contextReading // thread id → newest context reading seen in the event buffer
 	usageSeq int64                     // first event seq not scanned yet
+
+	spawnMu    sync.Mutex
+	spawnCache map[string]spawnEntry // parent thread id → spawned threads, kept briefly
 }
 
 // turnChoice is what the MCP client last asked a thread to run with; Prompt repeats it on the turn when known.
@@ -33,15 +37,16 @@ type contextReading struct{ used, limit int64 }
 
 // NewCloud returns the Codex adapter of one manager.
 func NewCloud(m *Manager) *Cloud {
-	return &Cloud{m: m, settings: map[string]turnChoice{}, usage: map[string]contextReading{}}
+	return &Cloud{m: m, settings: map[string]turnChoice{}, usage: map[string]contextReading{}, spawnCache: map[string]spawnEntry{}}
 }
 
 func (c *Cloud) Name() string { return "codex" }
 
-// List returns the Codex threads on this host, newest first (thread/list, as the app's sidebar asks). thread/list
+// List returns the Codex threads on this host, newest first, spawned subagent threads included
+// (thread/list, as the app's sidebar asks, plus the per-parent reads the app also does). thread/list
 // pages 100 threads at a time and answers nextCursor until the last page, so every page is read.
 func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
-	return listThreads(ctx, func(ctx context.Context, cursor string) (threadPage, error) {
+	tops, err := listThreads(ctx, func(ctx context.Context, cursor string) (threadPage, error) {
 		params := map[string]interface{}{"limit": threadListPageSize, "sortKey": "updated_at"}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -56,6 +61,142 @@ func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
 		}
 		return pageFromList(res)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return mergeSpawned(ctx, tops, c.spawned)
+}
+
+// spawnQueriesPerList bounds the app-server reads one List makes for spawned threads (cached
+// parents are free): thread/list answers them only per parent, so without a bound a host with many
+// threads would cost one round trip per thread on every list.
+const spawnQueriesPerList = 64
+
+// The spawn cache keeps those per-parent answers for a short while, bounded in size and age: List
+// runs often, and a spawned thread that appears later shows up once its parent's entry expires.
+const (
+	spawnCacheTTL = 30 * time.Second
+	spawnCacheMax = 256
+)
+
+// spawnEntry is one parent's cached spawn answer.
+type spawnEntry struct {
+	children []cloudmcp.Session
+	at       time.Time
+}
+
+// mergeSpawned adds the threads the listed ones spawned, breadth first. thread/list answers a
+// spawned thread only when the call names its parent (the app lists the open chat's that way), so
+// each thread is asked at most once and only app-server reads (fetched) count against
+// spawnQueriesPerList; duplicates are dropped and the result stays newest first. A parent the
+// app-server refuses contributes nothing, any other error fails the list: a partial list is never
+// returned (the same rule as List's thread pages).
+func mergeSpawned(ctx context.Context, tops []cloudmcp.Session, spawn func(context.Context, string) ([]cloudmcp.Session, bool, error)) ([]cloudmcp.Session, error) {
+	out := append([]cloudmcp.Session(nil), tops...)
+	seen := make(map[string]bool, len(out))
+	for _, s := range out {
+		seen[s.ID] = true
+	}
+	queries := 0
+	for i := 0; i < len(out) && len(out) < threadListMaxSessions; i++ {
+		if queries >= spawnQueriesPerList {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		children, fetched, err := spawn(ctx, out[i].ID)
+		if fetched {
+			queries++
+		}
+		if err != nil {
+			if refusedParent(err) {
+				continue
+			}
+			return nil, err
+		}
+		for _, child := range children {
+			if child.ID == "" || seen[child.ID] || len(out) >= threadListMaxSessions {
+				continue
+			}
+			if child.Parent == "" {
+				// the query named the parent, so the answer belongs to it even without the field
+				child.Parent = parentOf(child.ID, out[i].ID)
+			}
+			seen[child.ID] = true
+			out = append(out, child)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	return out, nil
+}
+
+// refusedParent reports the app-server error for a parentThreadId it will not list: -32600
+// (invalid request), the code the app also avoids by asking only about real thread ids.
+func refusedParent(err error) bool {
+	var rpc *RPCError
+	return errors.As(err, &rpc) && rpc.Code == -32600
+}
+
+// spawned is the threads parent spawned: from the cache when fresh, else one page of thread/list
+// (the call answers them only when it names the parent), stored for the next list. fetched reports
+// the app-server read, so a caller's budget only pays for real calls. One page caps a parent with
+// very many subagents.
+func (c *Cloud) spawned(ctx context.Context, parent string) (children []cloudmcp.Session, fetched bool, err error) {
+	if kids, ok := c.cachedSpawned(parent); ok {
+		return kids, false, nil
+	}
+	raw, err := json.Marshal(map[string]interface{}{
+		"limit": threadListPageSize, "sortKey": "updated_at", "parentThreadId": parent,
+	})
+	if err != nil {
+		return nil, true, err
+	}
+	res, err := c.m.Call(ctx, "thread/list", raw)
+	if err != nil {
+		return nil, true, err
+	}
+	page, err := pageFromList(res)
+	if err != nil {
+		return nil, true, err
+	}
+	c.storeSpawned(parent, page.Sessions)
+	return page.Sessions, true, nil
+}
+
+// cachedSpawned is a fresh cache entry's copy (none when missing or expired).
+func (c *Cloud) cachedSpawned(parent string) ([]cloudmcp.Session, bool) {
+	c.spawnMu.Lock()
+	defer c.spawnMu.Unlock()
+	e, ok := c.spawnCache[parent]
+	if !ok || time.Since(e.at) > spawnCacheTTL {
+		return nil, false
+	}
+	return append([]cloudmcp.Session(nil), e.children...), true
+}
+
+// storeSpawned caches one parent's answer, dropping expired entries and then the oldest one to stay
+// bounded.
+func (c *Cloud) storeSpawned(parent string, children []cloudmcp.Session) {
+	c.spawnMu.Lock()
+	defer c.spawnMu.Unlock()
+	if len(c.spawnCache) >= spawnCacheMax {
+		var oldest string
+		var oldestAt time.Time
+		for id, e := range c.spawnCache {
+			if time.Since(e.at) > spawnCacheTTL {
+				delete(c.spawnCache, id)
+				continue
+			}
+			if oldest == "" || e.at.Before(oldestAt) {
+				oldest, oldestAt = id, e.at
+			}
+		}
+		if len(c.spawnCache) >= spawnCacheMax && oldest != "" {
+			delete(c.spawnCache, oldest)
+		}
+	}
+	c.spawnCache[parent] = spawnEntry{children: append([]cloudmcp.Session(nil), children...), at: time.Now()}
 }
 
 // New starts a Codex thread in p.Workspace (the manager's workspace when empty).
@@ -445,15 +586,25 @@ func sessionFromThreadResult(raw json.RawMessage) (cloudmcp.Session, bool) {
 }
 
 // sessionFromThread maps one app-server thread object. updatedAt/createdAt are epoch seconds on the wire.
+// A spawned subagent thread names its parent as parentThreadId, or inside source.subAgent.thread_spawn
+// (the same two fields the app reads); Parent carries it so the chat tree can nest it.
 func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 	var t struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		Preview   string `json:"preview"`
-		Model     string `json:"model"`
-		Cwd       string `json:"cwd"`
-		CreatedAt int64  `json:"createdAt"`
-		UpdatedAt int64  `json:"updatedAt"`
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Preview        string `json:"preview"`
+		Model          string `json:"model"`
+		Cwd            string `json:"cwd"`
+		CreatedAt      int64  `json:"createdAt"`
+		UpdatedAt      int64  `json:"updatedAt"`
+		ParentThreadID string `json:"parentThreadId"`
+		Source         struct {
+			SubAgent struct {
+				ThreadSpawn struct {
+					ParentThreadID string `json:"parent_thread_id"`
+				} `json:"thread_spawn"`
+			} `json:"subAgent"`
+		} `json:"source"`
 	}
 	if json.Unmarshal(raw, &t) != nil || strings.TrimSpace(t.ID) == "" {
 		return cloudmcp.Session{}, false
@@ -462,9 +613,14 @@ func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 	if updated == 0 {
 		updated = t.CreatedAt
 	}
+	parent := parentOf(t.ID, t.ParentThreadID)
+	if parent == "" {
+		parent = parentOf(t.ID, t.Source.SubAgent.ThreadSpawn.ParentThreadID)
+	}
 	s := cloudmcp.Session{
 		ID:        t.ID,
 		Agent:     "codex",
+		Parent:    parent,
 		Title:     threadTitle(t.Name, t.Preview),
 		Directory: t.Cwd,
 		Model:     t.Model,
@@ -473,6 +629,16 @@ func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 		s.UpdatedAt = updated * 1000
 	}
 	return s, true
+}
+
+// parentOf is a thread's parent id, normalized: surrounding space dropped, and blank or the thread
+// itself means none (a chat is never nested under itself).
+func parentOf(id, parent string) string {
+	parent = strings.TrimSpace(parent)
+	if parent == "" || parent == id {
+		return ""
+	}
+	return parent
 }
 
 // threadTitle: the thread's name, else the first line of its preview.
