@@ -412,12 +412,22 @@ func sessionOf(s sessionInfo) cloudmcp.Session {
 	return cloudmcp.Session{
 		ID:        s.ID,
 		Agent:     cloudAgent,
-		Parent:    s.ParentID,
+		Parent:    parentOf(s.ID, s.ParentID),
 		Title:     s.Title,
 		Directory: s.Location.Directory,
 		Model:     modelRefString(s.Model),
 		UpdatedAt: s.Time.Updated,
 	}
+}
+
+// parentOf is a session's parent id, normalized: surrounding space dropped, and blank or the session
+// itself means none (a chat is never nested under itself).
+func parentOf(id, parent string) string {
+	parent = strings.TrimSpace(parent)
+	if parent == "" || parent == id {
+		return ""
+	}
+	return parent
 }
 
 // modelRefString is Model.Ref as "provider/model" (just the id when the provider is unknown).

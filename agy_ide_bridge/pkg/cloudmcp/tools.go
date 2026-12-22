@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -445,7 +446,52 @@ func (s *Server) listTool(ctx context.Context) *toolResult {
 		}
 		return a > b
 	})
+	s.mergeParents(out.Sessions)
 	return textResult(out)
+}
+
+// mergeParents records the parent each harness reports for a listed chat in
+// the orchestration registry: cloud_chat_new is not the only way a chat gets a
+// parent, since a harness can spawn a subagent itself, and the tree must show
+// those under it too. An existing record only gains a parent it lacks - its
+// state, title, model and updated_at stay as they are - and a chat the registry
+// does not know yet is added as idle so the tree is complete. A known parent is
+// never overwritten or cleared, and only a changed record is upserted, so a
+// list that changes nothing writes nothing.
+func (s *Server) mergeParents(sessions []Session) {
+	if s.index == nil {
+		return
+	}
+	for _, sess := range sessions {
+		parent := strings.TrimSpace(sess.Parent)
+		if sess.ID == "" || parent == "" || parent == sess.ID {
+			continue
+		}
+		rec, known := s.index.Get(sess.ID)
+		if known {
+			if rec.Parent != "" {
+				continue
+			}
+			rec.Parent = parent
+		} else {
+			rec = ChatRecord{
+				ID:        sess.ID,
+				Agent:     sess.Agent,
+				Workspace: sess.Directory,
+				Parent:    parent,
+				Title:     sess.Title,
+				State:     "idle",
+				UpdatedAt: sess.UpdatedAt,
+				Model:     sess.Model,
+			}
+			if rec.UpdatedAt == 0 {
+				rec.UpdatedAt = time.Now().UnixMilli()
+			}
+		}
+		if err := s.index.Upsert(rec); err != nil {
+			log.Printf("cloudmcp: registry parent %s: %v", sess.ID, err)
+		}
+	}
 }
 
 func (s *Server) newTool(ctx context.Context, a newArgs) *toolResult {

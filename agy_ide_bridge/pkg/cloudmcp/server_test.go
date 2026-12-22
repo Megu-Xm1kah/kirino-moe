@@ -819,6 +819,53 @@ func TestListMergedNewestFirst(t *testing.T) {
 	}
 }
 
+// TestListRecordsHarnessParents: cloud_chat_list merges the parent a harness reports
+// into the registry - filling only a missing parent, keeping the rest of a record,
+// adding an unknown chat as idle, and writing nothing when nothing changed.
+func TestListRecordsHarnessParents(t *testing.T) {
+	index := newFakeIndex()
+	// an already indexed child: only its missing parent may change
+	index.records["child-known"] = ChatRecord{ID: "child-known", Agent: "opencode", Title: "Fix", State: "running", UpdatedAt: 42, Model: "m"}
+	// an already linked child: a different parent must not overwrite it
+	index.records["child-linked"] = ChatRecord{ID: "child-linked", Agent: "opencode", Parent: "p0", State: "idle", UpdatedAt: 43}
+	h := &fakeHarness{agent: "opencode", listFn: func(context.Context) ([]Session, error) {
+		return []Session{
+			{ID: "top", Agent: "opencode"},
+			{ID: "child-known", Agent: "opencode", Parent: "top"},
+			{ID: "child-linked", Agent: "opencode", Parent: "other"},
+			{ID: "child-new", Agent: "opencode", Parent: "top", Title: "New", Directory: "/w", Model: "m2", UpdatedAt: 44},
+			{ID: "self", Agent: "opencode", Parent: " self "},
+		}, nil
+	}}
+	s := NewServer(h)
+	s.SetOrchestration(index, nil)
+	callTool(t, s, "cloud_chat_list", nil)
+
+	if rec, _ := index.Get("child-known"); rec.Parent != "top" || rec.State != "running" || rec.Title != "Fix" || rec.Model != "m" || rec.UpdatedAt != 42 {
+		t.Fatalf("known child = %+v, want parent top and its other fields kept", rec)
+	}
+	if rec, _ := index.Get("child-linked"); rec.Parent != "p0" {
+		t.Fatalf("linked child parent = %q, want p0 (never overwritten)", rec.Parent)
+	}
+	if rec, ok := index.Get("child-new"); !ok || rec.Parent != "top" || rec.State != "idle" || rec.Title != "New" || rec.Workspace != "/w" || rec.Model != "m2" || rec.UpdatedAt != 44 {
+		t.Fatalf("new child = %+v, %v; want it added as idle under top", rec, ok)
+	}
+	if _, ok := index.Get("top"); ok {
+		t.Fatal("a session without a parent was indexed")
+	}
+	if _, ok := index.Get("self"); ok {
+		t.Fatal("a session was indexed as its own child")
+	}
+	if len(index.upserts) != 2 {
+		t.Fatalf("upserts = %d, want 2 (the known unparented child and the new one)", len(index.upserts))
+	}
+	// a second list that changes nothing writes nothing
+	callTool(t, s, "cloud_chat_list", nil)
+	if len(index.upserts) != 2 {
+		t.Fatalf("upserts after a second list = %d, want still 2", len(index.upserts))
+	}
+}
+
 func TestMessagesCapsAndBudget(t *testing.T) {
 	var gotLimit, gotMaxChars int
 	var msgs []Message

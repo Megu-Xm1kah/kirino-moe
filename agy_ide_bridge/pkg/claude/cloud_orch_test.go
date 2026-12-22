@@ -82,6 +82,27 @@ func TestOrchCloudListMapsTranscripts(t *testing.T) {
 	}
 }
 
+// TestCloudSessionOfParent: a subagent summary keeps its parent chat; a top-level
+// one stays parentless, and a blank or self parent is none.
+func TestCloudSessionOfParent(t *testing.T) {
+	child := cloudSessionOf(SessionSummary{ID: "agent-abc", ParentID: cloudTestSessionID, Title: "sub"}, "")
+	if child.Parent != cloudTestSessionID {
+		t.Fatalf("child parent = %q, want %q", child.Parent, cloudTestSessionID)
+	}
+	top := cloudSessionOf(SessionSummary{ID: cloudTestSessionID}, "")
+	if top.Parent != "" {
+		t.Fatalf("top-level parent = %q, want none", top.Parent)
+	}
+	for _, sum := range []SessionSummary{
+		{ID: "agent-blank", ParentID: "  "},
+		{ID: "agent-self", ParentID: " agent-self "},
+	} {
+		if got := cloudSessionOf(sum, ""); got.Parent != "" {
+			t.Errorf("%s parent = %q, want none", sum.ID, got.Parent)
+		}
+	}
+}
+
 func TestOrchCloudMessagesTextOnlyOldestFirst(t *testing.T) {
 	m := newCloudTestManager(t)
 	writeCloudTranscript(t, m, cloudTestSessionID,

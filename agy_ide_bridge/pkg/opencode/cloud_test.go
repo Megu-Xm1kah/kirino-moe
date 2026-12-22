@@ -52,6 +52,16 @@ func TestSessionOf(t *testing.T) {
 			want: cloudmcp.Session{ID: "ses_2", Agent: "opencode", UpdatedAt: 7},
 		},
 		{
+			name: "sub-agent session carries its parent",
+			in:   `{"id":"ses_child","parentID":"ses_parent","time":{"created":1,"updated":3}}`,
+			want: cloudmcp.Session{ID: "ses_child", Agent: "opencode", Parent: "ses_parent", UpdatedAt: 3},
+		},
+		{
+			name: "blank or self parent is none",
+			in:   `{"id":"ses_self","parentID":" ses_self ","time":{"updated":4}}`,
+			want: cloudmcp.Session{ID: "ses_self", Agent: "opencode", UpdatedAt: 4},
+		},
+		{
 			name: "model without a provider keeps its id",
 			in:   `{"id":"ses_3","model":{"id":"local-model"},"time":{"created":1,"updated":2}}`,
 			want: cloudmcp.Session{ID: "ses_3", Agent: "opencode", Model: "local-model", UpdatedAt: 2},

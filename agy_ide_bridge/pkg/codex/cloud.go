@@ -38,10 +38,11 @@ func NewCloud(m *Manager) *Cloud {
 
 func (c *Cloud) Name() string { return "codex" }
 
-// List returns the Codex threads on this host, newest first (thread/list, as the app's sidebar asks). thread/list
+// List returns the Codex threads on this host, newest first, spawned subagent threads included
+// (thread/list, as the app's sidebar asks, plus the per-parent reads the app also does). thread/list
 // pages 100 threads at a time and answers nextCursor until the last page, so every page is read.
 func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
-	return listThreads(ctx, func(ctx context.Context, cursor string) (threadPage, error) {
+	tops, err := listThreads(ctx, func(ctx context.Context, cursor string) (threadPage, error) {
 		params := map[string]interface{}{"limit": threadListPageSize, "sortKey": "updated_at"}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -56,6 +57,58 @@ func (c *Cloud) List(ctx context.Context) ([]cloudmcp.Session, error) {
 		}
 		return pageFromList(res)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return mergeSpawned(tops, func(parent string) []cloudmcp.Session { return c.spawned(ctx, parent) }), nil
+}
+
+// mergeSpawned adds the threads the listed ones spawned, breadth first. thread/list answers a spawned
+// thread only when the call names its parent (the app lists the open chat's that way), so each thread
+// is asked once, until the list cap; duplicates (a server that lists a child anyway) are dropped and
+// the result stays newest first.
+func mergeSpawned(tops []cloudmcp.Session, spawn func(parent string) []cloudmcp.Session) []cloudmcp.Session {
+	out := append([]cloudmcp.Session(nil), tops...)
+	seen := make(map[string]bool, len(out))
+	for _, s := range out {
+		seen[s.ID] = true
+	}
+	for i := 0; i < len(out) && len(out) < threadListMaxSessions; i++ {
+		for _, child := range spawn(out[i].ID) {
+			if child.ID == "" || seen[child.ID] || len(out) >= threadListMaxSessions {
+				continue
+			}
+			if child.Parent == "" {
+				// the query named the parent, so the answer belongs to it even without the field
+				child.Parent = parentOf(child.ID, out[i].ID)
+			}
+			seen[child.ID] = true
+			out = append(out, child)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	return out
+}
+
+// spawned is one page of the threads parent spawned: thread/list answers them only when the call
+// names the parent. A failed call is no children - a parent whose id the app-server refuses (a
+// non-thread id) must not fail the whole list - and one page caps a parent with very many.
+func (c *Cloud) spawned(ctx context.Context, parent string) []cloudmcp.Session {
+	raw, err := json.Marshal(map[string]interface{}{
+		"limit": threadListPageSize, "sortKey": "updated_at", "parentThreadId": parent,
+	})
+	if err != nil {
+		return nil
+	}
+	res, err := c.m.Call(ctx, "thread/list", raw)
+	if err != nil {
+		return nil
+	}
+	page, err := pageFromList(res)
+	if err != nil {
+		return nil
+	}
+	return page.Sessions
 }
 
 // New starts a Codex thread in p.Workspace (the manager's workspace when empty).
@@ -472,9 +525,9 @@ func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 	if updated == 0 {
 		updated = t.CreatedAt
 	}
-	parent := t.ParentThreadID
+	parent := parentOf(t.ID, t.ParentThreadID)
 	if parent == "" {
-		parent = t.Source.SubAgent.ThreadSpawn.ParentThreadID
+		parent = parentOf(t.ID, t.Source.SubAgent.ThreadSpawn.ParentThreadID)
 	}
 	s := cloudmcp.Session{
 		ID:        t.ID,
@@ -488,6 +541,16 @@ func sessionFromThread(raw json.RawMessage) (cloudmcp.Session, bool) {
 		s.UpdatedAt = updated * 1000
 	}
 	return s, true
+}
+
+// parentOf is a thread's parent id, normalized: surrounding space dropped, and blank or the thread
+// itself means none (a chat is never nested under itself).
+func parentOf(id, parent string) string {
+	parent = strings.TrimSpace(parent)
+	if parent == "" || parent == id {
+		return ""
+	}
+	return parent
 }
 
 // threadTitle: the thread's name, else the first line of its preview.
