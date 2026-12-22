@@ -225,13 +225,13 @@ fun BrowserScreen(
     }
 
     // Manage WebViews pause/resume: only the active tab of a visible browser runs; every other tab (and all of
-    // them while another page is in front) keeps no JS timers, video or media
+    // them while another page is in front) pauses itself via onPause() without calling process-wide pauseTimers(),
+    // which would freeze other WebViews in the same process (Cloud Desktop, Colab Desktop, chat apps).
     LaunchedEffect(isVisible, activeTabId, tabs.size) {
         val active = if (isVisible) tabs.find { it.id == activeTabId } ?: tabs.firstOrNull() else null
         tabs.forEach { tab ->
             if (tab.id != active?.id) {
                 tab.webView?.onPause()
-                tab.webView?.pauseTimers()
             }
         }
         active?.webView?.let { wv ->
@@ -257,7 +257,6 @@ fun BrowserScreen(
                 Lifecycle.Event.ON_STOP -> {
                     tabs.forEach { tab ->
                         tab.webView?.onPause()
-                        tab.webView?.pauseTimers()
                     }
                     // A temporary unlock of an AI-locked tab ends when the app goes to the background
                     tabs.forEach { it.userUnlocked = false }

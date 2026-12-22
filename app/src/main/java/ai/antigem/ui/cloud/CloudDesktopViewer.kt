@@ -154,6 +154,17 @@ internal fun ViewerScreen(
         if (base != null && startUrl != null) {
             // a new ticket or a rebuilt renderer is a new WebView (its origin rules match it)
             key(rendererKey, startUrl) {
+                var viewerRef by remember { mutableStateOf<WebView?>(null) }
+                DisposableEffect(lifecycle, viewerRef) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            viewerRef?.onResume()
+                            viewerRef?.resumeTimers()
+                        }
+                    }
+                    lifecycle.addObserver(observer)
+                    onDispose { lifecycle.removeObserver(observer) }
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -176,9 +187,17 @@ internal fun ViewerScreen(
                                     CloudDesktopPrefs.setReconnect(context, enabled)
                                 }
                             }
-                        ).apply { loadUrl(startUrl) }
+                        ).apply {
+                            onResume()
+                            resumeTimers()
+                            viewerRef = this
+                            loadUrl(startUrl)
+                        }
                     },
-                    onRelease = { ChatWebViewCache.destroyView(it) }
+                    onRelease = {
+                        viewerRef = null
+                        ChatWebViewCache.destroyView(it)
+                    }
                 )
             }
         }
