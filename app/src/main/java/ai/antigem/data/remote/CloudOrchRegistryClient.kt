@@ -338,6 +338,29 @@ class CloudOrchRegistryClient(
                 changed = true
             }
 
+            // The drawer nests a child only under a parent row that is in the list. A parent the
+            // registry knows can have no row of its own (its agent maps to nothing here, so the loop
+            // above skipped it): give it a minimal owned row, with the child's agent as its own, so
+            // the tree holds. Owned like any other row: refreshed from the record, removed when the
+            // record leaves the snapshot, dropped on a host change, never added back once deleted
+            // (forgotten) or when another backend lists it. Repeated so a chain of such parents is
+            // complete too; each id is added once, so it ends.
+            var addedParent = true
+            while (addedParent) {
+                addedParent = false
+                for ((id, child) in byId.entries.toList()) {
+                    val parentId = child.parentConversationId?.trim()
+                        ?.takeIf { it.isNotEmpty() && it != id } ?: continue
+                    if (parentId in byId || parentId in forgotten || isOwnedElsewhere(parentId)) continue
+                    val parentRecord = records[parentId] ?: continue
+                    val row = parentRecord.placeholderRow(child.agent)
+                    byId[parentId] = row
+                    owned[parentId] = row
+                    changed = true
+                    addedParent = true
+                }
+            }
+
             return if (!changed) existing else byId.values.sortedByDescending { it.updatedAt }
         }
 
@@ -364,6 +387,35 @@ class CloudOrchRegistryClient(
             return base.copy(
                 title = title.ifBlank { base.title },
                 modelId = model,
+                createdAt = time,
+                updatedAt = time,
+                isRunning = st == STATE_RUNNING || st == STATE_WAITING,
+                notFullyIdle = st == STATE_WAITING,
+                hasActivity = st == STATE_RUNNING || st == STATE_WAITING,
+                workspaceUri = workspaceUri(),
+                parentConversationId = parentId,
+                subagentRole = if (parentId != null) SUBAGENT_ROLE else null,
+                nestingDepth = if (parentId != null) 1 else 0
+            )
+        }
+
+        /**
+         * The smallest row for a parent that is known to the registry but has no row of its own, so a
+         * child can nest under it: its id and title, [fallbackAgent] (the child's agent) when its own
+         * agent maps to nothing, and the record's tree link and state. The fields [daemonRow] owns are
+         * filled the same way as [toConversation]'s, so a second merge of the same snapshot is a no-op.
+         */
+        private fun RegistryChat.placeholderRow(fallbackAgent: AgentKind): Conversation {
+            val id = id.trim()
+            val st = state.lowercase()
+            val time = millis() ?: System.currentTimeMillis()
+            val parentId = parentId()
+            return Conversation(
+                id = id,
+                sessionId = id,
+                title = title.ifBlank { id },
+                modelId = model,
+                agent = agentKind(agent) ?: fallbackAgent,
                 createdAt = time,
                 updatedAt = time,
                 isRunning = st == STATE_RUNNING || st == STATE_WAITING,
