@@ -1,0 +1,286 @@
+package ai.antigem.ui.models
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ai.antigem.domain.model.AiModel
+
+/** Top-level tab for multi-provider model sheets (OpenCode, DSH). */
+enum class ModelPickerTab(val key: String, val label: String) {
+    PINNED("pinned", "Pinned"),
+    ALL("all", "All"),
+    CUSTOM("custom", "Custom");
+
+    companion object {
+        fun fromKey(key: String?): ModelPickerTab = entries.firstOrNull { it.key == key } ?: ALL
+    }
+}
+
+/** One provider group in [buildGroupedModelSections], with pinned models already floated to the top. */
+data class ProviderModelSection(
+    val providerId: String,
+    val providerName: String,
+    val models: List<AiModel>,
+    val pinnedCount: Int
+)
+
+/**
+ * Filters and groups [models] for the given [tab] and search [query].
+ *
+ * - [ModelPickerTab.PINNED]: returns only pinned models (flat order preserved, grouped under one synthetic section).
+ * - [ModelPickerTab.CUSTOM]: keeps only providers in [customProviderIds], floating pinned models to the top of each provider.
+ * - [ModelPickerTab.ALL]: keeps all providers, floating pinned models to the top of each provider.
+ */
+fun buildGroupedModelSections(
+    models: List<AiModel>,
+    providerIdOf: (AiModel) -> String,
+    tab: ModelPickerTab,
+    query: String,
+    pinnedIds: Set<String>,
+    customProviderIds: Set<String>
+): List<ProviderModelSection> {
+    val q = query.trim()
+    val matching = if (q.isEmpty()) models else models.filter { m ->
+        m.displayName.contains(q, ignoreCase = true) ||
+            m.id.contains(q, ignoreCase = true) ||
+            m.baseName.contains(q, ignoreCase = true) ||
+            m.description.contains(q, ignoreCase = true)
+    }
+
+    if (tab == ModelPickerTab.PINNED) {
+        val pinned = matching.filter { it.id in pinnedIds }
+        if (pinned.isEmpty()) return emptyList()
+        return listOf(
+            ProviderModelSection(
+                providerId = "__pinned__",
+                providerName = "Pinned",
+                models = pinned,
+                pinnedCount = pinned.size
+            )
+        )
+    }
+
+    val grouped = matching.groupBy { providerIdOf(it) }
+    val filteredGroups = if (tab == ModelPickerTab.CUSTOM) {
+        grouped.filterKeys { it in customProviderIds }
+    } else {
+        grouped
+    }
+
+    return filteredGroups.map { (providerId, list) ->
+        val (pinned, unpinned) = list.partition { it.id in pinnedIds }
+        val ordered = pinned + unpinned
+        val name = list.firstOrNull()?.baseName?.ifBlank { providerId } ?: providerId
+        ProviderModelSection(
+            providerId = providerId,
+            providerName = name,
+            models = ordered,
+            pinnedCount = pinned.size
+        )
+    }
+}
+
+/** 3-tab fixed segmented bar (`Pinned` | `All` | `Custom`) with counts and zero horizontal scrolling. */
+@Composable
+fun ModelPickerTabRow(
+    selected: ModelPickerTab,
+    pinnedCount: Int,
+    allCount: Int,
+    customCount: Int,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onSelect: (ModelPickerTab) -> Unit
+) {
+    val counts = mapOf(
+        ModelPickerTab.PINNED to pinnedCount,
+        ModelPickerTab.ALL to allCount,
+        ModelPickerTab.CUSTOM to customCount
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ModelPickerTab.entries.forEach { tab ->
+            val isOn = tab == selected
+            val count = counts[tab] ?: 0
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isOn) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (isOn) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Tab) { onSelect(tab) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tab.label,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (isOn) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (count > 0) {
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            count.toString(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isOn) accent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Collapsible provider header row with model count, pin count, active dot, chevron, and optional quota pills. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProviderAccordionHeader(
+    name: String,
+    count: Int,
+    pinnedCount: Int,
+    expanded: Boolean,
+    hasSelected: Boolean,
+    accent: Color,
+    quotaWindows: List<QuotaWindowUi> = emptyList(),
+    onToggle: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (hasSelected) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            1.dp,
+            if (hasSelected) accent.copy(alpha = 0.35f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggle)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (hasSelected) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    name,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (hasSelected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (pinnedCount > 0) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = accent.copy(alpha = 0.85f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        pinnedCount.toString(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accent.copy(alpha = 0.85f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    count.toString(),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            if (quotaWindows.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quotaWindows.forEach { QuotaMeter(it) }
+                }
+            }
+        }
+    }
+}
+
+/** Compact star/pin toggle button for model rows. */
+@Composable
+fun ModelPinButton(
+    pinned: Boolean,
+    accent: Color,
+    onToggle: () -> Unit
+) {
+    IconButton(
+        onClick = onToggle,
+        modifier = Modifier.size(32.dp)
+    ) {
+        Icon(
+            imageVector = if (pinned) Icons.Filled.Star else Icons.Outlined.StarOutline,
+            contentDescription = if (pinned) "Unpin model" else "Pin model",
+            tint = if (pinned) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}

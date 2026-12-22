@@ -2,10 +2,7 @@ package ai.antigem.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,23 +37,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.domain.model.AgentKind
+import ai.antigem.domain.model.AiModel
+import ai.antigem.i18n.L
 import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.components.OpenCodeAccent
-import ai.antigem.ui.models.ProviderChip
-import ai.antigem.ui.models.ProviderFilterRow
-import ai.antigem.ui.models.QuotaMeter
-import ai.antigem.i18n.L
+import ai.antigem.ui.models.ModelPickerTab
+import ai.antigem.ui.models.ModelPickerTabRow
+import ai.antigem.ui.models.ModelPinButton
+import ai.antigem.ui.models.ProviderAccordionHeader
+import ai.antigem.ui.models.buildGroupedModelSections
 
-/** OpenCode's model picker: every model of the connected providers, grouped by provider, with provider chips and search. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** OpenCode's model picker: Pinned / All / Custom tabs, collapsible provider accordions, per-model pinning, and search. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     val models by backend.availableModels.collectAsState()
@@ -65,9 +65,29 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     val error by backend.modelsError.collectAsState()
     val providerQuotas by backend.providerQuotas.collectAsState()
     var query by remember { mutableStateOf("") }
-    // the provider chip last picked (blank = All); a provider that is gone or hidden shows All
-    var filter by remember { mutableStateOf(backend.prefs.pickerProvider()) }
-    LaunchedEffect(Unit) { backend.refreshModels() }
+    var tab by remember { mutableStateOf(ModelPickerTab.fromKey(backend.prefs.pickerTab())) }
+    var pinnedIds by remember { mutableStateOf(backend.prefs.pinnedModels()) }
+    var customProviderIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val activeProviderId = selected.substringBefore('/').takeIf { selected.contains('/') }.orEmpty()
+    var expandedProviders by remember { mutableStateOf(if (activeProviderId.isNotEmpty()) setOf(activeProviderId) else emptySet()) }
+
+    LaunchedEffect(Unit) {
+        backend.refreshModels()
+        customProviderIds = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+    }
+
+    val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
+    val customCount = remember(models, customProviderIds) { models.count { it.id.substringBefore('/') in customProviderIds } }
+    val sections = remember(models, tab, query, pinnedIds, customProviderIds) {
+        buildGroupedModelSections(
+            models = models,
+            providerIdOf = { it.id.substringBefore('/') },
+            tab = tab,
+            query = query,
+            pinnedIds = pinnedIds,
+            customProviderIds = customProviderIds
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -96,71 +116,75 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            // one chip per provider (in the list's order), shown once there are two; the search looks inside the picked one
-            val byProvider = models.groupBy { it.id.substringBefore('/') }
-            val chips = if (byProvider.size < 2) emptyList() else {
-                listOf(ProviderChip("", L.models.providerFilter.all, models.size)) +
-                    byProvider.map { (id, list) -> ProviderChip(id, list.first().baseName.ifBlank { id }, list.size, list.any { it.id == selected }) }
-            }
-            val shownProvider = filter.takeIf { f -> chips.any { it.key == f } }.orEmpty()
-            if (chips.isNotEmpty()) {
-                ProviderFilterRow(chips, shownProvider, OpenCodeAccent) {
-                    filter = it
-                    backend.prefs.setPickerProvider(it)
+            ModelPickerTabRow(
+                selected = tab,
+                pinnedCount = pinnedCount,
+                allCount = models.size,
+                customCount = customCount,
+                accent = OpenCodeAccent,
+                onSelect = {
+                    tab = it
+                    backend.prefs.setPickerTab(it.key)
                 }
-                Spacer(Modifier.height(8.dp))
-            }
+            )
+            Spacer(Modifier.height(8.dp))
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
-            val shown = models.filter {
-                (shownProvider.isEmpty() || it.id.substringBefore('/') == shownProvider) &&
-                    (query.isBlank() || it.displayName.contains(query, true) || it.id.contains(query, true) || it.description.contains(query, true))
+
+            if (sections.isEmpty() && models.isNotEmpty()) {
+                val emptyText = when {
+                    query.isNotBlank() -> "No models match \"$query\"."
+                    tab == ModelPickerTab.PINNED -> "No pinned models yet. Tap the star on any model to pin it here."
+                    tab == ModelPickerTab.CUSTOM -> "No custom providers configured yet."
+                    else -> ""
+                }
+                if (emptyText.isNotEmpty()) {
+                    Text(
+                        emptyText,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp)
+                    )
+                }
             }
-            val groups = shown.groupBy { it.baseName.ifBlank { it.id.substringBefore('/') } }
+
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-                groups.forEach { (provider, list) ->
-                    val providerId = list.firstOrNull()?.id?.substringBefore('/').orEmpty()
-                    val quotaWindows = providerQuotas[providerId]?.windows.orEmpty()
-                    item(key = "h_$provider") {
-                        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp)) {
-                            Text(
-                                provider.uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                            if (quotaWindows.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(start = 2.dp)
-                                ) {
-                                    quotaWindows.forEach { QuotaMeter(it) }
+                sections.forEach { section ->
+                    val isFlatPinned = tab == ModelPickerTab.PINNED
+                    val isExpanded = isFlatPinned || query.isNotBlank() || sections.size == 1 || section.providerId in expandedProviders
+                    if (!isFlatPinned) {
+                        val quotaWindows = providerQuotas[section.providerId]?.windows.orEmpty()
+                        item(key = "h_${section.providerId}") {
+                            ProviderAccordionHeader(
+                                name = section.providerName,
+                                count = section.models.size,
+                                pinnedCount = section.pinnedCount,
+                                expanded = isExpanded,
+                                hasSelected = section.models.any { it.id == selected },
+                                accent = OpenCodeAccent,
+                                quotaWindows = quotaWindows,
+                                onToggle = {
+                                    expandedProviders = if (section.providerId in expandedProviders) {
+                                        expandedProviders - section.providerId
+                                    } else {
+                                        expandedProviders + section.providerId
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
-                    items(list, key = { it.id }) { m ->
-                        val isOn = m.id == selected
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isOn) OpenCodeAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isOn) OpenCodeAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                            // selectable: TalkBack says "Selected" / "Not selected" (same tap and ripple as clickable)
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton) {
-                                backend.selectModel(m.id)
-                                onDismiss()
-                            }
-                        ) {
-                            Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        m.description + if (m.isDefault) " · default" else "",
-                                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
+                    if (isExpanded) {
+                        items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
+                            OpenCodeModelRow(
+                                m = m,
+                                isOn = m.id == selected,
+                                isPinned = m.id in pinnedIds,
+                                showProviderPrefix = isFlatPinned,
+                                onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
+                                onPick = {
+                                    backend.selectModel(m.id)
+                                    onDismiss()
                                 }
-                                if (isOn) Icon(Icons.Outlined.Check, null, tint = OpenCodeAccent, modifier = Modifier.size(20.dp))
-                            }
+                            )
                         }
                     }
                 }
@@ -170,6 +194,55 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(L.opencode.model.connectProvidersOrAddAnOpenai)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenCodeModelRow(
+    m: AiModel,
+    isOn: Boolean,
+    isPinned: Boolean,
+    showProviderPrefix: Boolean,
+    onTogglePin: () -> Unit,
+    onPick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isOn) OpenCodeAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (isOn) OpenCodeAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subtitle = buildString {
+                    if (showProviderPrefix && m.baseName.isNotBlank()) {
+                        append(m.baseName)
+                        if (m.description.isNotBlank()) append(" · ")
+                    }
+                    append(m.description)
+                    if (m.isDefault) append(" · default")
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
+            if (isOn) {
+                Spacer(Modifier.width(2.dp))
+                Icon(Icons.Outlined.Check, null, tint = OpenCodeAccent, modifier = Modifier.size(20.dp))
             }
         }
     }

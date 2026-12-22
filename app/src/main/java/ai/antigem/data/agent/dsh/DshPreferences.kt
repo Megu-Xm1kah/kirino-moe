@@ -264,10 +264,29 @@ class DshPreferences(context: Context) {
         prefs.edit().putString(KEY_PICKER_PROVIDER, id).apply()
     }
 
+    /** The top tab last picked in the model picker ("all", "pinned", "custom"). */
+    fun pickerTab(): String = prefs.getString(KEY_PICKER_TAB, "all").orEmpty().ifBlank { "all" }
+
+    fun setPickerTab(tab: String) {
+        prefs.edit().putString(KEY_PICKER_TAB, tab).apply()
+    }
+
+    /** Pinned model ids (`provider/model`) shown in the Pinned tab and floated to the top of their provider. */
+    fun pinnedModels(): Set<String> = prefs.getStringSet(KEY_PINNED_MODELS, emptySet())?.toSet().orEmpty()
+
+    fun togglePinnedModel(id: String): Set<String> {
+        val next = pinnedModels().toMutableSet()
+        if (!next.add(id)) next.remove(id)
+        prefs.edit().putStringSet(KEY_PINNED_MODELS, next).apply()
+        return next
+    }
+
     companion object {
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
         private const val KEY_PICKER_PROVIDER = "picker_provider"
+        private const val KEY_PICKER_TAB = "picker_tab"
+        private const val KEY_PINNED_MODELS = "pinned_models"
         internal const val KEY_REMOTE_URL = "remote_url"
         internal const val KEY_REMOTE_TOKEN = "remote_token"
         internal const val KEY_MCP_RELAY = "mcp_relay_enabled"

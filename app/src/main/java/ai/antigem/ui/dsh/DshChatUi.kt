@@ -539,7 +539,7 @@ fun DshBrowserDialog(backend: DshChatBackend, sessionId: String?, onDismiss: () 
     )
 }
 
-/** dsh's model picker: every model of every provider it has a key for, by provider. */
+/** dsh's model picker: Pinned / All / Custom tabs, collapsible provider accordions, per-model pinning, and search. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
@@ -548,11 +548,28 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
     val refreshing by backend.isRefreshingModels.collectAsState()
     val error by backend.modelsError.collectAsState()
     val live by backend.models.collectAsState()
+    val config by backend.settings.config.collectAsState()
     var query by remember { mutableStateOf("") }
-    // the provider chip last picked ("" = All); a provider that is gone shows All
-    var filter by remember { mutableStateOf(backend.prefs.pickerProvider()) }
+    var tab by remember { mutableStateOf(ai.antigem.ui.models.ModelPickerTab.fromKey(backend.prefs.pickerTab())) }
+    var pinnedIds by remember { mutableStateOf(backend.prefs.pinnedModels()) }
+    val activeProviderId = DshPreferences.providerOf(selected)
+    var expandedProviders by remember { mutableStateOf(if (activeProviderId.isNotEmpty()) setOf(activeProviderId) else emptySet()) }
     // the list comes from the running dsh: read it (starting dsh) when the picker opens without it
     LaunchedEffect(Unit) { if (live.isEmpty()) backend.refreshModels() }
+
+    val customProviderIds = remember(config) { config?.custom_providers?.map { it.id }?.toSet().orEmpty() }
+    val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
+    val customCount = remember(models, customProviderIds) { models.count { DshPreferences.providerOf(it.id) in customProviderIds } }
+    val sections = remember(models, tab, query, pinnedIds, customProviderIds) {
+        ai.antigem.ui.models.buildGroupedModelSections(
+            models = models,
+            providerIdOf = { DshPreferences.providerOf(it.id) },
+            tab = tab,
+            query = query,
+            pinnedIds = pinnedIds,
+            customProviderIds = customProviderIds
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -569,18 +586,6 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                 refreshing = refreshing,
                 onRefresh = { backend.refreshModels() }
             )
-            val byProvider = remember(models) { models.groupBy { DshPreferences.providerOf(it.id) } }
-            val chips = if (byProvider.size < 2) emptyList() else {
-                listOf(ai.antigem.ui.models.ProviderChip("", L.models.providerFilter.all, models.size)) +
-                    byProvider.map { (id, list) -> ai.antigem.ui.models.ProviderChip(id, list.first().baseName.ifBlank { id }, list.size, list.any { it.id == selected }) }
-            }
-            val shownProvider = filter.takeIf { f -> chips.any { it.key == f } }.orEmpty()
-            val shown = remember(models, query, shownProvider) {
-                byProvider.filterKeys { shownProvider.isEmpty() || it == shownProvider }
-                    .mapValues { (_, list) ->
-                        list.filter { m -> query.isBlank() || m.displayName.contains(query, true) || m.id.contains(query, true) || m.description.contains(query, true) }
-                    }.filterValues { it.isNotEmpty() }
-            }
             Spacer(Modifier.height(10.dp))
             if (models.size > 8) {
                 OutlinedTextField(
@@ -590,13 +595,18 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                 )
                 Spacer(Modifier.height(8.dp))
             }
-            if (chips.isNotEmpty()) {
-                ai.antigem.ui.models.ProviderFilterRow(chips, shownProvider, DshAccent) {
-                    filter = it
-                    backend.prefs.setPickerProvider(it)
+            ai.antigem.ui.models.ModelPickerTabRow(
+                selected = tab,
+                pinnedCount = pinnedCount,
+                allCount = models.size,
+                customCount = customCount,
+                accent = DshAccent,
+                onSelect = {
+                    tab = it
+                    backend.prefs.setPickerTab(it.key)
                 }
-                Spacer(Modifier.height(8.dp))
-            }
+            )
+            Spacer(Modifier.height(8.dp))
             if (live.isEmpty() && refreshing) Text(L.dsh.chatUi.startingDeepseekHarnessToListIts, fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 4.dp))
             error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 6.dp)) }
@@ -604,16 +614,57 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                 L.dsh.chatUi.noModelsYetAddAProviders,
                 fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)
             )
+            if (sections.isEmpty() && models.isNotEmpty()) {
+                val emptyText = when {
+                    query.isNotBlank() -> "No models match \"$query\"."
+                    tab == ai.antigem.ui.models.ModelPickerTab.PINNED -> "No pinned models yet. Tap the star on any model to pin it here."
+                    tab == ai.antigem.ui.models.ModelPickerTab.CUSTOM -> "No custom providers configured yet."
+                    else -> ""
+                }
+                if (emptyText.isNotEmpty()) {
+                    Text(
+                        emptyText,
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp)
+                    )
+                }
+            }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-                shown.forEach { (provider, list) ->
-                    if (shown.size > 1 || chips.isEmpty()) item(key = "provider:$provider") {
-                        Text(
-                            "${list.first().baseName.ifBlank { provider }} · ${list.size}",
-                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DshAccent,
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 4.dp)
-                        )
+                sections.forEach { section ->
+                    val isFlatPinned = tab == ai.antigem.ui.models.ModelPickerTab.PINNED
+                    val isExpanded = isFlatPinned || query.isNotBlank() || sections.size == 1 || section.providerId in expandedProviders
+                    if (!isFlatPinned) {
+                        item(key = "provider:${section.providerId}") {
+                            ai.antigem.ui.models.ProviderAccordionHeader(
+                                name = section.providerName,
+                                count = section.models.size,
+                                pinnedCount = section.pinnedCount,
+                                expanded = isExpanded,
+                                hasSelected = section.models.any { it.id == selected },
+                                accent = DshAccent,
+                                onToggle = {
+                                    expandedProviders = if (section.providerId in expandedProviders) {
+                                        expandedProviders - section.providerId
+                                    } else {
+                                        expandedProviders + section.providerId
+                                    }
+                                }
+                            )
+                        }
                     }
-                    items(list, key = { it.id }) { m -> DshModelRow(m, m.id == selected) { backend.selectModel(m.id); onDismiss() } }
+                    if (isExpanded) {
+                        items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
+                            DshModelRow(
+                                m = m,
+                                isOn = m.id == selected,
+                                isPinned = m.id in pinnedIds,
+                                showProviderPrefix = isFlatPinned,
+                                onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
+                                onPick = { backend.selectModel(m.id); onDismiss() }
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -627,18 +678,29 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
 }
 
 @Composable
-private fun DshModelRow(m: AiModel, isOn: Boolean, onPick: () -> Unit) {
+private fun DshModelRow(
+    m: AiModel,
+    isOn: Boolean,
+    isPinned: Boolean,
+    showProviderPrefix: Boolean,
+    onTogglePin: () -> Unit,
+    onPick: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isOn) DshAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (isOn) DshAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    listOf(DshPreferences.modelOf(m.id).takeIf { it != m.displayName }, m.description.ifBlank { null }).filterNotNull().joinToString(" · "),
+                    listOf(
+                        m.baseName.takeIf { showProviderPrefix && it.isNotBlank() },
+                        DshPreferences.modelOf(m.id).takeIf { it != m.displayName },
+                        m.description.ifBlank { null }
+                    ).filterNotNull().joinToString(" · "),
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
             }
@@ -647,8 +709,9 @@ private fun DshModelRow(m: AiModel, isOn: Boolean, onPick: () -> Unit) {
                 Spacer(Modifier.width(4.dp))
                 Icon(Icons.Outlined.Psychology, L.dsh.chatUi.reasoning, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
             }
+            ai.antigem.ui.models.ModelPinButton(pinned = isPinned, accent = DshAccent, onToggle = onTogglePin)
             if (isOn) {
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(2.dp))
                 Icon(Icons.Outlined.Check, null, tint = DshAccent, modifier = Modifier.size(20.dp))
             }
         }

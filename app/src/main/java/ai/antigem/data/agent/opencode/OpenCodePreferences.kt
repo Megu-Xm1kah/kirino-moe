@@ -69,6 +69,23 @@ class OpenCodePreferences(context: Context) {
         prefs.edit().putString(KEY_PICKER_PROVIDER, id).apply()
     }
 
+    /** The top tab last picked in the model picker ("all", "pinned", "custom"). */
+    fun pickerTab(): String = prefs.getString(KEY_PICKER_TAB, "all").orEmpty().ifBlank { "all" }
+
+    fun setPickerTab(tab: String) {
+        prefs.edit().putString(KEY_PICKER_TAB, tab).apply()
+    }
+
+    /** Pinned model ids (`provider/model`) shown in the Pinned tab and floated to the top of their provider. */
+    fun pinnedModels(): Set<String> = prefs.getStringSet(KEY_PINNED_MODELS, emptySet())?.toSet().orEmpty()
+
+    fun togglePinnedModel(id: String): Set<String> {
+        val next = pinnedModels().toMutableSet()
+        if (!next.add(id)) next.remove(id)
+        prefs.edit().putStringSet(KEY_PINNED_MODELS, next).apply()
+        return next
+    }
+
     /** The thinking level last picked for [modelId] (one of its OpenCode variants: "high", "none"…); null = its default. */
     fun variantFor(modelId: String): String? = prefs.getString(KEY_VARIANT_PREFIX + modelId, null)
 
@@ -87,6 +104,8 @@ class OpenCodePreferences(context: Context) {
         private const val KEY_HIDDEN_MODELS = "hidden_models"
         private const val KEY_HIDDEN_PROVIDERS = "hidden_providers"
         private const val KEY_PICKER_PROVIDER = "picker_provider"
+        private const val KEY_PICKER_TAB = "picker_tab"
+        private const val KEY_PINNED_MODELS = "pinned_models"
         private const val KEY_STALL_TIMEOUT = "stall_timeout_ms"
 
         /** Silence while waiting for the model before the turn is stopped, the old fixed value. */
