@@ -33,6 +33,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1085,43 +1086,92 @@ fun AgentStatusMenu(
                         onWakeComplete = refreshCloudAgents
                     )
                 } else {
-                    orderedBoxes.forEach { box ->
-                        key(box.id) {
-                            val isActive = box.id == status.activeBoxId
-                            InstaBoxStatusBar(
-                                machine = box.instaboxMachine,
-                                hostKey = CloudCooldownTracker.boxKeyFor(box.instaboxMachine, box.dshUrl),
-                                apiKey = remember(box.id, box.instaboxMachine, expanded) {
-                                    status.boxRegistry.loadInstaBoxKey(box.id)
-                                },
-                                scope = vm.viewModelScope,
-                                active = isActive,
-                                compact = !isActive,
-                                title = box.instaboxMachine.ifBlank { box.name },
-                                onSelect = if (isActive) null else ({ status.boxRegistry.setActive(box.id) }),
-                                onOpenSettings = {
-                                    if (!isActive) status.boxRegistry.setActive(box.id)
-                                    onDismiss()
-                                    CloudDesktopActivity.openSetup(context, CloudDesktopActivity.TAB_INSTABOX, box.id)
-                                },
-                                onMachineStateChanged = { state ->
-                                    if (status.boxRegistry.activeId.value == box.id) cloudMachineState = state
-                                },
-                                // dismiss the menu first so the desktop opens on a clear screen; another
-                                // box's desktop makes that box active before it opens
-                                onOpenCloudDesktop = onOpenCloudDesktop?.let { open ->
-                                    {
-                                        if (!isActive) status.boxRegistry.setActive(box.id)
-                                        onDismiss()
-                                        open()
+                    if (orderedBoxes.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            orderedBoxes.forEach { box ->
+                                val isSelected = box.id == status.activeBoxId
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (!isSelected) {
+                                                status.boxRegistry.setActive(box.id)
+                                                refreshCloudAgents()
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (isSelected) {
+                                            Box(
+                                                Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            box.name.ifBlank { box.instaboxMachine },
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                },
-                                onWakeComplete = {
-                                    // the box just came up: refresh the Cloud rows of the box they describe
-                                    if (status.boxRegistry.activeId.value == box.id) refreshCloudAgents()
                                 }
-                            )
+                            }
                         }
+                    }
+                    val activeBox = orderedBoxes.firstOrNull { it.id == status.activeBoxId } ?: orderedBoxes.first()
+                    key(activeBox.id) {
+                        InstaBoxStatusBar(
+                            machine = activeBox.instaboxMachine,
+                            hostKey = CloudCooldownTracker.boxKeyFor(activeBox.instaboxMachine, activeBox.dshUrl),
+                            apiKey = remember(activeBox.id, activeBox.instaboxMachine, expanded) {
+                                status.boxRegistry.loadInstaBoxKey(activeBox.id)
+                            },
+                            scope = vm.viewModelScope,
+                            active = true,
+                            compact = false,
+                            title = activeBox.instaboxMachine.ifBlank { activeBox.name },
+                            onSelect = null,
+                            onOpenSettings = {
+                                onDismiss()
+                                CloudDesktopActivity.openSetup(context, CloudDesktopActivity.TAB_INSTABOX, activeBox.id)
+                            },
+                            onMachineStateChanged = { state ->
+                                if (status.boxRegistry.activeId.value == activeBox.id) cloudMachineState = state
+                            },
+                            onOpenCloudDesktop = onOpenCloudDesktop?.let { open ->
+                                {
+                                    onDismiss()
+                                    open()
+                                }
+                            },
+                            onWakeComplete = {
+                                if (status.boxRegistry.activeId.value == activeBox.id) refreshCloudAgents()
+                            }
+                        )
                     }
                 }
             } else if (!status.onCloudTab && vm != null) {
