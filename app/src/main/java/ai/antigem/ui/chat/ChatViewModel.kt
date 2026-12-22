@@ -3011,19 +3011,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     dshPrefs.setRemoteToken(active.dshToken)
                 }
                 cloudHostChanged()
-                dshBackend.retryConnections()
                 if (fxMayRun()) fxBackend.retryConnections()
                 // the Box changed: drop the connection to the old machine and dial the new one, never reuse it
                 remoteFxBackend.stop()
-                // a background machine change follows Auto-connect Cloud; explicit use starts it again
-                if (isFxEnabled && dshPrefs.autoConnectCloud.value) {
-                    remoteFxBackend.start()
-                    // reload this machine's history (start() only auto-connects when that setting is on)
-                    remoteFxBackend.refreshSessions()
+                if (dshPrefs.isRemoteConfigured()) {
+                    dshBackend.retryConnections()
+                    // a background machine change follows Auto-connect Cloud; explicit use starts it again
+                    if (isFxEnabled && dshPrefs.autoConnectCloud.value) {
+                        remoteFxBackend.start()
+                        // reload this machine's history (start() only auto-connects when that setting is on)
+                        remoteFxBackend.refreshSessions()
+                    }
+                    remoteOpenCodeBackend.retryConnections()
+                    remoteCodexBackend.retryConnections()
+                    remoteAgyBackend.retryConnections()
+                } else {
+                    remoteOpenCodeBackend.stop()
+                    remoteCodexBackend.stop()
+                    remoteAgyBackend.stop()
                 }
-                remoteOpenCodeBackend.retryConnections()
-                remoteCodexBackend.retryConnections()
-                remoteAgyBackend.retryConnections()
             }
         }
 
