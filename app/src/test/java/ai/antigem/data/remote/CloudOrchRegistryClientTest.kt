@@ -171,6 +171,201 @@ class CloudOrchRegistryClientTest {
     }
 
     @Test
+    fun nestsAChildUnderAParentThatIsListedWithoutTouchingTheParent() {
+        val parent = Conversation(id = "p1", title = "Parent", agent = AgentKind.DSH)
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", title = "Registry parent"))
+        val merged = client.mergeConversations(listOf(parent), snapshot)
+        assertEquals(2, merged.size)
+        // the parent is a real backend's row: only the child is added
+        assertSame(parent, merged.single { it.id == "p1" })
+        val child = merged.single { it.id == "c1" }
+        assertEquals("p1", child.parentConversationId)
+        assertEquals("subagent", child.subagentRole)
+        assertEquals(1, child.nestingDepth)
+        // a second pull changes nothing: same list instance, no duplicate
+        assertSame(merged, client.mergeConversations(merged, snapshot))
+    }
+
+    @Test
+    fun addsAKnownParentOnceWhenNoBackendListsIt() {
+        // the parent's agent is one the app does not know, so it gets no full row of its own
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery", title = "Parent"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        assertEquals(listOf("c1", "p1"), first.map { it.id }.sorted())
+        val placeholder = first.single { it.id == "p1" }
+        // the placeholder takes the child's agent so both show under the same filter
+        assertEquals(AgentKind.DSH, placeholder.agent)
+        assertEquals("Parent", placeholder.title)
+        // one row, not one per merge
+        assertSame(first, client.mergeConversations(first, snapshot))
+        assertEquals(2, client.mergeConversations(first, snapshot).size)
+        // once the parent's agent is known, its row follows the record (still one row)
+        val known = client.mergeConversations(
+            first, listOf(chat("c1", parent = "p1"), chat("p1", agent = "opencode", title = "Parent"))
+        )
+        assertEquals(2, known.size)
+        assertEquals(AgentKind.OPENCODE, known.single { it.id == "p1" }.agent)
+    }
+
+    @Test
+    fun removesTheParentPlaceholderWithItsRecord() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        assertEquals(2, first.size)
+        // the record leaves the snapshot: the placeholder is owned, so it goes too
+        assertEquals(listOf("c1"), client.mergeConversations(first, listOf(chat("c1", parent = "p1"))).map { it.id })
+    }
+
+    @Test
+    fun doesNotResurrectAParentPlaceholderDeletedInTheApp() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        val withoutParent = first.filterNot { it.id == "p1" }
+        // the user deleted the placeholder: the child record still names it, but it must not come back
+        assertEquals(listOf("c1"), client.mergeConversations(withoutParent, snapshot).map { it.id })
+        // ... not on the next pull either, while the daemon still lists it
+        val merged = client.mergeConversations(withoutParent, snapshot)
+        assertEquals(listOf("c1"), client.mergeConversations(merged, snapshot).map { it.id })
+    }
+
+    @Test
+    fun doesNotAddAParentAnotherBackendLists() {
+        // the real backend owns the parent row: the merge never shadows it with a placeholder
+        val merged = client.mergeConversations(
+            emptyList(),
+            listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery")),
+            isOwnedElsewhere = { it == "p1" }
+        )
+        assertEquals(listOf("c1"), merged.map { it.id })
+    }
+
+    @Test
+    fun doesNotAddAParentForAChildAnotherBackendOwns() {
+        // c1 is a real backend's row: this merge does not own it, so it does not resurrect p1 from it
+        val foreign = Conversation(id = "c1", parentConversationId = "p1", agent = AgentKind.OPENCODE)
+        val merged = client.mergeConversations(
+            listOf(foreign),
+            listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery")),
+            isOwnedElsewhere = { it == "c1" }
+        )
+        assertEquals(listOf("c1"), merged.map { it.id })
+    }
+
+    @Test
+    fun doesNotCloseAParentCycle() {
+        // p1's record names p2 as its parent and p2's names p1: a placeholder for p1 would close the loop
+        val merged = client.mergeConversations(
+            emptyList(),
+            listOf(
+                chat("c1", parent = "p1"),
+                chat("p1", agent = "mystery", parent = "p2"),
+                chat("p2", agent = "mystery", parent = "p1")
+            )
+        )
+        assertEquals(listOf("c1"), merged.map { it.id })
+    }
+
+    @Test
+    fun dropsAPlaceholderWhenItsLastChildGoes() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        assertEquals(2, first.size)
+        // the child record leaves, the parent record stays: nothing nests under the placeholder any more
+        val after = client.mergeConversations(first, listOf(chat("p1", agent = "mystery")))
+        assertTrue(after.isEmpty())
+        // and it is not re-added as a plain row while its agent still maps to nothing
+        assertTrue(client.mergeConversations(after, listOf(chat("p1", agent = "mystery"))).isEmpty())
+    }
+
+    @Test
+    fun dropsPlaceholdersWhenTheBridgeHostChanges() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
+        val old = client.mergeConversations(emptyList(), snapshot)
+        assertEquals(2, old.size)
+        remote = "http://box-b:4196" to "token"
+        assertTrue(client.mergeConversations(old, emptyList()).isEmpty())
+    }
+
+    @Test
+    fun pinsAPlaceholderAndMovesItsPinWhenItsAgentChanges() {
+        val pinned = mutableSetOf<String>()
+        val unpinned = mutableSetOf<String>()
+        val pin: (Conversation) -> Unit = { pinned += it.id }
+        val unpin: (String) -> Unit = { unpinned += it }
+        val first = client.mergeConversations(
+            emptyList(),
+            listOf(chat("c1", parent = "p1", agent = "opencode"), chat("p1", agent = "mystery")),
+            pin = pin, unpin = unpin
+        )
+        assertEquals(setOf("c1", "p1"), pinned)
+        // the child is dsh now: the placeholder follows it, so its old pin is dropped and replaced
+        val second = client.mergeConversations(
+            first,
+            listOf(chat("c1", parent = "p1", agent = "dsh"), chat("p1", agent = "mystery")),
+            pin = pin, unpin = unpin
+        )
+        assertTrue("p1" in unpinned)
+        unpinned.clear()
+        // the placeholder is dropped: its pin goes with it
+        client.mergeConversations(second, listOf(chat("p1", agent = "mystery")), pin = pin, unpin = unpin)
+        assertTrue("p1" in unpinned)
+    }
+
+    @Test
+    fun relinquishesAPlaceholderTheHubRunsOrStops() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery", state = "running"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        assertTrue(first.single { it.id == "p1" }.isRunning)
+        // the hub resets the running state on its own instance: a daemon-owned change, so its row now
+        val hub = first.single { it.id == "p1" }.copy(isRunning = false, hasActivity = false)
+        val withHub = first.map { if (it.id == "p1") hub else it }
+        val merged = client.mergeConversations(withHub, snapshot)
+        assertSame(hub, merged.single { it.id == "p1" })
+        // ... and it stays when the record leaves: it is not this merge's row
+        assertSame(hub, client.mergeConversations(merged, listOf(chat("c1", parent = "p1"))).single { it.id == "p1" })
+    }
+
+    @Test
+    fun keepsAPlaceholderCopiedForARenameOrModelPick() {
+        val first = client.mergeConversations(
+            emptyList(), listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery", state = "idle"))
+        )
+        // the app renames it and picks a model on a copy: user-editable fields only, so an edit, not a takeover
+        val edited = first.map { if (it.id == "p1") it.copy(title = "My name", modelId = "picked") else it }
+        val merged = client.mergeConversations(
+            edited, listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery", state = "running"))
+        )
+        // still owned: the daemon's running state is applied ...
+        assertTrue(merged.single { it.id == "p1" }.isRunning)
+        // ... and the row is still removed with its record (a relinquished row would stay)
+        assertEquals(listOf("c1"), client.mergeConversations(merged, listOf(chat("c1", parent = "p1"))).map { it.id })
+    }
+
+    @Test
+    fun promotesAPlaceholderWhenItsRecordAgentBecomesKnown() {
+        val first = client.mergeConversations(emptyList(), listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery")))
+        assertEquals(2, first.size)
+        // the record's agent now maps: the placeholder is promoted to a normal owned row, in place
+        val known = client.mergeConversations(first, listOf(chat("c1", parent = "p1"), chat("p1", agent = "opencode")))
+        assertEquals(AgentKind.OPENCODE, known.single { it.id == "p1" }.agent)
+        // its last child leaves: the row stays (a still-placeholder row would be dropped for one pull)
+        assertEquals(listOf("p1"), client.mergeConversations(known, listOf(chat("p1", agent = "opencode"))).map { it.id })
+    }
+
+    @Test
+    fun relinquishesAPlaceholderTheHubLists() {
+        val snapshot = listOf(chat("c1", parent = "p1"), chat("p1", agent = "mystery"))
+        val first = client.mergeConversations(emptyList(), snapshot)
+        // the AGY hub lists the same chat as its own row instance
+        val hub = Conversation(id = "p1", title = "Hub copy", agent = AgentKind.AGY)
+        val withHub = first.map { if (it.id == "p1") hub else it }
+        val merged = client.mergeConversations(withHub, snapshot)
+        assertSame(hub, merged.single { it.id == "p1" })
+        // its record leaves: the hub's row is not this merge's to remove
+        assertSame(hub, client.mergeConversations(merged, listOf(chat("c1", parent = "p1"))).single { it.id == "p1" })
+    }
+
+    @Test
     fun keepsUserEditsWhileStillFollowingTheDaemon() {
         val first = client.mergeConversations(emptyList(), listOf(chat("c1", state = "running")))
         // the user renames it and picks a model: those are never overwritten by a later pull
