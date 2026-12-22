@@ -1086,7 +1086,7 @@ fun AgentStatusMenu(
                         onWakeComplete = refreshCloudAgents
                     )
                 } else {
-                    if (orderedBoxes.size > 1) {
+                    if (status.boxes.size > 1) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1095,7 +1095,7 @@ fun AgentStatusMenu(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            orderedBoxes.forEach { box ->
+                            status.boxes.forEach { box ->
                                 val isSelected = box.id == status.activeBoxId
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -1177,6 +1177,19 @@ fun AgentStatusMenu(
             } else if (!status.onCloudTab && vm != null) {
                 PhoneStatusHeader()
             }
+            val activeCloudBox = status.boxes.firstOrNull { it.id == status.activeBoxId } ?: status.boxes.firstOrNull()
+            val activeBoxHasBridge = !status.onCloudTab ||
+                (activeCloudBox?.dshUrl?.isNotBlank() == true && activeCloudBox.dshToken.isNotBlank()) ||
+                (status.boxes.isEmpty() && status.dshRemoteUrl.isNotBlank())
+            val visibleEntries = when {
+                !status.onCloudTab -> status.activeEntries
+                !activeBoxHasBridge -> emptyList()
+                status.cloudPausedDetail != null -> status.activeEntries
+                else -> status.activeEntries.filterNot { entry ->
+                    entry.label.equals(L.common.notInstalled, ignoreCase = true) ||
+                        entry.label.contains("Turned off on the server", ignoreCase = true)
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1189,10 +1202,11 @@ fun AgentStatusMenu(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                     modifier = Modifier.weight(1f).semantics { heading() }
                 )
-                if (status.activeEntries.isNotEmpty()) {
+                if (visibleEntries.isNotEmpty()) {
+                    val liveCount = if (status.onCloudTab) visibleEntries.count { it.running || it.isReady } else status.runningCount
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)) {
                         Text(
-                            "${status.runningCount}/${status.activeEntries.size}",
+                            "$liveCount/${visibleEntries.size}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
@@ -1202,7 +1216,7 @@ fun AgentStatusMenu(
                     Spacer(Modifier.width(8.dp))
                 }
                 when {
-                    status.showCloudStopAllAction -> AgentActionPill(
+                    status.showCloudStopAllAction && activeBoxHasBridge && visibleEntries.isNotEmpty() -> AgentActionPill(
                         text = L.agents.agentStatusUi.stopAll,
                         color = MaterialTheme.colorScheme.error,
                         onClick = {
@@ -1211,7 +1225,7 @@ fun AgentStatusMenu(
                         spokenLabel = L.agents.agentStatusUi.stopAll
                     )
 
-                    status.showCloudStartAllAction -> AgentActionPill(
+                    status.showCloudStartAllAction && activeBoxHasBridge && visibleEntries.isNotEmpty() -> AgentActionPill(
                         text = L.agents.agentStatusUi.startAll,
                         color = MaterialTheme.colorScheme.primary,
                         onClick = {
@@ -1292,16 +1306,25 @@ fun AgentStatusMenu(
                 Modifier.padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(if (status.onCloudTab && status.cloudPausedDetail != null) 8.dp else 12.dp)
             ) {
-                status.activeEntries.forEach {
-                    AgentStatusRow(
-                        it,
-                        onActionDone = {},
-                        onStopRequest = { e ->
-                            stopEntry = e
-                        },
-                        showCloudBadge = !status.onCloudTab,
-                        singleLineDetail = status.onCloudTab && status.cloudPausedDetail != null
+                if (status.onCloudTab && !activeBoxHasBridge) {
+                    Text(
+                        "No Cloud bridge configured on this box yet.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
                     )
+                } else {
+                    visibleEntries.forEach {
+                        AgentStatusRow(
+                            it,
+                            onActionDone = {},
+                            onStopRequest = { e ->
+                                stopEntry = e
+                            },
+                            showCloudBadge = !status.onCloudTab,
+                            singleLineDetail = status.onCloudTab && status.cloudPausedDetail != null
+                        )
+                    }
                 }
             }
             HorizontalDivider(
