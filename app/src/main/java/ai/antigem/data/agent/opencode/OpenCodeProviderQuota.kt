@@ -3,6 +3,9 @@ package ai.antigem.data.agent.opencode
 import ai.antigem.domain.model.ModelQuota
 import ai.antigem.domain.model.QuotaWindowUi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -11,11 +14,14 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class OpenCodeQuotaWindow(
     val remainingFraction: Float,
@@ -28,7 +34,8 @@ data class OpenCodeProviderQuotaSnapshot(
     val providerId: String,
     val tier: String? = null,
     val fiveHour: OpenCodeQuotaWindow? = null,
-    val weekly: OpenCodeQuotaWindow? = null
+    val weekly: OpenCodeQuotaWindow? = null,
+    val balanceText: String? = null
 ) {
     /** Windows shown under the provider section header in OpenCode's model picker. */
     val windows: List<QuotaWindowUi>
@@ -37,8 +44,14 @@ data class OpenCodeProviderQuotaSnapshot(
             weekly?.let { QuotaWindowUi("7d", it.remainingFraction, resetIso = it.resetAtIso, oneDecimal = true) }
         )
 
-    /** Plan quota mapped to the chat composer's model pill for [modelId]. */
+    /** Plan quota or USD balance mapped to the chat composer's model pill for [modelId]. */
     fun toModelQuota(modelId: String): ModelQuota? {
+        if (balanceText != null && fiveHour == null && weekly == null) {
+            return ModelQuota(
+                modelId = modelId,
+                pillTextOverride = balanceText
+            )
+        }
         val primary = fiveHour ?: weekly ?: return null
         val pillIsWeekly = fiveHour == null && weekly != null
         return ModelQuota(
@@ -50,23 +63,30 @@ data class OpenCodeProviderQuotaSnapshot(
             weeklyUsedPercentage = weekly?.let { String.format(Locale.US, "%.1f%%", it.usedPercentage) },
             pillFraction = primary.remainingFraction,
             pillIsWeekly = pillIsWeekly,
-            pillOneDecimal = true
+            pillOneDecimal = true,
+            pillTextOverride = balanceText
         )
     }
 }
 
-/** Fetches optional provider quota snapshots (currently `gemini-web`'s `GET /v1/quota`) for OpenCode. */
+/** Fetches optional provider quota and USD balance snapshots for OpenCode providers. */
 object OpenCodeProviderQuota {
     const val GEMINI_WEB_PROVIDER_ID = "gemini-web"
 
     data class EndpointConfig(val providerId: String, val quotaUrl: String, val apiKey: String?)
+    data class ProviderEndpoint(val providerId: String, val baseUrl: String, val apiKey: String)
+
+    private const val CACHE_TTL_MS = 60_000L
+    private val lastFetchMs = AtomicLong(0L)
+    @Volatile private var cachedSnapshots: Map<String, OpenCodeProviderQuotaSnapshot> = emptyMap()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val emptyJsonBody = "{}".toRequestBody("application/json".toMediaType())
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
@@ -113,28 +133,36 @@ object OpenCodeProviderQuota {
         return out.toString()
     }
 
-    /** Reads the `gemini-web` provider base URL and resolved API key from OpenCode's user config. */
-    fun readGeminiWebEndpoint(homeDir: File): EndpointConfig? {
+    /** Reads all configured providers with a baseURL and resolved API key from OpenCode's user config. */
+    fun readAllEndpoints(homeDir: File): List<ProviderEndpoint> {
         val configFile = listOf(
             File(homeDir, ".config/opencode/opencode.jsonc"),
             File(homeDir, ".config/opencode/opencode.json")
-        ).firstOrNull { it.isFile && it.canRead() } ?: return null
+        ).firstOrNull { it.isFile && it.canRead() } ?: return emptyList()
 
         val root = runCatching {
             json.parseToJsonElement(stripJsoncComments(configFile.readText())).jsonObject
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return emptyList()
 
-        val providers = root["providers"] as? JsonObject ?: return null
-        val entry = providers[GEMINI_WEB_PROVIDER_ID] as? JsonObject ?: return null
-        val settings = entry["settings"] as? JsonObject ?: return null
-        val baseUrl = (settings["baseURL"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimEnd('/')
-            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            ?: return null
+        val providers = root["providers"] as? JsonObject ?: return emptyList()
+        return providers.entries.mapNotNull { (pid, element) ->
+            val entry = element as? JsonObject ?: return@mapNotNull null
+            val settings = (entry["settings"] as? JsonObject) ?: (entry["options"] as? JsonObject) ?: return@mapNotNull null
+            val baseUrl = ((settings["baseURL"] ?: settings["baseUrl"] ?: settings["base_url"]) as? JsonPrimitive)
+                ?.contentOrNull?.trim()?.trimEnd('/')
+                ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?: return@mapNotNull null
+            val rawKey = ((settings["apiKey"] ?: settings["api_key"]) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val resolvedKey = resolveKeyValue(rawKey, homeDir)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            ProviderEndpoint(pid, baseUrl, resolvedKey)
+        }
+    }
 
-        val quotaUrl = if (baseUrl.endsWith("/v1")) "$baseUrl/quota" else "$baseUrl/v1/quota"
-        val rawKey = (settings["apiKey"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        val resolvedKey = resolveKeyValue(rawKey, homeDir)?.takeIf { it.isNotBlank() }
-        return EndpointConfig(GEMINI_WEB_PROVIDER_ID, quotaUrl, resolvedKey)
+    /** Reads the `gemini-web` provider base URL and resolved API key from OpenCode's user config. */
+    fun readGeminiWebEndpoint(homeDir: File): EndpointConfig? {
+        val ep = readAllEndpoints(homeDir).firstOrNull { it.providerId == GEMINI_WEB_PROVIDER_ID } ?: return null
+        val quotaUrl = if (ep.baseUrl.endsWith("/v1")) "${ep.baseUrl}/quota" else "${ep.baseUrl}/v1/quota"
+        return EndpointConfig(GEMINI_WEB_PROVIDER_ID, quotaUrl, ep.apiKey)
     }
 
     internal fun resolveKeyValue(raw: String, homeDir: File): String? {
@@ -151,7 +179,9 @@ object OpenCodeProviderQuota {
         return raw
     }
 
-    /** Parses the JSON body of `GET /v1/quota` into a [OpenCodeProviderQuotaSnapshot]. */
+    internal fun formatUsd(amount: Double): String = String.format(Locale.US, "$%.2f", amount.coerceAtLeast(0.0))
+
+    /** Parses the JSON body of `GET /v1/quota` (Gemini Web) into a [OpenCodeProviderQuotaSnapshot]. */
     fun parseQuotaResponse(providerId: String, body: String): OpenCodeProviderQuotaSnapshot? {
         val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val tier = (obj["tier"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -164,6 +194,49 @@ object OpenCodeProviderQuota {
             fiveHour = fiveHour,
             weekly = weekly
         )
+    }
+
+    /** Parses provider-specific balance JSON responses into a USD (or currency) balance snapshot. */
+    fun parseBalanceResponse(providerId: String, body: String, centsScale: Boolean = false): OpenCodeProviderQuotaSnapshot? {
+        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+
+        // Sail: {"object":"usage.summary","balance":368.76,...} (fractional USD cents)
+        // CoralBricks: {"object":"credits","currency":"USD","balance":9.85}
+        (obj["balance"] as? JsonPrimitive)?.doubleOrNull?.let { bal ->
+            val usd = if (centsScale) bal / 100.0 else bal
+            return OpenCodeProviderQuotaSnapshot(providerId = providerId, balanceText = formatUsd(usd))
+        }
+
+        // Apinex: {"object":"balance","balance_usd":0,...}
+        (obj["balance_usd"] as? JsonPrimitive)?.doubleOrNull?.let { usd ->
+            return OpenCodeProviderQuotaSnapshot(providerId = providerId, balanceText = formatUsd(usd))
+        }
+
+        // NanoGPT: {"usd_balance":"1.23"} or {"usd_balance":1.23}
+        (obj["usd_balance"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.let { usd ->
+            return OpenCodeProviderQuotaSnapshot(providerId = providerId, balanceText = formatUsd(usd))
+        }
+
+        // OpenRouter / Voight / RunComputer: {"data":{"total_credits":10,"total_usage":2,"currency":"USD"}}
+        (obj["data"] as? JsonObject)?.let { data ->
+            val total = (data["total_credits"] as? JsonPrimitive)?.doubleOrNull
+            val used = (data["total_usage"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            if (total != null) {
+                val rem = (total - used).coerceAtLeast(0.0)
+                val currency = (data["currency"] as? JsonPrimitive)?.contentOrNull?.uppercase(Locale.US)
+                val text = if (currency == null || currency == "USD") formatUsd(rem) else "$currency ${String.format(Locale.US, "%.0f", rem)}"
+                return OpenCodeProviderQuotaSnapshot(providerId = providerId, balanceText = text)
+            }
+        }
+
+        // One-API / FlyRouter: {"hard_limit_usd":...} (skip synthetic 1e8 unlimited placeholder)
+        (obj["hard_limit_usd"] as? JsonPrimitive)?.doubleOrNull?.let { limit ->
+            if (limit in 0.0..999_999.0) {
+                return OpenCodeProviderQuotaSnapshot(providerId = providerId, balanceText = formatUsd(limit))
+            }
+        }
+
+        return null
     }
 
     private fun parseWindow(obj: JsonObject?): OpenCodeQuotaWindow? {
@@ -182,20 +255,103 @@ object OpenCodeProviderQuota {
         )
     }
 
-    /** Fetches `gemini-web`'s quota if configured; returns null silently when unconfigured or unreachable. */
+    private fun originOf(baseUrl: String): String {
+        val idx = baseUrl.indexOf("://")
+        if (idx < 0) return baseUrl
+        val slash = baseUrl.indexOf('/', idx + 3)
+        return if (slash < 0) baseUrl else baseUrl.substring(0, slash)
+    }
+
+    private fun fetchOne(ep: ProviderEndpoint, refresh: Boolean): OpenCodeProviderQuotaSnapshot? {
+        val host = ep.baseUrl.lowercase(Locale.US)
+        val origin = originOf(ep.baseUrl)
+        val v1Base = if (ep.baseUrl.endsWith("/v1")) ep.baseUrl else "${ep.baseUrl}/v1"
+
+        return when {
+            ep.providerId == GEMINI_WEB_PROVIDER_ID -> {
+                val url = if (refresh) "$v1Base/quota?refresh=1" else "$v1Base/quota"
+                getJson(url, ep.apiKey)?.let { parseQuotaResponse(ep.providerId, it) }
+            }
+            "sailresearch.com" in host -> {
+                getJson("$origin/v2/usage/summary?range=30d", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it, centsScale = true) }
+            }
+            "coralbricks.ai" in host -> {
+                getJson("$v1Base/quota", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            "apinex." in host -> {
+                getJson("$v1Base/balance", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            "voight." in host || "runcomputer." in host -> {
+                getJson("$v1Base/credits", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            "openrouter.ai" in host -> {
+                getJson("$origin/api/v1/credits", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            "nano-gpt.com" in host -> {
+                postJson("$origin/api/check-balance", ep.apiKey, headerName = "x-api-key")
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            "flyrouter." in host -> {
+                getJson("$v1Base/dashboard/billing/subscription", ep.apiKey)
+                    ?.let { parseBalanceResponse(ep.providerId, it) }
+            }
+            else -> null
+        }
+    }
+
+    private fun getJson(url: String, apiKey: String): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            res.body?.string()
+        }
+    }.getOrNull()
+
+    private fun postJson(url: String, apiKey: String, headerName: String): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header(headerName, apiKey)
+            .post(emptyJsonBody)
+            .build()
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return null
+            res.body?.string()
+        }
+    }.getOrNull()
+
+    /** Fetches quotas/balances for all supported providers in parallel (60s cache unless [refresh] is true). */
+    suspend fun fetchAllProviderQuotas(homeDir: File, refresh: Boolean = false): Map<String, OpenCodeProviderQuotaSnapshot> {
+        val now = System.currentTimeMillis()
+        if (!refresh && cachedSnapshots.isNotEmpty() && now - lastFetchMs.get() < CACHE_TTL_MS) {
+            return cachedSnapshots
+        }
+        return withContext(Dispatchers.IO) {
+            val endpoints = readAllEndpoints(homeDir)
+            if (endpoints.isEmpty()) return@withContext emptyMap()
+            val results = coroutineScope {
+                endpoints.map { ep -> async { fetchOne(ep, refresh) } }.awaitAll()
+            }.filterNotNull().associateBy { it.providerId }
+            if (results.isNotEmpty()) {
+                cachedSnapshots = cachedSnapshots + results
+                lastFetchMs.set(System.currentTimeMillis())
+            }
+            cachedSnapshots
+        }
+    }
+
     suspend fun fetchGeminiWebQuota(homeDir: File, refresh: Boolean = false): OpenCodeProviderQuotaSnapshot? =
         withContext(Dispatchers.IO) {
-            val cfg = readGeminiWebEndpoint(homeDir) ?: return@withContext null
-            val url = if (refresh) "${cfg.quotaUrl}?refresh=1" else cfg.quotaUrl
-            val req = Request.Builder().url(url).get().apply {
-                if (!cfg.apiKey.isNullOrBlank()) header("Authorization", "Bearer ${cfg.apiKey}")
-            }.build()
-            runCatching {
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val body = resp.body?.string().orEmpty()
-                    parseQuotaResponse(cfg.providerId, body)
-                }
-            }.getOrNull()
+            val ep = readAllEndpoints(homeDir).firstOrNull { it.providerId == GEMINI_WEB_PROVIDER_ID }
+                ?: return@withContext null
+            fetchOne(ep, refresh)
         }
 }

@@ -413,7 +413,9 @@ data class ModelQuota(
     val pillFraction: Float? = null,
     val pillIsWeekly: Boolean = false,
     /** The window comes with decimals (Antigravity), shown as "48.8%". */
-    val pillOneDecimal: Boolean = false
+    val pillOneDecimal: Boolean = false,
+    /** Explicit pill label (e.g. "$3.69" USD balance) when the provider reports credits instead of a 0..1 fraction. */
+    val pillTextOverride: String? = null
 ) {
     val percentage: Int
         get() = remainingFraction?.let { (it * 100).toInt() } ?: 0
@@ -422,9 +424,9 @@ data class ModelQuota(
     val pillRemaining: Float?
         get() = pillFraction ?: remainingFraction
 
-    /** The chat pill's text, formatted exactly like the model picker's meters ("48.8%" for Antigravity, "75%" for Claude). */
+    /** The chat pill's text, formatted exactly like the model picker's meters ("48.8%" for Antigravity, "75%" for Claude, "$3.69" for USD providers). */
     val pillText: String?
-        get() = pillRemaining?.let { quotaPercentText(it, pillOneDecimal) }
+        get() = pillTextOverride ?: pillRemaining?.let { quotaPercentText(it, pillOneDecimal) }
 }
 
 @Serializable

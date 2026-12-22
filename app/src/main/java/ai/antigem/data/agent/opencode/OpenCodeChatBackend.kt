@@ -635,9 +635,9 @@ class OpenCodeChatBackend(
 
     fun refreshProviderQuotas(force: Boolean = false) {
         backendScope.launch {
-            val snap = OpenCodeProviderQuota.fetchGeminiWebQuota(java.io.File(application.filesDir, "home"), refresh = force)
-            if (snap != null) {
-                _providerQuotas.value = _providerQuotas.value + (snap.providerId to snap)
+            val snaps = OpenCodeProviderQuota.fetchAllProviderQuotas(java.io.File(application.filesDir, "home"), refresh = force)
+            if (snaps.isNotEmpty()) {
+                _providerQuotas.value = _providerQuotas.value + snaps
             }
         }
     }

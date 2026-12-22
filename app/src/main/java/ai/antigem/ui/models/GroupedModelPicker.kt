@@ -189,6 +189,7 @@ fun ProviderAccordionHeader(
     hasSelected: Boolean,
     accent: Color,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
+    balanceBadge: String? = null,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -224,6 +225,21 @@ fun ProviderAccordionHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (!balanceBadge.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accent.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            balanceBadge,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 if (pinnedCount > 0) {
                     Icon(
                         Icons.Filled.Star,

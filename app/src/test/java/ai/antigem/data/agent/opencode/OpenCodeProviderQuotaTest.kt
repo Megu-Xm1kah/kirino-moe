@@ -84,4 +84,33 @@ class OpenCodeProviderQuotaTest {
     fun parseQuotaResponseReturnsNullWhenBothWindowsMissing() {
         assertNull(OpenCodeProviderQuota.parseQuotaResponse("gemini-web", """{"tier":"PRO"}"""))
     }
+
+    @Test
+    fun parseBalanceResponsesForUsdProviders() {
+        val sail = OpenCodeProviderQuota.parseBalanceResponse(
+            "sail",
+            """{"object":"usage.summary","balance":368.7636494}""",
+            centsScale = true
+        )
+        assertEquals("$3.69", sail?.balanceText)
+        assertEquals("$3.69", sail?.toModelQuota("sail/foo")?.pillText)
+
+        val coral = OpenCodeProviderQuota.parseBalanceResponse(
+            "coralbricks",
+            """{"object":"credits","currency":"USD","balance":9.85}"""
+        )
+        assertEquals("$9.85", coral?.balanceText)
+
+        val apinex = OpenCodeProviderQuota.parseBalanceResponse(
+            "apinex",
+            """{"object":"balance","balance_usd":4.2}"""
+        )
+        assertEquals("$4.20", apinex?.balanceText)
+
+        val voight = OpenCodeProviderQuota.parseBalanceResponse(
+            "voight",
+            """{"data":{"total_credits":12.5,"total_usage":2.25}}"""
+        )
+        assertEquals("$10.25", voight?.balanceText)
+    }
 }

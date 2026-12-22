@@ -152,7 +152,8 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     val isFlatPinned = tab == ModelPickerTab.PINNED
                     val isExpanded = isFlatPinned || query.isNotBlank() || sections.size == 1 || section.providerId in expandedProviders
                     if (!isFlatPinned) {
-                        val quotaWindows = providerQuotas[section.providerId]?.windows.orEmpty()
+                        val quota = providerQuotas[section.providerId]
+                        val quotaWindows = quota?.windows.orEmpty()
                         item(key = "h_${section.providerId}") {
                             ProviderAccordionHeader(
                                 name = section.providerName,
@@ -162,6 +163,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 hasSelected = section.models.any { it.id == selected },
                                 accent = OpenCodeAccent,
                                 quotaWindows = quotaWindows,
+                                balanceBadge = quota?.balanceText,
                                 onToggle = {
                                     expandedProviders = if (section.providerId in expandedProviders) {
                                         expandedProviders - section.providerId
