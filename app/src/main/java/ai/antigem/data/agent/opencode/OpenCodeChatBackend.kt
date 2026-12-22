@@ -157,6 +157,9 @@ class OpenCodeChatBackend(
     private val _providers = MutableStateFlow<List<OpenCodeProviderInfo>>(emptyList())
     val providers: StateFlow<List<OpenCodeProviderInfo>> = _providers.asStateFlow()
 
+    private val _providerQuotas = MutableStateFlow<Map<String, OpenCodeProviderQuotaSnapshot>>(emptyMap())
+    val providerQuotas: StateFlow<Map<String, OpenCodeProviderQuotaSnapshot>> = _providerQuotas.asStateFlow()
+
     private val _modelVariants = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     /** Each model's thinking levels ("provider/model" → OpenCode's variant ids: "low", "high", "none"…), from the model list. */
     val modelVariants: StateFlow<Map<String, List<String>>> = _modelVariants.asStateFlow()
@@ -630,8 +633,18 @@ class OpenCodeChatBackend(
 
     // ------------------------------------------------------------------ models, agents, sessions
 
+    fun refreshProviderQuotas(force: Boolean = false) {
+        backendScope.launch {
+            val snap = OpenCodeProviderQuota.fetchGeminiWebQuota(java.io.File(application.filesDir, "home"), refresh = force)
+            if (snap != null) {
+                _providerQuotas.value = _providerQuotas.value + (snap.providerId to snap)
+            }
+        }
+    }
+
     fun refreshModels() {
         _modelsError.value = null
+        refreshProviderQuotas(force = false)
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
@@ -1386,6 +1399,11 @@ class OpenCodeChatBackend(
         _selectedModelId.value = modelId
         _variant.value = rememberedVariant(modelId)
         if (rememberChoices) prefs.setModel(modelId)
+        if (providerOf(modelId) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID &&
+            _providerQuotas.value[OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID] == null
+        ) {
+            refreshProviderQuotas(force = false)
+        }
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE } ?: return
         store.currentConversation.value = conv.copy(modelId = modelId)
         if (conv.id !in createdSnapshot()) return
@@ -1817,6 +1835,9 @@ class OpenCodeChatBackend(
                 emitNow()
                 if (type == "session.execution.succeeded") titleIfMissing(sid)
                 onTurnFinished()
+                if (providerOf(_selectedModelId.value) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID) {
+                    refreshProviderQuotas(force = false)
+                }
                 // the stored chat is the reference (ids, final texts, usage): reload it once the turn is over
                 val id = sid
                 backendScope.launch(worker) {
@@ -1833,6 +1854,11 @@ class OpenCodeChatBackend(
                 _variant.value = d.o("model").str("variant")
                 // another model, another window: the chip reads its own limit again
                 refreshContextUsage()
+                if (providerOf(it) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID &&
+                    _providerQuotas.value[OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID] == null
+                ) {
+                    refreshProviderQuotas(force = false)
+                }
             }
             "session.agent.selected" -> d.str("agent")?.takeIf { !it.startsWith("crew-") }?.let { _agent.value = it }
         }

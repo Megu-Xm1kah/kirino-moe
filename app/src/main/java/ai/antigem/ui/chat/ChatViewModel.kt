@@ -824,10 +824,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private fun openCodeQuotasOf(backend: ai.antigem.data.agent.opencode.OpenCodeChatBackend): StateFlow<List<ModelQuota>> =
+        combine(backend.selectedModelId, backend.providerQuotas) { modelId, byProvider ->
+            val snapshot = byProvider[backend.providerOf(modelId)] ?: return@combine emptyList()
+            listOfNotNull(snapshot.toModelQuota(modelId))
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val openCodeQuotas = openCodeQuotasOf(openCodeBackend)
+    private val remoteOpenCodeQuotas = openCodeQuotasOf(remoteOpenCodeBackend)
+    private val routedOpenCodeQuotas = routedFlow(openCodeQuotas, remoteOpenCodeQuotas)
+
     private val codexQuotas = codexQuotasOf(codexBackend)
     private val remoteCodexQuotas = codexQuotasOf(remoteCodexBackend)
     private val routedCodexQuotas = routedFlow(codexQuotas, remoteCodexQuotas)
-    val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, routedCodexQuotas, noQuotas, noQuotas, noQuotas)
+    val quotas = byAgent(agyBackend.quotas, claudeQuotas, routedOpenCodeQuotas, routedCodexQuotas, noQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
     /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
     private val agentLoading = byAgent(routedAgyLoading, claudeBackend.isLoadingConversation, routedOpenCodeLoading, routedCodexLoading, localBackend.isLoadingConversation, dshBackend.isLoadingConversation, routedFxLoading)
@@ -1829,6 +1839,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { routedCodexBackend.refreshRateLimits() }
         } else if (isOpenCodeActive) {
             routedOpenCodeBackend.refreshModels()
+            routedOpenCodeBackend.refreshProviderQuotas(force = true)
         } else if (isClaudeActive) {
             claudeBackend.refreshInfo(force)
             agyBackend.refreshQuotas(force, showToastFeedback = false)

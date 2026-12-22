@@ -2,7 +2,10 @@ package ai.antigem.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,16 +52,18 @@ import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.components.OpenCodeAccent
 import ai.antigem.ui.models.ProviderChip
 import ai.antigem.ui.models.ProviderFilterRow
+import ai.antigem.ui.models.QuotaMeter
 import ai.antigem.i18n.L
 
 /** OpenCode's model picker: every model of the connected providers, grouped by provider, with provider chips and search. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     val models by backend.availableModels.collectAsState()
     val selected by backend.selectedModelId.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
     val error by backend.modelsError.collectAsState()
+    val providerQuotas by backend.providerQuotas.collectAsState()
     var query by remember { mutableStateOf("") }
     // the provider chip last picked (blank = All); a provider that is gone or hidden shows All
     var filter by remember { mutableStateOf(backend.prefs.pickerProvider()) }
@@ -77,7 +82,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 title = L.common.selectModel,
                 detail = if (models.isNotEmpty()) "${models.size} models" else null,
                 refreshing = refreshing,
-                onRefresh = { backend.refreshModels() }
+                onRefresh = {
+                    backend.refreshModels()
+                    backend.refreshProviderQuotas(force = true)
+                }
             )
             Spacer(Modifier.height(10.dp))
             if (models.size > 8) {
@@ -110,12 +118,26 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
             val groups = shown.groupBy { it.baseName.ifBlank { it.id.substringBefore('/') } }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 groups.forEach { (provider, list) ->
+                    val providerId = list.firstOrNull()?.id?.substringBefore('/').orEmpty()
+                    val quotaWindows = providerQuotas[providerId]?.windows.orEmpty()
                     item(key = "h_$provider") {
-                        Text(
-                            provider.uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 6.dp)
-                        )
+                        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp)) {
+                            Text(
+                                provider.uppercase(), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                            if (quotaWindows.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(start = 2.dp)
+                                ) {
+                                    quotaWindows.forEach { QuotaMeter(it) }
+                                }
+                            }
+                        }
                     }
                     items(list, key = { it.id }) { m ->
                         val isOn = m.id == selected
