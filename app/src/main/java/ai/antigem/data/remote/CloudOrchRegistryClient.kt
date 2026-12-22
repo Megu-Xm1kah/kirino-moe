@@ -116,8 +116,14 @@ class CloudOrchRegistryClient(
      */
     val inbox: StateFlow<List<InboxEntry>> = _inbox.asStateFlow()
 
-    /** id → the daemon row last applied: only these rows are refreshed or removed. */
+    /**
+     * id → the daemon row last applied: only these rows are refreshed or removed. A placeholder
+     * (below) maps to the row itself instead, so identity says whether it is still this merge's.
+     */
     private val owned = HashMap<String, Conversation>()
+
+    /** Owned ids that exist only as the parent row a merged child nests under (see [mergeOwned]). */
+    private val placeholders = HashSet<String>()
 
     /** The bridge host [owned] belongs to: a switch drops its rows. */
     private var ownedHost = ""
@@ -183,6 +189,8 @@ class CloudOrchRegistryClient(
      * (title, model, agent, parent) keep whatever changed since the last daemon row; every other field
      * follows the daemon. A row this merge does not own is never overwritten (at most its missing parent
      * link is filled), and a row another backend lists ([isOwnedElsewhere]) is never shadowed.
+     * A merged child whose parent the registry knows but nothing lists gets a placeholder parent row
+     * ([mergeOwned]): it is owned like any other row and follows its children.
      * [pin]/[unpin] follow ownership (the Box pin sets: a registry chat lives on the bridge host).
      */
     @Synchronized
@@ -205,12 +213,20 @@ class CloudOrchRegistryClient(
                 forgotten.clear()
             }
             owned.clear()
+            placeholders.clear()
             ownedHost = host
         }
-        val merged = mergeOwned(base, registry, owned, forgotten, isOwnedElsewhere)
+        val previous = base.associateBy { it.id }
+        val merged = mergeOwned(base, registry, owned, forgotten, isOwnedElsewhere, placeholders)
         // a row that left ownership loses its pin unless its real backend lists it now (that pin is its own)
         for (id in before - owned.keys) if (!isOwnedElsewhere(id)) unpin(id)
-        for (row in owned.values) pin(row)
+        val mergedById = merged.associateBy { it.id }
+        // a row whose agent changed (a placeholder follows its children) moves to that agent's pin
+        for (id in owned.keys) {
+            val old = previous[id] ?: continue
+            if (old.agent != mergedById[id]?.agent) unpin(id)
+        }
+        for (id in owned.keys) mergedById[id]?.let(pin)
         return merged
     }
 
@@ -270,9 +286,13 @@ class CloudOrchRegistryClient(
     }
 
     companion object {
+        /** Parent hops a registry chain is walked before it is treated as broken (a cycle, bad data). */
+        private const val MAX_PARENT_HOPS = 64
+
         /**
          * The pure merge behind [mergeConversations]: [owned] maps each id this merge owns to the daemon
-         * row it last applied, [forgotten] holds ids deleted in the app. Only owned rows are refreshed or
+         * row it last applied, [forgotten] holds ids deleted in the app, [placeholders] the owned ids
+         * that only exist as a parent row for a merged child. Only owned rows are refreshed or
          * removed; foreign rows are left alone apart from a missing parent link.
          */
         internal fun mergeOwned(
@@ -280,7 +300,8 @@ class CloudOrchRegistryClient(
             registry: List<RegistryChat>,
             owned: MutableMap<String, Conversation>,
             forgotten: MutableSet<String> = HashSet(),
-            isOwnedElsewhere: (String) -> Boolean = { false }
+            isOwnedElsewhere: (String) -> Boolean = { false },
+            placeholders: MutableSet<String> = HashSet()
         ): List<Conversation> {
             val byId = existing.associateBy { it.id }.toMutableMap()
             val records = LinkedHashMap<String, RegistryChat>()
@@ -297,22 +318,41 @@ class CloudOrchRegistryClient(
                 if (current == null) {
                     // deleted in the app: not resurrected while the daemon still lists it
                     owned.remove(id)
+                    placeholders.remove(id)
                     forgotten.add(id)
+                    continue
+                }
+                // A placeholder maps to the row itself, never to a daemon view: a different instance
+                // is another writer's (the AGY hub listed the chat), so relinquish it instead of
+                // reconciling over it, and never remove it.
+                if (id in placeholders && current !== mine) {
+                    owned.remove(id)
+                    placeholders.remove(id)
                     continue
                 }
                 val record = records[id]
                 if (record == null || isOwnedElsewhere(id)) {
                     byId.remove(id)
                     owned.remove(id)
+                    placeholders.remove(id)
                     changed = true
                     continue
                 }
                 val daemon = record.daemonRow(mine)
                 val next = reconcile(current, mine, daemon)
-                owned[id] = daemon
-                if (next != current) {
-                    byId[id] = next
-                    changed = true
+                if (id in placeholders) {
+                    // keep the exact instance the list holds, or the identity check above misfires
+                    if (next != current) {
+                        byId[id] = next
+                        owned[id] = next
+                        changed = true
+                    }
+                } else {
+                    owned[id] = daemon
+                    if (next != current) {
+                        byId[id] = next
+                        changed = true
+                    }
                 }
             }
             forgotten.retainAll { it in records }
@@ -340,28 +380,71 @@ class CloudOrchRegistryClient(
 
             // The drawer nests a child only under a parent row that is in the list. A parent the
             // registry knows can have no row of its own (its agent maps to nothing here, so the loop
-            // above skipped it): give it a minimal owned row, with the child's agent as its own, so
-            // the tree holds. Owned like any other row: refreshed from the record, removed when the
-            // record leaves the snapshot, dropped on a host change, never added back once deleted
-            // (forgotten) or when another backend lists it. Repeated so a chain of such parents is
-            // complete too; each id is added once, so it ends.
-            var addedParent = true
-            while (addedParent) {
-                addedParent = false
-                for ((id, child) in byId.entries.toList()) {
-                    val parentId = child.parentConversationId?.trim()
-                        ?.takeIf { it.isNotEmpty() && it != id } ?: continue
-                    if (parentId in byId || parentId in forgotten || isOwnedElsewhere(parentId)) continue
-                    val parentRecord = records[parentId] ?: continue
-                    val row = parentRecord.placeholderRow(child.agent)
-                    byId[parentId] = row
-                    owned[parentId] = row
-                    changed = true
-                    addedParent = true
+            // above skipped it): give it a minimal owned row so the tree holds. One pass over the rows
+            // this merge owns (a foreign row never justifies one, so a parent deleted through its own
+            // backend is not resurrected), and one level only: a placeholder's own parent is not
+            // chased. A placeholder follows its children: it is dropped when none nests under it, and
+            // its agent is the record's, or when that maps to nothing the children's (see deriveAgent).
+            val children = LinkedHashMap<String, MutableList<Conversation>>()
+            for (id in owned.keys) {
+                if (id in placeholders) continue
+                val row = byId[id] ?: continue
+                val parentId = row.parentConversationId?.trim()?.takeIf { it.isNotEmpty() && it != id } ?: continue
+                children.getOrPut(parentId) { ArrayList() }.add(row)
+            }
+            for (id in placeholders.toList()) {
+                if (id in children) continue
+                byId.remove(id)
+                owned.remove(id)
+                placeholders.remove(id)
+                changed = true
+            }
+            for ((parentId, kids) in children) {
+                val record = records[parentId] ?: continue
+                if (isOwnedElsewhere(parentId)) continue
+                val known = byId[parentId]
+                if (known != null && parentId !in placeholders) continue
+                val kind = agentKind(record.agent) ?: deriveAgent(kids)
+                if (known != null) {
+                    // the record's agent still maps to nothing: follow the children instead of keeping
+                    // the agent of a child that may be gone
+                    if (known.agent != kind) {
+                        val next = known.copy(agent = kind)
+                        byId[parentId] = next
+                        owned[parentId] = next
+                        changed = true
+                    }
+                    continue
                 }
+                if (parentId in forgotten) continue
+                if (closesCycle(parentId, kids.mapTo(HashSet()) { it.id }, records)) continue
+                val row = record.placeholderRow(kind)
+                byId[parentId] = row
+                owned[parentId] = row
+                placeholders.add(parentId)
+                changed = true
             }
 
             return if (!changed) existing else byId.values.sortedByDescending { it.updatedAt }
+        }
+
+        /** A placeholder's agent when its record's maps to nothing: its children's, the lowest id's when they differ. */
+        private fun deriveAgent(children: List<Conversation>): AgentKind =
+            children.map { it.agent }.distinct().singleOrNull() ?: children.minBy { it.id }.agent
+
+        /**
+         * Whether a parent row for [parentId] would close a parent cycle: walking the registry's
+         * parent chain from it comes back to it or reaches one of its [childIds]. Capped, so bad
+         * data always ends.
+         */
+        private fun closesCycle(parentId: String, childIds: Set<String>, records: Map<String, RegistryChat>): Boolean {
+            var cur = records[parentId]?.parentId()
+            var hops = 0
+            while (cur != null && hops++ < MAX_PARENT_HOPS) {
+                if (cur == parentId || cur in childIds) return true
+                cur = records[cur]?.parentId()
+            }
+            return false
         }
 
         private fun RegistryChat.millis(): Long? = updatedAt.takeIf { it > 0 }
@@ -401,11 +484,11 @@ class CloudOrchRegistryClient(
 
         /**
          * The smallest row for a parent that is known to the registry but has no row of its own, so a
-         * child can nest under it: its id and title, [fallbackAgent] (the child's agent) when its own
-         * agent maps to nothing, and the record's tree link and state. The fields [daemonRow] owns are
+         * child can nest under it: its id and title, [kind] (its own agent, or its children's when
+         * that maps to nothing), and the record's tree link and state. The fields [daemonRow] owns are
          * filled the same way as [toConversation]'s, so a second merge of the same snapshot is a no-op.
          */
-        private fun RegistryChat.placeholderRow(fallbackAgent: AgentKind): Conversation {
+        private fun RegistryChat.placeholderRow(kind: AgentKind): Conversation {
             val id = id.trim()
             val st = state.lowercase()
             val time = millis() ?: System.currentTimeMillis()
@@ -415,7 +498,7 @@ class CloudOrchRegistryClient(
                 sessionId = id,
                 title = title.ifBlank { id },
                 modelId = model,
-                agent = agentKind(agent) ?: fallbackAgent,
+                agent = kind,
                 createdAt = time,
                 updatedAt = time,
                 isRunning = st == STATE_RUNNING || st == STATE_WAITING,
