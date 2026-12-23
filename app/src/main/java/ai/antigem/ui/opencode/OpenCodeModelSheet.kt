@@ -2,7 +2,10 @@ package ai.antigem.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.i18n.L
 import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.components.OpenCodeAccent
@@ -55,6 +59,7 @@ import ai.antigem.ui.models.ModelPickerTab
 import ai.antigem.ui.models.ModelPickerTabRow
 import ai.antigem.ui.models.ModelPinButton
 import ai.antigem.ui.models.ProviderAccordionHeader
+import ai.antigem.ui.models.QuotaMeter
 import ai.antigem.ui.models.buildGroupedModelSections
 
 /** OpenCode's model picker: Pinned / All / Custom tabs, collapsible provider accordions, per-model pinning, and search. */
@@ -185,14 +190,15 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
                             val rowQuota = if (isFlatPinned) providerQuotas[m.id.substringBefore('/')] else null
-                            val rowBadge = rowQuota?.balanceText
-                                ?: rowQuota?.fiveHour?.let { ai.antigem.domain.model.quotaPercentText(it.remainingFraction, oneDecimal = true) }
+                            val rowQuotaWindows = rowQuota?.windows.orEmpty()
+                            val rowBadge = if (rowQuotaWindows.isEmpty()) rowQuota?.balanceText else null
                             OpenCodeModelRow(
                                 m = m,
                                 isOn = m.id == selected,
                                 isPinned = m.id in pinnedIds,
                                 showProviderPrefix = isFlatPinned,
                                 badgeText = rowBadge,
+                                quotaWindows = rowQuotaWindows,
                                 onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                 onPick = {
                                     backend.selectModel(m.id)
@@ -213,6 +219,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OpenCodeModelRow(
     m: AiModel,
@@ -220,6 +227,7 @@ private fun OpenCodeModelRow(
     isPinned: Boolean,
     showProviderPrefix: Boolean,
     badgeText: String? = null,
+    quotaWindows: List<QuotaWindowUi> = emptyList(),
     onTogglePin: () -> Unit,
     onPick: () -> Unit
 ) {
@@ -233,64 +241,76 @@ private fun OpenCodeModelRow(
             .clip(RoundedCornerShape(14.dp))
             .selectable(selected = isOn, role = Role.RadioButton, onClick = onPick)
     ) {
-        Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        m.displayName,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (!badgeText.isNullOrBlank()) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = OpenCodeAccent.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                badgeText,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OpenCodeAccent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            m.displayName,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!badgeText.isNullOrBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = OpenCodeAccent.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    badgeText,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OpenCodeAccent,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
-                }
-                val subtitle = buildString {
-                    val alreadyPrefixed = m.baseName.isNotBlank() && m.description.startsWith(m.baseName, ignoreCase = true)
-                    if (showProviderPrefix && m.baseName.isNotBlank() && !alreadyPrefixed) {
-                        append(m.baseName)
-                        if (m.description.isNotBlank()) append(" · ")
+                    val subtitle = buildString {
+                        val alreadyPrefixed = m.baseName.isNotBlank() && m.description.startsWith(m.baseName, ignoreCase = true)
+                        if (showProviderPrefix && m.baseName.isNotBlank() && !alreadyPrefixed) {
+                            append(m.baseName)
+                            if (m.description.isNotBlank()) append(" · ")
+                        }
+                        append(m.description)
+                        if (m.isDefault) append(" · default")
                     }
-                    append(m.description)
-                    if (m.isDefault) append(" · default")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            subtitle,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        subtitle,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (m.supportsImages == true) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
+                }
+                if (m.supportsThinking) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
+                }
+                ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
+                if (isOn) {
+                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.Outlined.Check, null, tint = OpenCodeAccent, modifier = Modifier.size(20.dp))
                 }
             }
-            if (m.supportsImages == true) {
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
-            }
-            if (m.supportsThinking) {
-                Spacer(Modifier.width(4.dp))
-                Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
-            }
-            ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
-            if (isOn) {
-                Spacer(Modifier.width(2.dp))
-                Icon(Icons.Outlined.Check, null, tint = OpenCodeAccent, modifier = Modifier.size(20.dp))
+            if (quotaWindows.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    quotaWindows.forEach { QuotaMeter(it) }
+                }
             }
         }
     }
