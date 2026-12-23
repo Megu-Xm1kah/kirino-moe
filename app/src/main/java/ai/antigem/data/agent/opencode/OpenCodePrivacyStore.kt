@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 /** Privacy gateway restriction level for an OpenCode custom provider. */
 enum class PrivacyLevel(val key: String, val label: String, val description: String) {
@@ -82,13 +81,9 @@ object OpenCodePrivacyStore {
             pb.environment()["HOME"] = homeDir.absolutePath
             val proc = pb.start()
             val output = proc.inputStream.bufferedReader().readText().trim()
-            val finished = proc.waitFor(12, TimeUnit.SECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                error("privacyctl timed out")
-            }
-            if (proc.exitValue() != 0) {
-                error(output.ifBlank { "privacyctl exited with code ${proc.exitValue()}" })
+            val exitCode = proc.waitFor()
+            if (exitCode != 0) {
+                error(output.ifBlank { "privacyctl exited with code $exitCode" })
             }
             readLevels(homeDir)
         }
