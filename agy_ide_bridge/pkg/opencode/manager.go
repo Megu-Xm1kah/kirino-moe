@@ -540,6 +540,10 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleFetchModels(w, r)
 	case path == "/custom-providers" || strings.HasPrefix(path, "/custom-providers/"):
 		m.handleCustomProviders(w, r, strings.Trim(strings.TrimPrefix(path, "/custom-providers"), "/"))
+	case path == "/privacy":
+		m.handlePrivacy(w, r)
+	case path == "/config-blocks" || strings.HasPrefix(path, "/config-blocks/"):
+		m.handleConfigBlocks(w, r, strings.Trim(strings.TrimPrefix(path, "/config-blocks"), "/"))
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown opencode endpoint"})
 	}

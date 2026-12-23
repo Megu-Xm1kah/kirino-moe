@@ -32,6 +32,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /** OpenCode is turned off on the bridge, or the bridge has no OpenCode support yet. */
@@ -456,5 +457,95 @@ class OpenCodeBridgeClient(
         val r = OpenCodeJson.decodeFromString<FetchModelsResponse>(execute(Request.Builder().url(url("/custom-providers/fetch-models")).post(body).build()))
         if (!r.success) error(r.error ?: "Could not list the models")
         r.models
+    }
+
+    /** Privacy gateway availability and per-provider levels on this client's host (Phone or Cloud). */
+    suspend fun privacyStatus(): Result<Pair<Boolean, Map<String, PrivacyLevel>>> = runCatching {
+        val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/privacy")).get().build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not read privacy status")
+        val available = o.bool("available") == true
+        val levelsObj = o.o("levels")
+        val map = linkedMapOf<String, PrivacyLevel>()
+        levelsObj?.forEach { (pid, elem) ->
+            val lvl = PrivacyLevel.fromKey((elem as? kotlinx.serialization.json.JsonPrimitive)?.content)
+            if (lvl != PrivacyLevel.OFF) map[pid] = lvl
+        }
+        available to map
+    }
+
+    /** Updates a provider's privacy gateway level on this client's host (Phone or Cloud). */
+    suspend fun setPrivacyLevel(providerId: String, level: PrivacyLevel): Result<Map<String, PrivacyLevel>> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("provider_id", kotlinx.serialization.json.JsonPrimitive(providerId))
+            put("level", kotlinx.serialization.json.JsonPrimitive(level.key))
+        }
+        val req = Request.Builder().url(url("/privacy"))
+            .post(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
+        val o = OpenCodeJson.parseToJsonElement(execute(req)).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not update privacy level")
+        val map = linkedMapOf<String, PrivacyLevel>()
+        o.o("levels")?.forEach { (pid, elem) ->
+            val lvl = PrivacyLevel.fromKey((elem as? kotlinx.serialization.json.JsonPrimitive)?.content)
+            if (lvl != PrivacyLevel.OFF) map[pid] = lvl
+        }
+        map
+    }
+
+    /** Editable provider IDs and `"providerId/modelId"` keys from `opencode.jsonc` on this client's host. */
+    suspend fun configBlocksIndex(): Result<EditableConfigIndex> = runCatching {
+        val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/config-blocks")).get().build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not read opencode.jsonc index")
+        val pIds = o.a("provider_ids")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.toSet().orEmpty()
+        val mKeys = o.a("model_keys")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.toSet().orEmpty()
+        EditableConfigIndex(providerIds = pIds, modelKeys = mKeys)
+    }
+
+    /** Reads a provider or model JSON block from `opencode.jsonc` on this client's host. */
+    suspend fun readConfigBlock(providerId: String, modelId: String? = null): Result<String> = runCatching {
+        val q = buildString {
+            append("?provider_id=").append(URLEncoder.encode(providerId, "UTF-8"))
+            if (!modelId.isNullOrBlank()) append("&model_id=").append(URLEncoder.encode(modelId, "UTF-8"))
+        }
+        val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/config-blocks$q")).get().build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not load config block")
+        o.str("json") ?: error("Empty config block")
+    }
+
+    /** Saves an edited provider or model JSON block in `opencode.jsonc` on this client's host; returns backup name. */
+    suspend fun saveConfigBlock(providerId: String, modelId: String? = null, rawJson: String): Result<String?> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("provider_id", kotlinx.serialization.json.JsonPrimitive(providerId))
+            if (!modelId.isNullOrBlank()) put("model_id", kotlinx.serialization.json.JsonPrimitive(modelId))
+            put("json", kotlinx.serialization.json.JsonPrimitive(rawJson))
+        }
+        val req = Request.Builder().url(url("/config-blocks"))
+            .put(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
+        val o = OpenCodeJson.parseToJsonElement(execute(req)).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not save config block")
+        o.str("backup")?.takeIf { it.isNotBlank() }
+    }
+
+    /** Deletes a provider or model block from `opencode.jsonc` on this client's host; returns backup name. */
+    suspend fun deleteConfigBlock(providerId: String, modelId: String? = null): Result<String?> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("provider_id", kotlinx.serialization.json.JsonPrimitive(providerId))
+            if (!modelId.isNullOrBlank()) put("model_id", kotlinx.serialization.json.JsonPrimitive(modelId))
+        }
+        val req = Request.Builder().url(url("/config-blocks"))
+            .delete(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
+        val o = OpenCodeJson.parseToJsonElement(execute(req)).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not delete config block")
+        o.str("backup")?.takeIf { it.isNotBlank() }
+    }
+
+    /** Restores a backup created by [saveConfigBlock] or [deleteConfigBlock] on this client's host. */
+    suspend fun restoreConfigBackup(backupName: String): Result<Unit> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("backup", kotlinx.serialization.json.JsonPrimitive(backupName))
+        }
+        val req = Request.Builder().url(url("/config-blocks/restore"))
+            .post(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build()
+        val o = OpenCodeJson.parseToJsonElement(execute(req)).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not restore backup")
     }
 }

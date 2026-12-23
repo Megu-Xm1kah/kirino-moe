@@ -110,6 +110,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val homeDir = remember(context) { java.io.File(context.filesDir, "home") }
+    val isCloud = backend.client.remote
     val scope = rememberCoroutineScope()
     var privacyAvailable by remember { mutableStateOf(false) }
     var privacyLevels by remember { mutableStateOf<Map<String, PrivacyLevel>>(emptyMap()) }
@@ -121,23 +122,36 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     var configBusy by remember { mutableStateOf(false) }
     var lastBackupName by remember { mutableStateOf<String?>(null) }
 
-    fun refreshLocalConfigState() {
-        val configCustom = ai.antigem.data.agent.opencode.OpenCodeProviderQuota
-            .readAllEndpoints(homeDir)
-            .map { it.providerId }
-            .toSet()
-        val index = OpenCodeConfigEditorStore.readEditableIndex(homeDir)
+    suspend fun refreshEnvConfigState() {
+        val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+        val index = backend.client.configBlocksIndex().getOrElse {
+            if (!isCloud) OpenCodeConfigEditorStore.readEditableIndex(homeDir) else EditableConfigIndex()
+        }
+        val localEndpoints = if (!isCloud) {
+            ai.antigem.data.agent.opencode.OpenCodeProviderQuota
+                .readAllEndpoints(homeDir)
+                .map { it.providerId }
+                .toSet()
+        } else {
+            emptySet()
+        }
         editableIndex = index
-        customProviderIds = customProviderIds + configCustom + index.providerIds
-        privacyAvailable = OpenCodePrivacyStore.isAvailable(homeDir)
-        privacyLevels = OpenCodePrivacyStore.readLevels(homeDir)
+        customProviderIds = bridgeCustom + localEndpoints + index.providerIds
+
+        val priv = backend.client.privacyStatus().getOrElse {
+            if (!isCloud) {
+                OpenCodePrivacyStore.isAvailable(homeDir) to OpenCodePrivacyStore.readLevels(homeDir)
+            } else {
+                false to emptyMap()
+            }
+        }
+        privacyAvailable = priv.first
+        privacyLevels = priv.second
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isCloud) {
         backend.refreshModels()
-        val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
-        customProviderIds = bridgeCustom
-        refreshLocalConfigState()
+        refreshEnvConfigState()
     }
 
     val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
@@ -219,10 +233,13 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 configBusy = true
                                 privacyError = null
                                 scope.launch {
-                                    OpenCodeConfigEditorStore.restoreBackup(homeDir, backupFile)
+                                    val restoreResult = backend.client.restoreConfigBackup(backupFile).let { r ->
+                                        if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.restoreBackup(homeDir, backupFile) else r
+                                    }
+                                    restoreResult
                                         .onSuccess {
                                             lastBackupName = null
-                                            refreshLocalConfigState()
+                                            refreshEnvConfigState()
                                             backend.restartServer { restartErr ->
                                                 if (!restartErr.isNullOrBlank()) privacyError = restartErr
                                                 configBusy = false
@@ -296,10 +313,13 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                                         updatingPrivacyProvider = section.providerId
                                                         privacyError = null
                                                         scope.launch {
-                                                            OpenCodePrivacyStore.setLevel(homeDir, section.providerId, chosen)
+                                                            val setResult = backend.client.setPrivacyLevel(section.providerId, chosen).let { r ->
+                                                                if (r.isFailure && !isCloud) OpenCodePrivacyStore.setLevel(homeDir, section.providerId, chosen) else r
+                                                            }
+                                                            setResult
                                                                 .onSuccess { updated ->
                                                                     privacyLevels = updated
-                                                                    refreshLocalConfigState()
+                                                                    refreshEnvConfigState()
                                                                     backend.restartServer { restartErr ->
                                                                         if (!restartErr.isNullOrBlank()) privacyError = restartErr
                                                                         updatingPrivacyProvider = null
@@ -322,7 +342,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                                     onClick = {
                                                         privacyError = null
                                                         scope.launch {
-                                                            OpenCodeConfigEditorStore.readProviderBlock(homeDir, section.providerId)
+                                                            val readResult = backend.client.readConfigBlock(section.providerId).let { r ->
+                                                                if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readProviderBlock(homeDir, section.providerId) else r
+                                                            }
+                                                            readResult
                                                                 .onSuccess { json ->
                                                                     editorTarget = ConfigEditTarget.Provider(
                                                                         providerId = section.providerId,
@@ -386,7 +409,10 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                     {
                                         privacyError = null
                                         scope.launch {
-                                            OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId)
+                                            val readResult = backend.client.readConfigBlock(rowProviderId, rowModelId).let { r ->
+                                                if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId) else r
+                                            }
+                                            readResult
                                                 .onSuccess { json ->
                                                     editorTarget = ConfigEditTarget.Model(
                                                         providerId = rowProviderId,
@@ -443,18 +469,22 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 privacyError = null
                 scope.launch {
                     val saveResult = when (target) {
-                        is ConfigEditTarget.Provider -> OpenCodeConfigEditorStore.saveProviderBlock(
-                            homeDir, target.providerId, editedJson
-                        )
-                        is ConfigEditTarget.Model -> OpenCodeConfigEditorStore.saveModelBlock(
-                            homeDir, target.providerId, target.modelId, editedJson
-                        )
+                        is ConfigEditTarget.Provider -> backend.client.saveConfigBlock(
+                            target.providerId, null, editedJson
+                        ).let { r ->
+                            if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.saveProviderBlock(homeDir, target.providerId, editedJson) else r
+                        }
+                        is ConfigEditTarget.Model -> backend.client.saveConfigBlock(
+                            target.providerId, target.modelId, editedJson
+                        ).let { r ->
+                            if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.saveModelBlock(homeDir, target.providerId, target.modelId, editedJson) else r
+                        }
                     }
                     saveResult
                         .onSuccess { backup ->
                             if (backup != null) lastBackupName = backup
                             editorTarget = null
-                            refreshLocalConfigState()
+                            refreshEnvConfigState()
                             backend.restartServer { restartErr ->
                                 if (!restartErr.isNullOrBlank()) privacyError = restartErr
                                 configBusy = false
@@ -479,18 +509,22 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 privacyError = null
                 scope.launch {
                     val deleteResult = when (target) {
-                        is ConfigDeleteTarget.Provider -> OpenCodeConfigEditorStore.deleteProviderBlock(
-                            homeDir, target.providerId
-                        )
-                        is ConfigDeleteTarget.Model -> OpenCodeConfigEditorStore.deleteModelBlock(
-                            homeDir, target.providerId, target.modelId
-                        )
+                        is ConfigDeleteTarget.Provider -> backend.client.deleteConfigBlock(
+                            target.providerId, null
+                        ).let { r ->
+                            if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.deleteProviderBlock(homeDir, target.providerId) else r
+                        }
+                        is ConfigDeleteTarget.Model -> backend.client.deleteConfigBlock(
+                            target.providerId, target.modelId
+                        ).let { r ->
+                            if (r.isFailure && !isCloud) OpenCodeConfigEditorStore.deleteModelBlock(homeDir, target.providerId, target.modelId) else r
+                        }
                     }
                     deleteResult
                         .onSuccess { backup ->
                             if (backup != null) lastBackupName = backup
                             deleteTarget = null
-                            refreshLocalConfigState()
+                            refreshEnvConfigState()
                             backend.restartServer { restartErr ->
                                 if (!restartErr.isNullOrBlank()) privacyError = restartErr
                                 configBusy = false
