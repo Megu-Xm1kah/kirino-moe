@@ -1,6 +1,8 @@
 package ai.antigem.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,11 +21,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,16 +47,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
+import ai.antigem.data.agent.opencode.OpenCodePrivacyStore
+import ai.antigem.data.agent.opencode.PrivacyLevel
+import kotlinx.coroutines.launch
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.domain.model.QuotaWindowUi
@@ -79,14 +93,23 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     var expandedProviders by remember { mutableStateOf(if (activeProviderId.isNotEmpty()) setOf(activeProviderId) else emptySet()) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val homeDir = remember(context) { java.io.File(context.filesDir, "home") }
+    val scope = rememberCoroutineScope()
+    var privacyAvailable by remember { mutableStateOf(false) }
+    var privacyLevels by remember { mutableStateOf<Map<String, PrivacyLevel>>(emptyMap()) }
+    var updatingPrivacyProvider by remember { mutableStateOf<String?>(null) }
+    var privacyError by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         backend.refreshModels()
         val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
         val configCustom = ai.antigem.data.agent.opencode.OpenCodeProviderQuota
-            .readAllEndpoints(java.io.File(context.filesDir, "home"))
+            .readAllEndpoints(homeDir)
             .map { it.providerId }
             .toSet()
         customProviderIds = bridgeCustom + configCustom
+        privacyAvailable = OpenCodePrivacyStore.isAvailable(homeDir)
+        privacyLevels = OpenCodePrivacyStore.readLevels(homeDir)
     }
 
     val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
@@ -142,6 +165,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
             )
             Spacer(Modifier.height(8.dp))
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
+            privacyError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
 
             if (sections.isEmpty() && models.isNotEmpty()) {
                 val emptyText = when {
@@ -167,6 +191,8 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     if (!isFlatPinned) {
                         val quota = providerQuotas[section.providerId]
                         val quotaWindows = quota?.windows.orEmpty()
+                        val providerPrivacy = privacyLevels[section.providerId] ?: PrivacyLevel.OFF
+                        val canSetPrivacy = privacyAvailable && section.providerId in customProviderIds
                         item(key = "h_${section.providerId}") {
                             ProviderAccordionHeader(
                                 name = section.providerName,
@@ -177,6 +203,32 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 accent = OpenCodeAccent,
                                 quotaWindows = quotaWindows,
                                 balanceBadge = quota?.balanceText,
+                                headerAction = if (canSetPrivacy) {
+                                    {
+                                        PrivacyShieldPicker(
+                                            level = providerPrivacy,
+                                            busy = updatingPrivacyProvider == section.providerId,
+                                            onSelect = { chosen ->
+                                                if (chosen == providerPrivacy || updatingPrivacyProvider != null) return@PrivacyShieldPicker
+                                                updatingPrivacyProvider = section.providerId
+                                                privacyError = null
+                                                scope.launch {
+                                                    OpenCodePrivacyStore.setLevel(homeDir, section.providerId, chosen)
+                                                        .onSuccess { updated ->
+                                                            privacyLevels = updated
+                                                            backend.refreshModels()
+                                                        }
+                                                        .onFailure { err ->
+                                                            privacyError = err.message ?: "Failed to update privacy level"
+                                                        }
+                                                    updatingPrivacyProvider = null
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 onToggle = {
                                     expandedProviders = if (section.providerId in expandedProviders) {
                                         expandedProviders - section.providerId
@@ -189,15 +241,18 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     }
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
-                            val rowQuota = if (isFlatPinned) providerQuotas[m.id.substringBefore('/')] else null
+                            val rowProviderId = m.id.substringBefore('/')
+                            val rowQuota = if (isFlatPinned) providerQuotas[rowProviderId] else null
                             val rowQuotaWindows = rowQuota?.windows.orEmpty()
                             val rowBadge = if (rowQuotaWindows.isEmpty()) rowQuota?.balanceText else null
+                            val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
                             OpenCodeModelRow(
                                 m = m,
                                 isOn = m.id == selected,
                                 isPinned = m.id in pinnedIds,
                                 showProviderPrefix = isFlatPinned,
                                 badgeText = rowBadge,
+                                privacyLevel = rowPrivacy,
                                 quotaWindows = rowQuotaWindows,
                                 onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                 onPick = {
@@ -227,6 +282,7 @@ private fun OpenCodeModelRow(
     isPinned: Boolean,
     showProviderPrefix: Boolean,
     badgeText: String? = null,
+    privacyLevel: PrivacyLevel = PrivacyLevel.OFF,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
     onTogglePin: () -> Unit,
     onPick: () -> Unit
@@ -288,6 +344,10 @@ private fun OpenCodeModelRow(
                         )
                     }
                 }
+                if (privacyLevel != PrivacyLevel.OFF) {
+                    Spacer(Modifier.width(4.dp))
+                    PrivacyShieldBadge(level = privacyLevel)
+                }
                 if (m.supportsImages == true) {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.Image, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
@@ -311,6 +371,145 @@ private fun OpenCodeModelRow(
                 ) {
                     quotaWindows.forEach { QuotaMeter(it) }
                 }
+            }
+        }
+    }
+}
+
+private fun privacyIcon(level: PrivacyLevel): ImageVector = when (level) {
+    PrivacyLevel.OFF -> Icons.Outlined.Shield
+    PrivacyLevel.BASIC -> Icons.Outlined.Shield
+    PrivacyLevel.BALANCED -> Icons.Filled.VerifiedUser
+    PrivacyLevel.STRICT -> Icons.Filled.Security
+}
+
+@Composable
+private fun privacyColor(level: PrivacyLevel): Color = when (level) {
+    PrivacyLevel.OFF -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+    PrivacyLevel.BASIC -> Color(0xFF38BDF8)
+    PrivacyLevel.BALANCED -> Color(0xFFF59E0B)
+    PrivacyLevel.STRICT -> Color(0xFFF43F5E)
+}
+
+@Composable
+private fun PrivacyShieldBadge(level: PrivacyLevel) {
+    val tint = privacyColor(level)
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(0.75.dp, tint.copy(alpha = 0.4f))
+    ) {
+        Icon(
+            imageVector = privacyIcon(level),
+            contentDescription = "Privacy: ${level.label}",
+            tint = tint,
+            modifier = Modifier
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .size(13.dp)
+        )
+    }
+}
+
+@Composable
+private fun PrivacyShieldPicker(
+    level: PrivacyLevel,
+    busy: Boolean,
+    onSelect: (PrivacyLevel) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val tint = privacyColor(level)
+    val isActive = level != PrivacyLevel.OFF
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (isActive) tint.copy(alpha = 0.15f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+            border = BorderStroke(
+                0.75.dp,
+                if (isActive) tint.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !busy) { menuOpen = true }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = if (isActive) 7.dp else 5.dp, vertical = 3.dp)
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        strokeWidth = 1.5.dp,
+                        color = tint,
+                        modifier = Modifier.size(12.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = privacyIcon(level),
+                        contentDescription = "Privacy: ${level.label}",
+                        tint = tint,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                if (isActive) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        level.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tint
+                    )
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false }
+        ) {
+            PrivacyLevel.entries.forEach { option ->
+                val optionTint = privacyColor(option)
+                val selectedOption = option == level
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = privacyIcon(option),
+                            contentDescription = null,
+                            tint = optionTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                option.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selectedOption) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selectedOption) optionTint else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                option.description,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                            )
+                        }
+                    },
+                    trailingIcon = if (selectedOption) {
+                        {
+                            Icon(
+                                Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = optionTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onSelect(option)
+                    }
+                )
             }
         }
     }

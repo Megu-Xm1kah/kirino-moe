@@ -190,6 +190,7 @@ fun ProviderAccordionHeader(
     accent: Color,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
     balanceBadge: String? = null,
+    headerAction: (@Composable () -> Unit)? = null,
     onToggle: () -> Unit
 ) {
     Surface(
@@ -225,6 +226,11 @@ fun ProviderAccordionHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (headerAction != null) {
+                    Spacer(Modifier.width(6.dp))
+                    headerAction()
+                    Spacer(Modifier.width(6.dp))
+                }
                 if (!balanceBadge.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
