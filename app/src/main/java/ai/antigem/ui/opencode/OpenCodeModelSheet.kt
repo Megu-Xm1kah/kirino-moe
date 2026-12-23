@@ -1,8 +1,11 @@
 package ai.antigem.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,16 +27,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -55,11 +65,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import ai.antigem.data.agent.opencode.EditableConfigIndex
 import ai.antigem.data.agent.opencode.OpenCodeChatBackend
+import ai.antigem.data.agent.opencode.OpenCodeConfigEditorStore
 import ai.antigem.data.agent.opencode.OpenCodePrivacyStore
 import ai.antigem.data.agent.opencode.PrivacyLevel
 import kotlinx.coroutines.launch
@@ -99,17 +115,29 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     var privacyLevels by remember { mutableStateOf<Map<String, PrivacyLevel>>(emptyMap()) }
     var updatingPrivacyProvider by remember { mutableStateOf<String?>(null) }
     var privacyError by remember { mutableStateOf<String?>(null) }
+    var editableIndex by remember { mutableStateOf(EditableConfigIndex()) }
+    var editorTarget by remember { mutableStateOf<ConfigEditTarget?>(null) }
+    var deleteTarget by remember { mutableStateOf<ConfigDeleteTarget?>(null) }
+    var configBusy by remember { mutableStateOf(false) }
+    var lastBackupName by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        backend.refreshModels()
-        val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+    fun refreshLocalConfigState() {
         val configCustom = ai.antigem.data.agent.opencode.OpenCodeProviderQuota
             .readAllEndpoints(homeDir)
             .map { it.providerId }
             .toSet()
-        customProviderIds = bridgeCustom + configCustom
+        val index = OpenCodeConfigEditorStore.readEditableIndex(homeDir)
+        editableIndex = index
+        customProviderIds = customProviderIds + configCustom + index.providerIds
         privacyAvailable = OpenCodePrivacyStore.isAvailable(homeDir)
         privacyLevels = OpenCodePrivacyStore.readLevels(homeDir)
+    }
+
+    LaunchedEffect(Unit) {
+        backend.refreshModels()
+        val bridgeCustom = backend.client.customProviders().getOrNull()?.map { it.id }?.toSet().orEmpty()
+        customProviderIds = bridgeCustom
+        refreshLocalConfigState()
     }
 
     val pinnedCount = remember(models, pinnedIds) { models.count { it.id in pinnedIds } }
@@ -166,6 +194,55 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
             Spacer(Modifier.height(8.dp))
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
             privacyError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
+            lastBackupName?.let { backupFile ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = OpenCodeAccent.copy(alpha = 0.12f),
+                    border = BorderStroke(0.75.dp, OpenCodeAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            "opencode.jsonc updated · backup saved",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(
+                            enabled = !configBusy,
+                            onClick = {
+                                configBusy = true
+                                privacyError = null
+                                scope.launch {
+                                    OpenCodeConfigEditorStore.restoreBackup(homeDir, backupFile)
+                                        .onSuccess {
+                                            lastBackupName = null
+                                            refreshLocalConfigState()
+                                            backend.restartServer { restartErr ->
+                                                if (!restartErr.isNullOrBlank()) privacyError = restartErr
+                                                configBusy = false
+                                            }
+                                        }
+                                        .onFailure { err ->
+                                            privacyError = err.message ?: "Failed to restore backup"
+                                            configBusy = false
+                                        }
+                                }
+                            }
+                        ) {
+                            Text("Undo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = OpenCodeAccent)
+                        }
+                        IconButton(onClick = { lastBackupName = null }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Dismiss", modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
 
             if (sections.isEmpty() && models.isNotEmpty()) {
                 val emptyText = when {
@@ -193,6 +270,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                         val quotaWindows = quota?.windows.orEmpty()
                         val providerPrivacy = privacyLevels[section.providerId] ?: PrivacyLevel.OFF
                         val canSetPrivacy = privacyAvailable && section.providerId in customProviderIds
+                        val canEditProvider = section.providerId in editableIndex.providerIds
                         item(key = "h_${section.providerId}") {
                             ProviderAccordionHeader(
                                 name = section.providerName,
@@ -203,28 +281,76 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 accent = OpenCodeAccent,
                                 quotaWindows = quotaWindows,
                                 balanceBadge = quota?.balanceText,
-                                headerAction = if (canSetPrivacy) {
+                                headerAction = if (canSetPrivacy || canEditProvider) {
                                     {
-                                        PrivacyShieldPicker(
-                                            level = providerPrivacy,
-                                            busy = updatingPrivacyProvider == section.providerId,
-                                            onSelect = { chosen ->
-                                                if (chosen == providerPrivacy || updatingPrivacyProvider != null) return@PrivacyShieldPicker
-                                                updatingPrivacyProvider = section.providerId
-                                                privacyError = null
-                                                scope.launch {
-                                                    OpenCodePrivacyStore.setLevel(homeDir, section.providerId, chosen)
-                                                        .onSuccess { updated ->
-                                                            privacyLevels = updated
-                                                            backend.refreshModels()
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (canSetPrivacy) {
+                                                PrivacyShieldPicker(
+                                                    level = providerPrivacy,
+                                                    busy = updatingPrivacyProvider == section.providerId,
+                                                    onSelect = { chosen ->
+                                                        if (chosen == providerPrivacy || updatingPrivacyProvider != null || configBusy) return@PrivacyShieldPicker
+                                                        updatingPrivacyProvider = section.providerId
+                                                        privacyError = null
+                                                        scope.launch {
+                                                            OpenCodePrivacyStore.setLevel(homeDir, section.providerId, chosen)
+                                                                .onSuccess { updated ->
+                                                                    privacyLevels = updated
+                                                                    refreshLocalConfigState()
+                                                                    backend.restartServer { restartErr ->
+                                                                        if (!restartErr.isNullOrBlank()) privacyError = restartErr
+                                                                        updatingPrivacyProvider = null
+                                                                    }
+                                                                }
+                                                                .onFailure { err ->
+                                                                    privacyError = err.message ?: "Failed to update privacy level"
+                                                                    updatingPrivacyProvider = null
+                                                                }
                                                         }
-                                                        .onFailure { err ->
-                                                            privacyError = err.message ?: "Failed to update privacy level"
-                                                        }
-                                                    updatingPrivacyProvider = null
-                                                }
+                                                    }
+                                                )
                                             }
-                                        )
+                                            if (canEditProvider) {
+                                                CompactRowActionIcon(
+                                                    icon = Icons.Outlined.Edit,
+                                                    contentDescription = "Edit ${section.providerName} config",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                                    enabled = !configBusy,
+                                                    onClick = {
+                                                        privacyError = null
+                                                        scope.launch {
+                                                            OpenCodeConfigEditorStore.readProviderBlock(homeDir, section.providerId)
+                                                                .onSuccess { json ->
+                                                                    editorTarget = ConfigEditTarget.Provider(
+                                                                        providerId = section.providerId,
+                                                                        displayName = section.providerName,
+                                                                        initialJson = json
+                                                                    )
+                                                                }
+                                                                .onFailure { err ->
+                                                                    privacyError = err.message ?: "Failed to load provider block"
+                                                                }
+                                                        }
+                                                    }
+                                                )
+                                                CompactRowActionIcon(
+                                                    icon = Icons.Outlined.Delete,
+                                                    contentDescription = "Delete ${section.providerName}",
+                                                    tint = DeleteDangerColor,
+                                                    enabled = !configBusy,
+                                                    onClick = {
+                                                        deleteTarget = ConfigDeleteTarget.Provider(
+                                                            providerId = section.providerId,
+                                                            displayName = section.providerName,
+                                                            modelCount = section.models.size
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
                                     }
                                 } else {
                                     null
@@ -242,10 +368,12 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                     if (isExpanded) {
                         items(section.models, key = { "${tab.key}:${it.id}" }) { m ->
                             val rowProviderId = m.id.substringBefore('/')
+                            val rowModelId = m.id.substringAfter('/', missingDelimiterValue = "")
                             val rowQuota = if (isFlatPinned) providerQuotas[rowProviderId] else null
                             val rowQuotaWindows = rowQuota?.windows.orEmpty()
                             val rowBadge = if (rowQuotaWindows.isEmpty()) rowQuota?.balanceText else null
                             val rowPrivacy = privacyLevels[rowProviderId] ?: PrivacyLevel.OFF
+                            val canEditModel = rowModelId.isNotEmpty() && m.id in editableIndex.modelKeys
                             OpenCodeModelRow(
                                 m = m,
                                 isOn = m.id == selected,
@@ -254,6 +382,38 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                                 badgeText = rowBadge,
                                 privacyLevel = rowPrivacy,
                                 quotaWindows = rowQuotaWindows,
+                                onEdit = if (canEditModel) {
+                                    {
+                                        privacyError = null
+                                        scope.launch {
+                                            OpenCodeConfigEditorStore.readModelBlock(homeDir, rowProviderId, rowModelId)
+                                                .onSuccess { json ->
+                                                    editorTarget = ConfigEditTarget.Model(
+                                                        providerId = rowProviderId,
+                                                        modelId = rowModelId,
+                                                        displayName = m.displayName,
+                                                        initialJson = json
+                                                    )
+                                                }
+                                                .onFailure { err ->
+                                                    privacyError = err.message ?: "Failed to load model block"
+                                                }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onDelete = if (canEditModel) {
+                                    {
+                                        deleteTarget = ConfigDeleteTarget.Model(
+                                            providerId = rowProviderId,
+                                            modelId = rowModelId,
+                                            displayName = m.displayName
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                                 onTogglePin = { pinnedIds = backend.prefs.togglePinnedModel(m.id) },
                                 onPick = {
                                     backend.selectModel(m.id)
@@ -272,6 +432,345 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
             }
         }
     }
+
+    editorTarget?.let { target ->
+        JsonBlockEditorDialog(
+            target = target,
+            saving = configBusy,
+            onDismiss = { if (!configBusy) editorTarget = null },
+            onSave = { editedJson, onValidationError ->
+                configBusy = true
+                privacyError = null
+                scope.launch {
+                    val saveResult = when (target) {
+                        is ConfigEditTarget.Provider -> OpenCodeConfigEditorStore.saveProviderBlock(
+                            homeDir, target.providerId, editedJson
+                        )
+                        is ConfigEditTarget.Model -> OpenCodeConfigEditorStore.saveModelBlock(
+                            homeDir, target.providerId, target.modelId, editedJson
+                        )
+                    }
+                    saveResult
+                        .onSuccess { backup ->
+                            if (backup != null) lastBackupName = backup
+                            editorTarget = null
+                            refreshLocalConfigState()
+                            backend.restartServer { restartErr ->
+                                if (!restartErr.isNullOrBlank()) privacyError = restartErr
+                                configBusy = false
+                            }
+                        }
+                        .onFailure { err ->
+                            onValidationError(err.message ?: "Invalid JSON")
+                            configBusy = false
+                        }
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        DeleteBlockConfirmDialog(
+            target = target,
+            deleting = configBusy,
+            onDismiss = { if (!configBusy) deleteTarget = null },
+            onConfirm = {
+                configBusy = true
+                privacyError = null
+                scope.launch {
+                    val deleteResult = when (target) {
+                        is ConfigDeleteTarget.Provider -> OpenCodeConfigEditorStore.deleteProviderBlock(
+                            homeDir, target.providerId
+                        )
+                        is ConfigDeleteTarget.Model -> OpenCodeConfigEditorStore.deleteModelBlock(
+                            homeDir, target.providerId, target.modelId
+                        )
+                    }
+                    deleteResult
+                        .onSuccess { backup ->
+                            if (backup != null) lastBackupName = backup
+                            deleteTarget = null
+                            refreshLocalConfigState()
+                            backend.restartServer { restartErr ->
+                                if (!restartErr.isNullOrBlank()) privacyError = restartErr
+                                configBusy = false
+                            }
+                        }
+                        .onFailure { err ->
+                            privacyError = err.message ?: "Failed to delete entry"
+                            deleteTarget = null
+                            configBusy = false
+                        }
+                }
+            }
+        )
+    }
+}
+
+private val DeleteDangerColor = Color(0xFFF43F5E)
+
+private sealed interface ConfigEditTarget {
+    val title: String
+    val subtitle: String
+    val initialJson: String
+
+    data class Provider(
+        val providerId: String,
+        val displayName: String,
+        override val initialJson: String
+    ) : ConfigEditTarget {
+        override val title: String get() = "Edit provider · $displayName"
+        override val subtitle: String get() = "opencode.jsonc → providers.$providerId"
+    }
+
+    data class Model(
+        val providerId: String,
+        val modelId: String,
+        val displayName: String,
+        override val initialJson: String
+    ) : ConfigEditTarget {
+        override val title: String get() = "Edit model · $displayName"
+        override val subtitle: String get() = "opencode.jsonc → providers.$providerId.models.$modelId"
+    }
+}
+
+private sealed interface ConfigDeleteTarget {
+    val title: String
+    val body: String
+
+    data class Provider(
+        val providerId: String,
+        val displayName: String,
+        val modelCount: Int
+    ) : ConfigDeleteTarget {
+        override val title: String get() = "Delete provider \"$displayName\"?"
+        override val body: String
+            get() = "Removes providers.$providerId ($modelCount model${if (modelCount == 1) "" else "s"}) from opencode.jsonc and turns off any privacy route for it. A backup is saved automatically."
+    }
+
+    data class Model(
+        val providerId: String,
+        val modelId: String,
+        val displayName: String
+    ) : ConfigDeleteTarget {
+        override val title: String get() = "Delete model \"$displayName\"?"
+        override val body: String
+            get() = "Removes providers.$providerId.models.$modelId from opencode.jsonc. A backup is saved automatically."
+    }
+}
+
+@Composable
+private fun CompactRowActionIcon(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
+@Composable
+private fun JsonBlockEditorDialog(
+    target: ConfigEditTarget,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (editedJson: String, onValidationError: (String) -> Unit) -> Unit
+) {
+    var text by remember(target) { mutableStateOf(target.initialJson) }
+    var errorText by remember(target) { mutableStateOf<String?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !saving,
+            dismissOnClickOutside = !saving
+        )
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.68f))
+                .clickable(enabled = !saving, onClick = onDismiss)
+                .padding(horizontal = 14.dp, vertical = 24.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 320.dp, max = 620.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                target.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                target.subtitle,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(enabled = !saving, onClick = onDismiss) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Back")
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            errorText = null
+                        },
+                        enabled = !saving,
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                    errorText?.let { err ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            err,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            enabled = !saving,
+                            onClick = {
+                                OpenCodeConfigEditorStore.formatJsonObject(text)
+                                    .onSuccess {
+                                        text = it
+                                        errorText = null
+                                    }
+                                    .onFailure { err ->
+                                        errorText = err.message ?: "Invalid JSON"
+                                    }
+                            }
+                        ) {
+                            Text("Format", fontSize = 12.5.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(enabled = !saving, onClick = onDismiss) {
+                            Text("Back", fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Button(
+                            enabled = !saving && text.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = OpenCodeAccent),
+                            onClick = { onSave(text) { err -> errorText = err } }
+                        ) {
+                            if (saving) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(if (saving) "Saving…" else "Save", fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteBlockConfirmDialog(
+    target: ConfigDeleteTarget,
+    deleting: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        icon = {
+            Icon(
+                Icons.Outlined.Delete,
+                contentDescription = null,
+                tint = DeleteDangerColor
+            )
+        },
+        title = {
+            Text(target.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        },
+        text = {
+            Text(
+                target.body,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = !deleting,
+                colors = ButtonDefaults.buttonColors(containerColor = DeleteDangerColor),
+                onClick = onConfirm
+            ) {
+                if (deleting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (deleting) "Deleting…" else "Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !deleting, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -284,6 +783,8 @@ private fun OpenCodeModelRow(
     badgeText: String? = null,
     privacyLevel: PrivacyLevel = PrivacyLevel.OFF,
     quotaWindows: List<QuotaWindowUi> = emptyList(),
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onTogglePin: () -> Unit,
     onPick: () -> Unit
 ) {
@@ -355,6 +856,23 @@ private fun OpenCodeModelRow(
                 if (m.supportsThinking) {
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(15.dp))
+                }
+                if (onEdit != null) {
+                    Spacer(Modifier.width(2.dp))
+                    CompactRowActionIcon(
+                        icon = Icons.Outlined.Edit,
+                        contentDescription = "Edit ${m.displayName} config",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                        onClick = onEdit
+                    )
+                }
+                if (onDelete != null) {
+                    CompactRowActionIcon(
+                        icon = Icons.Outlined.Delete,
+                        contentDescription = "Delete ${m.displayName}",
+                        tint = DeleteDangerColor,
+                        onClick = onDelete
+                    )
                 }
                 ModelPinButton(pinned = isPinned, accent = OpenCodeAccent, onToggle = onTogglePin)
                 if (isOn) {
