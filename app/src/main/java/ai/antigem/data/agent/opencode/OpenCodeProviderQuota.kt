@@ -72,6 +72,8 @@ data class OpenCodeProviderQuotaSnapshot(
 /** Fetches optional provider quota and USD balance snapshots for OpenCode providers. */
 object OpenCodeProviderQuota {
     const val GEMINI_WEB_PROVIDER_ID = "gemini-web"
+    const val CHATGPT_WEB_PROVIDER_ID = "chatgpt-web"
+    val WEB_QUOTA_PROVIDER_IDS = setOf(GEMINI_WEB_PROVIDER_ID, CHATGPT_WEB_PROVIDER_ID)
 
     data class EndpointConfig(val providerId: String, val quotaUrl: String, val apiKey: String?)
     data class ProviderEndpoint(val providerId: String, val baseUrl: String, val apiKey: String)
@@ -268,7 +270,7 @@ object OpenCodeProviderQuota {
         val v1Base = if (ep.baseUrl.endsWith("/v1")) ep.baseUrl else "${ep.baseUrl}/v1"
 
         return when {
-            ep.providerId == GEMINI_WEB_PROVIDER_ID -> {
+            ep.providerId in WEB_QUOTA_PROVIDER_IDS -> {
                 val url = if (refresh) "$v1Base/quota?refresh=1" else "$v1Base/quota"
                 getJson(url, ep.apiKey)?.let { parseQuotaResponse(ep.providerId, it) }
             }

@@ -1399,8 +1399,9 @@ class OpenCodeChatBackend(
         _selectedModelId.value = modelId
         _variant.value = rememberedVariant(modelId)
         if (rememberChoices) prefs.setModel(modelId)
-        if (providerOf(modelId) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID &&
-            _providerQuotas.value[OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID] == null
+        val pid = providerOf(modelId)
+        if (pid in OpenCodeProviderQuota.WEB_QUOTA_PROVIDER_IDS &&
+            _providerQuotas.value[pid] == null
         ) {
             refreshProviderQuotas(force = false)
         }
@@ -1835,7 +1836,7 @@ class OpenCodeChatBackend(
                 emitNow()
                 if (type == "session.execution.succeeded") titleIfMissing(sid)
                 onTurnFinished()
-                if (providerOf(_selectedModelId.value) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID) {
+                if (providerOf(_selectedModelId.value) in OpenCodeProviderQuota.WEB_QUOTA_PROVIDER_IDS) {
                     refreshProviderQuotas(force = false)
                 }
                 // the stored chat is the reference (ids, final texts, usage): reload it once the turn is over
@@ -1854,8 +1855,9 @@ class OpenCodeChatBackend(
                 _variant.value = d.o("model").str("variant")
                 // another model, another window: the chip reads its own limit again
                 refreshContextUsage()
-                if (providerOf(it) == OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID &&
-                    _providerQuotas.value[OpenCodeProviderQuota.GEMINI_WEB_PROVIDER_ID] == null
+                val pid = providerOf(it)
+                if (pid in OpenCodeProviderQuota.WEB_QUOTA_PROVIDER_IDS &&
+                    _providerQuotas.value[pid] == null
                 ) {
                     refreshProviderQuotas(force = false)
                 }
