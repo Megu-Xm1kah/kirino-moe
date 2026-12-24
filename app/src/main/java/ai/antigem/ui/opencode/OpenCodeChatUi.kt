@@ -68,6 +68,7 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.OpenCodeAccent
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -128,10 +129,13 @@ fun openCodeModeDescription(mode: String): String = when (mode) {
 
 /** Icon and color of an approval mode (chip and sheet). */
 @Composable
-fun openCodeModeColor(mode: String): androidx.compose.ui.graphics.Color = when (mode) {
-    OpenCodePreferences.MODE_AUTO -> ai.antigem.theme.AppColors.warning
-    OpenCodePreferences.MODE_DEFAULT -> ai.antigem.theme.AppColors.accentAlt
-    else -> OpenCodeAccent
+fun openCodeModeColor(mode: String): androidx.compose.ui.graphics.Color {
+    val windowColors = LocalWindowColors.current
+    return when (mode) {
+        OpenCodePreferences.MODE_AUTO -> windowColors.warning
+        OpenCodePreferences.MODE_DEFAULT -> windowColors.accentAlt
+        else -> OpenCodeAccent
+    }
 }
 
 fun openCodeModeIcon(mode: String): ImageVector = when (mode) {
@@ -156,6 +160,7 @@ private fun openCodeAgentDescription(a: ai.antigem.data.agent.opencode.OpenCodeA
 /** OpenCode chat controls above the input: agent (Build / Plan), approval mode, effort and thinking, and the retry / compaction notice. */
 @Composable
 fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
+    val windowColors = LocalWindowColors.current
     val agents by backend.agents.collectAsState()
     val agent by backend.agent.collectAsState()
     val mode by backend.permissionMode.collectAsState()
@@ -239,7 +244,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 ControlChip(
                     text = L.opencode.chatUi.contextPercent((usage.fraction * 100).toInt()),
                     icon = Icons.Outlined.DataUsage,
-                    color = usageColor(usage.fraction),
+                    color = usageColor(usage.fraction, windowColors),
                     onClick = { contextDialog = true }
                 )
             }
@@ -273,7 +278,7 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 ai.antigem.ui.claude.PickerOption(
                     title = a.name.replaceFirstChar { it.uppercase() },
                     description = openCodeAgentDescription(a),
-                    color = if (a.id == "plan") ai.antigem.theme.AppColors.accentTeal else OpenCodeAccent,
+                    color = if (a.id == "plan") windowColors.accentTeal else OpenCodeAccent,
                     selected = a.id == agent,
                     icon = openCodeAgentIcon(a.id),
                     onClick = { backend.selectAgent(a.id); agentSheet = false }

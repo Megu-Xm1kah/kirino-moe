@@ -1,7 +1,7 @@
 package ai.antigem.ui.settings
 
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.PageOverviewPillIcon
 import ai.antigem.ui.components.floatingSwitcherHandleIcon
 import ai.antigem.ui.components.mergedIntoRow
@@ -214,6 +214,7 @@ private fun ChoiceRow(
     selected: String,
     onSelect: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val current = options.firstOrNull { it.first == selected } ?: options.first()
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -241,10 +242,10 @@ private fun ChoiceRow(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { if (!isSelected) onSelect(id) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                    color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         1.dp,
-                        if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
                     )
                 ) {
                     Box(
@@ -255,7 +256,7 @@ private fun ChoiceRow(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                            color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
                     }
@@ -272,6 +273,7 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier.fillMaxWidth().toggleRowSemantics(checked, onCheckedChange),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -296,7 +298,7 @@ private fun SettingSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = ClaudeTerracotta
+                checkedTrackColor = windowColors.primary
             ),
             modifier = Modifier.mergedIntoRow()
         )
@@ -315,6 +317,7 @@ private fun PillSizeSlider(
     value: Float,
     onValueChange: (Float) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var dragValue by remember(value) { mutableFloatStateOf(value.coerceIn(MIN_PILL_SCALE, MAX_PILL_SCALE)) }
     // saved once the slider rests, not on every step of the drag
     LaunchedEffect(dragValue) {
@@ -336,7 +339,7 @@ private fun PillSizeSlider(
                 text = "${(dragValue * 100).roundToInt()}%",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClaudeTerracotta
+                color = windowColors.primary
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -359,7 +362,7 @@ private fun PillSizeSlider(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp * dragValue)
                         )
                     }
@@ -372,8 +375,8 @@ private fun PillSizeSlider(
                 valueRange = MIN_PILL_SCALE..MAX_PILL_SCALE,
                 steps = 15,
                 colors = SliderDefaults.colors(
-                    thumbColor = ClaudeTerracotta,
-                    activeTrackColor = ClaudeTerracotta
+                    thumbColor = windowColors.primary,
+                    activeTrackColor = windowColors.primary
                 ),
                 modifier = Modifier.weight(1f)
             )

@@ -502,6 +502,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ChatTails.init(application)
         // chats an orchestrator marked read-only: the viewer bar reads it, chat_mcp writes it
         ai.antigem.data.chat.ChatReadOnly.init(application)
+        // per-chat and per-project theme overrides, loaded before any settings UI can write them
+        ai.antigem.theme.ThemeOverrides.init(application)
         // empty chats chat_new started: kept in the sidebar across restarts until their session is listed
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         // an opened card whose output came cut (a preview, an Antigravity step without its detail): the open chat's
@@ -1311,6 +1313,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** A chat id moved (a backend adopted its real session id): the stores keyed by id follow it. */
     private fun onChatRemapped(event: ai.antigem.data.agent.ChatRegistryEvent.Remapped) {
+        ai.antigem.theme.ThemeOverrides.remapChat(event.oldId, event.newId)
         val handle = event.handle ?: return
         if (handle.host != ai.antigem.data.agent.ChatHost.BOX) return
         when (handle.agent) {
@@ -1348,6 +1351,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ai.antigem.data.preferences.SummonedChatLinks.forget(id)
         // a read-only mark goes with the chat it was put on
         ai.antigem.data.chat.ChatReadOnly.forget(id)
+        // a theme override keyed by this chat goes with it too
+        ai.antigem.theme.ThemeOverrides.forgetChat(id)
         // an empty chat chat_new started goes too, so it never comes back in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.remove(id)
     }

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -113,6 +114,7 @@ enum class DshSettingsPage(private val titleText: () -> String, private val subt
 /** Settings → DeepSeek Harness: one row per page, each with its current state. */
 @Composable
 fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSettingsPage) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val state by backend.state.collectAsState()
     val status by backend.status.collectAsState()
     val config by backend.settings.config.collectAsState()
@@ -148,7 +150,7 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
                     row(DshSettingsPage.SERVER, Icons.Outlined.Dns, serverValue,
                         if (ready) DshAccent else MaterialTheme.colorScheme.error),
                     row(DshSettingsPage.PROVIDERS, Icons.Outlined.Cloud, if (keys > 0) "$keys set up" else L.dsh.settings.noKeyYet,
-                        if (keys > 0) null else ai.antigem.theme.AppColors.warning)
+                        if (keys > 0) null else windowColors.warning)
                 )
             ),
             SettingsSectionSpec(
@@ -159,7 +161,7 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
                     row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
                     row(DshSettingsPage.BROWSER, Icons.Outlined.Language, if (c?.web == true) L.dsh.settings.on else L.common.off),
                     row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, ai.antigem.ui.dsh.dshApprovalLabel(approvals.default),
-                        if (approvals.default == ai.antigem.data.agent.dsh.DshApprovals.FULL) ai.antigem.theme.AppColors.warning else null)
+                        if (approvals.default == ai.antigem.data.agent.dsh.DshApprovals.FULL) windowColors.warning else null)
                 )
             )
         )
@@ -199,6 +201,7 @@ private fun Muted(text: String, modifier: Modifier = Modifier) =
  */
 @Composable
 private fun RemoteDshCard(backend: DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val prefs = backend.prefs
     val registry = remember { BoxRegistry.of(context) }
@@ -598,7 +601,7 @@ private fun DshServerPage(backend: DshChatBackend) {
             }
             if (st != null && st.installed && st.update_available) {
                 Spacer(Modifier.height(6.dp))
-                Text(L.dsh.settings.theAppsTestedVersionIsPinned(st.pinned_version), fontSize = 12.5.sp, color = ai.antigem.theme.AppColors.warning)
+                Text(L.dsh.settings.theAppsTestedVersionIsPinned(st.pinned_version), fontSize = 12.5.sp, color = windowColors.warning)
             }
             if (st != null && !st.installed) {
                 Spacer(Modifier.height(8.dp))

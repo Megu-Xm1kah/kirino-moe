@@ -53,6 +53,7 @@ internal fun AboutSubScreen(
     cardBorder: BorderStroke,
     onOpenChangelog: () -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -153,7 +154,7 @@ internal fun AboutSubScreen(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                val variantColor = QuotaGreen
+                val variantColor = windowColors.success
                 Surface(
                     onClick = { onVersionTap() },
                     // 48dp to tap (the chip itself stays small)
@@ -216,7 +217,7 @@ internal fun AboutSubScreen(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        color = if (bv == null || bridgeMatches) MaterialTheme.colorScheme.onSurface else ai.antigem.theme.AppColors.warning
+                        color = if (bv == null || bridgeMatches) MaterialTheme.colorScheme.onSurface else windowColors.warning
                     )
                 }
 
@@ -334,7 +335,7 @@ internal fun AboutSubScreen(
                         Icon(
                             imageVector = Icons.Outlined.SystemUpdateAlt,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -356,8 +357,8 @@ internal fun AboutSubScreen(
                 if (updateCheckResultText != null) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isUpdateCheckError) ai.antigem.theme.AppColors.danger.copy(alpha = 0.12f) else QuotaGreen.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, if (isUpdateCheckError) ai.antigem.theme.AppColors.danger.copy(alpha = 0.3f) else QuotaGreen.copy(alpha = 0.3f)),
+                        color = if (isUpdateCheckError) windowColors.danger.copy(alpha = 0.12f) else windowColors.success.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, if (isUpdateCheckError) windowColors.danger.copy(alpha = 0.3f) else windowColors.success.copy(alpha = 0.3f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -368,13 +369,13 @@ internal fun AboutSubScreen(
                             Icon(
                                 imageVector = if (isUpdateCheckError) Icons.Default.Warning else Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = if (isUpdateCheckError) ai.antigem.theme.AppColors.danger else QuotaGreen,
+                                tint = if (isUpdateCheckError) windowColors.danger else windowColors.success,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = updateCheckResultText!!,
                                 fontSize = 12.sp,
-                                color = if (isUpdateCheckError) ai.antigem.theme.AppColors.danger else QuotaGreen
+                                color = if (isUpdateCheckError) windowColors.danger else windowColors.success
                             )
                         }
                     }
@@ -411,7 +412,7 @@ internal fun AboutSubScreen(
                     enabled = !isCheckingUpdate,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     if (isCheckingUpdate) {
                         CircularProgressIndicator(
@@ -458,7 +459,7 @@ internal fun AboutSubScreen(
                         Icon(
                             imageVector = Icons.Outlined.FolderZip,
                             contentDescription = null,
-                            tint = ai.antigem.theme.AppColors.accentTeal,
+                            tint = windowColors.accentTeal,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -470,13 +471,13 @@ internal fun AboutSubScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(4.dp),
-                        color = if (bridgeExists) QuotaGreen.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f)
+                        color = if (bridgeExists) windowColors.success.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = if (bridgeExists) "IN DOWNLOADS" else "NOT EXPORTED",
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (bridgeExists) QuotaGreen else Color.Gray,
+                            color = if (bridgeExists) windowColors.success else Color.Gray,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -510,7 +511,7 @@ internal fun AboutSubScreen(
                                 text = L.settings.dialog.sizeSizekbKbModifiedDatestr(sizeKb, dateStr),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = QuotaGreen
+                                color = windowColors.success
                             )
                         }
                     }
@@ -539,7 +540,7 @@ internal fun AboutSubScreen(
                         enabled = !isExportingBridge,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.accentTeal)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.accentTeal)
                     ) {
                         if (isExportingBridge) {
                             CircularProgressIndicator(
@@ -572,16 +573,16 @@ internal fun AboutSubScreen(
                             },
                             modifier = Modifier.weight(0.7f),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.5f))
+                            border = BorderStroke(1.dp, windowColors.accentTeal.copy(alpha = 0.5f))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.OpenInNew,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.accentTeal,
+                                tint = windowColors.accentTeal,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(L.settings.dialog.viewFile, fontSize = 12.5.sp, color = ai.antigem.theme.AppColors.accentTeal)
+                            Text(L.settings.dialog.viewFile, fontSize = 12.5.sp, color = windowColors.accentTeal)
                         }
                     }
                 }

@@ -2,6 +2,9 @@ package ai.antigem.data.agent.codex
 
 import android.app.Application
 import android.util.Log
+import ai.antigem.companion.chat.companionApprovalResult
+import ai.antigem.companion.chat.companionQuestionResult
+import ai.antigem.companion.chat.isExactOwnedRequest
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.CloudBoxScope
@@ -87,6 +90,15 @@ data class CodexContextReading(val input: Long, val cached: Long, val output: Lo
 /** A sign-in in progress: open [url] (and type [code], for a device code sign-in). */
 data class CodexLogin(val loginId: String, val url: String, val code: String?)
 
+/**
+ * Isolated companion settings for a dedicated Codex backend: an exact model id and a fixed permission mode.
+ * The backend keeps its own choices in memory and never writes the shared CodexPreferences or global chat stores.
+ */
+data class CodexIsolation(
+    val modelId: String,
+    val permissionMode: String
+)
+
 /** A request Codex is waiting on: an approval or a question (answered through the bridge by [key]). */
 data class CodexPending(
     val key: String,
@@ -124,8 +136,13 @@ class CodexChatBackend(
      */
     private val onRemoteChatCreated: ((String, String?) -> Unit)? = null,
     /** Remote (Box) backend only: told a thread id once its deletion on the Box succeeded (drops the Box pin). */
-    private val onRemoteChatDeleted: ((String) -> Unit)? = null
+    private val onRemoteChatDeleted: ((String) -> Unit)? = null,
+    /** Companion isolation: exact model and fixed permission mode, no shared CodexPreferences writes. */
+    private val isolation: CodexIsolation? = null
 ) : AgentChatBackend {
+
+    private val isolatedModelId: String? get() = isolation?.modelId?.trim()?.takeIf { it.isNotEmpty() }
+    private val isIsolated: Boolean get() = isolation != null
 
     override val kind = AgentKind.CODEX
 
@@ -199,28 +216,35 @@ class CodexChatBackend(
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
-    private val _selectedModelId = MutableStateFlow(prefs.model.value)
+    private val _selectedModelId = MutableStateFlow(isolatedModelId ?: prefs.model.value)
     override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
     private val _efforts = MutableStateFlow<List<String>>(emptyList())
     /** Reasoning efforts the selected model supports. */
     val efforts: StateFlow<List<String>> = _efforts.asStateFlow()
-    private val _effort = MutableStateFlow(prefs.effort.value)
+    private val _effort = MutableStateFlow(if (isIsolated) "" else prefs.effort.value)
     /** Reasoning effort of the chat on screen. */
     val effort: StateFlow<String> = _effort.asStateFlow()
-    override val permissionMode: StateFlow<String> = prefs.permissionMode
+    private val isolatedPermissionMode = isolation?.let { MutableStateFlow(it.permissionMode) }
+    override val permissionMode: StateFlow<String> = isolatedPermissionMode ?: prefs.permissionMode
 
     private val _pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */
     val pendingApprovals: StateFlow<List<CodexPending>> = _pendingApprovals.asStateFlow()
 
+    private val _pendingQuestions = MutableStateFlow<List<CodexPending>>(emptyList())
+    /** Pending user-input requests of the chat on screen (the Codex question cards). */
+    val pendingQuestions: StateFlow<List<CodexPending>> = _pendingQuestions.asStateFlow()
+
+    private val _activeTurnId = MutableStateFlow<String?>(null)
+    /** The running turn's id of the chat on screen, or null when no turn is running. */
+    val activeTurnId: StateFlow<String?> = _activeTurnId.asStateFlow()
+
     /**
-     * The chat on screen as one state: a pending request wins, then the running turn. [pendingApprovals] leaves
-     * questions out (they are shown in the chat and the turn stays active), so a question mostly reads as STREAMING;
-     * the `isQuestion` check only covers a backend that publishes them.
+     * The chat on screen as one state: a pending request wins, then the running turn.
      */
     override val activity: StateFlow<ChatActivity> =
-        combine(_isStreaming, _pendingApprovals) { streaming, pending ->
-            ChatActivity.of(streaming, approval = pending.any { !it.isQuestion }, question = pending.any { it.isQuestion })
+        combine(_isStreaming, _pendingApprovals, _pendingQuestions) { streaming, approvals, questions ->
+            ChatActivity.of(streaming, approval = approvals.isNotEmpty(), question = questions.isNotEmpty())
         }.stateIn(backendScope, SharingStarted.Eagerly, ChatActivity.IDLE)
 
     private val _queuedMessages = MutableStateFlow<List<QueuedMessage>>(emptyList())
@@ -270,7 +294,7 @@ class CodexChatBackend(
     private val sentTo = HashSet<String>()
     /** The chat's history is loading: nothing half loaded goes on screen meanwhile. */
     private var loadingHistory = false
-    private var attachedId: String? = null
+    @Volatile private var attachedId: String? = null
     /** The box and attachment generation the open Box chat belongs to: a late answer from another box is dropped. */
     private val boxScope = CloudBoxScopeTracker {
         CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
@@ -364,6 +388,12 @@ class CodexChatBackend(
     private val running = HashSet<String>()
     private val localConversations = LinkedHashMap<String, Conversation>()
     private val pendingAll = LinkedHashMap<String, CodexPending>()
+    /** Snapshot of [pendingAll] and the running turn, published for exact companion dispatch checks. */
+    @Volatile private var pendingSnapshot: List<CodexPending> = emptyList()
+    @Volatile private var activeTurnSnapshot: String? = null
+    private val pendingDispatchLock = Any()
+    /** Requests already accepted for dispatch but not yet removed from [pendingAll]. */
+    private val claimedPending = HashMap<String, CodexPending>()
     private var lastServerList: List<Conversation> = emptyList()
     private val deleteGeneration = java.util.concurrent.atomic.AtomicLong(0)
     /** The chats each conversation spawned: thread/list returns them only when the call names their parent. */
@@ -442,6 +472,7 @@ class CodexChatBackend(
         _isStreaming.value = false
         _isLoadingConversation.value = false
         _pendingApprovals.value = emptyList()
+        _pendingQuestions.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
         backendScope.launch(worker) {
@@ -739,7 +770,7 @@ class CodexChatBackend(
             return
         }
         val cur = _selectedModelId.value
-        if (cur.isBlank() || list.none { it.id == cur }) {
+        if (isolation == null && (cur.isBlank() || list.none { it.id == cur })) {
             val conv = store.currentConversation.value
             if (conv?.agent != AgentKind.CODEX || conv.id !in createdSnapshot()) {
                 _selectedModelId.value = prefs.model.value.takeIf { p -> list.any { it.id == p } }
@@ -822,7 +853,11 @@ class CodexChatBackend(
         val list = modelEfforts[model].orEmpty()
         _efforts.value = list
         if (list.isNotEmpty() && _effort.value !in list) {
-            _effort.value = prefs.effort.value.takeIf { it in list } ?: modelDefaultEffort[model]?.takeIf { it.isNotBlank() } ?: list.first()
+            _effort.value = if (isIsolated) {
+                modelDefaultEffort[model]?.takeIf { it.isNotBlank() } ?: list.first()
+            } else {
+                prefs.effort.value.takeIf { it in list } ?: modelDefaultEffort[model]?.takeIf { it.isNotBlank() } ?: list.first()
+            }
         }
     }
 
@@ -898,7 +933,7 @@ class CodexChatBackend(
 
     private fun conversationOf(t: JsonObject?, archived: Boolean): Conversation? {
         val id = t.str("id") ?: return null
-        ai.antigem.data.agent.HiddenChats.recognizeCodexThread(id, t.str("preview"))
+        if (!isIsolated) ai.antigem.data.agent.HiddenChats.recognizeCodexThread(id, t.str("preview"))
         val cwd = t.str("cwd").orEmpty()
         // the preview is the first message as sent: its hidden blocks (even cut off) never become the title
         val title = t.str("name")?.let { ai.antigem.data.remote.PromptExpansion.cleanTitle(it) }?.takeIf { it.isNotBlank() }
@@ -929,9 +964,10 @@ class CodexChatBackend(
 
     override fun startNewChat() {
         val id = "codex-new-" + UUID.randomUUID()
-        _selectedModelId.value = prefs.model.value.takeIf { p -> _availableModels.value.any { it.id == p } }
-            ?: _availableModels.value.firstOrNull { it.isDefault }?.id ?: _selectedModelId.value
-        _effort.value = customDefaultEffort(_selectedModelId.value) ?: prefs.effort.value
+        _selectedModelId.value = isolatedModelId
+            ?: prefs.model.value.takeIf { p -> _availableModels.value.any { it.id == p } }
+                ?: _availableModels.value.firstOrNull { it.isDefault }?.id ?: _selectedModelId.value
+        _effort.value = if (isIsolated) "" else customDefaultEffort(_selectedModelId.value) ?: prefs.effort.value
         syncEfforts()
         store.currentConversation.value = Conversation(
             id = id, title = "New Chat", modelId = _selectedModelId.value, sessionId = id,
@@ -943,6 +979,7 @@ class CodexChatBackend(
         _isLoadingConversation.value = false
         _isStreaming.value = false
         _pendingApprovals.value = emptyList()
+        _pendingQuestions.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
         backendScope.launch(worker) {
@@ -959,13 +996,13 @@ class CodexChatBackend(
     }
 
     override fun selectConversation(id: String) {
-        if (!id.startsWith("codex-new-")) onRemoteChatCreated?.invoke(id, null)
+        if (!isIsolated && !id.startsWith("codex-new-")) onRemoteChatCreated?.invoke(id, null)
         val conv = _conversations.value.find { it.id == id }
             ?: Conversation(id = id, title = L.agent.codexChatBackend.codexChat, sessionId = id, agent = AgentKind.CODEX)
         store.currentConversation.value = conv
         if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
         // the mode saved for this thread (chat_mode off-screen, or Codex's own app): it applies to its next turn
-        _planMode.value = prefs.planModeOf(id) ?: false
+        _planMode.value = if (isIsolated) false else prefs.planModeOf(id) ?: false
         wantedId = id
         // opened again: its newest turns only, as on a first open
         charsWanted.remove(id)
@@ -973,6 +1010,7 @@ class CodexChatBackend(
         _conversationError.value = null
         _isLoadingConversation.value = true
         _pendingApprovals.value = emptyList()
+        _pendingQuestions.value = emptyList()
         _queuedMessages.value = emptyList()
         _notice.value = null
         _messages.value = snapshotKey(hostKey(), id)?.let { CloudSnapshotCache.get(it)?.messages }.orEmpty()
@@ -1087,6 +1125,7 @@ class CodexChatBackend(
         if (content.isBlank() && atts.isEmpty()) return
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.CODEX) return
+        if (!isolatedSendAllowed()) return
         // commands are read without the app's hidden notes (its global context goes in front of messages)
         if (atts.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return
         if (!available()) return
@@ -1099,10 +1138,21 @@ class CodexChatBackend(
         if (content.isBlank() && attachments.isEmpty()) return false
         val conv = store.currentConversation.value ?: return false
         if (conv.agent != AgentKind.CODEX) return false
+        if (!isolatedSendAllowed()) return false
         // a command was run instead of a message: that is still an accepted send
         if (attachments.isEmpty() && runCommand(conv, ai.antigem.data.remote.PromptExpansion.collapse(content).trim())) return true
         if (!available()) return false
         send(content, attachments, conv)
+        return true
+    }
+
+    /** Companion isolation: never send on a substituted or unlisted model. */
+    private fun isolatedSendAllowed(): Boolean {
+        val fixed = isolatedModelId ?: return true
+        if (_selectedModelId.value != fixed || availableModels.value.none { it.id == fixed }) {
+            _conversationError.value = "The requested Codex model is unavailable."
+            return false
+        }
         return true
     }
 
@@ -1125,6 +1175,11 @@ class CodexChatBackend(
         store.currentConversation.value = updated
         _conversationError.value = null
         val clientId = "agm_" + UUID.randomUUID()
+        val isolatedModel = isolatedModelId
+        if (isolatedModel != null && updated.modelId != isolatedModel) {
+            _conversationError.value = "The requested Codex model is unavailable."
+            return
+        }
         // the chat can be switched while the server answers: this turn keeps the mode, model and effort it started with
         val turnModel = _selectedModelId.value
         val turnEffort = _effort.value
@@ -1194,7 +1249,7 @@ class CodexChatBackend(
             if (isNew) {
                 localConversations[conv.id] = updated
                 publishConversations()
-                val mode = prefs.permissionMode.value
+                val mode = permissionMode.value
                 val r = client.rpc("thread/start", buildJsonObject {
                     workspacePath(updated)?.let { put("cwd", it) }
                     turnModel.takeIf { it.isNotBlank() }?.let { put("model", it) }
@@ -1218,9 +1273,10 @@ class CodexChatBackend(
             turnModel.takeIf { it.isNotBlank() }?.let { transcript.model = it }
             // project checkpoint (when on): the files right before Codex gets the message
             val checkpoint = ai.antigem.data.checkpoint.ProjectCheckpoints.beforeTurn(AgentKind.CODEX, threadId, updated.workspaceUri, clientId, text)
-            val mode = prefs.permissionMode.value
+            val mode = permissionMode.value
             // a Teams member's thread: its own MCP server again (lost when the app-server restarted since thread/start)
-            if (!isNew) (teamSetup ?: ai.antigem.data.agent.AgentTeamLinks.codex?.invoke(threadId))?.let { ts ->
+            val setup = teamSetup ?: if (isIsolated) null else ai.antigem.data.agent.AgentTeamLinks.codex?.invoke(threadId)
+            if (!isNew) setup?.let { ts ->
                 client.rpc("thread/resume", buildJsonObject { put("threadId", threadId); put("config", ts.config) })
                     .onFailure { Log.w(TAG, "team thread/resume: ${it.message}") }
             }
@@ -1266,6 +1322,7 @@ class CodexChatBackend(
         } else if (client.remote) {
             boxScope.attach()
         } else null
+        publishPendingState()
     }
 
     /** Keeps [state] for chat [threadId], bounded (the oldest chat's state goes first). */
@@ -1279,20 +1336,24 @@ class CodexChatBackend(
     /** A new chat got its thread id: the app's temporary id is replaced everywhere (on [worker]). */
     private fun remap(tempId: String, threadId: String, planMode: Boolean) {
         synchronized(created) { created.add(threadId) }
-        onRemoteChatCreated?.invoke(threadId, tempId)
+        if (!isIsolated) onRemoteChatCreated?.invoke(threadId, tempId)
         val local = localConversations.remove(tempId)
         if (attachedId == tempId) {
             attachedId = threadId
             transcript.threadId = threadId
         }
         if (wantedId == tempId) wantedId = threadId
-        // plan mode picked before the first message had only the temporary id: save it under the thread's
-        if (planMode) prefs.setPlanModeOf(threadId, true)
         turnStartedAt.remove(tempId)?.let { turnStartedAt[threadId] = it }
         questionStates.remove(tempId)?.let { saveQuestionState(threadId, it) }
         val cur = store.currentConversation.value
         if (cur?.id == tempId) store.currentConversation.value = cur.copy(id = threadId, sessionId = threadId)
         localConversations[threadId] = (local ?: cur ?: Conversation(id = threadId, agent = AgentKind.CODEX)).copy(id = threadId, sessionId = threadId)
+        if (isIsolated) {
+            publishConversations()
+            return
+        }
+        // plan mode picked before the first message had only the temporary id: save it under the thread's
+        if (planMode) prefs.setPlanModeOf(threadId, true)
         // the app's context went with the first message, which the temporary id was marked for
         val gc = ai.antigem.data.context.GlobalContext
         if (gc.firstMessageBody() != null) {
@@ -1307,6 +1368,8 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the temporary id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(tempId, threadId)
+        // the chat's theme override follows it to the permanent thread id
+        ai.antigem.theme.ThemeOverrides.remapChat(tempId, threadId)
         ai.antigem.data.chat.ChatMcp.remapId(tempId, threadId)
         publishConversations()
     }
@@ -1315,19 +1378,21 @@ class CodexChatBackend(
     private fun rekey(oldId: String, newId: String, planMode: Boolean) {
         synchronized(created) { created.add(newId) }
         // the Box pin moves to the new thread id before any conversation state below changes
-        onRemoteChatCreated?.invoke(newId, oldId)
+        if (!isIsolated) onRemoteChatCreated?.invoke(newId, oldId)
         if (attachedId == oldId) {
             attachedId = newId
             transcript.threadId = newId
         }
         if (wantedId == oldId) wantedId = newId
-        // the saved mode moves with the thread; the old id is never used again
-        val savedMode = prefs.planModeOf(oldId)
-        if (savedMode != null) {
-            prefs.setPlanModeOf(newId, savedMode)
-            prefs.clearPlanModeOf(oldId)
-        } else if (planMode) {
-            prefs.setPlanModeOf(newId, true)
+        if (!isIsolated) {
+            // the saved mode moves with the thread; the old id is never used again
+            val savedMode = prefs.planModeOf(oldId)
+            if (savedMode != null) {
+                prefs.setPlanModeOf(newId, savedMode)
+                prefs.clearPlanModeOf(oldId)
+            } else if (planMode) {
+                prefs.setPlanModeOf(newId, true)
+            }
         }
         shadows.remove(oldId)?.let { shadows[newId] = it }
         if (sentTo.remove(oldId)) sentTo.add(newId)
@@ -1341,6 +1406,10 @@ class CodexChatBackend(
         localConversations.remove(oldId)
         conv?.let { localConversations[newId] = it.copy(id = newId, sessionId = newId, archived = false) }
         lastServerList = lastServerList.filter { it.id != oldId }
+        if (isIsolated) {
+            publishConversations()
+            return
+        }
         // the copy has the whole history, the app's context included
         val gc = ai.antigem.data.context.GlobalContext
         gc.markSent(newId, gc.fingerprint())
@@ -1351,6 +1420,8 @@ class CodexChatBackend(
         // an empty chat's persisted draft follows too, so the old id leaves no ghost in the sidebar
         ai.antigem.data.chat.PendingChatDrafts.init(application)
         ai.antigem.data.chat.PendingChatDrafts.remap(oldId, newId)
+        // the chat's theme override follows it to the new thread id
+        ai.antigem.theme.ThemeOverrides.remapChat(oldId, newId)
         ai.antigem.data.chat.ChatMcp.remapId(oldId, newId)
         publishConversations()
     }
@@ -1411,7 +1482,7 @@ class CodexChatBackend(
                     return@launch
                 }
             }
-            prefs.clearPlanModeOf(id)
+            if (!isIsolated) prefs.clearPlanModeOf(id)
             backendScope.launch(worker) {
                 deleteGeneration.incrementAndGet()
                 localConversations.remove(id)
@@ -1484,6 +1555,7 @@ class CodexChatBackend(
     // ------------------------------------------------------------------ chat controls
 
     override fun selectModel(modelId: String) {
+        if (isIsolated && modelId != isolatedModelId) return
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX }
         // the chat's thread runs on [from]: a model of another provider moves the chat (a copy of it) when the next
         // message is sent, which sends its whole history to the new provider. Asked first, like Claude Code's switch.
@@ -1498,12 +1570,13 @@ class CodexChatBackend(
     private fun applyModel(modelId: String) {
         val previous = _selectedModelId.value
         _selectedModelId.value = modelId
-        if (rememberChoices) prefs.setModel(modelId)
+        if (rememberChoices && !isIsolated) prefs.setModel(modelId)
         // a custom provider's model starts on the default effort set for it on its provider page; back on Codex's own
         // models, the effort picked for those comes back
         when {
             customDefaultEffort(modelId) != null -> _effort.value = customDefaultEffort(modelId)!!
-            codexProviderOf(previous).isNotEmpty() && codexProviderOf(modelId).isEmpty() -> _effort.value = prefs.effort.value
+            codexProviderOf(previous).isNotEmpty() && codexProviderOf(modelId).isEmpty() ->
+                _effort.value = if (isIsolated) "" else prefs.effort.value
         }
         syncEfforts()
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX } ?: return
@@ -1537,7 +1610,7 @@ class CodexChatBackend(
 
     override fun selectEffort(effort: String) {
         _effort.value = effort
-        if (rememberChoices) prefs.setEffort(effort)
+        if (rememberChoices && !isIsolated) prefs.setEffort(effort)
     }
 
     /** Reasoning efforts [modelId] supports (empty until the models are loaded). */
@@ -1549,8 +1622,10 @@ class CodexChatBackend(
     /** Plan mode on / off for the chat's next messages; saved for the thread, so an idle chat keeps it too. */
     override fun setPlanMode(on: Boolean) {
         _planMode.value = on
-        store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
-            ?.let { prefs.setPlanModeOf(it, on) }
+        if (!isIsolated) {
+            store.currentConversation.value?.id?.takeIf { it.isNotBlank() && !it.startsWith("codex-new-") }
+                ?.let { prefs.setPlanModeOf(it, on) }
+        }
     }
 
     /** `collaborationMode` of a turn (plan or default) with its captured settings; null when the model is blank. */
@@ -1567,7 +1642,9 @@ class CodexChatBackend(
     }
 
     /** Applies to the chat's next message (every turn carries the mode) and to new chats. */
-    override fun setPermissionMode(mode: String) = prefs.setPermissionMode(mode)
+    override fun setPermissionMode(mode: String) {
+        if (!isIsolated) prefs.setPermissionMode(mode)
+    }
 
     // ------------------------------------------------------------------ commands, skills
 
@@ -1682,7 +1759,7 @@ class CodexChatBackend(
 
     /** Creates the thread of the fresh chat [conv] now (on [worker]); its id, or null after a toast. */
     private suspend fun createThread(conv: Conversation): String? {
-        val mode = prefs.permissionMode.value
+        val mode = permissionMode.value
         // the chat may be switched while the server answers: keep this thread's mode, read now
         val planMode = _planMode.value
         val r = client.rpc("thread/start", buildJsonObject {
@@ -1892,6 +1969,109 @@ class CodexChatBackend(
         return r.isSuccess
     }
 
+    /**
+     * Dispatches an explicit one-time allow or deny for an exact pending approval of [ownerThreadId]'s running turn.
+     *
+     * Returns true only when the request was accepted for dispatch; the request is rechecked against the live
+     * pending map on the worker right before replying. Stale, duplicate, foreign, unsupported or detached requests
+     * are refused. Only a one-time allow or deny is ever sent (never a session/global grant).
+     */
+    fun decidePendingApproval(
+        request: CodexPending,
+        allow: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.isQuestion) return false
+        val result = companionApprovalResult(request, allow) ?: return false
+        if (request.threadId != ownerThreadId || request.turnId != ownerTurnId) return false
+        if (!claimPending(request, expectedQuestion = false, ownerThreadId, ownerTurnId)) return false
+        backendScope.launch(worker) {
+            try {
+                if (!isLiveOwnedRequest(request, expectedQuestion = false, ownerThreadId, ownerTurnId)) return@launch
+                answer(request, result)
+            } finally {
+                releasePendingClaim(request)
+                publishPendingState()
+            }
+        }
+        return true
+    }
+
+    /**
+     * Dispatches the native answer (or the explicit skip when [answers] is null) for an exact pending question of
+     * [ownerThreadId]'s running turn.
+     *
+     * Returns true only when the request was accepted for dispatch; the exact live request is rechecked on the
+     * worker before replying. Stale, duplicate, foreign, unsupported or detached requests are refused.
+     */
+    fun answerPendingQuestion(
+        request: CodexPending,
+        answers: Map<String, List<String>>?,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (!request.isQuestion) return false
+        val result = companionQuestionResult(request, answers) ?: return false
+        if (request.threadId != ownerThreadId || request.turnId != ownerTurnId) return false
+        if (!claimPending(request, expectedQuestion = true, ownerThreadId, ownerTurnId)) return false
+        backendScope.launch(worker) {
+            try {
+                if (!isLiveOwnedRequest(request, expectedQuestion = true, ownerThreadId, ownerTurnId)) return@launch
+                answer(request, result)
+            } finally {
+                releasePendingClaim(request)
+                publishPendingState()
+            }
+        }
+        return true
+    }
+
+    private fun claimPending(
+        request: CodexPending,
+        expectedQuestion: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.key.isBlank()) return false
+        if (request.isQuestion != expectedQuestion) return false
+        if (ownerThreadId.isBlank() || ownerTurnId.isNullOrBlank()) return false
+        if (!backendScope.isActive) return false
+        if (attachedId != ownerThreadId) return false
+        synchronized(pendingDispatchLock) {
+            if (claimedPending.containsKey(request.key)) return false
+            if (activeTurnSnapshot != ownerTurnId) return false
+            val live = pendingSnapshot.firstOrNull { it.key == request.key }
+            if (!isExactOwnedRequest(request, live, ownerThreadId, ownerTurnId)) return false
+            claimedPending[request.key] = request
+            return true
+        }
+    }
+
+    private fun isLiveOwnedRequest(
+        request: CodexPending,
+        expectedQuestion: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.isQuestion != expectedQuestion) return false
+        if (attachedId != ownerThreadId || transcript.threadId != ownerThreadId) return false
+        if (ownerTurnId.isNullOrBlank() || transcript.activeTurnId != ownerTurnId) return false
+        return isExactOwnedRequest(request, pendingAll[request.key], ownerThreadId, ownerTurnId)
+    }
+
+    private fun releasePendingClaim(request: CodexPending) {
+        synchronized(pendingDispatchLock) {
+            if (claimedPending[request.key] == request) claimedPending.remove(request.key)
+        }
+    }
+
+    private fun publishPendingState() {
+        pendingSnapshot = pendingAll.values.toList()
+        activeTurnSnapshot = transcript.activeTurnId
+        _activeTurnId.value = transcript.activeTurnId
+    }
+
     override fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
     override fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
 
@@ -2061,7 +2241,7 @@ class CodexChatBackend(
                         return
                     }
                     pendingAll[key] = p
-                    if (p.threadId == attachedId) emitNow()
+                    if (p.threadId == attachedId) emitNow() else publishPendingState()
                 } else {
                     handleNotification(method, params, key)
                 }
@@ -2085,7 +2265,9 @@ class CodexChatBackend(
             return
         }
         when (method) {
-            "serverRequest/resolved" -> if (key != null && pendingAll.remove(key) != null && tid == attachedId) emitNow()
+            "serverRequest/resolved" -> if (key != null && pendingAll.remove(key) != null) {
+                if (tid == attachedId) emitNow() else publishPendingState()
+            }
             "thread/status/changed" -> if (tid != null) {
                 val active = p.o("status").str("type") == "active"
                 if (if (active) running.add(tid) else running.remove(tid)) publishConversations()
@@ -2148,7 +2330,14 @@ class CodexChatBackend(
                     fields.firstOrNull()?.let { _toasts.tryEmit(it) }
                 }
             }
-            "model/rerouted" -> if (tid == attachedId) _toasts.tryEmit("Codex switched from ${p.str("fromModel")} to ${p.str("toModel")}")
+            "model/rerouted" -> if (tid == attachedId) {
+                if (isIsolated) {
+                    _conversationError.value = "The requested Codex model is unavailable."
+                    stopStreaming()
+                } else {
+                    _toasts.tryEmit("Codex switched from ${p.str("fromModel")} to ${p.str("toModel")}")
+                }
+            }
         }
         if (tid != null && tid != attachedId) {
             // a reply running in a chat that is not on screen: keep its live copy current
@@ -2202,6 +2391,7 @@ class CodexChatBackend(
      * history: only the title instructions and the first message (plus the tool text every Codex thread carries).
      */
     private fun requestTitleOnce(threadId: String) {
+        if (isIsolated) return
         if (threadId !in createdSnapshot() || customTitles.containsKey(threadId)) return
         val prompts = transcript.prompts()
         if (prompts.size != 1 || !titleAsked.add(threadId)) return
@@ -2318,6 +2508,7 @@ class CodexChatBackend(
     }
 
     private fun emitNow() {
+        publishPendingState()
         val id = attachedId ?: return
         val scope = attachedScope
         // a late answer from another box (or an older attachment) never reaches the cache or the UI
@@ -2338,6 +2529,7 @@ class CodexChatBackend(
         // stale-while-revalidate: a Box chat opened again draws this at once (an empty answer drops it)
         scope?.let { CloudSnapshotCache.putAuthoritative(CloudSnapshotCache.key(it.boxKey, "codex", id), list) }
         _pendingApprovals.value = mine.filter { !it.isQuestion }
+        _pendingQuestions.value = mine.filter { it.isQuestion }
         _isStreaming.value = transcript.isTurnActive
         _lastPlan.value = if (transcript.isTurnActive) null else transcript.lastPlan
     }

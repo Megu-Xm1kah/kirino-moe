@@ -8,8 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -17,7 +15,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -30,6 +30,10 @@ import ai.antigem.ui.ide.IdeScreen
 import ai.antigem.ui.components.pageSnapshotSource
 import ai.antigem.ui.components.hiddenWhileOffscreen
 import ai.antigem.i18n.L
+import ai.antigem.companion.chat.CompanionWindowHost
+import ai.antigem.companion.chat.LocalOpenCompanion
+import ai.antigem.companion.chat.rememberCompanionWindowController
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 enum class AppViewMode {
     CHAT,
@@ -446,30 +450,6 @@ class MainActivity : ComponentActivity() {
 
             val context = androidx.compose.ui.platform.LocalContext.current
             val view = androidx.compose.ui.platform.LocalView.current
-            // the terminal's bar icons: white on a dark terminal, dark on a light one (the light themes with a wallpaper)
-            val terminalIsLight = ai.antigem.theme.AppColors.terminalIsLight
-            DisposableEffect(currentViewMode, useDarkTheme, terminalIsLight) {
-                val window = (context as? android.app.Activity)?.window
-                if (window != null && !view.isInEditMode) {
-                    val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                    if (currentViewMode == AppViewMode.TERMINAL) {
-                        window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                        insetsController.isAppearanceLightStatusBars = terminalIsLight
-                        insetsController.isAppearanceLightNavigationBars = terminalIsLight
-                    } else {
-                        val bgArgb =
-                            if (useDarkTheme) ai.antigem.theme.ClaudeDarkBg.toArgb() else ai.antigem.theme.ClaudeCream.toArgb()
-                        // Transparent like Theme.kt: screens draw their own background behind it, and the
-                        // sidebar + scrim can extend over it.
-                        window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = bgArgb
-                        insetsController.isAppearanceLightStatusBars = !useDarkTheme
-                        insetsController.isAppearanceLightNavigationBars = !useDarkTheme
-                    }
-                }
-                onDispose {}
-            }
 
             var showPermissionsDialog by remember {
                 mutableStateOf(!ai.antigem.ui.components.PermissionUtils.hasNotificationPermission(context))
@@ -494,12 +474,43 @@ class MainActivity : ComponentActivity() {
 
             // TalkBack on: small buttons get a 48dp touch target (LocalTalkBackOn; nothing changes while it's off)
             val talkBackOnRoot = ai.antigem.ui.components.rememberTalkBackOn()
+            val windowThemeScope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
+            val companionLifecycleOwner = LocalLifecycleOwner.current
+            val companionHostController = rememberCompanionWindowController(companionLifecycleOwner)
+            val openCompanion: () -> Unit = remember(companionHostController) { { companionHostController.open() } }
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
             androidx.compose.runtime.CompositionLocalProvider(
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
-                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
+                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot,
+                LocalOpenCompanion provides openCompanion
             ) {
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(
+                darkTheme = useDarkTheme,
+                scope = windowThemeScope
+            ) {
+                val windowColors = ai.antigem.theme.LocalWindowColors.current
+                val terminalIsLight = windowColors.terminalBg.luminance() > 0.5f
+                val barBackground = windowColors.background
+                DisposableEffect(currentViewMode, useDarkTheme, terminalIsLight, barBackground) {
+                    val window = (context as? android.app.Activity)?.window
+                    if (window != null && !view.isInEditMode) {
+                        val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                        if (currentViewMode == AppViewMode.TERMINAL) {
+                            window.statusBarColor = android.graphics.Color.TRANSPARENT
+                            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                            insetsController.isAppearanceLightStatusBars = terminalIsLight
+                            insetsController.isAppearanceLightNavigationBars = terminalIsLight
+                        } else {
+                            // Transparent like Theme.kt: screens draw their own background behind it, and the
+                            // sidebar + scrim can extend over it.
+                            window.statusBarColor = android.graphics.Color.TRANSPARENT
+                            window.navigationBarColor = barBackground.toArgb()
+                            insetsController.isAppearanceLightStatusBars = !useDarkTheme
+                            insetsController.isAppearanceLightNavigationBars = !useDarkTheme
+                        }
+                    }
+                    onDispose {}
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -976,6 +987,16 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+
+                                // Mascot and Gemini Chan companion host over the normal screens. The mascot reads
+                                // MascotPreferences itself; the sheet is opened only explicitly (tap or LocalOpenCompanion).
+                                // It sits outside every page's visibility gate, under the overview, switcher and dialogs.
+                                CompanionWindowHost(
+                                    controller = companionHostController,
+                                    chatViewModel = chatViewModel,
+                                    chatBottomAreaTop = chatBottomAreaTop,
+                                    currentViewMode = currentViewMode
+                                )
 
                                 // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when

@@ -2,8 +2,8 @@ package ai.antigem.ui.settings
 
 import ai.antigem.data.debug.Troubleshoot
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
@@ -73,6 +73,7 @@ private fun levelRank(c: Char): Int = when (c) {
  */
 @Composable
 internal fun DeveloperLogScreen(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // not snapshot state: [version] says when they changed
@@ -169,7 +170,7 @@ internal fun DeveloperLogScreen(cardBg: Color, cardBorder: BorderStroke) {
                                 fontSize = 10.5.sp,
                                 lineHeight = 14.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = levelColor(line.level),
+                                color = levelColor(line.level, windowColors),
                                 modifier = Modifier.padding(vertical = 1.dp)
                             )
                         }
@@ -187,10 +188,9 @@ private fun Message(text: String) {
     }
 }
 
-@Composable
-private fun levelColor(level: Char): Color = when (level) {
-    'E', 'F', 'A' -> AppColors.danger
-    'W' -> AppColors.warning
+private fun levelColor(level: Char, colors: ThemeColors): Color = when (level) {
+    'E', 'F', 'A' -> colors.danger
+    'W' -> colors.warning
     'I' -> MaterialTheme.colorScheme.onSurface
     'D' -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
     else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)

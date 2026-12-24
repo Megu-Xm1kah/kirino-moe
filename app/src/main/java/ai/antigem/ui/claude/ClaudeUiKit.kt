@@ -35,10 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeDarkSurface
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.theme.isAppInDarkTheme
 import ai.antigem.ui.components.ClaudeAccent
 import ai.antigem.i18n.L
@@ -47,7 +45,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.teams.readableAccentOn
 
 @Composable
-fun claudeCardColor(): Color = ai.antigem.theme.AppColors.card
+fun claudeCardColor(): Color = LocalWindowColors.current.card
 
 /** Navigation card matching the existing settings cards. */
 @Composable
@@ -106,16 +104,17 @@ fun ClaudeCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ) { Column(Modifier.padding(14.dp)) { content() } }
 }
 
-fun usageColor(fraction: Double): Color = when {
-    fraction >= 0.9 -> QuotaRed
-    fraction >= 0.7 -> QuotaAmber
-    else -> QuotaGreen
+fun usageColor(fraction: Double, colors: ThemeColors): Color = when {
+    fraction >= 0.9 -> colors.danger
+    fraction >= 0.7 -> colors.warning
+    else -> colors.success
 }
 
 /** One plan-limit bar: label, percent used, reset time. */
 @Composable
 fun UsageBar(label: String, usedFraction: Double, resetText: String?, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val color = usageColor(usedFraction)
+    val windowColors = LocalWindowColors.current
+    val color = usageColor(usedFraction, windowColors)
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, fontSize = if (compact) 10.5.sp else 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))

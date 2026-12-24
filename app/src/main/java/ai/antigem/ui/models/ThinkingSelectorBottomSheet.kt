@@ -29,8 +29,7 @@ import ai.antigem.theme.isAppInDarkTheme
 import androidx.compose.ui.graphics.Color
 import ai.antigem.domain.model.ThinkingLevel
 import ai.antigem.domain.model.ThinkingPreference
-import ai.antigem.theme.ClaudeDarkSurface
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,6 +39,7 @@ fun ThinkingSelectorBottomSheet(
     onPreferenceSelected: (ThinkingPreference) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var selectedLevel by remember { mutableStateOf(currentPreference.level) }
     var customTokensText by remember { mutableStateOf(currentPreference.customTokens.toString()) }
 
@@ -68,7 +68,7 @@ fun ThinkingSelectorBottomSheet(
                 Icon(
                     imageVector = Icons.Outlined.Psychology,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(24.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -94,9 +94,9 @@ fun ThinkingSelectorBottomSheet(
             ThinkingLevel.values().forEach { level ->
                 val isDark = isAppInDarkTheme()
                 val isSelected = selectedLevel == level
-                val borderColor = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-                val unselectedBg = ai.antigem.theme.AppColors.card
-                val bgColor = if (isSelected) ClaudeTerracotta.copy(alpha = 0.08f) else unselectedBg
+                val borderColor = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                val unselectedBg = windowColors.card
+                val bgColor = if (isSelected) windowColors.primary.copy(alpha = 0.08f) else unselectedBg
 
                 Card(
                     modifier = Modifier
@@ -129,7 +129,7 @@ fun ThinkingSelectorBottomSheet(
                                 text = level.label,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface
                             )
 
                             if (level == ThinkingLevel.MEDIUM) {
@@ -137,14 +137,14 @@ fun ThinkingSelectorBottomSheet(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(ClaudeTerracotta.copy(alpha = 0.15f))
+                                        .background(windowColors.primary.copy(alpha = 0.15f))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = L.models.thinkingSelectorBottom.default,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = ClaudeTerracotta
+                                        color = windowColors.primary
                                     )
                                 }
                             }
@@ -156,7 +156,7 @@ fun ThinkingSelectorBottomSheet(
                                     imageVector = Icons.Outlined.Check,
                                     // the card already says "Selected"
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -197,7 +197,7 @@ fun ThinkingSelectorBottomSheet(
                                     onDismiss()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(L.models.thinkingSelectorBottom.applyCustomBudget, fontWeight = FontWeight.Bold)

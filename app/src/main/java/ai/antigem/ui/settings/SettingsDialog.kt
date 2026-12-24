@@ -77,6 +77,7 @@ import kotlinx.coroutines.withContext
 import ai.antigem.BuildConfig
 import ai.antigem.data.updater.AppUpdateManager
 import ai.antigem.data.updater.AppUpdateInfo
+import ai.antigem.companion.chat.LocalOpenCompanion
 import ai.antigem.ui.updater.AppUpdateDialog
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.data.local.LocalServerStatus
@@ -235,6 +236,7 @@ internal fun SettingsDialog(
     deps: SettingsDeps,
     navigator: SettingsNavigator
 ) {
+    val c = ai.antigem.theme.LocalWindowColors.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     // The page, its back stack, the agent sub-pages, search and the leave guard live in SettingsNavigator
@@ -244,6 +246,7 @@ internal fun SettingsDialog(
     fun returnToSection(section: SettingsSection) = navigator.returnToSection(section)
     fun leave(go: () -> Unit) = navigator.leave(go)
     fun closeSearch() = navigator.closeSearch()
+    val outerOpenCompanion = LocalOpenCompanion.current
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
     // the field (text and cursor) and the results' scroll: kept here, as the search screen goes away while a result is open
@@ -318,7 +321,7 @@ internal fun SettingsDialog(
     navigator.pendingLeave?.let {
         AlertDialog(
             onDismissRequest = { navigator.keepEditing() },
-            icon = { Icon(Icons.Outlined.Info, null, tint = ClaudeTerracotta, modifier = Modifier.size(28.dp)) },
+            icon = { Icon(Icons.Outlined.Info, null, tint = c.primary, modifier = Modifier.size(28.dp)) },
             title = { Text(L.settings.serversSettings.unsavedServerSettings, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
             text = {
                 Text(
@@ -329,7 +332,7 @@ internal fun SettingsDialog(
             confirmButton = {
                 Button(
                     onClick = { navigator.keepEditing() },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary),
                     shape = RoundedCornerShape(8.dp)
                 ) { Text(L.settings.serversSettings.keepEditing, fontWeight = FontWeight.Bold) }
             },
@@ -425,7 +428,7 @@ internal fun SettingsDialog(
     LaunchedEffect(Unit) { ai.antigem.i18n.LanguageRepo.prewarm() }
 
     val isDark = isAppInDarkTheme()
-    val cardBg = ai.antigem.theme.AppColors.card
+    val cardBg = c.card
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
     // every list in settings bounces at its ends like iOS instead of Android's stretch
@@ -497,7 +500,7 @@ internal fun SettingsDialog(
                     TextButton(onClick = { leave(deps.onDismiss) }) {
                         Text(
                             text = L.common.done,
-                            color = ClaudeTerracotta,
+                            color = c.primary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
@@ -576,12 +579,19 @@ internal fun SettingsDialog(
 
                     SettingsSection.LANGUAGE -> LanguageScreen(onOpenTexts = { navigator.languageTextsId = it; openSection(SettingsSection.LANGUAGE_TEXTS) })
                     SettingsSection.LANGUAGE_TEXTS -> LanguageTextsScreen(navigator.languageTextsId, onOpen = { navigator.languageTextsId = it })
-                    SettingsSection.THEMES -> ThemesSubScreen(
-                        themeMode = deps.themeMode,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
-                        onSetThemeMode = deps.onSetThemeMode
-                    )
+                    SettingsSection.THEMES -> {
+                        val openCompanion: (() -> Unit)? = outerOpenCompanion?.let { open ->
+                            { leave { deps.onDismiss(); open() } }
+                        }
+                        CompositionLocalProvider(LocalOpenCompanion provides openCompanion) {
+                            ThemesSubScreen(
+                                themeMode = deps.themeMode,
+                                cardBg = cardBg,
+                                cardBorder = cardBorder,
+                                onSetThemeMode = deps.onSetThemeMode
+                            )
+                        }
+                    }
 
                     SettingsSection.APPEARANCE -> AppearanceSubScreen(
                         chatFontScale = deps.chatFontScale,
@@ -1005,7 +1015,7 @@ private fun MainSettingsMenu(
     val openCodeStoppedByUser = openCode?.status?.collectAsState()?.value?.stopped_by_user == true
     val codexStoppedByUser = codex?.status?.collectAsState()?.value?.stopped_by_user == true
     val dshStoppedByUser = dsh?.status?.collectAsState()?.value?.stopped_by_user == true
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     val appContext = LocalContext.current
     // Truthful harness pills: a locally stopped server — or a harness stopped on its own — must never leave
     // a stale Ready behind (DSH runs on the remote host, so a local stop does not suppress it, its own does).
@@ -1018,7 +1028,7 @@ private fun MainSettingsMenu(
     val (agyValue, agyColor) = when {
         localServerStopped -> L.common.stopped to mutedStatusColor
         localServerStatus is LocalServerStatus.Starting -> L.common.starting to c.warning
-        agyConnection.status == ai.antigem.data.remote.SystemStatus.READY -> L.common.ready to QuotaGreen
+        agyConnection.status == ai.antigem.data.remote.SystemStatus.READY -> L.common.ready to c.success
         agyConnection.status == ai.antigem.data.remote.SystemStatus.UNAUTHENTICATED ->
             L.common.signIn to agyConnection.status.dotColor
         agyConnection.status == ai.antigem.data.remote.SystemStatus.OFFLINE ->
@@ -1028,20 +1038,20 @@ private fun MainSettingsMenu(
     }
     val openCodeRowValue = if (localServerStopped || openCodeStoppedByUser) L.common.stopped else openCodeState?.label
     val openCodeRowColor = if (localServerStopped || openCodeStoppedByUser) mutedStatusColor else
-        if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning
+        if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) c.success else c.warning
     val codexRowValue = if (localServerStopped || codexStoppedByUser) L.common.stopped else codexState?.label
     val codexRowColor = if (localServerStopped || codexStoppedByUser) mutedStatusColor else
-        if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
+        if (codexState == ai.antigem.data.agent.codex.CodexState.READY) c.success else c.warning
     val dshRowValue = if (dshStoppedByUser) L.common.stopped else dshState?.label
     val dshRowColor = if (dshStoppedByUser) mutedStatusColor else
-        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
+        if (dshState == ai.antigem.data.agent.dsh.DshState.READY) c.success else c.warning
     // read again whenever the main page comes back (it leaves the composition while a page is open)
     val filePickerOn = remember { ai.antigem.data.files.AntiGemDocumentsProvider.isEnabled(appContext) }
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
         SettingsRowItem(icon, tint, section.title, value, valueColor) { onNavigate(section) }
 
     val (serverValue, serverColor) = when {
-        isServerOnline && isBridgeOnline -> L.settings.dialog.online to QuotaGreen
+        isServerOnline && isBridgeOnline -> L.settings.dialog.online to c.success
         isServerOnline || isBridgeOnline -> L.settings.dialog.partial to c.warning
         else -> L.settings.dialog.offline to c.danger
     }
@@ -1055,7 +1065,7 @@ private fun MainSettingsMenu(
             null -> null
             else -> L.common.off
         },
-        if (checkpointSettings?.isOn == true) QuotaGreen else null)
+        if (checkpointSettings?.isOn == true) c.success else null)
     val activeMcp = mcpServers.count { it.isEnabled }
     val deviceTools = rememberDeviceToolRows(onNavigate)
     val githubRow = rememberGitHubRow(onNavigate)
@@ -1069,14 +1079,14 @@ private fun MainSettingsMenu(
     val pcInUse = pcList.firstOrNull { it.id == pcActiveId }?.takeIf { pcEnabled }
     val pcRow = row(SettingsSection.CONNECT_PC, Icons.Outlined.Computer, c.accentTeal,
         when { !pcEnabled -> L.common.off; pcInUse != null -> pcInUse.name; else -> L.common.on },
-        if (pcInUse != null) QuotaGreen else null)
+        if (pcInUse != null) c.success else null)
 
     // STEM & diagrams: whether the render bundle is installed
     val stemContext = LocalContext.current
     remember { ai.antigem.data.render.RenderBundle.init(stemContext) }
     val stemInstalled by ai.antigem.data.render.RenderBundle.installed.collectAsState()
     val stemRow = row(SettingsSection.STEM_RENDERING, Icons.Outlined.Science, c.accentTeal,
-        if (stemInstalled) L.common.installed else null, if (stemInstalled) QuotaGreen else null)
+        if (stemInstalled) L.common.installed else null, if (stemInstalled) c.success else null)
 
     // Claude Code's row shows the account state (signed in / plan / signed out)
     var claudeValue: String? = null
@@ -1149,7 +1159,7 @@ private fun MainSettingsMenu(
     val agentsAiRows = listOfNotNull(
         AgentsAiRowData(icon = Icons.Outlined.SmartToy, tint = MaterialTheme.colorScheme.primary,
             title = SettingsSection.AGENTS.title, value = agentsSummary) { onNavigate(SettingsSection.AGENTS) },
-        if (agyOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.AGY, tint = GeminiBlue,
+        if (agyOn) AgentsAiRowData(agent = ai.antigem.domain.model.AgentKind.AGY, tint = c.info,
             title = SettingsSection.ANTIGRAVITY.title,
             subtitle = if (activeMcp > 0) "$activeMcp MCP" else null,
             value = agyValue, valueColor = agyColor) { onNavigate(SettingsSection.ANTIGRAVITY) } else null,
@@ -1225,7 +1235,7 @@ private fun MainSettingsMenu(
                 items = listOfNotNull(
                     // where agents run (Termux, Ubuntu chroot or a server), and whether the app reaches it
                     row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info,
-                        runtimeName + if (serverColor == QuotaGreen) "" else " · $serverValue", serverColor),
+                        runtimeName + if (serverColor == c.success) "" else " · $serverValue", serverColor),
                     pcRow,
                     // Cloud Desktop: a remote desktop from a cloud machine (InstaBox); opens its own Setup window
                     SettingsRowItem(Icons.Outlined.Cloud, c.accentTeal, L.settings.x11Desktop.cloudDesktop, "InstaBox") {
@@ -1266,7 +1276,7 @@ private fun MainSettingsMenu(
                     row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
                     // unlocked in About (the version, 7 taps); Diagnostics & Performance is in it
                     if (ai.antigem.data.debug.DeveloperOptions.enabled) row(SettingsSection.DEVELOPER, Icons.Outlined.DeveloperMode, c.accentIndigo,
-                        if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) QuotaGreen else null) else null
+                        if (isFloatingDiagnosticsEnabled) L.settings.dialog.hudOn else null, if (isFloatingDiagnosticsEnabled) c.success else null) else null
                 )
             )
         )
@@ -1390,15 +1400,15 @@ private fun AntigravitySettingsMenu(
     cardBg: Color,
     onNavigate: (SettingsSection) -> Unit
 ) {
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     val activeMcp = mcpServers.count { it.isEnabled }
     val (mcpValue, mcpColor) = when {
         mcpServers.isEmpty() -> L.settings.dialog.none to null
-        activeMcp > 0 -> L.settings.dialog.countActive(activeMcp) to QuotaGreen
+        activeMcp > 0 -> L.settings.dialog.countActive(activeMcp) to c.success
         else -> L.settings.dialog.allOff to c.warning
     }
     val (policyValue, policyColor) = when {
-        commandAutoExecutionPolicy.contains("EAGER", ignoreCase = true) -> L.settings.dialog.autoRun to QuotaGreen
+        commandAutoExecutionPolicy.contains("EAGER", ignoreCase = true) -> L.settings.dialog.autoRun to c.success
         commandAutoExecutionPolicy.contains("AUTO", ignoreCase = true) -> L.settings.dialog.smartSafety to c.accentTeal
         else -> L.common.askFirst to c.warning
     }
@@ -1407,7 +1417,7 @@ private fun AntigravitySettingsMenu(
     LaunchedEffect(Unit) { if (cli == null) ai.antigem.data.remote.BridgeInfo.refreshAgyCli() }
     val (cliValue, cliColor) = when {
         cli == null -> null to null
-        cli!!.installed -> cli!!.version.ifBlank { L.common.installed } to QuotaGreen
+        cli!!.installed -> cli!!.version.ifBlank { L.common.installed } to c.success
         else -> L.common.notInstalled to c.warning
     }
     val cloudOn by ai.antigem.data.agent.agy.AgyCloud.enabled.collectAsState()
@@ -1416,11 +1426,11 @@ private fun AntigravitySettingsMenu(
         cardBg = cardBg,
         header = {
             SettingsSubPageHero(
-                icon = Icons.Outlined.RocketLaunch, tint = GeminiBlue,
+                icon = Icons.Outlined.RocketLaunch, tint = c.info,
                 title = SettingsSection.ANTIGRAVITY.title,
                 subtitle = L.settings.dialog.accountCliMcpServersSkillsPlugins,
                 badge = if (activeMcp > 0) "$activeMcp MCP" else null,
-                badgeColor = if (activeMcp > 0) QuotaGreen else null,
+                badgeColor = if (activeMcp > 0) c.success else null,
                 cardBg = cardBg
             )
         },
@@ -1428,17 +1438,17 @@ private fun AntigravitySettingsMenu(
             SettingsSectionSpec(
                 title = L.settings.dialog.agyCliCloudVoice,
                 items = listOf(
-                    SettingsRowItem(Icons.Outlined.Terminal, GeminiBlue, SettingsSection.AGY_CLI.title, cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                    SettingsRowItem(Icons.Outlined.Cloud, GeminiBlue, SettingsSection.AGY_CLOUD.title,
-                        if (cloudOn) L.common.on else L.common.off, if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
-                    SettingsRowItem(Icons.Outlined.HeadsetMic, GeminiBlue, SettingsSection.AGY_VOICE.title,
-                        if (voiceBubbleOn) L.settings.dialog.floatingOn else null, if (voiceBubbleOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_VOICE) }
+                    SettingsRowItem(Icons.Outlined.Terminal, c.info, SettingsSection.AGY_CLI.title, cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                    SettingsRowItem(Icons.Outlined.Cloud, c.info, SettingsSection.AGY_CLOUD.title,
+                        if (cloudOn) L.common.on else L.common.off, if (cloudOn) c.success else null) { onNavigate(SettingsSection.AGY_CLOUD) },
+                    SettingsRowItem(Icons.Outlined.HeadsetMic, c.info, SettingsSection.AGY_VOICE.title,
+                        if (voiceBubbleOn) L.settings.dialog.floatingOn else null, if (voiceBubbleOn) c.success else null) { onNavigate(SettingsSection.AGY_VOICE) }
                 )
             ),
             SettingsSectionSpec(
                 title = L.settings.dialog.agyCapabilitiesPermissions,
                 items = listOf(
-                    SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
+                    SettingsRowItem(Icons.Outlined.Hub, c.info, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
                     SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                         L.settings.dialog.allskillscountSkills(allSkills.size, installedPlugins.size)) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
                     SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
@@ -1455,7 +1465,7 @@ private fun TermuxSupportMenu(
     onNavigate: (SettingsSection) -> Unit
 ) {
     val context = LocalContext.current
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     LaunchedEffect(Unit) {
         ai.antigem.data.x11.X11DesktopManager.init(context)
         ai.antigem.data.x11.X11DesktopManager.refresh()
@@ -1464,7 +1474,7 @@ private fun TermuxSupportMenu(
     val apiMode = if (ai.antigem.data.local.LocalEnvironmentManager.getTermuxApiProvider(context) ==
         ai.antigem.data.local.LocalEnvironmentManager.TERMUX_API_PROVIDER_EXTERNAL) L.settings.dialog.termuxApiApp else L.common.builtIn
     val (x11Value, x11Color) = when {
-        x11.running -> L.common.running to QuotaGreen
+        x11.running -> L.common.running to c.success
         else -> null to null
     }
     SettingsSectionList(
@@ -1475,7 +1485,7 @@ private fun TermuxSupportMenu(
                 title = SettingsSection.TERMUX_SUPPORT.title,
                 subtitle = L.settings.dialog.termuxApiAndTheX11Desktop,
                 badge = if (x11.running) L.common.running else null,
-                badgeColor = if (x11.running) QuotaGreen else null,
+                badgeColor = if (x11.running) c.success else null,
                 cardBg = cardBg
             )
         },
@@ -1502,9 +1512,9 @@ private fun rememberX11Row(onNavigate: (SettingsSection) -> Unit): SettingsRowIt
         ai.antigem.data.x11.X11DesktopManager.refresh()
     }
     val x11 by ai.antigem.data.x11.X11DesktopManager.state.collectAsState()
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     return SettingsRowItem(Icons.Outlined.DesktopWindows, c.accentIndigo, SettingsSection.X11_DESKTOP.title,
-        if (x11.running) L.common.running else null, if (x11.running) QuotaGreen else null) {
+        if (x11.running) L.common.running else null, if (x11.running) c.success else null) {
         onNavigate(SettingsSection.X11_DESKTOP)
     }
 }
@@ -1518,9 +1528,9 @@ private fun rememberGitHubRow(onNavigate: (SettingsSection) -> Unit): SettingsRo
         ai.antigem.data.github.GitHubManager.refreshIfStale()
     }
     val gh by ai.antigem.data.github.GitHubManager.state.collectAsState()
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     val (value, color) = when {
-        gh.signedIn -> (gh.account?.login ?: L.common.signedIn) to QuotaGreen
+        gh.signedIn -> (gh.account?.login ?: L.common.signedIn) to c.success
         gh.ghInstalled == false -> L.common.notInstalled to c.warning
         gh.ghInstalled == true -> L.settings.dialog.signedOut to null
         else -> null to null
@@ -1541,7 +1551,7 @@ private fun rememberAndroidDevRow(onNavigate: (SettingsSection) -> Unit): Settin
         ai.antigem.data.androiddev.AndroidDevManager.refresh()
     }
     val dev by ai.antigem.data.androiddev.AndroidDevManager.state.collectAsState()
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     val (value, color) = when {
         dev.busy -> L.common.working to c.info
         dev.anyReady -> ai.antigem.data.androiddev.AndroidDevManager.Framework.entries.filter { dev.ready(it) }
@@ -1549,7 +1559,7 @@ private fun rememberAndroidDevRow(onNavigate: (SettingsSection) -> Unit): Settin
                 ai.antigem.data.androiddev.AndroidDevManager.Framework.KOTLIN -> L.settings.dialog.kotlin
                 ai.antigem.data.androiddev.AndroidDevManager.Framework.FLUTTER -> L.settings.dialog.flutter
                 ai.antigem.data.androiddev.AndroidDevManager.Framework.REACT_NATIVE -> "RN"
-            } } to QuotaGreen
+            } } to c.success
         dev.installed.any { it == ai.antigem.data.androiddev.AndroidDevManager.Component.SDK || it == ai.antigem.data.androiddev.AndroidDevManager.Component.LAUNCHER } -> L.common.partlySetUp to c.warning
         else -> null to null
     }
@@ -1575,7 +1585,7 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     val accessMode by ai.antigem.data.adb.DeviceAccess.mode.collectAsState()
     val shizuku by ai.antigem.data.adb.ShizukuShell.status.collectAsState()
     val root by ai.antigem.data.adb.RootShell.state.collectAsState()
-    val c = ai.antigem.theme.AppColors
+    val c = ai.antigem.theme.LocalWindowColors.current
     return DeviceToolRows(
         adb = SettingsRowItem(
             Icons.Outlined.PhonelinkSetup, c.accentTeal, SettingsSection.ADB_CONNECT.title,
@@ -1591,10 +1601,10 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
             },
             when (accessMode) {
                 ai.antigem.data.adb.DeviceAccess.Mode.ADB ->
-                    if (connected != null) QuotaGreen else if (adb.adbInstalled == false) c.warning else null
-                ai.antigem.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) QuotaGreen else c.warning
+                    if (connected != null) c.success else if (adb.adbInstalled == false) c.warning else null
+                ai.antigem.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) c.success else c.warning
                 ai.antigem.data.adb.DeviceAccess.Mode.ROOT ->
-                    if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) QuotaGreen else c.warning
+                    if (root.check == ai.antigem.data.adb.RootShell.Check.GRANTED) c.success else c.warning
             }
         ) { onNavigate(SettingsSection.ADB_CONNECT) }
     )
@@ -1610,6 +1620,7 @@ private fun ThemesSubScreen(
     cardBorder: BorderStroke,
     onSetThemeMode: (String) -> Unit
 ) {
+    val c = ai.antigem.theme.LocalWindowColors.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1646,10 +1657,10 @@ private fun ThemesSubScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onSetThemeMode(mode) },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else cardBg,
+                    color = if (isSelected) c.primary.copy(alpha = 0.12f) else cardBg,
                     border = BorderStroke(
                         1.5.dp,
-                        if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
                     )
                 ) {
                     Column(
@@ -1660,7 +1671,7 @@ private fun ThemesSubScreen(
                         Icon(
                             imageVector = icon,
                             contentDescription = label,
-                            tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            tint = if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -1668,7 +1679,7 @@ private fun ThemesSubScreen(
                             text = label,
                             fontSize = 11.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            color = if (isSelected) c.primary else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -1686,6 +1697,7 @@ private fun ThemesSubScreen(
  */
 @Composable
 internal fun FactoryResetDialogs(show: Boolean, onShown: () -> Unit) {
+    val c = ai.antigem.theme.LocalWindowColors.current
     val context = LocalContext.current
     var showResetWarningDialog by remember { mutableStateOf(false) }
     var showResetPasswordDialog by remember { mutableStateOf(false) }
@@ -1786,7 +1798,7 @@ internal fun FactoryResetDialogs(show: Boolean, onShown: () -> Unit) {
                             text = "iknowwhatiamdoing", // typed back and compared: never translated  // i18n: keep (compared with what the user types)
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = ClaudeTerracotta,
+                            color = c.primary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )

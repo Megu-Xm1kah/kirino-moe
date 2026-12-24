@@ -59,10 +59,7 @@ import ai.antigem.data.agent.a
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.str
 import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.GeminiPurple
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -129,6 +126,7 @@ private fun splitCommand(text: String): List<String> {
  */
 @Composable
 fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var servers by remember { mutableStateOf<List<OpenCodeBridgeClient.McpServer>>(emptyList()) }
@@ -150,17 +148,17 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
     val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
     fun local(endpoint: McpEndpoint) = McpDraft(name = endpoint.serverName, url = endpoint.urlAt("http://127.0.0.1:${bridge.DEFAULT_PORT}"), headers = lines(deviceHeaders))
     val presets = listOfNotNull(
-        OpenCodeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        OpenCodeMcpPreset(L.common.miniAppDeveloper, L.opencode.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
-        OpenCodeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local(McpEndpoint.BROWSER), individual = true),
-        OpenCodeMcpPreset(L.common.terminal, L.opencode.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local(McpEndpoint.TERMINAL), individual = true),
-        OpenCodeMcpPreset(L.common.notesToDos, L.opencode.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(McpEndpoint.NOTES), individual = true),
-        OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(McpEndpoint.THEME), individual = true),
-        OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
-        OpenCodeMcpPreset(L.common.stitch, L.opencode.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
+        OpenCodeMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, windowColors.primary, null),
+        OpenCodeMcpPreset(L.common.miniAppDeveloper, L.opencode.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, windowColors.info, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
+        OpenCodeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, windowColors.info, local(McpEndpoint.BROWSER), individual = true),
+        OpenCodeMcpPreset(L.common.terminal, L.opencode.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, windowColors.success, local(McpEndpoint.TERMINAL), individual = true),
+        OpenCodeMcpPreset(L.common.notesToDos, L.opencode.mcp.readEditYourNotes, Icons.Outlined.EditNote, windowColors.warning, local(McpEndpoint.NOTES), individual = true),
+        OpenCodeMcpPreset(L.common.theme, L.opencode.mcp.createSwitchAppThemes, Icons.Outlined.Palette, windowColors.accentAlt, local(McpEndpoint.THEME), individual = true),
+        OpenCodeMcpPreset(L.common.language, L.opencode.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, windowColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
+        OpenCodeMcpPreset(L.common.stitch, L.opencode.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, windowColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
-        OpenCodeMcpPreset("REA", L.opencode.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, ai.antigem.theme.AppColors.accentPink, null)
+        OpenCodeMcpPreset("REA", L.opencode.mcp.reverseEngineeringApkNative, Icons.Outlined.BugReport, windowColors.accentPink, null)
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
     val sectionTitles = presets.mapNotNull { preset -> preset.draft?.let { it.name to preset.name } }.toMap() +
@@ -290,8 +288,8 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend) {
                 "connected" -> L.opencode.mcp.connected to OpenCodeAccent
                 "failed" -> L.common.failed to MaterialTheme.colorScheme.error
                 "disabled" -> L.common.disabled to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                "needs_auth", "needs_client_registration" -> L.common.needsSignIn to ai.antigem.theme.AppColors.warning
-                "pending" -> L.common.connecting to ai.antigem.theme.AppColors.warning
+                "needs_auth", "needs_client_registration" -> L.common.needsSignIn to windowColors.warning
+                "pending" -> L.common.connecting to windowColors.warning
                 null -> L.opencode.mcp.connectsWithTheNextChat to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                 else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             }

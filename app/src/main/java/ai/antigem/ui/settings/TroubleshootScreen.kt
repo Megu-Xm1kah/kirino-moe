@@ -77,7 +77,8 @@ import ai.antigem.data.debug.Troubleshoot.Level
 import ai.antigem.data.local.LocalServerManager
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchableSetting
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -194,11 +195,11 @@ internal fun TroubleshootScreen(cardBg: Color, cardBorder: BorderStroke, onNavig
     }
 }
 
-private fun levelColor(level: Level?): Color = when (level) {
-    Level.OK -> AppColors.success
-    Level.INFO -> AppColors.info
-    Level.WARN -> AppColors.warning
-    Level.BAD -> AppColors.danger
+private fun levelColor(level: Level?, colors: ThemeColors): Color = when (level) {
+    Level.OK -> colors.success
+    Level.INFO -> colors.info
+    Level.WARN -> colors.warning
+    Level.BAD -> colors.danger
     null -> Color.Gray
 }
 
@@ -238,6 +239,7 @@ private fun HeaderCard(
     onRun: () -> Unit,
     onShare: (Troubleshoot.Result) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val T = L.settings.troubleshoot
     val bad = result?.findings?.count { it.level == Level.BAD } ?: 0
     val warn = result?.findings?.count { it.level == Level.WARN } ?: 0
@@ -250,9 +252,9 @@ private fun HeaderCard(
     TsCard(cardBg, cardBorder) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(42.dp).clip(CircleShape).background(levelColor(worst).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AppColors.info)
-                    else Icon(levelIcon(worst ?: Level.INFO), null, tint = levelColor(worst), modifier = Modifier.size(24.dp))
+                Box(Modifier.size(42.dp).clip(CircleShape).background(levelColor(worst, windowColors).copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = windowColors.info)
+                    else Icon(levelIcon(worst ?: Level.INFO), null, tint = levelColor(worst, windowColors), modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -285,7 +287,7 @@ private fun HeaderCard(
                     modifier = Modifier.searchableSetting(
                         SettingsSection.TROUBLESHOOT, L.settings.troubleshoot.share, hint = L.settings.troubleshoot.privacyNote, keywords = "report send diagnostics"
                     ).weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.info)) {
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.info)) {
                     Icon(Icons.Outlined.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(T.share, fontSize = 13.sp)
                 }
             }
@@ -296,6 +298,7 @@ private fun HeaderCard(
 
 @Composable
 private fun FindingsCard(findings: List<Troubleshoot.Finding>, cardBg: Color, cardBorder: BorderStroke, onAction: (Troubleshoot.Finding) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val T = L.settings.troubleshoot
     TsCard(cardBg, cardBorder) {
         Column(Modifier.padding(vertical = 6.dp)) {
@@ -303,17 +306,17 @@ private fun FindingsCard(findings: List<Troubleshoot.Finding>, cardBg: Color, ca
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             findings.forEachIndexed { i, f ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Icon(levelIcon(f.level), null, tint = levelColor(f.level), modifier = Modifier.size(20.dp).padding(top = 1.dp))
+                    Icon(levelIcon(f.level), null, tint = levelColor(f.level, windowColors), modifier = Modifier.size(20.dp).padding(top = 1.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(f.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         if (f.detail.isNotBlank()) SelectionContainer {
                             Text(f.detail, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f), lineHeight = 17.sp)
                         }
-                        if (f.fix.isNotBlank()) Text(T.whatToDo(f.fix), fontSize = 12.5.sp, color = levelColor(f.level).copy(alpha = 0.95f), lineHeight = 17.sp)
+                        if (f.fix.isNotBlank()) Text(T.whatToDo(f.fix), fontSize = 12.5.sp, color = levelColor(f.level, windowColors).copy(alpha = 0.95f), lineHeight = 17.sp)
                         f.action?.let { a ->
                             TextButton(onClick = { onAction(f) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
-                                Text(actionLabel(a), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.info)
+                                Text(actionLabel(a), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.info)
                             }
                         }
                     }
@@ -338,6 +341,7 @@ private fun actionLabel(a: Troubleshoot.Action): String {
 
 @Composable
 private fun SectionCard(section: Troubleshoot.Section, open: Boolean, cardBg: Color, cardBorder: BorderStroke, onToggle: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     TsCard(cardBg, cardBorder) {
         Column {
@@ -345,12 +349,12 @@ private fun SectionCard(section: Troubleshoot.Section, open: Boolean, cardBg: Co
                 Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(levelColor(section.level).copy(alpha = 0.13f)), contentAlignment = Alignment.Center) {
-                    Icon(kindIcon(section.kind), null, tint = levelColor(section.level), modifier = Modifier.size(18.dp))
+                Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(levelColor(section.level, windowColors).copy(alpha = 0.13f)), contentAlignment = Alignment.Center) {
+                    Icon(kindIcon(section.kind), null, tint = levelColor(section.level, windowColors), modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(section.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = onSurface, modifier = Modifier.weight(1f))
-                section.level?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(levelColor(it))); Spacer(Modifier.width(6.dp)) }
+                section.level?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(levelColor(it, windowColors))); Spacer(Modifier.width(6.dp)) }
                 Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = onSurface.copy(alpha = 0.45f))
             }
             AnimatedVisibility(open) {
@@ -361,7 +365,7 @@ private fun SectionCard(section: Troubleshoot.Section, open: Boolean, cardBg: Co
                             Spacer(Modifier.width(8.dp))
                             Row(Modifier.weight(0.58f), verticalAlignment = Alignment.Top) {
                                 row.level?.let {
-                                    Box(Modifier.padding(top = 5.dp).size(7.dp).clip(CircleShape).background(levelColor(it)))
+                                    Box(Modifier.padding(top = 5.dp).size(7.dp).clip(CircleShape).background(levelColor(it, windowColors)))
                                     Spacer(Modifier.width(5.dp))
                                 }
                                 SelectionContainer { Text(row.value, fontSize = 12.5.sp, color = onSurface, lineHeight = 17.sp) }
@@ -385,17 +389,19 @@ private fun LinesBox(title: String, lines: List<String>) {
 
 @Composable
 private fun MonoBox(text: String, maxHeight: Int) {
+    val windowColors = LocalWindowColors.current
     Box(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppColors.codeBg)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(windowColors.codeBg)
             .heightIn(max = maxHeight.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())
             .padding(10.dp)
     ) {
-        SelectionContainer { Text(text, fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace, color = AppColors.codeText) }
+        SelectionContainer { Text(text, fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace, color = windowColors.codeText) }
     }
 }
 
 @Composable
 private fun LogCard(log: Troubleshoot.Log, open: Boolean, cardBg: Color, cardBorder: BorderStroke, onToggle: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val T = L.settings.troubleshoot
     val onSurface = MaterialTheme.colorScheme.onSurface
     val live = log.id == "runner"
@@ -410,7 +416,7 @@ private fun LogCard(log: Troubleshoot.Log, open: Boolean, cardBg: Color, cardBor
     TsCard(cardBg, cardBorder) {
         Column {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.AutoMirrored.Outlined.Article, null, tint = AppColors.accentIndigo, modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Outlined.Article, null, tint = windowColors.accentIndigo, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(log.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = onSurface)

@@ -1241,6 +1241,8 @@ class FxChatBackend(
             localConversations.remove(localId)
             lastServerList = lastServerList.filterNot { it.id == localId }
         }
+        // the fresh chat's theme override follows it to its ACP session id
+        ai.antigem.theme.ThemeOverrides.remapChat(localId, sessionId)
         val current = store.currentConversation.value
         if (current?.id == localId) store.currentConversation.value = current.copy(id = sessionId, sessionId = sessionId)
         publishConversations()

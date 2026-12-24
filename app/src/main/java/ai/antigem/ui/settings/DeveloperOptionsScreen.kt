@@ -3,9 +3,7 @@ package ai.antigem.ui.settings
 import ai.antigem.data.debug.DeveloperOptions
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LanguageManager
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.bouncyVerticalScroll
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
@@ -81,7 +79,7 @@ internal fun DeveloperOptionsScreen(
     val scope = rememberCoroutineScope()
     var confirmReplay by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
-    val c = AppColors
+    val c = LocalWindowColors.current
 
     if (confirmReplay) {
         AlertDialog(
@@ -94,7 +92,7 @@ internal fun DeveloperOptionsScreen(
                         confirmReplay = false
                         scope.launch { replaySetup(context); onCloseSettings() }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary)
                 ) { Text(L.settings.developer.replay, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { confirmReplay = false }) { Text(L.common.cancel) } }
@@ -108,7 +106,7 @@ internal fun DeveloperOptionsScreen(
             confirmButton = {
                 Button(
                     onClick = { confirmRestart = false; restartApp(context) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary)
                 ) { Text(L.common.restart, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text(L.common.cancel) } }
@@ -155,7 +153,7 @@ internal fun DeveloperOptionsScreen(
         SettingsRowGroup(
             listOf(
                 SettingsRowItem(Icons.Outlined.Speed, c.success, SettingsSection.DIAGNOSTICS.title,
-                    if (hudOn) L.settings.dialog.hudOn else null, if (hudOn) QuotaGreen else null) { onNavigate(SettingsSection.DIAGNOSTICS) },
+                    if (hudOn) L.settings.dialog.hudOn else null, if (hudOn) c.success else null) { onNavigate(SettingsSection.DIAGNOSTICS) },
                 SettingsRowItem(Icons.AutoMirrored.Outlined.Subject, c.accentIndigo, SettingsSection.DEV_LOGS.title) { onNavigate(SettingsSection.DEV_LOGS) },
                 SettingsRowItem(Icons.Outlined.Memory, c.accentTeal, SettingsSection.DEV_RUNTIME.title) { onNavigate(SettingsSection.DEV_RUNTIME) },
             ),
@@ -244,14 +242,16 @@ internal fun DevCard(cardBg: Color, cardBorder: BorderStroke, content: @Composab
 
 @Composable
 internal fun DevCardTitle(icon: ImageVector, title: String) {
+    val c = LocalWindowColors.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(icon, null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = c.primary, modifier = Modifier.size(20.dp))
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
 @Composable
 private fun DevSwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val c = LocalWindowColors.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleRowSemantics(checked, onChange),
         verticalAlignment = Alignment.CenterVertically
@@ -263,7 +263,7 @@ private fun DevSwitchRow(title: String, subtitle: String, checked: Boolean, onCh
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = QuotaGreen),
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = c.success),
             modifier = Modifier.mergedIntoRow()
         )
     }
@@ -272,6 +272,7 @@ private fun DevSwitchRow(title: String, subtitle: String, checked: Boolean, onCh
 /** A tool: title and what it does, the whole row is the button ([action] names it, on the right and for TalkBack). */
 @Composable
 private fun DevActionRow(title: String, subtitle: String, action: String, onClick: () -> Unit) {
+    val c = LocalWindowColors.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -283,6 +284,6 @@ private fun DevActionRow(title: String, subtitle: String, action: String, onClic
             Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
             Text(subtitle, fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
         }
-        Text(action, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta)
+        Text(action, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.primary)
     }
 }

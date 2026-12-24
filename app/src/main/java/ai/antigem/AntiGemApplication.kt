@@ -150,6 +150,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         ai.antigem.data.media.InlineMediaStore.init(this)
         // the chosen light / dark themes and the custom ones, before the first screen draws
         ai.antigem.theme.ThemeManager.init(this)
+        // per-chat and per-project theme overrides, loaded before any settings write
+        ai.antigem.theme.ThemeOverrides.init(this)
         // the chat wallpaper choice (the user's picture, if any, loads in the background)
         ai.antigem.theme.ChatWallpaper.init(this)
         // the app language (Settings → Language), from its cache, before the first screen draws

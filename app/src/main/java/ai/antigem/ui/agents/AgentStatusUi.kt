@@ -124,6 +124,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
 import ai.antigem.ui.components.rememberTalkBackOn
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -1570,6 +1571,7 @@ private fun InstaBoxStatusBar(
     onOpenCloudDesktop: (() -> Unit)? = null
 ) {
     val key = apiKey?.takeIf { it.isNotBlank() }
+    val windowColors = LocalWindowColors.current
     // a box with no machine or no key still gets a card: it just offers Cloud settings instead
     val configured = machine.isNotBlank() && key != null
     var status by remember(machine) { mutableStateOf<MachineStatus?>(null) }
@@ -1682,7 +1684,7 @@ private fun InstaBoxStatusBar(
     val stateColor = when {
         cooling -> Color(0xFFF59E0B)
         state == "running" && capWarn -> Color(0xFFF59E0B)
-        state == "running" -> ai.antigem.theme.AppColors.success
+        state == "running" -> windowColors.success
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     }
     val stateLabel = when {
@@ -1748,7 +1750,7 @@ private fun InstaBoxStatusBar(
                     }
                     state == "suspended" -> AgentActionPill(
                         text = "Wake",
-                        color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else ai.antigem.theme.AppColors.success,
+                        color = if (cooling) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f) else windowColors.success,
                         onClick = {
                             if (!cooling && !busy && key != null) {
                                 busy = true
@@ -1848,7 +1850,7 @@ private fun InstaBoxStatusBar(
                 LinearProgressIndicator(
                     progress = { usageFraction },
                     modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                    color = if (capWarn) Color(0xFFF59E0B) else ai.antigem.theme.AppColors.success,
+                    color = if (capWarn) Color(0xFFF59E0B) else windowColors.success,
                     trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
                     drawStopIndicator = {}
                 )
@@ -1874,6 +1876,7 @@ private fun InstaBoxStatusBar(
 @Composable
 private fun PhoneStatusHeader() {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val serverStatus by LocalServerManager.status.collectAsState()
     val active = serverStatus is LocalServerStatus.Running || serverStatus is LocalServerStatus.Starting
     val (freeText, totalText, usedFraction) = remember(serverStatus) {
@@ -1898,7 +1901,7 @@ private fun PhoneStatusHeader() {
                 Icon(Icons.Outlined.Smartphone, null, tint = Color(0xFF38BDF8).copy(alpha = 0.9f), modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(6.dp).clip(CircleShape).background(
-                    if (active) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                    if (active) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                 ))
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -2530,6 +2533,7 @@ private fun HarnessUpdateRow(
     viewModel: ChatViewModel,
     context: android.content.Context
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2574,7 +2578,7 @@ private fun HarnessUpdateRow(
                 HarnessUpdateManager.Status.UPDATED -> {
                     VersionText(item.installedVersion ?: item.latestVersion ?: "")
                     Spacer(Modifier.width(6.dp))
-                    Text(L.agents.agentStatusUi.updated, fontSize = 10.5.sp, color = ai.antigem.theme.AppColors.success)
+                    Text(L.agents.agentStatusUi.updated, fontSize = 10.5.sp, color = windowColors.success)
                 }
                 HarnessUpdateManager.Status.NOT_INSTALLED -> Text(L.common.notInstalled, fontSize = 10.5.sp, color = muted)
                 HarnessUpdateManager.Status.ERROR -> TextButton(

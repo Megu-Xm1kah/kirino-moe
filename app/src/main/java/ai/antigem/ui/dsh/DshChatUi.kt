@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.semantics
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -181,10 +182,13 @@ fun dshApprovalIcon(mode: String): androidx.compose.ui.graphics.vector.ImageVect
 }
 
 @Composable
-fun dshApprovalColor(mode: String): Color = when (mode) {
-    DshApprovals.FULL -> ai.antigem.theme.AppColors.danger
-    DshApprovals.EDITS -> ai.antigem.theme.AppColors.success
-    else -> DshAccent
+fun dshApprovalColor(mode: String): Color {
+    val windowColors = LocalWindowColors.current
+    return when (mode) {
+        DshApprovals.FULL -> windowColors.danger
+        DshApprovals.EDITS -> windowColors.success
+        else -> DshAccent
+    }
 }
 
 /** A reasoning effort as the chips and sheets name it. */
@@ -204,6 +208,7 @@ private fun tokens(n: Long) = DshChatBackend.tokenLabel(n)
  */
 @Composable
 fun DshControlsStrip(backend: DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val efforts by backend.efforts.collectAsState()
     val effort by backend.effort.collectAsState()
     val plan by backend.planMode.collectAsState()
@@ -232,7 +237,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
             ControlChip(
                 text = if (plan) L.dsh.chatUi.plan else L.dsh.chatUi.code,
                 icon = if (plan) Icons.Outlined.Lightbulb else Icons.Outlined.Code,
-                color = if (plan) ai.antigem.theme.AppColors.accentTeal else DshAccent,
+                color = if (plan) windowColors.accentTeal else DshAccent,
                 highlighted = plan,
                 onClick = { modeSheet = true }
             )
@@ -261,7 +266,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
                         else -> L.dsh.chatUi.context
                     },
                     icon = Icons.Outlined.DataUsage,
-                    color = if (share >= 80) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                    color = if (share >= 80) windowColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     highlighted = share >= 80,
                     onClick = { contextSheet = true }
                 )
@@ -271,7 +276,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
                 ControlChip(
                     text = L.dsh.chatUi.toDosDoneTodoscount(done, todos.size),
                     icon = Icons.Outlined.Checklist,
-                    color = if (done == todos.size) ai.antigem.theme.AppColors.success else DshAccent,
+                    color = if (done == todos.size) windowColors.success else DshAccent,
                     onClick = { todoSheet = true }
                 )
             }
@@ -316,7 +321,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
                 icon = Icons.Outlined.Code, onClick = { if (plan) backend.setPlanMode(false); modeSheet = false }
             )
             ai.antigem.ui.claude.PickerOption(
-                title = L.dsh.chatUi.plan, description = L.dsh.chatUi.planDescription, color = ai.antigem.theme.AppColors.accentTeal,
+                title = L.dsh.chatUi.plan, description = L.dsh.chatUi.planDescription, color = windowColors.accentTeal,
                 selected = plan, icon = Icons.Outlined.Lightbulb, onClick = { if (!plan) backend.setPlanMode(true); modeSheet = false }
             )
             SheetNote(L.dsh.chatUi.planNote)
@@ -420,6 +425,7 @@ private fun SheetNote(text: String) {
  */
 @Composable
 fun DshBrowserDialog(backend: DshChatBackend, sessionId: String?, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
@@ -462,7 +468,7 @@ fun DshBrowserDialog(backend: DshChatBackend, sessionId: String?, onDismiss: () 
                         Text(if (chat != null) L.dsh.chatUi.dshsWebPageOpensOnThis else
                             L.dsh.chatUi.dshsWebPageOpensOnIts, fontSize = 13.sp, lineHeight = 18.sp)
                         if (remote) Text(L.dsh.chatUi.theServerRunsOnAnotherMachine, fontSize = 12.sp,
-                            color = ai.antigem.theme.AppColors.warning)
+                            color = windowColors.warning)
                     }
                 }
                 error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }

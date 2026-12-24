@@ -4,7 +4,7 @@ import ai.antigem.data.remote.core.hubws.HubTransport
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import androidx.compose.foundation.layout.Column
@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
  */
 @Composable
 fun AgyHubConnectionCard(modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val mode by HubTransport.mode.collectAsState()
     val on = mode == HubTransport.Mode.WEBSOCKET
@@ -82,7 +83,7 @@ fun AgyHubConnectionCard(modifier: Modifier = Modifier) {
                             Runtime.getRuntime().exit(0)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.info),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.info),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(L.settings.dialog.restartApp, fontWeight = FontWeight.Bold)
@@ -107,7 +108,7 @@ fun AgyHubConnectionCard(modifier: Modifier = Modifier) {
                     keywords = "grpc hub transport protocol"
                 ).toggleRowSemantics(on, { pending = it })
             ) {
-                Icon(Icons.Outlined.Cable, null, tint = GeminiBlue, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Cable, null, tint = windowColors.info, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(L.agents.agyHubConnectionCard.websocketConnection, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Switch(checked = on, onCheckedChange = { pending = it }, modifier = Modifier.mergedIntoRow())

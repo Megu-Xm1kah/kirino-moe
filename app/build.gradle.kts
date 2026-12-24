@@ -145,6 +145,7 @@ android {
         applicationId = "kirino.moe"
         minSdk = 24
         targetSdk = 28
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = appVersionCode
         versionName = appVersionName
         // The arm64 build's local environment (glibc, proot, IDE bridge, bootstrap) is arm64 only, but armeabi-v7a is

@@ -2,7 +2,7 @@ package ai.antigem.ui.settings
 
 import ai.antigem.BuildConfig
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.bouncyVerticalScroll
 import android.app.ActivityManager
 import android.content.Context
@@ -67,6 +67,7 @@ private class RuntimeSnapshot(
  */
 @Composable
 internal fun DeveloperRuntimeScreen(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableIntStateOf(0) }
@@ -113,7 +114,7 @@ internal fun DeveloperRuntimeScreen(cardBg: Color, cardBorder: BorderStroke) {
                     }
                 },
                 enabled = !measuring
-            ) { Text(if (measuring) L.settings.developer.runtime.measuring else L.settings.developer.runtime.measure, color = ClaudeTerracotta) }
+            ) { Text(if (measuring) L.settings.developer.runtime.measuring else L.settings.developer.runtime.measure, color = windowColors.primary) }
         }
     }
 }

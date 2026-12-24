@@ -35,6 +35,7 @@ import ai.antigem.ui.components.FxAccent
 import ai.antigem.ui.components.label
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.SearchableSetting
+import ai.antigem.theme.LocalWindowColors
 
 /**
  * Settings → fx: the provider its ACP session asks for (every one fx's config lists) and what fx may do
@@ -43,6 +44,7 @@ import ai.antigem.ui.settings.search.SearchableSetting
  */
 @Composable
 fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val provider by fx.provider.collectAsState()
     val providers by fx.availableProviders.collectAsState()
     val state by fx.state.collectAsState()
@@ -73,7 +75,7 @@ fun FxSettingsScreen(fx: FxChatBackend, modifier: Modifier = Modifier) {
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = when (state) {
-                FxState.READY -> ai.antigem.theme.AppColors.success
+                FxState.READY -> windowColors.success
                 FxState.CHECKING, FxState.IDLE -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 else -> MaterialTheme.colorScheme.error
             }

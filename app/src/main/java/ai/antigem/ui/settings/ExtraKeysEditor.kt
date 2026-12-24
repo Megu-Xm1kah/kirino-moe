@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +64,8 @@ import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.local.ExtraKeySpec
 import ai.antigem.data.local.TerminalExtraKeys
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import kotlinx.coroutines.launch
@@ -79,6 +81,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtraKeysEditorDialog(onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val prefs = remember { AuthPreferences(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -142,7 +145,7 @@ fun ExtraKeysEditorDialog(onDismiss: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // the row as the terminal shows it
                             Row(
-                                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(AppColors.terminalBg).padding(3.dp),
+                                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(8.dp)).background(windowColors.terminalBg).padding(3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 row.forEachIndexed { i, spec ->
@@ -157,7 +160,7 @@ fun ExtraKeysEditorDialog(onDismiss: () -> Unit) {
                                         onClickLabel = L.settings.extraKeys.addAKey, role = Role.Button
                                     ) { editing = r to row.size },
                                     contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Filled.Add, L.settings.extraKeys.addAKey, tint = keyTextColor().copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
+                                ) { Icon(Icons.Filled.Add, L.settings.extraKeys.addAKey, tint = keyTextColor(windowColors).copy(alpha = 0.7f), modifier = Modifier.size(18.dp)) }
                             }
                             Box {
                                 IconButton(onClick = { rowMenu = true }) { Icon(Icons.Filled.MoreVert, L.settings.extraKeys.rowNumber(r + 1)) }
@@ -280,20 +283,22 @@ fun ExtraKeysEditorDialog(onDismiss: () -> Unit) {
 /** One key of the preview, as on the terminal's bar (its swipe-up key small in the corner). */
 @Composable
 private fun KeyCell(label: String, popup: String?, modifier: Modifier, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Box(
         modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(38.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.06f))
             .clickable(onClickLabel = L.settings.extraKeys.changeTheKey, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (popup != null) {
-            Text(popup, fontSize = 9.sp, color = keyTextColor().copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(end = 3.dp))
+            Text(popup, fontSize = 9.sp, color = keyTextColor(windowColors).copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).padding(end = 3.dp))
         }
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = keyTextColor(), maxLines = 1, softWrap = false)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = keyTextColor(windowColors), maxLines = 1, softWrap = false)
     }
 }
 
 /** Like the terminal's keys: white on a dark terminal theme, the terminal's own text color on a light one. */
-private fun keyTextColor(): Color = AppColors.onTerminal(Color.White)
+private fun keyTextColor(colors: ThemeColors): Color =
+    if (colors.terminalBg.luminance() > 0.5f) colors.terminalFg.copy(alpha = Color.White.alpha) else Color.White
 
 @Composable
 private fun subtle() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)

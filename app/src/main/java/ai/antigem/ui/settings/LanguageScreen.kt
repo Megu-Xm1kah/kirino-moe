@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.i18n.LanguageManager
 import ai.antigem.i18n.LanguageRepo
@@ -125,6 +126,7 @@ internal fun shortDate(day: String): String = runCatching {
  */
 @Composable
 fun LanguageScreen(onOpenTexts: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val languages = LanguageManager.languages
@@ -488,7 +490,7 @@ fun LanguageScreen(onOpenTexts: (String) -> Unit) {
     ready?.let { lang ->
         AlertDialog(
             onDismissRequest = { ready = null },
-            icon = { Icon(Icons.Outlined.CheckCircle, null, tint = ai.antigem.theme.AppColors.success) },
+            icon = { Icon(Icons.Outlined.CheckCircle, null, tint = windowColors.success) },
             title = { Text(L.settings.language.readyTitle(lang.label), fontWeight = FontWeight.SemiBold) },
             text = { lang.authors.takeIf { it.isNotEmpty() }?.let { a -> Text(L.settings.language.readyThanks(a.joinToString(", ") { it.name }), fontSize = 13.5.sp) } },
             confirmButton = { TextButton(onClick = { ready = null; select(lang.id) }) { Text(L.settings.language.useNow) } },
@@ -567,6 +569,7 @@ private fun LanguageRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val primary = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val english = info.id == LanguageManager.ENGLISH
@@ -609,7 +612,7 @@ private fun LanguageRow(
                     LinearProgressIndicator(
                         progress = { if (info.total == 0) 0f else info.translated.toFloat() / info.total },
                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                        color = if (info.translated == info.total) ai.antigem.theme.AppColors.success else primary,
+                        color = if (info.translated == info.total) windowColors.success else primary,
                         trackColor = primary.copy(alpha = 0.12f),
                         drawStopIndicator = {}
                     )
@@ -618,8 +621,8 @@ private fun LanguageRow(
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (info.variant.isNotBlank()) SmallChip(info.variant, primary)
-                        if (info.outdated > 0) SmallChip(L.settings.language.outdatedCount(info.outdated), ai.antigem.theme.AppColors.warning)
-                        if (update != null) SmallChip(L.settings.language.updateAvailable, ai.antigem.theme.AppColors.info)
+                        if (info.outdated > 0) SmallChip(L.settings.language.outdatedCount(info.outdated), windowColors.warning)
+                        if (update != null) SmallChip(L.settings.language.updateAvailable, windowColors.info)
                     }
                 }
             }
@@ -632,8 +635,8 @@ private fun LanguageRow(
                     update != null -> FilledTonalIconButton(
                         onClick = onUpdate,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = ai.antigem.theme.AppColors.info.copy(alpha = 0.16f),
-                            contentColor = ai.antigem.theme.AppColors.info
+                            containerColor = windowColors.info.copy(alpha = 0.16f),
+                            contentColor = windowColors.info
                         )
                     ) { Icon(Icons.Outlined.Download, L.common.update) }
                     selected -> Icon(Icons.Outlined.CheckCircle, L.settings.language.onScreen, tint = primary)
@@ -729,6 +732,7 @@ private fun CommunityHeader(
     onQuery: (String) -> Unit,
     onUpdateAll: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val packs = LanguageRepo.packs
     val error = LanguageRepo.error
@@ -763,9 +767,9 @@ private fun CommunityHeader(
         }
 
         if (updates > 0) {
-            Surface(shape = RoundedCornerShape(12.dp), color = ai.antigem.theme.AppColors.info.copy(alpha = 0.12f)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = windowColors.info.copy(alpha = 0.12f)) {
                 Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Download, null, tint = ai.antigem.theme.AppColors.info, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Download, null, tint = windowColors.info, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(L.settings.language.updatesReady(updates), fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     TextButton(onClick = onUpdateAll, enabled = LanguageRepo.downloading.isEmpty()) { Text(L.settings.language.updateAll) }
@@ -822,6 +826,7 @@ private fun PackRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
@@ -851,7 +856,7 @@ private fun PackRow(
                 LinearProgressIndicator(
                     progress = { pack.percent / 100f },
                     modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                    color = if (pack.percent >= 100) ai.antigem.theme.AppColors.success else primary,
+                    color = if (pack.percent >= 100) windowColors.success else primary,
                     trackColor = primary.copy(alpha = 0.12f),
                     drawStopIndicator = {}
                 )
@@ -894,12 +899,13 @@ private fun LanguageDetailsSheet(
     onRemove: (LanguageManager.Info) -> Unit,
     onSend: (LanguageManager.Info) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val info = details.info
     val pack = details.pack
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
-    val success = ai.antigem.theme.AppColors.success
+    val success = windowColors.success
     val name = info?.name ?: pack?.name.orEmpty()
     val nativeName = info?.nativeName ?: pack?.nativeName.orEmpty()
     val variant = info?.variant ?: pack?.variant.orEmpty()
@@ -945,7 +951,7 @@ private fun LanguageDetailsSheet(
                 if (variant.isNotBlank()) SmallChip(variant, primary)
                 SmallChip(code, muted)
                 if (rtl) SmallChip(L.settings.language.rtl, muted)
-                if (state == LanguageRepo.State.UPDATE) SmallChip(L.settings.language.updateAvailable, ai.antigem.theme.AppColors.info)
+                if (state == LanguageRepo.State.UPDATE) SmallChip(L.settings.language.updateAvailable, windowColors.info)
             }
             if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 20.sp)
 
@@ -1092,6 +1098,7 @@ private fun SendToCommunityDialog(
     onGuide: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1101,7 +1108,7 @@ private fun SendToCommunityDialog(
             Column(Modifier.bouncyVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(L.settings.language.sendAbout, fontSize = 13.5.sp, lineHeight = 19.sp)
                 if (info.authors.isEmpty()) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = ai.antigem.theme.AppColors.warning.copy(alpha = 0.12f)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = windowColors.warning.copy(alpha = 0.12f)) {
                         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(L.settings.language.sendNoAuthors, fontSize = 12.5.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
                             TextButton(onClick = onAddNames) { Text(L.settings.language.addNames) }
@@ -1209,6 +1216,7 @@ private fun AiReplyCard() {
 /** How to have an agent translate the app: the Language MCP server and a ready prompt. */
 @Composable
 private fun TranslateWithAiCard() {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
@@ -1217,7 +1225,7 @@ private fun TranslateWithAiCard() {
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Translate, null, tint = ai.antigem.theme.AppColors.accentTeal, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Translate, null, tint = windowColors.accentTeal, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(L.settings.language.translateWithAi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -1444,6 +1452,7 @@ private object TextSaver {
  */
 @Composable
 fun LanguageTextsScreen(id: String, onOpen: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var src by remember { mutableStateOf<LanguageManager.Source?>(null) }
     var lang by remember(id) { mutableStateOf<LanguageManager.Language?>(null) }
@@ -1513,7 +1522,7 @@ fun LanguageTextsScreen(id: String, onOpen: (String) -> Unit) {
                     Text(L.settings.languageTexts.englishAbout(info.total), fontSize = 12.5.sp, color = muted)
                 }
                 if (!editable && !english) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = ai.antigem.theme.AppColors.info.copy(alpha = 0.12f)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = windowColors.info.copy(alpha = 0.12f)) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (l.origin == LanguageManager.Origin.REPO) L.settings.languageTexts.communityReadOnly(l.name) else L.settings.languageTexts.builtInReadOnly(l.name),
@@ -1584,12 +1593,13 @@ private fun TextRow(
     english: Boolean,
     forms: List<String>
 ) {
+    val windowColors = LocalWindowColors.current
     val key = s.keys[i]
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val status = LanguageManager.status(lang, s, i)
     val statusColor = when (status) {
-        LanguageManager.Status.TRANSLATED -> ai.antigem.theme.AppColors.success
-        LanguageManager.Status.OUTDATED -> ai.antigem.theme.AppColors.warning
+        LanguageManager.Status.TRANSLATED -> windowColors.success
+        LanguageManager.Status.OUTDATED -> windowColors.warning
         LanguageManager.Status.MISSING -> muted.copy(alpha = 0.5f)
     }
     val plural = s.isPlural(i)
@@ -1599,7 +1609,7 @@ private fun TextRow(
                 if (!english) Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(statusColor))
                 if (!english) Spacer(Modifier.width(6.dp))
                 Text(key, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (status == LanguageManager.Status.OUTDATED) SmallChip(L.settings.languageTexts.englishChanged, ai.antigem.theme.AppColors.warning)
+                if (status == LanguageManager.Status.OUTDATED) SmallChip(L.settings.languageTexts.englishChanged, windowColors.warning)
             }
             SelectionContainer {
                 Text(
@@ -1659,6 +1669,7 @@ private fun TextRow(
 /** Under a field: a text that can't be saved (unknown placeholder), or one that leaves a placeholder out. */
 @Composable
 private fun Problem(s: LanguageManager.Source, i: Int, value: Any) {
+    val windowColors = LocalWindowColors.current
     val bad = LanguageManager.placeholdersOf(value) - s.placeholders(i)
     val missing = LanguageManager.missingPlaceholders(s, i, value)
     when {
@@ -1668,7 +1679,7 @@ private fun Problem(s: LanguageManager.Source, i: Int, value: Any) {
         )
         missing.isNotEmpty() -> Text(
             L.settings.languageTexts.leavesOut(missing.joinToString(" ") { "{$it}" }),
-            fontSize = 11.5.sp, color = ai.antigem.theme.AppColors.warning
+            fontSize = 11.5.sp, color = windowColors.warning
         )
     }
 }

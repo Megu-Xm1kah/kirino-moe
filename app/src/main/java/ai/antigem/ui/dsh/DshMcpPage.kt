@@ -67,11 +67,7 @@ import ai.antigem.i18n.L
 import ai.antigem.ui.settings.McpHeaderContent
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.GeminiPurple
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -193,6 +189,7 @@ private fun validateDshMcp(list: List<DshMcpServer>): String? {
  */
 @Composable
 fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val settings = backend.settings
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -266,10 +263,10 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
     // /notes, /theme, /language, /mini_app_developer) are not relay-allowlisted, so they are not offered here;
     // their tools remain available through the Kirino unified picker above when granted.
     val presets = listOfNotNull(
-        DshMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        DshMcpPreset(L.common.chat, L.dsh.mcp.chatViaRelay, Icons.Outlined.Chat, GeminiBlue,
+        DshMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, windowColors.primary, null),
+        DshMcpPreset(L.common.chat, L.dsh.mcp.chatViaRelay, Icons.Outlined.Chat, windowColors.info,
             DshMcpDraft(name = McpEndpoint.CHAT.serverName, url = McpEndpoint.CHAT.urlAt("http://127.0.0.1:8767")), individual = true),
-        DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, AppColors.accentPink,
+        DshMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, windowColors.accentPink,
             DshMcpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         // REA runs in the terminal's proot-distro Ubuntu; its tile picks the tool groups
     )
@@ -387,11 +384,11 @@ fun DshMcpPage(backend: ai.antigem.data.agent.dsh.DshChatBackend) {
             Text(L.codex.mcp.serversCount(servers.size), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             if (restartPending) {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Info, null, tint = AppColors.warning, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Outlined.Info, null, tint = windowColors.warning, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         L.dsh.mcp.appliesWhenDeepseekHarnessRestartsIt,
-                        fontSize = 11.5.sp, color = AppColors.warning
+                        fontSize = 11.5.sp, color = windowColors.warning
                     )
                 }
             }

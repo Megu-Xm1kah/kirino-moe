@@ -86,9 +86,7 @@ import ai.antigem.data.agent.codex.CodexProviderTestResult
 import ai.antigem.data.agent.codex.effortLabel
 import ai.antigem.data.agent.codex.sizeLabel
 import ai.antigem.i18n.L
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.CodexAccent
 import ai.antigem.ui.components.mergedIntoRow
@@ -123,6 +121,7 @@ private fun toast(context: android.content.Context, msg: String) = Toast.makeTex
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CodexProvidersPage(backend: CodexChatBackend) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val providers by backend.providers.collectAsState()
     var configProviders by remember { mutableStateOf<List<CodexConfigProvider>>(emptyList()) }
@@ -162,7 +161,7 @@ fun CodexProvidersPage(backend: CodexChatBackend) {
 
         // ---- providers set up by hand in config.toml
         configProviders.filter { !it.imported }.forEach { cp ->
-            Surface(shape = RoundedCornerShape(12.dp), color = QuotaAmber.copy(alpha = 0.1f), border = BorderStroke(1.dp, QuotaAmber.copy(alpha = 0.4f))) {
+            Surface(shape = RoundedCornerShape(12.dp), color = windowColors.warning.copy(alpha = 0.1f), border = BorderStroke(1.dp, windowColors.warning.copy(alpha = 0.4f))) {
                 Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(L.codex.providers.configTomlHasProviderName(cp.name), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     if (cp.base_url.isNotBlank()) Text(cp.base_url, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = muted)
@@ -284,7 +283,7 @@ fun CodexProvidersPage(backend: CodexChatBackend) {
                 TextButton(onClick = {
                     backend.deleteProvider(p.id) { err -> err?.let { toast(context, it) } }
                     toDelete = null
-                }) { Text(L.common.remove, color = QuotaRed) }
+                }) { Text(L.common.remove, color = windowColors.danger) }
             },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text(L.common.cancel) } }
         )
@@ -301,6 +300,7 @@ private fun ProviderCard(
     onDelete: () -> Unit,
     onTest: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     var expanded by remember(p.id) { mutableStateOf(false) }
     ClaudeCard {
@@ -310,7 +310,7 @@ private fun ProviderCard(
                 Text(p.base_url, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, L.common.edit) }
-            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f)) }
+            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f)) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             when {
@@ -326,7 +326,7 @@ private fun ProviderCard(
         }
         Spacer(Modifier.size(8.dp))
         Text(L.codex.providers.modelsCount(p.models.size), fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
-        if (p.models.isEmpty()) Text(L.codex.providers.noneYetOpenEditToAdd, fontSize = 11.5.sp, color = QuotaAmber)
+        if (p.models.isEmpty()) Text(L.codex.providers.noneYetOpenEditToAdd, fontSize = 11.5.sp, color = windowColors.warning)
         (if (expanded) p.models else p.models.take(5)).forEach { m ->
             Column(Modifier.padding(vertical = 3.dp)) {
                 Text(m.name?.takeIf { it.isNotBlank() } ?: m.id, fontSize = 13.sp)
@@ -363,7 +363,8 @@ private fun Badge(text: String) {
 
 @Composable
 private fun TestResultView(r: CodexProviderTestResult) {
-    val color = if (r.ok) QuotaGreen else QuotaRed
+    val windowColors = LocalWindowColors.current
+    val color = if (r.ok) windowColors.success else windowColors.danger
     Surface(shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.1f), border = BorderStroke(1.dp, color.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
             Icon(if (r.ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline, null, tint = color, modifier = Modifier.size(18.dp))
@@ -420,6 +421,7 @@ private fun ProviderEditor(
     onDismiss: () -> Unit,
     onSave: (CodexProvider, (String?) -> Unit) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val isNew = initial.id.isBlank()
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     var name by remember { mutableStateOf(initial.name) }
@@ -524,7 +526,7 @@ private fun ProviderEditor(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     note?.let { Text(it, fontSize = 12.sp, color = muted) }
-                    error?.let { Text(it, fontSize = 12.5.sp, color = QuotaRed, fontWeight = FontWeight.SemiBold) }
+                    error?.let { Text(it, fontSize = 12.5.sp, color = windowColors.danger, fontWeight = FontWeight.SemiBold) }
 
                     // ---- connection
                     EditorSection(L.codex.providers.connection, L.codex.providers.whereCodexSendsRequests) {
@@ -567,7 +569,7 @@ private fun ProviderEditor(
                         }
                         Text(L.codex.providers.fetchNote, fontSize = 11.sp, color = muted)
                         fetchError?.let { msg ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = QuotaRed.copy(alpha = 0.1f), border = BorderStroke(1.dp, QuotaRed.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = windowColors.danger.copy(alpha = 0.1f), border = BorderStroke(1.dp, windowColors.danger.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(L.codex.providers.couldNotFetchTheModels, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     Text(msg, fontSize = 11.5.sp)
@@ -582,7 +584,7 @@ private fun ProviderEditor(
                                     Text(
                                         listOfNotNull(m.id.takeIf { !m.name.isNullOrBlank() }, size ?: L.codex.providers.contextUnknownTapToSet, m.effortLabel(), L.codex.providers.images.takeIf { m.images }).joinToString(" · "),
                                         fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
-                                        color = if (size != null) muted else QuotaAmber, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        color = if (size != null) muted else windowColors.warning, maxLines = 2, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 TextButton(enabled = !testing, onClick = { runTest(m.id) }, contentPadding = PaddingValues(horizontal = 8.dp)) {

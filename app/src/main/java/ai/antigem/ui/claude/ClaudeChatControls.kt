@@ -75,9 +75,7 @@ import ai.antigem.data.agent.claude.contextLabel
 import ai.antigem.data.agent.claude.thinkingLabel
 import ai.antigem.data.agent.claude.ClaudePreferences
 import ai.antigem.data.agent.claude.ClaudeQuotaGroups
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ModelGroupPrefs
 import ai.antigem.domain.model.QuotaAgent
@@ -124,6 +122,7 @@ fun ClaudeControlsStrip(
     /** Opens a subagent's chat (Back returns here). */
     onOpenSubagent: (String) -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     val mode by backend.permissionMode.collectAsState()
     val effort by backend.effort.collectAsState()
     val thinking by backend.thinkingEnabled.collectAsState()
@@ -205,7 +204,7 @@ fun ClaudeControlsStrip(
             ControlChip(
                 text = if (warm) L.claude.chatControls.cacheValueM(((left + 59_999) / 60_000)) else L.claude.chatControls.cacheCold,
                 icon = Icons.Outlined.Timer,
-                color = if (warm) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                color = if (warm) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                 onClick = { showCache = true }
             )
         }
@@ -217,14 +216,14 @@ fun ClaudeControlsStrip(
             ControlChip(
                 text = "Context ${pct.toInt()}%",
                 icon = Icons.Outlined.DataUsage,
-                color = usageColor(pct / 100.0),
+                color = usageColor(pct / 100.0, windowColors),
                 onClick = { showContext = true }
             )
         }
 
         // plan usage (live), only for Claude's own models
         limits["five_hour"]?.takeIf { !custom }?.let { w ->
-            ControlChip(text = "5h ${(w.utilization * 100).toInt()}%", icon = Icons.Outlined.Bolt, color = usageColor(w.utilization))
+            ControlChip(text = "5h ${(w.utilization * 100).toInt()}%", icon = Icons.Outlined.Bolt, color = usageColor(w.utilization, windowColors))
         }
 
         // the user's prompts (last: rarely used): tap for the list, long press for the arrows
@@ -416,6 +415,7 @@ fun ClaudeModelSheet(
                 accent: Color = ClaudeAccent,
                 groupControl: (@Composable () -> Unit)? = null
             ) {
+                val windowColors = LocalWindowColors.current
                 val isSel = value == selected
                 Surface(
                     onClick = {
@@ -436,7 +436,7 @@ fun ClaudeModelSheet(
                                 if (desc.isNotBlank()) {
                                     Text(
                                         desc, fontSize = 12.sp, lineHeight = 16.sp,
-                                        color = if (warnDesc) ai.antigem.theme.QuotaAmber else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                        color = if (warnDesc) windowColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
                                 }
                             }
@@ -704,6 +704,7 @@ fun ClaudeUsageDialog(account: ClaudeAccountManager, backend: ClaudeChatBackend,
  */
 @Composable
 fun ClaudeProviderSwitchDialog(backend: ClaudeChatBackend) {
+    val windowColors = LocalWindowColors.current
     val sw by backend.pendingProviderSwitch.collectAsState()
     val pending = sw ?: return
     val running by backend.isCurrentChatActivelyRunning.collectAsState()
@@ -724,7 +725,7 @@ fun ClaudeProviderSwitchDialog(backend: ClaudeChatBackend) {
                 Text(L.claude.chatControls.claudeCodeIsStoppedAndStarted, fontSize = 13.sp, color = muted)
                 Text(
                     L.claude.chatControls.theWholeConversationValueIsSent((pending.resendTokens?.let { L.claude.chatControls.aboutCompacttokensTokens(compactTokens(it)) } ?: "")),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = QuotaRed
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.danger
                 )
                 Text(L.claude.chatControls.thinkingEffortAndAutoModeMay, fontSize = 13.sp, color = muted)
                 Text(L.claude.chatControls.startingANewChatIsUsually, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -740,7 +741,7 @@ fun ClaudeProviderSwitchDialog(backend: ClaudeChatBackend) {
                 TextButton(onClick = { backend.confirmProviderSwitch() }, enabled = wait == 0) {
                     Text(
                         (if (running) L.claude.chatControls.switchAfterThisReply else L.claude.chatControls.switchAnyway) + if (wait > 0) " ($wait)" else "",
-                        color = if (wait == 0) QuotaRed else QuotaRed.copy(alpha = 0.4f),
+                        color = if (wait == 0) windowColors.danger else windowColors.danger.copy(alpha = 0.4f),
                         fontSize = 12.5.sp
                     )
                 }
@@ -778,7 +779,7 @@ fun ReadOnlySubagentNote(agentType: String?, modifier: Modifier = Modifier) {
 @Composable
 private fun SubagentsChip(subagents: List<ai.antigem.domain.model.Conversation>, onOpen: (String) -> Unit) {
     val running = subagents.count { it.isRunning }
-    val green = ai.antigem.theme.AppColors.success
+    val green = LocalWindowColors.current.success
     val color = if (running > 0) green else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
     var open by remember { mutableStateOf(false) }
     Box {
@@ -840,7 +841,7 @@ private fun subagentTree(agents: List<ai.antigem.domain.model.Conversation>): Li
 
 @Composable
 private fun SubagentsMenuHeader(total: Int, running: Int) {
-    val green = ai.antigem.theme.AppColors.success
+    val green = LocalWindowColors.current.success
     val muted = MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.AutoMirrored.Filled.CallSplit, null, tint = ClaudeAccent, modifier = Modifier.size(16.dp))
@@ -874,7 +875,7 @@ private fun SubagentsMenuHeader(total: Int, running: Int) {
 @Composable
 private fun SubagentTreeRow(row: SubagentTreeItem, onClick: () -> Unit) {
     val a = row.conv
-    val green = ai.antigem.theme.AppColors.success
+    val green = LocalWindowColors.current.success
     val nested = row.depth > 0
     val guide = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val name = a.subagentRole?.takeIf { it.isNotBlank() } ?: a.title.ifBlank { L.claude.chatControls.subagent }
