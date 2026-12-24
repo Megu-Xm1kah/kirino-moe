@@ -1,5 +1,6 @@
 package ai.antigem.ui.cloud
 
+import ai.antigem.theme.LocalWindowColors
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.webkit.WebResourceRequest
@@ -55,7 +56,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.agent.agy.AgyCloud
 import ai.antigem.domain.model.ChatMessage
-import ai.antigem.theme.GeminiBlue
 import kotlinx.coroutines.runBlocking
 import ai.antigem.i18n.L
 
@@ -99,12 +99,13 @@ fun CloudPreviewChooser(
     onOpenInBrowser: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val ports = remember(suggestedPorts) { (suggestedPorts + DEFAULT_PORTS).distinct().take(8) }
     var portText by remember { mutableStateOf(ports.first().toString()) }
     val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Cloud, null, tint = GeminiBlue) },
+        icon = { Icon(Icons.Outlined.Cloud, null, tint = windowColors.info) },
         title = { Text(L.cloud.preview.previewTheCloudVm) },
         text = {
             Column {
@@ -120,7 +121,7 @@ fun CloudPreviewChooser(
                         Surface(
                             onClick = { portText = p.toString() },
                             shape = RoundedCornerShape(50),
-                            color = if (on) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                            color = if (on) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
                         ) {
                             Text(
                                 ":$p" + if (p in suggestedPorts) " ·" else "",
@@ -159,6 +160,7 @@ fun CloudPreviewChooser(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CloudPreviewDialog(conversationId: String, suggestedPorts: List<Int>, initialPort: Int? = null, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val ports = remember(suggestedPorts, initialPort) { (listOfNotNull(initialPort) + suggestedPorts + DEFAULT_PORTS).distinct().take(8) }
     var port by remember { mutableIntStateOf(ports.first()) }
@@ -180,7 +182,7 @@ fun CloudPreviewDialog(conversationId: String, suggestedPorts: List<Int>, initia
             Column(Modifier.systemBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, L.common.close) }
-                    Icon(Icons.Outlined.Cloud, null, tint = GeminiBlue, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Cloud, null, tint = windowColors.info, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(L.common.preview, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     // the same page in the system browser (served on this phone through the hub)
@@ -217,7 +219,7 @@ fun CloudPreviewDialog(conversationId: String, suggestedPorts: List<Int>, initia
                         Surface(
                             onClick = { port = p; portText = p.toString(); client.port = p; open() },
                             shape = RoundedCornerShape(50),
-                            color = if (on) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                            color = if (on) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
                         ) {
                             Text(
                                 ":$p" + if (p in suggestedPorts) " ·" else "",
@@ -228,7 +230,7 @@ fun CloudPreviewDialog(conversationId: String, suggestedPorts: List<Int>, initia
                         }
                     }
                 }
-                Box(Modifier.height(2.dp).fillMaxWidth()) { if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = GeminiBlue) }
+                Box(Modifier.height(2.dp).fillMaxWidth()) { if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = windowColors.info) }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->

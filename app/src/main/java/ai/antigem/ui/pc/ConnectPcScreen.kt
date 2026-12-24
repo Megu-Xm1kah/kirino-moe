@@ -1,5 +1,6 @@
 package ai.antigem.ui.pc
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,7 +31,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.pc.PcConnect
 import ai.antigem.data.pc.PcConnect.PairedPc
-import ai.antigem.theme.QuotaGreen
 import ai.antigem.ui.components.bouncyVerticalScroll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,7 +43,6 @@ import ai.antigem.ui.components.toggleRowSemantics
 /** The pairing port VS Code uses when the user types the address by hand (it is shown next to the code there). */
 private const val DEFAULT_PAIR_PORT = 1250
 
-private val PcAccent: Color get() = ai.antigem.theme.AppColors.accentTeal
 
 /** Live "can the phone reach it" for each paired PC (TCP to its SSH port), refreshed while shown. */
 @Composable
@@ -84,13 +83,14 @@ private fun osIcon(os: String) = when (os) {
 /** Asks before switching (the app reopens) and switches. */
 @Composable
 private fun SwitchConfirm(target: PairedPc?, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val back = PcConnect.ownModeLabel()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        icon = { Icon(if (target != null) osIcon(target.os) else Icons.Outlined.PhoneAndroid, null, tint = PcAccent) },
+        icon = { Icon(if (target != null) osIcon(target.os) else Icons.Outlined.PhoneAndroid, null, tint = windowColors.accentTeal) },
         title = { Text(if (target != null) "Use ${target.name}?" else "$back?", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Text(
@@ -113,6 +113,7 @@ private fun SwitchConfirm(target: PairedPc?, onDismiss: () -> Unit) {
 
 @Composable
 fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     LaunchedEffect(Unit) { PcConnect.init(context) }
     val enabled by PcConnect.enabled.collectAsState()
@@ -144,8 +145,8 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
                     keywords = "vscode computer desktop remote ssh"
                 ).toggleRowSemantics(enabled, onToggleEnabled)
             ) {
-                Box(Modifier.size(38.dp).background(PcAccent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Computer, null, tint = PcAccent, modifier = Modifier.size(22.dp))
+                Box(Modifier.size(38.dp).background(windowColors.accentTeal.copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Computer, null, tint = windowColors.accentTeal, modifier = Modifier.size(22.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -167,7 +168,7 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
                 Text("NOW USING", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).background(if (active != null) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), CircleShape))
+                    Box(Modifier.size(9.dp).background(if (active != null) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), CircleShape))
                     Spacer(Modifier.width(10.dp))
                     Text(
                         active?.name ?: if (ai.antigem.data.preferences.AuthPreferences.storedRemoteMode) L.pc.connectPc.yourServerSettingsServers else L.common.thisPhone,
@@ -267,14 +268,15 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
 
 @Composable
 private fun PcRow(pc: PairedPc, inUse: Boolean, reachable: Boolean?, onConnect: () -> Unit, onRename: () -> Unit, onRemove: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     var menu by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (inUse) QuotaGreen.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
-        border = if (inUse) BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f)) else null
+        color = if (inUse) windowColors.success.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+        border = if (inUse) BorderStroke(1.dp, windowColors.success.copy(alpha = 0.4f)) else null
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(osIcon(pc.os), null, tint = PcAccent, modifier = Modifier.size(22.dp))
+            Icon(osIcon(pc.os), null, tint = windowColors.accentTeal, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(pc.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -282,8 +284,8 @@ private fun PcRow(pc: PairedPc, inUse: Boolean, reachable: Boolean?, onConnect: 
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val (label, color) = when {
-                        inUse -> L.common.inUse to QuotaGreen
-                        reachable == true -> L.pc.connectPc.reachable to QuotaGreen
+                        inUse -> L.common.inUse to windowColors.success
+                        reachable == true -> L.pc.connectPc.reachable to windowColors.success
                         reachable == false -> L.pc.connectPc.notReachable to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                         else -> L.common.checking to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                     }
@@ -318,6 +320,7 @@ private sealed interface AddStep {
 /** Find the PC on the Wi-Fi (or type its address), type the code VS Code shows, pair. */
 @Composable
 fun AddPcDialog(onDismiss: () -> Unit, onConnect: (PairedPc) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { PcConnect.init(context) }
@@ -327,7 +330,7 @@ fun AddPcDialog(onDismiss: () -> Unit, onConnect: (PairedPc) -> Unit) {
         Surface(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp), tonalElevation = 6.dp) {
             Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Computer, null, tint = PcAccent)
+                    Icon(Icons.Outlined.Computer, null, tint = windowColors.accentTeal)
                     Spacer(Modifier.width(10.dp))
                     Text(L.pc.connectPc.addAPc, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
                     if (step !is AddStep.Working) IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, L.common.close) }
@@ -355,7 +358,7 @@ fun AddPcDialog(onDismiss: () -> Unit, onConnect: (PairedPc) -> Unit) {
                     }
                     is AddStep.Done -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.CheckCircle, null, tint = QuotaGreen)
+                            Icon(Icons.Outlined.CheckCircle, null, tint = windowColors.success)
                             Spacer(Modifier.width(8.dp))
                             Text(L.pc.connectPc.pairedWithName(s.pc.name), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         }
@@ -383,6 +386,7 @@ fun AddPcDialog(onDismiss: () -> Unit, onConnect: (PairedPc) -> Unit) {
 
 @Composable
 private fun PickPc(onPick: (name: String, host: String, port: Int) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     var nearby by remember { mutableStateOf<List<PcConnect.NearbyPc>>(emptyList()) }
     var searchError by remember { mutableStateOf<String?>(null) }
@@ -412,7 +416,7 @@ private fun PickPc(onPick: (name: String, host: String, port: Int) -> Unit) {
             modifier = Modifier.fillMaxWidth().clickable { onPick(pc.name, pc.host, pc.port) }
         ) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(osIcon(pc.os), null, tint = PcAccent)
+                Icon(osIcon(pc.os), null, tint = windowColors.accentTeal)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(pc.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -483,14 +487,15 @@ private fun CodeEntry(name: String, host: String, port: Int, onBack: () -> Unit,
  */
 @Composable
 fun PcDrawerButton(onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val pcs by PcConnect.pcs.collectAsState()
     val activeId by PcConnect.activeId.collectAsState()
     val ssh by ai.antigem.data.remote.RemoteServerManager.sshState.collectAsState()
     val inUse = pcs.any { it.id == activeId } && PcConnect.active() != null
     val color = when {
         !inUse -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-        ssh.connected -> QuotaGreen
-        else -> ai.antigem.theme.AppColors.warning
+        ssh.connected -> windowColors.success
+        else -> windowColors.warning
     }
     Surface(onClick = onClick, shape = RoundedCornerShape(8.dp), color = Color.Transparent, modifier = Modifier.padding(end = 4.dp)) {
         Box {
@@ -511,6 +516,7 @@ fun PcDrawerButton(onClick: () -> Unit) {
  */
 @Composable
 fun PcUnreachablePrompt() {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pcs by PcConnect.pcs.collectAsState()
@@ -544,7 +550,7 @@ fun PcUnreachablePrompt() {
     val back = PcConnect.ownModeLabel()
     AlertDialog(
         onDismissRequest = { if (!busy) show = false },
-        icon = { Icon(osIcon(pc.os), null, tint = ai.antigem.theme.AppColors.warning) },
+        icon = { Icon(osIcon(pc.os), null, tint = windowColors.warning) },
         title = { Text(L.pc.connectPc.nameIsNotReachable(pc.name), fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
             Text(
@@ -576,6 +582,7 @@ fun PcUnreachablePrompt() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PcQuickSheet(onDismiss: () -> Unit, onManage: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     LaunchedEffect(Unit) { PcConnect.init(context) }
     val pcs by PcConnect.pcs.collectAsState()
@@ -592,25 +599,25 @@ fun PcQuickSheet(onDismiss: () -> Unit, onManage: () -> Unit) {
             Text(L.pc.connectPc.connectToPc, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(L.pc.connectPc.nowUsing, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                Box(Modifier.size(8.dp).background(if (active != null) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), CircleShape))
+                Box(Modifier.size(8.dp).background(if (active != null) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), CircleShape))
                 Spacer(Modifier.width(6.dp))
                 Text(active?.name ?: if (ai.antigem.data.preferences.AuthPreferences.storedRemoteMode) L.pc.connectPc.yourServer else L.common.thisPhone,
                     fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
             }
             // the PC in use cannot be reached: why, and the way back is the button below
             if (active != null && !sshState.connected) {
-                Text(L.pc.connectPc.notReachableMessage(sshState.message), fontSize = 12.sp, color = ai.antigem.theme.AppColors.warning)
+                Text(L.pc.connectPc.notReachableMessage(sshState.message), fontSize = 12.sp, color = windowColors.warning)
             }
             if (pcs.isEmpty()) Hint(L.pc.connectPc.noPcPairedYet)
             pcs.forEach { pc ->
                 val inUse = pc.id == active?.id
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (inUse) QuotaGreen.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                    color = if (inUse) windowColors.success.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
                     modifier = Modifier.fillMaxWidth().clickable(enabled = !inUse) { switchTarget = pc }
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(osIcon(pc.os), null, tint = PcAccent)
+                        Icon(osIcon(pc.os), null, tint = windowColors.accentTeal)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(pc.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -618,9 +625,9 @@ fun PcQuickSheet(onDismiss: () -> Unit, onManage: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
                         }
                         val (label, color) = when {
-                            inUse && sshState.connected -> L.pc.connectPc.inUseConnected to QuotaGreen
-                            inUse -> L.pc.connectPc.inUseNotReachable to ai.antigem.theme.AppColors.warning
-                            reach[pc.id] == true -> L.pc.connectPc.reachable to QuotaGreen
+                            inUse && sshState.connected -> L.pc.connectPc.inUseConnected to windowColors.success
+                            inUse -> L.pc.connectPc.inUseNotReachable to windowColors.warning
+                            reach[pc.id] == true -> L.pc.connectPc.reachable to windowColors.success
                             reach[pc.id] == false -> L.pc.connectPc.notReachable to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                             else -> "…" to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                         }
@@ -653,12 +660,13 @@ fun PcQuickSheet(onDismiss: () -> Unit, onManage: () -> Unit) {
 /** Settings › Servers while a PC is in use: its form would show the PC's values, so it waits until the switch back. */
 @Composable
 fun PcServersNotice(cardBg: Color, cardBorder: BorderStroke, onOpenConnectPc: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val active = PcConnect.active()
     var switchBack by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(cardBg, cardBorder) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Computer, null, tint = QuotaGreen)
+                Icon(Icons.Outlined.Computer, null, tint = windowColors.success)
                 Spacer(Modifier.width(10.dp))
                 Text(L.pc.connectPc.connectedToValue(active?.name ?: L.pc.connectPc.aPc), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
@@ -688,9 +696,10 @@ private fun Hint(text: String) {
 
 @Composable
 private fun Step(n: Int, text: String) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(20.dp).background(PcAccent.copy(alpha = 0.15f), CircleShape), contentAlignment = Alignment.Center) {
-            Text("$n", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PcAccent)
+        Box(Modifier.size(20.dp).background(windowColors.accentTeal.copy(alpha = 0.15f), CircleShape), contentAlignment = Alignment.Center) {
+            Text("$n", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = windowColors.accentTeal)
         }
         Spacer(Modifier.width(10.dp))
         Text(text, fontSize = 12.5.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))

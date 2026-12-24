@@ -34,7 +34,7 @@ import ai.antigem.data.checkpoint.CheckpointProjectState
 import ai.antigem.data.checkpoint.CheckpointSettings
 import ai.antigem.data.checkpoint.CheckpointSummary
 import ai.antigem.data.checkpoint.ProjectCheckpoints
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.accent
@@ -59,6 +59,7 @@ import androidx.compose.ui.state.ToggleableState
  */
 @Composable
 fun ProjectCheckpointsScreen() {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val settings by ProjectCheckpoints.settings.collectAsState()
     val changes by ProjectCheckpoints.changes.collectAsState()
@@ -87,7 +88,7 @@ fun ProjectCheckpointsScreen() {
             )
             loadError?.let {
                 Spacer(Modifier.height(12.dp))
-                Notice(Icons.Outlined.WarningAmber, AppColors.danger, it)
+                Notice(Icons.Outlined.WarningAmber, windowColors.danger, it)
                 TextButton(onClick = { refresh++ }) { Text(L.common.tryAgain) }
             }
 
@@ -241,7 +242,7 @@ fun ProjectCheckpointsScreen() {
                             { AppToastHelper.showToast(L.checkpoint.projectCheckpoints.allCheckpointsOfNameDeleted(p.name), ChatToastType.SUCCESS) }, ::toastError
                         )
                     }
-                }) { Text(L.checkpoint.projectCheckpoints.deleteAll, color = AppColors.danger, fontWeight = FontWeight.Bold) }
+                }) { Text(L.checkpoint.projectCheckpoints.deleteAll, color = windowColors.danger, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { deleteAllFor = null }) { Text(L.common.cancel) } }
         )
@@ -278,12 +279,13 @@ private fun ProjectCard(
     p: CheckpointProjectInfo, mode: String,
     onToggle: (Boolean) -> Unit, onHistory: () -> Unit, onClean: () -> Unit, onDeleteAll: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val (status, color) = when {
-        p.tracked -> L.checkpoint.projectCheckpoints.savingCheckpoints to AppColors.success
-        !p.exists -> L.checkpoint.projectCheckpoints.folderNotFound to AppColors.danger
+        p.tracked -> L.checkpoint.projectCheckpoints.savingCheckpoints to windowColors.success
+        !p.exists -> L.checkpoint.projectCheckpoints.folderNotFound to windowColors.danger
         mode == CheckpointSettings.MODE_OFF -> L.checkpoint.projectCheckpoints.checkpointsAreOff to muted
-        !p.isGit -> L.checkpoint.projectCheckpoints.notAGitRepository to AppColors.warning
+        !p.isGit -> L.checkpoint.projectCheckpoints.notAGitRepository to windowColors.warning
         else -> L.checkpoint.projectCheckpoints.offForThisProject to muted
     }
     val switchOn = when (mode) {
@@ -329,8 +331,8 @@ private fun ProjectCard(
                         Icon(Icons.Outlined.CleaningServices, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text(L.checkpoint.projectCheckpoints.cleanOld)
                     }
                     TextButton(onClick = onDeleteAll) {
-                        Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(16.dp), tint = AppColors.danger); Spacer(Modifier.width(5.dp))
-                        Text(L.checkpoint.projectCheckpoints.deleteAll, color = AppColors.danger)
+                        Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(16.dp), tint = windowColors.danger); Spacer(Modifier.width(5.dp))
+                        Text(L.checkpoint.projectCheckpoints.deleteAll, color = windowColors.danger)
                     }
                 }
             } else Spacer(Modifier.height(6.dp))
@@ -340,6 +342,7 @@ private fun ProjectCard(
 
 @Composable
 private fun CleanOldDialog(p: CheckpointProjectInfo, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val windowColors = LocalWindowColors.current
     var days by remember { mutableIntStateOf(7) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -359,7 +362,7 @@ private fun CleanOldDialog(p: CheckpointProjectInfo, onDismiss: () -> Unit, onPi
                 Text(L.checkpoint.projectCheckpoints.newerCheckpointsStayAndKeepWorking, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(days) }) { Text(L.common.delete, color = AppColors.danger, fontWeight = FontWeight.Bold) } },
+        confirmButton = { TextButton(onClick = { onPick(days) }) { Text(L.common.delete, color = windowColors.danger, fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(L.common.cancel) } }
     )
 }
@@ -367,6 +370,7 @@ private fun CleanOldDialog(p: CheckpointProjectInfo, onDismiss: () -> Unit, onPi
 /** One project's checkpoints, newest first: tap one to see what it would change and restore it (files only). */
 @Composable
 private fun CheckpointHistory(project: CheckpointProjectInfo, onBack: () -> Unit, onClean: () -> Unit, onDeleteAll: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val changes by ProjectCheckpoints.changes.collectAsState()
     var items by remember { mutableStateOf<List<CheckpointSummary>?>(null) }
@@ -384,9 +388,9 @@ private fun CheckpointHistory(project: CheckpointProjectInfo, onBack: () -> Unit
                 Text("${items?.size ?: project.count} checkpoints · ${formatBytes(project.sizeBytes)}", fontSize = 12.sp, color = muted)
             }
             IconButton(onClick = onClean) { Icon(Icons.Outlined.CleaningServices, L.checkpoint.projectCheckpoints.cleanOld) }
-            IconButton(onClick = onDeleteAll) { Icon(Icons.Outlined.DeleteOutline, L.checkpoint.projectCheckpoints.deleteAll, tint = AppColors.danger) }
+            IconButton(onClick = onDeleteAll) { Icon(Icons.Outlined.DeleteOutline, L.checkpoint.projectCheckpoints.deleteAll, tint = windowColors.danger) }
         }
-        error?.let { Box(Modifier.padding(16.dp)) { Notice(Icons.Outlined.WarningAmber, AppColors.danger, it) } }
+        error?.let { Box(Modifier.padding(16.dp)) { Notice(Icons.Outlined.WarningAmber, windowColors.danger, it) } }
         val list = items
         if (list == null && error == null) {
             Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
@@ -413,8 +417,9 @@ private fun CheckpointHistory(project: CheckpointProjectInfo, onBack: () -> Unit
 
 @Composable
 private fun HistoryRow(cp: CheckpointSummary, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val agent = agentOf(cp.agent)
-    val color = if (cp.isPreRestore) AppColors.info else agent?.accent() ?: MaterialTheme.colorScheme.primary
+    val color = if (cp.isPreRestore) windowColors.info else agent?.accent() ?: MaterialTheme.colorScheme.primary
     Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.13f)), contentAlignment = Alignment.Center) {
@@ -445,6 +450,7 @@ private fun HistoryRow(cp: CheckpointSummary, onClick: () -> Unit) {
  */
 @Composable
 fun TrackProjectDialog(state: CheckpointProjectState, onAnswer: (String?) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val name = state.path.trimEnd('/').substringAfterLast('/').ifBlank { state.path }
     AlertDialog(
         onDismissRequest = { onAnswer(null) },
@@ -459,7 +465,7 @@ fun TrackProjectDialog(state: CheckpointProjectState, onAnswer: (String?) -> Uni
                     fontSize = 14.sp, lineHeight = 20.sp
                 )
                 if (!state.isGit) {
-                    Notice(Icons.Outlined.WarningAmber, AppColors.warning,
+                    Notice(Icons.Outlined.WarningAmber, windowColors.warning,
                         L.checkpoint.projectCheckpoints.thisFolderIsNotAGit)
                 }
                 Text(L.checkpoint.projectCheckpoints.youCanChangeThisAnyTime, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

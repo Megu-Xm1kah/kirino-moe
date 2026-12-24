@@ -54,7 +54,7 @@ import ai.antigem.data.notes.Note
 import ai.antigem.data.notes.NoteKind
 import ai.antigem.data.notes.NotesRepository
 import ai.antigem.data.notes.TodoItem
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatPartBackground
 import ai.antigem.theme.pageWallpaper
 import androidx.compose.ui.graphics.Color
@@ -224,6 +224,7 @@ private fun NotesList(
     onExport: () -> Unit,
     onImport: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var filter by rememberSaveable { mutableStateOf(NotesFilter.ALL) }
     val chipsBounce = ai.antigem.ui.components.rememberBouncyOverscrollEffect()
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -348,7 +349,7 @@ private fun NotesList(
             }
 
             Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)) {
-                FloatingActionButton(onClick = { showNewMenu = true }, containerColor = ClaudeTerracotta, contentColor = MaterialTheme.colorScheme.onPrimary) {
+                FloatingActionButton(onClick = { showNewMenu = true }, containerColor = windowColors.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
                     Icon(Icons.Outlined.Add, contentDescription = L.notes.screen.new)
                 }
                 DropdownMenu(expanded = showNewMenu, onDismissRequest = { showNewMenu = false }) {
@@ -441,6 +442,7 @@ private fun EmptyState(message: String) {
 
 @Composable
 private fun NoteCard(note: Note, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -463,7 +465,7 @@ private fun NoteCard(note: Note, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (note.pinned) Icon(Icons.Outlined.PushPin, L.notes.screen.pinned, tint = ClaudeTerracotta, modifier = Modifier.size(16.dp))
+                if (note.pinned) Icon(Icons.Outlined.PushPin, L.notes.screen.pinned, tint = windowColors.primary, modifier = Modifier.size(16.dp))
             }
             if (note.kind == NoteKind.TODO) {
                 note.items.filter { it.text.isNotBlank() }.take(4).forEach { item ->
@@ -471,7 +473,7 @@ private fun NoteCard(note: Note, onClick: () -> Unit) {
                         Icon(
                             if (item.done) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                             if (item.done) L.common.done else null,
-                            tint = if (item.done) ClaudeTerracotta else muted,
+                            tint = if (item.done) windowColors.primary else muted,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -496,7 +498,7 @@ private fun NoteCard(note: Note, onClick: () -> Unit) {
                     Text(
                         "${note.doneCount}/${note.items.size} done",
                         fontSize = 11.sp,
-                        color = if (note.doneCount == note.items.size) ClaudeTerracotta else muted.copy(alpha = 0.5f),
+                        color = if (note.doneCount == note.items.size) windowColors.primary else muted.copy(alpha = 0.5f),
                         modifier = Modifier.semantics { contentDescription = L.notes.screen.donecountOfItemscountDone(note.doneCount, note.items.size) }
                     )
                 }
@@ -509,6 +511,7 @@ private fun NoteCard(note: Note, onClick: () -> Unit) {
 
 @Composable
 private fun NoteEditor(note: Note, onBack: () -> Unit, onDelete: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val id = note.id
     var showMenu by remember { mutableStateOf(false) }
     var pendingFocusItemId by remember(id) { mutableStateOf<String?>(null) }
@@ -532,7 +535,7 @@ private fun NoteEditor(note: Note, onBack: () -> Unit, onDelete: () -> Unit) {
                     Icon(
                         Icons.Outlined.PushPin,
                         contentDescription = if (note.pinned) L.notes.screen.unpin else L.notes.screen.pin,
-                        tint = if (note.pinned) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        tint = if (note.pinned) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                     )
                 }
                 Box {
@@ -665,6 +668,7 @@ private fun TodoRow(
     onNext: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val focusRequester = remember { FocusRequester() }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
     LaunchedEffect(requestFocus) {
@@ -679,7 +683,7 @@ private fun TodoRow(
             onCheckedChange = { checked ->
                 NotesRepository.update(noteId) { n -> n.copy(items = n.items.map { if (it.id == item.id) it.copy(done = checked) else it }) }
             },
-            colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+            colors = CheckboxDefaults.colors(checkedColor = windowColors.primary),
             // TalkBack: which item this box checks off
             modifier = Modifier.semantics { contentDescription = item.text.ifBlank { L.notes.screen.listItem } }
         )
@@ -761,12 +765,13 @@ private fun PlainField(
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         textStyle = textStyle.copy(color = onSurface.copy(alpha = textAlpha)),
-        cursorBrush = SolidColor(ClaudeTerracotta),
+        cursorBrush = SolidColor(windowColors.primary),
         singleLine = singleLine,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
         keyboardActions = KeyboardActions(onNext = { onImeAction?.invoke() ?: defaultKeyboardAction(ImeAction.Next) }),
@@ -796,6 +801,7 @@ private fun PlainField(
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     val caretInView = remember { BringIntoViewRequester() }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -814,7 +820,7 @@ private fun PlainField(
         value = value,
         onValueChange = onValueChange,
         textStyle = textStyle.copy(color = onSurface.copy(alpha = textAlpha)),
-        cursorBrush = SolidColor(ClaudeTerracotta),
+        cursorBrush = SolidColor(windowColors.primary),
         singleLine = singleLine,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = imeAction),
         keyboardActions = KeyboardActions(onNext = { onImeAction?.invoke() ?: defaultKeyboardAction(ImeAction.Next) }),
