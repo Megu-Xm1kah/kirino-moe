@@ -146,6 +146,7 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             onSave = { saveDraft() },
             onReset = { appearanceDraft = ThemeAppearance() }
         )
+        ThemeOverrideSettings(cardBg = cardBg)
         ThemeBundleSettings(theme = activeTheme, cardBg = cardBg)
         Text(
             L.settings.themeGallery.makeYourOwnAddTheTheme,
