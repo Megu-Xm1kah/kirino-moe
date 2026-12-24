@@ -1,5 +1,7 @@
 package ai.antigem.ui.run
 
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -59,8 +61,6 @@ import ai.antigem.data.run.RunStatus
 import ai.antigem.data.run.RunTemplate
 import ai.antigem.data.run.RunTemplateGroup
 import ai.antigem.data.run.RunTemplates
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.components.WorkspaceFolderBrowserDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,6 +122,7 @@ fun RunBubbleHost(isRunScreen: Boolean) {
 
 @Composable
 private fun RunScreenContent(runs: List<RunEntry>, onClose: () -> Unit, onSendToChat: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { RunPanelPrefs(context) }
@@ -217,7 +218,7 @@ private fun RunScreenContent(runs: List<RunEntry>, onClose: () -> Unit, onSendTo
         }
     }
 
-    Surface(color = AppColors.editorBg, modifier = Modifier.fillMaxSize()) {
+    Surface(color = windowColors.editorBg, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 PanelHeader(
                     onClose = onClose,
@@ -303,26 +304,27 @@ private fun PanelHeader(
     onShowCommands: () -> Unit,
     onShowRuns: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Row(
         Modifier
             .fillMaxWidth()
-            .background(AppColors.editorPanel)
+            .background(windowColors.editorPanel)
             .statusBarsPadding()
             .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onClose) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = AppColors.editorText)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = windowColors.editorText)
         }
         Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(ClaudeTerracotta.copy(alpha = 0.15f)),
+            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(windowColors.primary.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center
-        ) { Icon(Icons.Filled.PlayArrow, null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp)) }
+        ) { Icon(Icons.Filled.PlayArrow, null, tint = windowColors.primary, modifier = Modifier.size(20.dp)) }
         Spacer(Modifier.width(8.dp))
-        Text(L.common.run, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.editorText, modifier = Modifier.semantics { heading() })
+        Text(L.common.run, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = windowColors.editorText, modifier = Modifier.semantics { heading() })
         Spacer(Modifier.width(12.dp))
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).background(AppColors.editorBg).padding(3.dp).selectableGroup(),
+            Modifier.clip(RoundedCornerShape(10.dp)).background(windowColors.editorBg).padding(3.dp).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             SegmentButton(L.run.screen.commands, selected = !showRuns, onClick = onShowCommands)
@@ -334,16 +336,17 @@ private fun PanelHeader(
             )
         }
     }
-    HorizontalDivider(color = AppColors.editorBorder, thickness = 0.5.dp)
+    HorizontalDivider(color = windowColors.editorBorder, thickness = 0.5.dp)
 }
 
 @Composable
 private fun SegmentButton(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) ClaudeTerracotta.copy(alpha = 0.18f) else Color.Transparent,
+        color = if (selected) windowColors.primary.copy(alpha = 0.18f) else Color.Transparent,
         modifier = Modifier.semantics { role = Role.Tab; this.selected = selected }
     ) {
         Text(
@@ -351,9 +354,9 @@ private fun SegmentButton(label: String, selected: Boolean, enabled: Boolean = t
             fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = when {
-                selected -> ClaudeTerracotta
-                enabled -> AppColors.editorText
-                else -> AppColors.editorMuted
+                selected -> windowColors.primary
+                enabled -> windowColors.editorText
+                else -> windowColors.editorMuted
             },
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -387,6 +390,7 @@ private fun CommandsView(
     onDuplicate: (RunConfiguration, Boolean) -> Unit,
     onDelete: (RunConfiguration, Boolean) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     // Commands written for the IDE's open file (${file}…) mean nothing here
     val usableProject = projectConfigs.filterNot { isIdeOnly(it) }
     val hiddenIdeOnly = projectConfigs.size - usableProject.size
@@ -410,7 +414,7 @@ private fun CommandsView(
         }
 
         if (cannotRun) {
-            Banner(L.run.screen.thisPcDoesntLetThePhone2, AppColors.warning)
+            Banner(L.run.screen.thisPcDoesntLetThePhone2, windowColors.warning)
         }
 
         LazyColumn(
@@ -419,14 +423,14 @@ private fun CommandsView(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (loading) {
-                item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = ClaudeTerracotta) } }
+                item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = windowColors.primary) } }
             }
             when (filter) {
                 CommandFilter.PROJECT -> {
                     if (folder.isBlank()) {
                         item { EmptyHint(L.run.screen.pickAFolderAboveItsCommands) }
                     } else {
-                        if (projectFileBroken) item { Banner(".antigem/run.json in this folder isn't valid JSON. Fix it (or delete it) to see its commands.", AppColors.danger) }
+                        if (projectFileBroken) item { Banner(".antigem/run.json in this folder isn't valid JSON. Fix it (or delete it) to see its commands.", windowColors.danger) }
                         if (usableProject.isEmpty() && !loading && !projectFileBroken) {
                             item {
                                 EmptyHint(
@@ -440,7 +444,7 @@ private fun CommandsView(
                                 onEdit = { onEdit(cfg, false) }, onDuplicate = { onDuplicate(cfg, false) }, onDelete = { onDelete(cfg, false) })
                         }
                         if (hiddenIdeOnly > 0) {
-                            item { Text("$hiddenIdeOnly IDE-only command(s) hidden (they use the IDE's open file).", fontSize = 11.5.sp, color = AppColors.editorMuted, modifier = Modifier.padding(4.dp)) }
+                            item { Text("$hiddenIdeOnly IDE-only command(s) hidden (they use the IDE's open file).", fontSize = 11.5.sp, color = windowColors.editorMuted, modifier = Modifier.padding(4.dp)) }
                         }
                     }
                 }
@@ -459,11 +463,11 @@ private fun CommandsView(
                     }
                     suggested.forEach { group ->
                         item(key = "h:" + group.kind) {
-                            Text(group.kind, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ClaudeTerracotta, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp).semantics { heading() })
+                            Text(group.kind, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = windowColors.primary, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp).semantics { heading() })
                         }
                         if (group.needsAndroidSetup) {
                             item(key = "w:" + group.kind) {
-                                Banner(L.run.screen.theseNeedTheAndroidBuildTools, AppColors.warning)
+                                Banner(L.run.screen.theseNeedTheAndroidBuildTools, windowColors.warning)
                             }
                         }
                         itemsIndexed(group.templates, key = { i, t -> "s:" + group.kind + ":$i" }) { _, t ->
@@ -474,9 +478,9 @@ private fun CommandsView(
             }
         }
 
-        HorizontalDivider(color = AppColors.editorBorder, thickness = 0.5.dp)
+        HorizontalDivider(color = windowColors.editorBorder, thickness = 0.5.dp)
         Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
-            Button(onClick = onNew, colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)) {
+            Button(onClick = onNew, colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)) {
                 Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(L.run.screen.newCommand)
             }
         }
@@ -492,28 +496,29 @@ private fun FolderRow(
     onPick: (String) -> Unit,
     onBrowse: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)) {
         Surface(
             onClick = { menu = true },
             shape = RoundedCornerShape(12.dp),
-            color = AppColors.editorPanel,
-            border = BorderStroke(1.dp, AppColors.editorBorder),
+            color = windowColors.editorPanel,
+            border = BorderStroke(1.dp, windowColors.editorBorder),
             modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }
         ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.FolderOpen, null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.FolderOpen, null, tint = windowColors.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (folder.isBlank()) L.run.screen.chooseAFolder else folder.substringAfterLast('/').ifBlank { folder },
-                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = windowColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     if (folder.isNotBlank()) {
-                        Text(shortPath(folder), fontSize = 11.sp, color = AppColors.editorMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
+                        Text(shortPath(folder), fontSize = 11.sp, color = windowColors.editorMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
                     }
                 }
-                Icon(Icons.Filled.UnfoldMore, L.run.screen.changeFolder, tint = AppColors.editorMuted, modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.UnfoldMore, L.run.screen.changeFolder, tint = windowColors.editorMuted, modifier = Modifier.size(20.dp))
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -555,29 +560,30 @@ private fun CommandRow(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = AppColors.editorPanel,
-        border = BorderStroke(0.5.dp, AppColors.editorBorder),
+        color = windowColors.editorPanel,
+        border = BorderStroke(0.5.dp, windowColors.editorBorder),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onRun, onLongClick = { menu = true }, onClickLabel = L.common.run, onLongClickLabel = L.run.screen.showOptions, role = Role.Button)
     ) {
         Row(Modifier.padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onRun) {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(ClaudeTerracotta.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, L.run.screen.runName(name), tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+                Box(Modifier.size(32.dp).clip(CircleShape).background(windowColors.primary.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.PlayArrow, L.run.screen.runName(name), tint = windowColors.primary, modifier = Modifier.size(20.dp))
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(command, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = windowColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(command, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!cwd.isNullOrBlank() && cwd != "\${workspaceFolder}") {
-                    Text(L.run.screen.inCwd(cwd), fontSize = 10.5.sp, color = AppColors.editorMuted.copy(alpha = 0.8f), maxLines = 1)
+                    Text(L.run.screen.inCwd(cwd), fontSize = 10.5.sp, color = windowColors.editorMuted.copy(alpha = 0.8f), maxLines = 1)
                 }
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, L.common.more, tint = AppColors.editorMuted) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, L.common.more, tint = windowColors.editorMuted) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.Edit, null) }, text = { Text(L.common.edit) }, onClick = { menu = false; onEdit() })
                     DropdownMenuItem(leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, text = { Text(L.run.screen.duplicate) }, onClick = { menu = false; onDuplicate() })
@@ -598,31 +604,32 @@ private fun CommandRow(
 
 @Composable
 private fun TemplateRow(t: RunTemplate, onRun: () -> Unit, onAdd: (() -> Unit)?) {
+    val windowColors = LocalWindowColors.current
     Surface(
         onClick = onRun,
         shape = RoundedCornerShape(12.dp),
-        color = AppColors.editorPanel,
-        border = BorderStroke(0.5.dp, AppColors.editorBorder),
+        color = windowColors.editorPanel,
+        border = BorderStroke(0.5.dp, windowColors.editorBorder),
         modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }
     ) {
         Row(Modifier.padding(start = 6.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onRun) {
-                Box(Modifier.size(32.dp).clip(CircleShape).background(ClaudeTerracotta.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, L.run.screen.runName(t.name), tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+                Box(Modifier.size(32.dp).clip(CircleShape).background(windowColors.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.PlayArrow, L.run.screen.runName(t.name), tint = windowColors.primary, modifier = Modifier.size(20.dp))
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = windowColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     (t.cwd?.let { "cd $it && " } ?: "") + t.command,
-                    fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorMuted, maxLines = 2, overflow = TextOverflow.Ellipsis
+                    fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorMuted, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 t.note?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, fontSize = 10.5.sp, color = AppColors.editorMuted.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(it, fontSize = 10.5.sp, color = windowColors.editorMuted.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (onAdd != null) {
-                IconButton(onClick = onAdd) { Icon(Icons.Outlined.BookmarkAdd, L.run.screen.saveToThisProject, tint = AppColors.editorMuted) }
+                IconButton(onClick = onAdd) { Icon(Icons.Outlined.BookmarkAdd, L.run.screen.saveToThisProject, tint = windowColors.editorMuted) }
             }
         }
     }
@@ -630,17 +637,18 @@ private fun TemplateRow(t: RunTemplate, onRun: () -> Unit, onAdd: (() -> Unit)?)
 
 @Composable
 private fun FilterPill(label: String, selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
-        color = if (selected) ClaudeTerracotta.copy(alpha = 0.18f) else AppColors.editorPanel,
-        border = BorderStroke(1.dp, if (selected) ClaudeTerracotta.copy(alpha = 0.6f) else AppColors.editorBorder),
+        color = if (selected) windowColors.primary.copy(alpha = 0.18f) else windowColors.editorPanel,
+        border = BorderStroke(1.dp, if (selected) windowColors.primary.copy(alpha = 0.6f) else windowColors.editorBorder),
         modifier = Modifier.semantics { this.role = role; this.selected = selected }
     ) {
         Text(
             label, fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) ClaudeTerracotta else AppColors.editorText,
+            color = if (selected) windowColors.primary else windowColors.editorText,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
@@ -655,7 +663,8 @@ private fun Banner(text: String, color: Color) {
 
 @Composable
 private fun EmptyHint(text: String) {
-    Text(text, fontSize = 12.5.sp, color = AppColors.editorMuted, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp))
+    val windowColors = LocalWindowColors.current
+    Text(text, fontSize = 12.5.sp, color = windowColors.editorMuted, modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp))
 }
 
 // ---------------------------------------------------------------- editor
@@ -675,6 +684,7 @@ private fun CommandEditorDialog(
     onDismiss: () -> Unit,
     onSave: (RunConfiguration, Boolean) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var name by remember { mutableStateOf(edit.config?.name.orEmpty()) }
     var command by remember { mutableStateOf(edit.config?.command.orEmpty()) }
     var cwd by remember { mutableStateOf(edit.config?.cwd?.takeIf { it != "\${workspaceFolder}" }.orEmpty()) }
@@ -684,12 +694,12 @@ private fun CommandEditorDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = AppColors.editorBg,
-            border = BorderStroke(1.dp, AppColors.editorBorder),
+            color = windowColors.editorBg,
+            border = BorderStroke(1.dp, windowColors.editorBorder),
             modifier = Modifier.fillMaxWidth(0.94f).imePadding()
         ) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (edit.originalName == null) L.run.screen.newCommand else L.run.screen.editCommand, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.editorText, modifier = Modifier.semantics { heading() })
+                Text(if (edit.originalName == null) L.run.screen.newCommand else L.run.screen.editCommand, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = windowColors.editorText, modifier = Modifier.semantics { heading() })
                 OutlinedTextField(
                     value = name, onValueChange = { name = it }, singleLine = true,
                     label = { Text(L.common.name) }, placeholder = { Text(L.run.screen.buildDebugApk) },
@@ -710,7 +720,7 @@ private fun CommandEditorDialog(
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(L.run.screen.saveTo, fontSize = 12.sp, color = AppColors.editorMuted)
+                Text(L.run.screen.saveTo, fontSize = 12.sp, color = windowColors.editorMuted)
                 Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterPill(L.run.screen.thisProject, selected = !global, role = Role.RadioButton) { if (canSaveToProject) global = false }
                     FilterPill(L.run.screen.globalAnyFolder, selected = global, role = Role.RadioButton) { global = true }
@@ -718,14 +728,14 @@ private fun CommandEditorDialog(
                 Text(
                     if (global) "Kept in the app's home (~/.antigem/global-run.json); runs in the folder picked in the panel."
                     else L.run.screen.savedInTheProjectsAntigemRun,
-                    fontSize = 11.5.sp, color = AppColors.editorMuted
+                    fontSize = 11.5.sp, color = windowColors.editorMuted
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text(L.common.cancel) }
                     Spacer(Modifier.width(6.dp))
                     Button(
                         enabled = canSave,
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         onClick = {
                             val base = edit.config ?: RunConfiguration(name = name.trim())
                             onSave(base.copy(name = name.trim(), type = "terminal", command = command.trim(), cwd = cwd.trim().ifBlank { null }), global)
@@ -747,11 +757,12 @@ private fun RunsView(
     onSendToChat: (RunEntry) -> Unit,
     onBackToCommands: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     if (selected == null) {
         Box(Modifier.fillMaxSize().navigationBarsPadding(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(L.run.screen.nothingRunning, color = AppColors.editorMuted)
+                Text(L.run.screen.nothingRunning, color = windowColors.editorMuted)
                 TextButton(onClick = onBackToCommands) { Text(L.run.screen.showCommands) }
             }
         }
@@ -768,16 +779,16 @@ private fun RunsView(
                 Surface(
                     onClick = { onSelect(run.id) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSel) AppColors.editorPanel else Color.Transparent,
-                    border = BorderStroke(1.dp, if (isSel) ClaudeTerracotta.copy(alpha = 0.55f) else AppColors.editorBorder),
+                    color = if (isSel) windowColors.editorPanel else Color.Transparent,
+                    border = BorderStroke(1.dp, if (isSel) windowColors.primary.copy(alpha = 0.55f) else windowColors.editorBorder),
                     modifier = Modifier.semantics { role = Role.Tab; this.selected = isSel }
                 ) {
                     Row(Modifier.padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(run.status, Modifier.size(14.dp))
                         Spacer(Modifier.width(7.dp))
-                        Text(run.name, fontSize = 12.5.sp, color = AppColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+                        Text(run.name, fontSize = 12.5.sp, color = windowColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
                         IconButton(onClick = { RunManager.remove(run.id) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Filled.Close, if (run.status == RunStatus.RUNNING) L.run.screen.stopAndClose else L.common.close, tint = AppColors.editorMuted, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.Close, if (run.status == RunStatus.RUNNING) L.run.screen.stopAndClose else L.common.close, tint = windowColors.editorMuted, modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -786,37 +797,37 @@ private fun RunsView(
 
         // the selected run: what, where, how it went
         Row(
-            Modifier.fillMaxWidth().background(AppColors.editorPanel).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().background(windowColors.editorPanel).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
                 Text(selected.command.lineSequence().lastOrNull { it.isNotBlank() && !it.startsWith("export ") } ?: selected.command,
-                    fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = AppColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(statusLine(selected), fontSize = 11.sp, color = statusColor(selected.status), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = windowColors.editorText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(statusLine(selected), fontSize = 11.sp, color = statusColor(selected.status, windowColors), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (selected.status == RunStatus.RUNNING) {
                 TextButton(onClick = { RunManager.stop(selected.id) }) {
-                    Icon(Icons.Filled.Stop, null, tint = AppColors.danger, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.common.stop, color = AppColors.danger)
+                    Icon(Icons.Filled.Stop, null, tint = windowColors.danger, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.common.stop, color = windowColors.danger)
                 }
             } else {
                 IconButton(onClick = { onSendToChat(selected) }) {
-                    Icon(Icons.Outlined.ForwardToInbox, L.run.screen.sendOutputToChat, tint = if (selected.status == RunStatus.FAILED) ClaudeTerracotta else AppColors.editorMuted)
+                    Icon(Icons.Outlined.ForwardToInbox, L.run.screen.sendOutputToChat, tint = if (selected.status == RunStatus.FAILED) windowColors.primary else windowColors.editorMuted)
                 }
             }
             IconButton(onClick = { RunManager.restart(context, selected.id) }) {
-                Icon(Icons.Filled.Refresh, L.run.screen.runAgain, tint = AppColors.editorText)
+                Icon(Icons.Filled.Refresh, L.run.screen.runAgain, tint = windowColors.editorText)
             }
         }
         if (selected.status == RunStatus.FAILED) {
             Surface(
                 onClick = { onSendToChat(selected) },
-                color = AppColors.danger.copy(alpha = 0.12f),
+                color = windowColors.danger.copy(alpha = 0.12f),
                 modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }
             ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.ForwardToInbox, null, tint = AppColors.danger, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.ForwardToInbox, null, tint = windowColors.danger, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(L.run.screen.failedSendTheOutputToThe, fontSize = 12.sp, color = AppColors.danger)
+                    Text(L.run.screen.failedSendTheOutputToThe, fontSize = 12.sp, color = windowColors.danger)
                 }
             }
         }
@@ -839,11 +850,12 @@ private fun RunsView(
 
 @Composable
 private fun StatusDot(status: RunStatus, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     when (status) {
-        RunStatus.RUNNING -> CircularProgressIndicator(modifier.semantics { contentDescription = L.common.running }, strokeWidth = 2.dp, color = ClaudeTerracotta)
-        RunStatus.SUCCEEDED -> Icon(Icons.Filled.CheckCircle, L.common.done, tint = AppColors.success, modifier = modifier)
-        RunStatus.FAILED -> Icon(Icons.Filled.Error, L.common.failed, tint = AppColors.danger, modifier = modifier)
-        RunStatus.STOPPED -> Icon(Icons.Filled.StopCircle, L.common.stopped, tint = AppColors.editorMuted, modifier = modifier)
+        RunStatus.RUNNING -> CircularProgressIndicator(modifier.semantics { contentDescription = L.common.running }, strokeWidth = 2.dp, color = windowColors.primary)
+        RunStatus.SUCCEEDED -> Icon(Icons.Filled.CheckCircle, L.common.done, tint = windowColors.success, modifier = modifier)
+        RunStatus.FAILED -> Icon(Icons.Filled.Error, L.common.failed, tint = windowColors.danger, modifier = modifier)
+        RunStatus.STOPPED -> Icon(Icons.Filled.StopCircle, L.common.stopped, tint = windowColors.editorMuted, modifier = modifier)
     }
 }
 
@@ -863,11 +875,11 @@ private fun statusLine(run: RunEntry): String {
     }
 }
 
-private fun statusColor(status: RunStatus): Color = when (status) {
-    RunStatus.RUNNING -> ClaudeTerracotta
-    RunStatus.SUCCEEDED -> AppColors.success
-    RunStatus.FAILED -> AppColors.danger
-    RunStatus.STOPPED -> AppColors.editorMuted
+private fun statusColor(status: RunStatus, windowColors: ThemeColors): Color = when (status) {
+    RunStatus.RUNNING -> windowColors.primary
+    RunStatus.SUCCEEDED -> windowColors.success
+    RunStatus.FAILED -> windowColors.danger
+    RunStatus.STOPPED -> windowColors.editorMuted
 }
 
 // ---------------------------------------------------------------- bubble
@@ -875,6 +887,7 @@ private fun statusColor(status: RunStatus): Color = when (status) {
 /** Shown while the panel is hidden: a spinner while something runs, then ✓ / ✗ until the result is looked at. */
 @Composable
 private fun RunBubble(runs: List<RunEntry>, seen: Set<String>) {
+    val windowColors = LocalWindowColors.current
     val density = LocalDensity.current
     var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val running = runs.count { it.status == RunStatus.RUNNING }
@@ -882,9 +895,9 @@ private fun RunBubble(runs: List<RunEntry>, seen: Set<String>) {
     val target = runs.lastOrNull { it.status == RunStatus.RUNNING } ?: latestUnseen ?: runs.lastOrNull()
     val failed = running == 0 && runs.any { it.status == RunStatus.FAILED && RunPanel.key(it) !in seen }
     val ring = when {
-        running > 0 -> ClaudeTerracotta
-        failed -> AppColors.danger
-        else -> AppColors.success
+        running > 0 -> windowColors.primary
+        failed -> windowColors.danger
+        else -> windowColors.success
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -904,7 +917,7 @@ private fun RunBubble(runs: List<RunEntry>, seen: Set<String>) {
             Surface(
                 onClick = { RunPanel.show(target?.id) },
                 shape = CircleShape,
-                color = AppColors.editorPanel,
+                color = windowColors.editorPanel,
                 border = BorderStroke(2.dp, ring.copy(alpha = 0.85f)),
                 shadowElevation = 10.dp,
                 modifier = Modifier.fillMaxSize()
@@ -912,18 +925,18 @@ private fun RunBubble(runs: List<RunEntry>, seen: Set<String>) {
                 Box(contentAlignment = Alignment.Center) {
                     when {
                         running > 0 -> {
-                            CircularProgressIndicator(Modifier.size(44.dp), strokeWidth = 2.5.dp, color = ClaudeTerracotta)
-                            Icon(Icons.Filled.PlayArrow, L.run.screen.runsRunningcountRunning(running), tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
+                            CircularProgressIndicator(Modifier.size(44.dp), strokeWidth = 2.5.dp, color = windowColors.primary)
+                            Icon(Icons.Filled.PlayArrow, L.run.screen.runsRunningcountRunning(running), tint = windowColors.primary, modifier = Modifier.size(22.dp))
                         }
-                        failed -> Icon(Icons.Filled.Close, L.run.screen.aRunFailed, tint = AppColors.danger, modifier = Modifier.size(26.dp))
-                        else -> Icon(Icons.Filled.Check, L.run.screen.runsFinished, tint = AppColors.success, modifier = Modifier.size(26.dp))
+                        failed -> Icon(Icons.Filled.Close, L.run.screen.aRunFailed, tint = windowColors.danger, modifier = Modifier.size(26.dp))
+                        else -> Icon(Icons.Filled.Check, L.run.screen.runsFinished, tint = windowColors.success, modifier = Modifier.size(26.dp))
                     }
                 }
             }
             if (running > 1) {
                 Box(
                     // the count is in the bubble's label already
-                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(ClaudeTerracotta).clearAndSetSemantics { },
+                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(windowColors.primary).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center
                 ) { Text("$running", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White) }
             }

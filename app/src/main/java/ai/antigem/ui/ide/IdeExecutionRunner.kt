@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import ai.antigem.data.local.LocalPtySession
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeTerminal
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -59,6 +60,10 @@ fun IdeExecutionRunnerSheet(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val windowColors = LocalWindowColors.current
+    val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalPaletteVersion = ThemeTerminal.version
+    val terminalBg = windowColors.terminalBg
 
     var sessionKey by remember { mutableStateOf(request.id) }
     var terminalTextSize by remember { mutableIntStateOf((13 * density.density).toInt().coerceIn(16, 60)) }
@@ -165,7 +170,7 @@ fun IdeExecutionRunnerSheet(
     }
 
     Surface(
-        color = ai.antigem.theme.AppColors.editorBg,
+        color = windowColors.editorBg,
         modifier = modifier.fillMaxSize()
     ) {
         Column(
@@ -177,8 +182,8 @@ fun IdeExecutionRunnerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.editorPanel)
-                    .border(BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder))
+                    .background(windowColors.editorPanel)
+                    .border(BorderStroke(0.5.dp, windowColors.editorBorder))
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Row(
@@ -190,7 +195,7 @@ fun IdeExecutionRunnerSheet(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(if (!isExited) ai.antigem.theme.AppColors.success else ai.antigem.theme.AppColors.danger)
+                            .background(if (!isExited) windowColors.success else windowColors.danger)
                     )
 
                     Column {
@@ -207,7 +212,7 @@ fun IdeExecutionRunnerSheet(
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = if (!isExited) ai.antigem.theme.AppColors.success else ai.antigem.theme.AppColors.danger
+                            color = if (!isExited) windowColors.success else windowColors.danger
                         )
                     }
                 }
@@ -246,7 +251,7 @@ fun IdeExecutionRunnerSheet(
                         Icon(
                             imageVector = Icons.Default.Stop,
                             contentDescription = L.common.stop,
-                            tint = if (!isExited) ai.antigem.theme.AppColors.danger else Color.DarkGray,
+                            tint = if (!isExited) windowColors.danger else Color.DarkGray,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -289,7 +294,7 @@ fun IdeExecutionRunnerSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.terminalBg)
+                    .background(terminalBg)
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 key(sessionKey) {
@@ -297,6 +302,7 @@ fun IdeExecutionRunnerSheet(
                         factory = { ctx ->
                             TerminalView(ctx, null).apply {
                                 setTextSize(terminalTextSize)
+                                setScopedPalette(scopedPalette, terminalPaletteVersion)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
                                 addReadOutputA11yAction { a11yTranscript = it }
@@ -390,6 +396,7 @@ fun IdeExecutionRunnerSheet(
                         update = { tv ->
                             currentTerminalView = tv
                             tv.setTextSize(terminalTextSize)
+                            tv.setScopedPalette(scopedPalette, terminalPaletteVersion)
                             tv.setTerminalInputListener(object : TerminalView.TerminalInputListener {
                                 override fun onTerminalInput(text: String) {
                                     ptySession.write(text)
@@ -416,8 +423,8 @@ fun IdeExecutionRunnerSheet(
 
             // Bottom Extra Keys Bar (Quick access to terminal navigation)
             Surface(
-                color = ai.antigem.theme.AppColors.editorBg,
-                border = BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder),
+                color = windowColors.editorBg,
+                border = BorderStroke(0.5.dp, windowColors.editorBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -491,6 +498,7 @@ private fun IdeTermKey(
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     var isPressed by remember { mutableStateOf(false) }
 
     val currentOnClick by rememberUpdatedState(onClick)
@@ -516,23 +524,23 @@ private fun IdeTermKey(
     }
 
     val backgroundColor = when {
-        isPressed -> ai.antigem.theme.AppColors.editorLine
-        isLocked -> ClaudeTerracotta.copy(alpha = 0.5f)
-        isActive -> ClaudeTerracotta.copy(alpha = 0.25f)
-        else -> ai.antigem.theme.AppColors.editorPanel
+        isPressed -> windowColors.editorLine
+        isLocked -> windowColors.primary.copy(alpha = 0.5f)
+        isActive -> windowColors.primary.copy(alpha = 0.25f)
+        else -> windowColors.editorPanel
     }
 
     val textColor = when {
         isPressed -> Color.White
         isLocked -> Color.White
-        isActive -> ClaudeTerracotta
-        else -> ai.antigem.theme.AppColors.editorText
+        isActive -> windowColors.primary
+        else -> windowColors.editorText
     }
 
     val border = when {
-        isLocked -> BorderStroke(1.dp, ClaudeTerracotta)
-        isActive -> BorderStroke(0.5.dp, ClaudeTerracotta.copy(alpha = 0.5f))
-        else -> BorderStroke(0.5.dp, ai.antigem.theme.AppColors.editorBorder)
+        isLocked -> BorderStroke(1.dp, windowColors.primary)
+        isActive -> BorderStroke(0.5.dp, windowColors.primary.copy(alpha = 0.5f))
+        else -> BorderStroke(0.5.dp, windowColors.editorBorder)
     }
 
     Surface(

@@ -6,7 +6,7 @@ import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LanguageManager
 import ai.antigem.i18n.LanguageRepo
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ChatWallpaper
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.ThemeManager
@@ -131,6 +131,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun WelcomeStep(updateInfo: AppUpdateInfo?, onOpenUpdate: () -> Unit, onOpenLanguage: () -> Unit, onNext: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { LanguageManager.refreshList() } } }
     val currentLabel = LanguageManager.languages.firstOrNull { it.id == LanguageManager.currentId }?.label ?: "English"
@@ -150,15 +151,15 @@ internal fun WelcomeStep(updateInfo: AppUpdateInfo?, onOpenUpdate: () -> Unit, o
             Surface(
                 onClick = onOpenLanguage,
                 shape = RoundedCornerShape(50),
-                color = AppColors.card,
-                border = BorderStroke(1.dp, AppColors.border.copy(alpha = 0.6f)),
+                color = windowColors.card,
+                border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.6f)),
                 modifier = Modifier.semantics { contentDescription = "${L.common.language}: $currentLabel" }.staggerIn(6)
             ) {
                 Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(currentLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = AppColors.onBackground, maxLines = 1)
-                    Icon(Icons.Default.ExpandMore, contentDescription = null, tint = AppColors.textSecondary, modifier = Modifier.size(18.dp))
+                    Text(currentLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = windowColors.onBackground, maxLines = 1)
+                    Icon(Icons.Default.ExpandMore, contentDescription = null, tint = windowColors.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -203,8 +204,8 @@ internal fun WelcomeStep(updateInfo: AppUpdateInfo?, onOpenUpdate: () -> Unit, o
                             RowIcon(Icons.Outlined.Translate)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(L.onboarding.steps.languageSuggest(pack.label), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                                Text(L.onboarding.steps.languageSuggestPercent(pack.percent), fontSize = 12.sp, color = AppColors.textSecondary)
+                                Text(L.onboarding.steps.languageSuggest(pack.label), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+                                Text(L.onboarding.steps.languageSuggestPercent(pack.percent), fontSize = 12.sp, color = windowColors.textSecondary)
                             }
                             Spacer(Modifier.width(8.dp))
                             if (switching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -217,13 +218,13 @@ internal fun WelcomeStep(updateInfo: AppUpdateInfo?, onOpenUpdate: () -> Unit, o
                 }
             }
             if (updateInfo != null) {
-                SetupCard(Modifier.padding(top = 12.dp).staggerIn(3), tint = AppColors.info) {
+                SetupCard(Modifier.padding(top = 12.dp).staggerIn(3), tint = windowColors.info) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RowIcon(Icons.Outlined.SystemUpdate, AppColors.info)
+                        RowIcon(Icons.Outlined.SystemUpdate, windowColors.info)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(L.onboarding.steps.updateAvailable(updateInfo.versionName), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                            Text(L.onboarding.steps.updateFirst, fontSize = 12.sp, color = AppColors.textSecondary)
+                            Text(L.onboarding.steps.updateAvailable(updateInfo.versionName), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+                            Text(L.onboarding.steps.updateFirst, fontSize = 12.sp, color = windowColors.textSecondary)
                         }
                         Spacer(Modifier.width(8.dp))
                         TextButton(onClick = onOpenUpdate) { Text(L.common.update, fontWeight = FontWeight.SemiBold) }
@@ -234,7 +235,7 @@ internal fun WelcomeStep(updateInfo: AppUpdateInfo?, onOpenUpdate: () -> Unit, o
             Text(
                 L.onboarding.steps.setupTakesMinutes,
                 fontSize = 12.sp,
-                color = AppColors.textSecondary,
+                color = windowColors.textSecondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.staggerIn(4)
             )
@@ -271,12 +272,13 @@ private fun WelcomeLogo() {
 
 @Composable
 private fun FeatureRow(icon: ImageVector, title: String, text: String) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { }) {
         RowIcon(icon, size = 40)
         Spacer(Modifier.width(14.dp))
         Column {
-            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-            Text(text, fontSize = 12.5.sp, lineHeight = 17.sp, color = AppColors.textSecondary)
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+            Text(text, fontSize = 12.5.sp, lineHeight = 17.sp, color = windowColors.textSecondary)
         }
     }
 }
@@ -286,6 +288,7 @@ private fun FeatureRow(icon: ImageVector, title: String, text: String) {
 /** Step 1: notifications (needed: the agents keep working in the background), files and microphone (optional). */
 @Composable
 internal fun PermissionsStep(onNext: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val state = rememberAppPermissionsState()
     SetupPage(
         icon = Icons.Outlined.NotificationsActive,
@@ -305,7 +308,7 @@ internal fun PermissionsStep(onNext: () -> Unit) {
         Text(
             L.components.appPermissions.youCanChangeTheseAnytimeIn,
             fontSize = 12.sp,
-            color = AppColors.textSecondary,
+            color = windowColors.textSecondary,
             textAlign = TextAlign.Center,
             modifier = Modifier.staggerIn(3)
         )
@@ -317,6 +320,7 @@ internal fun PermissionsStep(onNext: () -> Unit) {
 /** Step 3: which agents the app runs (the same cards as Settings → Agents). Applied when the setup finishes. */
 @Composable
 internal fun AgentsStep(selected: Set<AgentKind>, onSelect: (Set<AgentKind>) -> Unit, waitingForPlace: Boolean, onNext: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     SetupPage(
         icon = null,
         hero = {
@@ -347,7 +351,7 @@ internal fun AgentsStep(selected: Set<AgentKind>, onSelect: (Set<AgentKind>) -> 
         AgentSelector(selected, onSelect, modifier = Modifier.staggerIn(2), allowEmpty = true)
         if (waitingForPlace) {
             Spacer(Modifier.height(12.dp))
-            Text(L.onboarding.steps.agentsLater, fontSize = 12.sp, lineHeight = 17.sp, color = AppColors.textSecondary, textAlign = TextAlign.Center)
+            Text(L.onboarding.steps.agentsLater, fontSize = 12.sp, lineHeight = 17.sp, color = windowColors.textSecondary, textAlign = TextAlign.Center)
         }
     }
 }
@@ -373,6 +377,7 @@ internal fun DoneStep(
     finishing: Boolean,
     onFinish: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val view = LocalView.current
     LaunchedEffect(Unit) {
         delay(620)
@@ -381,8 +386,8 @@ internal fun DoneStep(
     Box(Modifier.fillMaxSize()) {
         SetupPage(
             icon = null,
-            tint = AppColors.success,
-            hero = { AnimatedCheckMark(size = 120.dp, color = AppColors.success) },
+            tint = windowColors.success,
+            hero = { AnimatedCheckMark(size = 120.dp, color = windowColors.success) },
             title = L.settings.fullScreenLocalToolsInstaller.youreAllSet,
             subtitle = L.onboarding.steps.doneSubtitle,
             bottom = {
@@ -390,7 +395,7 @@ internal fun DoneStep(
                     text = L.onboarding.steps.startUsing,
                     enabled = !finishing,
                     icon = Icons.AutoMirrored.Filled.ArrowForward,
-                    color = AppColors.success,
+                    color = windowColors.success,
                     contentColor = Color.White,
                     onClick = onFinish
                 )
@@ -412,7 +417,7 @@ internal fun DoneStep(
                     add(Triple(L.settings.dialog.agents, agents.joinToString(", ") { it.label() }, true))
                 }
                 rows.forEachIndexed { i, (label, value, ok) ->
-                    if (i > 0) HorizontalDivider(Modifier.padding(vertical = 2.dp), color = AppColors.border.copy(alpha = 0.4f))
+                    if (i > 0) HorizontalDivider(Modifier.padding(vertical = 2.dp), color = windowColors.border.copy(alpha = 0.4f))
                     SummaryRow(label, value, ok, Modifier.staggerIn(3 + i))
                 }
             }
@@ -424,19 +429,20 @@ internal fun DoneStep(
 /** One line of the summary: a check (or "!" for something left to do), what, and what was picked. */
 @Composable
 private fun SummaryRow(label: String, value: String, ok: Boolean, modifier: Modifier = Modifier) {
-    val tint = if (ok) AppColors.success else AppColors.warning
+    val windowColors = LocalWindowColors.current
+    val tint = if (ok) windowColors.success else windowColors.warning
     Row(modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(24.dp).clip(CircleShape).background(tint.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
             if (ok) Icon(Icons.Default.Check, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
             else Text("!", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = tint)
         }
         Spacer(Modifier.width(12.dp))
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = AppColors.onBackground, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = windowColors.onBackground, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
         Text(
             value,
             fontSize = 13.sp,
-            color = AppColors.textSecondary,
+            color = windowColors.textSecondary,
             textAlign = TextAlign.End,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

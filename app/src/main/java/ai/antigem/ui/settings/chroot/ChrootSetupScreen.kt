@@ -1,5 +1,6 @@
 package ai.antigem.ui.settings.chroot
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.local.chroot.ChrootBind
 import ai.antigem.data.local.chroot.ChrootConfig
 import ai.antigem.data.local.chroot.ChrootDnsMode
@@ -14,8 +15,6 @@ import ai.antigem.data.local.chroot.ChrootPackageBundle
 import ai.antigem.data.local.chroot.ChrootScripts
 import ai.antigem.data.local.chroot.ChrootSource
 import ai.antigem.data.local.chroot.UbuntuRelease
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import android.net.Uri
@@ -96,11 +95,12 @@ import ai.antigem.i18n.L
 /** The full-page Ubuntu chroot setup, shown over whatever opened it (first-launch installer, Settings). */
 @Composable
 fun ChrootSetupDialog(onDismiss: () -> Unit, restore: Boolean = false, onDone: (ChrootInstall) -> Unit) {
+    val windowColors = LocalWindowColors.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = AppColors.background) {
+        Surface(modifier = Modifier.fillMaxSize(), color = windowColors.background) {
             Box(Modifier.systemBarsPadding().imePadding()) {
                 // the normal build has no Linux bridge for the chroot: every way in (first-launch installer, Settings)
                 // lands on the page that installs the chroot build instead
@@ -121,6 +121,7 @@ fun ChrootSetupScreen(
     restore: Boolean = false,
     onDone: (ChrootInstall) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by ChrootInstaller.state.collectAsState()
@@ -234,13 +235,13 @@ fun ChrootSetupScreen(
     Column(Modifier.fillMaxSize()) {
         // header
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = AppColors.onBackground) }
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, L.common.back, tint = windowColors.onBackground) }
             Column(Modifier.weight(1f)) {
-                Text(if (restore) L.settings.chrootSetup.restoreAnUbuntuBackup else L.common.ubuntuChrootRoot, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppColors.onBackground)
-                Text(L.settings.chrootSetup.aRealUbuntuOnThisPhone, fontSize = 11.5.sp, color = AppColors.textSecondary)
+                Text(if (restore) L.settings.chrootSetup.restoreAnUbuntuBackup else L.common.ubuntuChrootRoot, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = windowColors.onBackground)
+                Text(L.settings.chrootSetup.aRealUbuntuOnThisPhone, fontSize = 11.5.sp, color = windowColors.textSecondary)
             }
         }
-        HorizontalDivider(color = AppColors.border.copy(alpha = 0.5f))
+        HorizontalDivider(color = windowColors.border.copy(alpha = 0.5f))
 
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -253,27 +254,27 @@ fun ChrootSetupScreen(
                 ChrootSection(L.common.thisPhone, L.settings.chrootSetup.rootTheMountToolsAndFree, Icons.Outlined.Search) {
                     when {
                         checking -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = windowColors.primary)
                             Spacer(Modifier.width(10.dp))
-                            Text(L.settings.chrootSetup.checkingAcceptTheRootManagersPrompt, fontSize = 12.5.sp, color = AppColors.onBackground)
+                            Text(L.settings.chrootSetup.checkingAcceptTheRootManagersPrompt, fontSize = 12.5.sp, color = windowColors.onBackground)
                         }
-                        probe == null -> Text(L.settings.chrootSetup.notCheckedYet, fontSize = 12.5.sp, color = AppColors.textSecondary)
+                        probe == null -> Text(L.settings.chrootSetup.notCheckedYet, fontSize = 12.5.sp, color = windowColors.textSecondary)
                         probe?.rootOk != true -> {
-                            Text(probe?.error ?: L.settings.chrootSetup.noRootAccess, fontSize = 12.5.sp, color = AppColors.danger)
+                            Text(probe?.error ?: L.settings.chrootSetup.noRootAccess, fontSize = 12.5.sp, color = windowColors.danger)
                         }
                         else -> {
                             val p = probe!!
-                            ChrootKeyValue(L.common.root, p.rootManager ?: "granted", AppColors.success)
+                            ChrootKeyValue(L.common.root, p.rootManager ?: "granted", windowColors.success)
                             ChrootKeyValue("CPU", "${p.machine ?: "?"} · kernel ${p.kernel ?: "?"}")
                             ChrootKeyValue("SELinux", p.selinux ?: "?")
                             ChrootKeyValue(L.settings.chrootSetup.mountTools, if (p.canPrivateNs) "unshare + nsenter (${p.busybox ?: "toybox"})" else L.settings.chrootSetup.noUnshareNsenterGlobalNamespaceOnly,
-                                if (p.canPrivateNs) AppColors.success else AppColors.warning)
+                                if (p.canPrivateNs) windowColors.success else windowColors.warning)
                             val free = runCatching { android.os.StatFs("/data").availableBytes }.getOrDefault(-1L)
-                            if (free >= 0) ChrootKeyValue(L.settings.chrootSetup.freeOnData, formatBytes(free), if (free < (2L shl 30)) AppColors.warning else AppColors.onBackground)
+                            if (free >= 0) ChrootKeyValue(L.settings.chrootSetup.freeOnData, formatBytes(free), if (free < (2L shl 30)) windowColors.warning else windowColors.onBackground)
                         }
                     }
                     if (!checking) {
-                        TextButton(onClick = { runCheck() }) { Text(if (probe == null) L.common.check else L.common.checkAgain, color = ClaudeTerracotta) }
+                        TextButton(onClick = { runCheck() }) { Text(if (probe == null) L.common.check else L.common.checkAgain, color = windowColors.primary) }
                     }
                 }
 
@@ -285,12 +286,12 @@ fun ChrootSetupScreen(
                             val known = installs.firstOrNull { it.path == f.path }
                             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(f.os.ifBlank { L.settings.chrootSetup.linux }, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground, modifier = Modifier.weight(1f))
-                                    if (f.running) ChrootTag("running", AppColors.success)
-                                    else if (f.mounted) ChrootTag(L.settings.chrootSetup.mountedNothingRunning, AppColors.warning)
-                                    if (!f.hasManifest) { Spacer(Modifier.width(4.dp)); ChrootTag(L.settings.chrootSetup.notAntigemsYet, AppColors.warning) }
+                                    Text(f.os.ifBlank { L.settings.chrootSetup.linux }, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground, modifier = Modifier.weight(1f))
+                                    if (f.running) ChrootTag("running", windowColors.success)
+                                    else if (f.mounted) ChrootTag(L.settings.chrootSetup.mountedNothingRunning, windowColors.warning)
+                                    if (!f.hasManifest) { Spacer(Modifier.width(4.dp)); ChrootTag(L.settings.chrootSetup.notAntigemsYet, windowColors.warning) }
                                 }
-                                Text("${f.path} · ${f.arch}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = AppColors.textSecondary)
+                                Text("${f.path} · ${f.arch}", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = windowColors.textSecondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                                     if (f.hasManifest) {
                                         Button(
@@ -302,12 +303,12 @@ fun ChrootSetupScreen(
                                                     onDone(inst)
                                                 }
                                             },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(10.dp)
+                                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(10.dp)
                                         ) { Text(L.settings.chrootSetup.useThis, fontSize = 12.5.sp) }
                                     } else {
                                         Button(
                                             onClick = { adoptTarget = f; adoptError = null },
-                                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(10.dp)
+                                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(10.dp)
                                         ) { Text(L.settings.chrootSetup.adopt, fontSize = 12.5.sp) }
                                     }
                                 }
@@ -327,7 +328,7 @@ fun ChrootSetupScreen(
                                     }
                                 }
                             }
-                            HorizontalDivider(color = AppColors.border.copy(alpha = 0.35f))
+                            HorizontalDivider(color = windowColors.border.copy(alpha = 0.35f))
                         }
                     }
                 }
@@ -340,7 +341,7 @@ fun ChrootSetupScreen(
                         selected = source == SourceChoice.PREBUILT,
                         enabled = prebuiltAvailable == true,
                         tag = when (prebuiltAvailable) { true -> "recommended"; false -> L.settings.chrootSetup.notPublishedYet; null -> "checking…" },
-                        tagColor = if (prebuiltAvailable == true) AppColors.success else AppColors.textSecondary
+                        tagColor = if (prebuiltAvailable == true) windowColors.success else windowColors.textSecondary
                     ) { source = SourceChoice.PREBUILT }
                     ChrootRadioRow(UbuntuRelease.NOBLE.label, L.settings.chrootSetup.officialUbuntuBaseFromCdimageUbuntu,
                         source == SourceChoice.OFFICIAL_2404, tag = "LTS") { source = SourceChoice.OFFICIAL_2404 }
@@ -383,13 +384,13 @@ fun ChrootSetupScreen(
                     ChrootNote(L.settings.chrootSetup.installsIntoPath(path))
                     val pathError = ChrootManager.validateRootPath(path)
                         ?: if (location != LocationChoice.CUSTOM && !ChrootManager.isInstallName(name)) L.settings.chrootSetup.theNameMayUseLettersDigits else null
-                    if (pathError != null) ChrootNote(pathError, AppColors.danger)
-                    if (installs.any { it.path == path }) ChrootNote(L.settings.chrootSetup.antigemAlreadyHasAnInstallThere, AppColors.danger)
+                    if (pathError != null) ChrootNote(pathError, windowColors.danger)
+                    if (installs.any { it.path == path }) ChrootNote(L.settings.chrootSetup.antigemAlreadyHasAnInstallThere, windowColors.danger)
                 }
 
                 // ---------------- user
                 ChrootSection(L.common.user, L.settings.chrootSetup.theNormalUserTheBridgeThe, Icons.Outlined.Person) {
-                    if (source == SourceChoice.FILE) ChrootNote(L.settings.chrootSetup.restoringAnAntigemBackupKeepsThe, AppColors.info)
+                    if (source == SourceChoice.FILE) ChrootNote(L.settings.chrootSetup.restoringAnAntigemBackupKeepsThe, windowColors.info)
                     OutlinedTextField(user, { user = it.trim().lowercase() }, label = { Text(L.settings.chrootSetup.userName) }, singleLine = true,
                         isError = !ChrootManager.isUserName(user), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
                     Spacer(Modifier.height(6.dp))
@@ -406,7 +407,7 @@ fun ChrootSetupScreen(
                     )
                     ChrootSwitchRow("sudo without a password", L.settings.chrootSetup.agentsCanInstallPackagesWithoutAsking,
                         sudoNoPassword) { sudoNoPassword = it }
-                    if (!sudoNoPassword && password.isBlank()) ChrootNote(L.settings.chrootSetup.withoutAPasswordSudoCouldNever, AppColors.danger)
+                    if (!sudoNoPassword && password.isBlank()) ChrootNote(L.settings.chrootSetup.withoutAPasswordSudoCouldNever, windowColors.danger)
                 }
 
                 // ---------------- options
@@ -424,7 +425,7 @@ fun ChrootSetupScreen(
                             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(L.settings.chrootSetup.mountNamespace, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
+                    Text(L.settings.chrootSetup.mountNamespace, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
                     ChrootRadioRow(ChrootNsMode.PRIVATE.label,
                         L.settings.chrootSetup.theChrootsMountsDevProcSdcard,
                         nsMode == ChrootNsMode.PRIVATE, enabled = probe?.canPrivateNs != false) { nsMode = ChrootNsMode.PRIVATE }
@@ -440,36 +441,36 @@ fun ChrootSetupScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp).toggleRowSemantics(true, null, role = Role.Checkbox, enabled = false)) {
                         Checkbox(true, null, enabled = false, modifier = Modifier.mergedIntoRow())
                         Column(Modifier.weight(1f)) {
-                            Text(ChrootPackageBundle.ESSENTIALS.title + " (always)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                            Text(ChrootPackageBundle.ESSENTIALS.description, fontSize = 11.sp, color = AppColors.textSecondary)
+                            Text(ChrootPackageBundle.ESSENTIALS.title + " (always)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+                            Text(ChrootPackageBundle.ESSENTIALS.description, fontSize = 11.sp, color = windowColors.textSecondary)
                         }
                     }
                     ChrootPackageBundle.entries.filter { it != ChrootPackageBundle.ESSENTIALS }.forEach { b ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).toggleRowSemantics(b in bundles, { on -> bundles = if (on) bundles + b else bundles - b }, role = Role.Checkbox)) {
                             Checkbox(b in bundles, { on -> bundles = if (on) bundles + b else bundles - b },
-                                colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta), modifier = Modifier.mergedIntoRow())
+                                colors = CheckboxDefaults.colors(checkedColor = windowColors.primary), modifier = Modifier.mergedIntoRow())
                             Column(Modifier.weight(1f)) {
-                                Text(b.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground)
-                                Text(b.description, fontSize = 11.sp, color = AppColors.textSecondary)
+                                Text(b.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground)
+                                Text(b.description, fontSize = 11.sp, color = windowColors.textSecondary)
                             }
                         }
                     }
                     OutlinedTextField(extraPackages, { extraPackages = it }, label = { Text(L.settings.chrootSetup.morePackagesSpaceSeparated) },
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
                     val bad = extraPackages.split(Regex("[\\s,]+")).filter { it.isNotBlank() && !ChrootScripts.isPackageName(it) }
-                    if (bad.isNotEmpty()) ChrootNote(L.settings.chrootSetup.notPackageNamesValue(bad.joinToString(" ")), AppColors.danger)
+                    if (bad.isNotEmpty()) ChrootNote(L.settings.chrootSetup.notPackageNamesValue(bad.joinToString(" ")), windowColors.danger)
                 }
             }
         }
 
         // ---------------- actions
-        HorizontalDivider(color = AppColors.border.copy(alpha = 0.5f))
+        HorizontalDivider(color = windowColors.border.copy(alpha = 0.5f))
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 state.result != null -> Button(
                     onClick = { val r = state.result!!; ChrootInstaller.reset(); onDone(r) },
                     modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) { Text(L.common.done, fontWeight = FontWeight.SemiBold) }
                 state.running -> {
                     val canCancel = state.step == null || state.step!!.ordinal <= ChrootInstallStep.VERIFY.ordinal
@@ -478,13 +479,13 @@ fun ChrootSetupScreen(
                             Text(L.settings.chrootSetup.continueInBackground)
                         }
                         if (canCancel) OutlinedButton(onClick = { ChrootInstaller.cancel() }, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(14.dp)) {
-                            Text(L.common.cancel, color = AppColors.danger)
+                            Text(L.common.cancel, color = windowColors.danger)
                         }
                     }
                 }
                 state.error != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { ChrootInstaller.retry(context) }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)) { Text(L.common.retry) }
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)) { Text(L.common.retry) }
                     OutlinedButton(onClick = { ChrootInstaller.reset() }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp)) {
                         Text(L.settings.chrootSetup.changeOptions)
                     }
@@ -514,7 +515,7 @@ fun ChrootSetupScreen(
                         extra.any { !ChrootScripts.isPackageName(it) } -> L.settings.chrootSetup.checkThePackageNames
                         else -> null
                     }
-                    if (problem != null) Text(problem, fontSize = 12.sp, color = AppColors.warning)
+                    if (problem != null) Text(problem, fontSize = 12.sp, color = windowColors.warning)
                     Button(
                         onClick = {
                             // shared folders added for another user name follow the one chosen now
@@ -541,7 +542,7 @@ fun ChrootSetupScreen(
                         },
                         enabled = problem == null,
                         modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                     ) { Text(L.settings.chrootSetup.installUbuntuChroot, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
                 }
             }
@@ -551,21 +552,22 @@ fun ChrootSetupScreen(
 
 @Composable
 private fun AdoptPanel(found: ChrootFound, busy: Boolean, error: String?, onAdopt: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     var user by remember { mutableStateOf(found.legacyUser ?: "ubuntu") }
-    Surface(shape = RoundedCornerShape(12.dp), color = AppColors.surface, border = BorderStroke(1.dp, AppColors.border.copy(alpha = 0.5f)),
+    Surface(shape = RoundedCornerShape(12.dp), color = windowColors.surface, border = BorderStroke(1.dp, windowColors.border.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp)) {
             Text(L.settings.chrootSetup.antigemWritesItsManifestAndSettings,
-                fontSize = 11.5.sp, lineHeight = 15.sp, color = AppColors.textSecondary)
+                fontSize = 11.5.sp, lineHeight = 15.sp, color = windowColors.textSecondary)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(user, { user = it.trim().lowercase() }, label = { Text(L.common.user) }, singleLine = true,
                 isError = !ChrootManager.isUserName(user), modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
-            if (error != null) ChrootNote(error, AppColors.danger)
+            if (error != null) ChrootNote(error, windowColors.danger)
             Spacer(Modifier.height(8.dp))
             Button(onClick = { onAdopt(user) }, enabled = !busy && ChrootManager.isUserName(user),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta), shape = RoundedCornerShape(10.dp)) {
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary), shape = RoundedCornerShape(10.dp)) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = AppColors.onBackground)
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = windowColors.onBackground)
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(if (busy) L.settings.chrootSetup.adopting else L.settings.chrootSetup.adoptAndUse, fontSize = 12.5.sp)
@@ -584,11 +586,12 @@ private fun InstallProgress(
     finished: Boolean,
     logs: List<String>
 ) {
+    val windowColors = LocalWindowColors.current
     ChrootSection(
         when { finished -> L.settings.chrootSetup.ubuntuChrootIsReady; error != null -> L.settings.chrootSetup.installationStopped; else -> L.common.installing },
         if (finished) L.settings.chrootSetup.theBridgeAndTheTerminalUse else null,
         if (finished) Icons.Filled.CheckCircle else if (error != null) Icons.Filled.Error else Icons.Outlined.Inventory2,
-        tint = if (finished) AppColors.success else if (error != null) AppColors.danger else ClaudeTerracotta
+        tint = if (finished) windowColors.success else if (error != null) windowColors.danger else windowColors.primary
     ) {
         ChrootInstallStep.entries.forEach { s ->
             val isCurrent = s == step && !finished && error == null
@@ -597,26 +600,26 @@ private fun InstallProgress(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 5.dp)) {
                 Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
                     when {
-                        isDone -> Icon(Icons.Filled.CheckCircle, null, tint = AppColors.success, modifier = Modifier.size(18.dp))
-                        failed -> Icon(Icons.Filled.Error, null, tint = AppColors.danger, modifier = Modifier.size(18.dp))
-                        isCurrent -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
-                        else -> Text("·", color = AppColors.textSecondary)
+                        isDone -> Icon(Icons.Filled.CheckCircle, null, tint = windowColors.success, modifier = Modifier.size(18.dp))
+                        failed -> Icon(Icons.Filled.Error, null, tint = windowColors.danger, modifier = Modifier.size(18.dp))
+                        isCurrent -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = windowColors.primary)
+                        else -> Text("·", color = windowColors.textSecondary)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(s.label, fontSize = 13.sp, fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isDone || isCurrent) AppColors.onBackground else AppColors.textSecondary)
+                    color = if (isDone || isCurrent) windowColors.onBackground else windowColors.textSecondary)
             }
             if (isCurrent) {
-                if (progress != null) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, color = ClaudeTerracotta,
+                if (progress != null) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, color = windowColors.primary,
                     modifier = Modifier.fillMaxWidth().padding(start = 30.dp, top = 2.dp, bottom = 2.dp))
-                if (detail.isNotBlank()) Text(detail, fontSize = 11.5.sp, color = AppColors.textSecondary, maxLines = 2,
+                if (detail.isNotBlank()) Text(detail, fontSize = 11.5.sp, color = windowColors.textSecondary, maxLines = 2,
                     modifier = Modifier.padding(start = 30.dp))
             }
         }
         if (error != null) {
             Spacer(Modifier.height(8.dp))
-            Text(error, fontSize = 12.5.sp, lineHeight = 17.sp, color = AppColors.danger)
+            Text(error, fontSize = 12.5.sp, lineHeight = 17.sp, color = windowColors.danger)
         }
     }
     ChrootSection(L.settings.chrootSetup.log, null) { ChrootLog(logs, maxHeight = 320) }

@@ -2,10 +2,12 @@ package ai.antigem.ui.settings
 
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchableSetting
+import ai.antigem.theme.AmbientEffects
 import ai.antigem.theme.ChatWallpaper
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.ThemeManager
-import ai.antigem.theme.themeHasWallpaper
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.SurfaceKind
+import ai.antigem.theme.hasThemeWallpaper
+import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.themeWallpaperPreview
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -60,8 +62,10 @@ import ai.antigem.ui.components.mergedIntoRow
 @Composable
 fun ChatWallpaperCard(cardBg: Color) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val mode = ChatWallpaper.mode
+    val chatAmbient = AmbientEffects.hasAmbient(SurfaceKind.CHAT)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             if (!ChatWallpaper.setPicture(context, uri)) {
@@ -93,11 +97,11 @@ fun ChatWallpaperCard(cardBg: Color) {
                         text = label,
                         fontSize = 12.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                        color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
-                            .border(1.dp, if (selected) ClaudeTerracotta.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
+                            .border(1.dp, if (selected) windowColors.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -110,35 +114,24 @@ fun ChatWallpaperCard(cardBg: Color) {
                 }
             }
 
-            if (mode == ChatWallpaper.Mode.THEME && !themeHasWallpaper(ThemeManager.current)) {
+            if (mode == ChatWallpaper.Mode.THEME && !hasThemeWallpaper()) {
                 Spacer(Modifier.height(8.dp))
                 Text(L.settings.chatWallpaper.themeHasNone, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+
+            // ambient shown over a solid background too, once, when there is no picture preview below
+            if (mode != ChatWallpaper.Mode.PICTURE && chatAmbient) {
+                Spacer(Modifier.height(12.dp))
+                ChatWallpaperPreview()
             }
 
             if (mode == ChatWallpaper.Mode.PICTURE) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // the look as the chat shows it: the picture under its fade, with two lines of "text" on it
-                    Box(
-                        Modifier
-                            .size(width = 64.dp, height = 104.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                            .themeWallpaperPreview()
-                            .clickable(onClickLabel = L.settings.chatWallpaper.changePicture) { choosePicture() }
-                    ) {
-                        Column(Modifier.align(Alignment.Center).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            repeat(3) { i ->
-                                Box(
-                                    Modifier
-                                        .height(4.dp)
-                                        .width(if (i == 2) 26.dp else 44.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
-                                )
-                            }
-                        }
-                    }
+                    // the look as the chat shows it: the picture under its fade, with the chat ambient, and "text" on it
+                    ChatWallpaperPreview(
+                        modifier = Modifier.clickable(onClickLabel = L.settings.chatWallpaper.changePicture) { choosePicture() }
+                    )
                     Spacer(Modifier.width(14.dp))
                     OutlinedButton(onClick = { choosePicture() }, shape = RoundedCornerShape(10.dp)) {
                         Text(L.settings.chatWallpaper.changePicture, fontSize = 13.sp)
@@ -159,7 +152,7 @@ fun ChatWallpaperCard(cardBg: Color) {
                     value = ChatWallpaper.fade,
                     onValueChange = { ChatWallpaper.changeFade(it) },
                     valueRange = 0f..0.95f,
-                    colors = SliderDefaults.colors(thumbColor = ClaudeTerracotta, activeTrackColor = ClaudeTerracotta)
+                    colors = SliderDefaults.colors(thumbColor = windowColors.primary, activeTrackColor = windowColors.primary)
                 )
                 if (least > ChatWallpaper.fade) {
                     Text(
@@ -189,10 +182,40 @@ fun ChatWallpaperCard(cardBg: Color) {
                     Switch(
                         checked = ChatWallpaper.soften,
                         onCheckedChange = { ChatWallpaper.changeSoften(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = ClaudeTerracotta),
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = windowColors.primary),
                         modifier = Modifier.mergedIntoRow()
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The chat's look in miniature: the theme/picture wallpaper (or the solid theme background) plus the chat ambient
+ * effect drawn once, with three placeholder text lines on top.
+ */
+@Composable
+private fun ChatWallpaperPreview(modifier: Modifier = Modifier) {
+    val background = MaterialTheme.colorScheme.background
+    Box(
+        modifier
+            .size(width = 64.dp, height = 104.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .background(background)
+            .themeWallpaperPreview()
+            .surfaceAmbient(SurfaceKind.CHAT, background)
+    ) {
+        Column(Modifier.align(Alignment.Center).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(3) { i ->
+                Box(
+                    Modifier
+                        .height(4.dp)
+                        .width(if (i == 2) 26.dp else 44.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
+                )
             }
         }
     }

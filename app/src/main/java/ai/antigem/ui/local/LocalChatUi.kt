@@ -68,6 +68,7 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
 import ai.antigem.ui.components.LocalAccent
 import ai.antigem.i18n.L
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 
@@ -84,10 +85,13 @@ private val REPLY_SIZES = listOf(512, 1024, 2048, 4096, 0)
 
 /** The color of a fill level: calm, then a warning near the compaction point, then full. */
 @Composable
-private fun levelColor(fraction: Float, compactAt: Float): Color = when {
-    fraction >= 0.95f -> MaterialTheme.colorScheme.error
-    fraction >= compactAt - 0.1f -> ai.antigem.theme.AppColors.warning
-    else -> LocalAccent
+private fun levelColor(fraction: Float, compactAt: Float): Color {
+    val windowColors = LocalWindowColors.current
+    return when {
+        fraction >= 0.95f -> MaterialTheme.colorScheme.error
+        fraction >= compactAt - 0.1f -> windowColors.warning
+        else -> LocalAccent
+    }
 }
 
 /**

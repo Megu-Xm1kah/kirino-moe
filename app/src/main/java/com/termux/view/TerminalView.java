@@ -40,8 +40,10 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.KeyHandler;
+import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
+import com.termux.terminal.TextStyle;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -58,6 +60,76 @@ public final class TerminalView extends View {
     public TerminalRenderer mRenderer;
 
     public TerminalViewClient mClient;
+
+    /**
+     * Optional per-view palette overrides (0 = leave the emulator/global default). Only read while drawing; never
+     * written into the emulator/session or the static TerminalColors.COLOR_SCHEME.
+     */
+    private final TerminalColors mGlobalDefaults = new TerminalColors();
+    private int mGlobalDefaultsVersion = Integer.MIN_VALUE;
+    private int[] mScopedPaletteOverrides;
+    private int[] mScopedDrawPalette;
+
+    /** Sets (or clears, with null) this view's per-window draw palette overrides. */
+    public void setScopedPalette(int[] overrides) {
+        setScopedPalette(overrides, mGlobalDefaultsVersion == Integer.MIN_VALUE ? 0 : mGlobalDefaultsVersion);
+    }
+
+    /**
+     * Sets (or clears, with null) this view's per-window draw palette overrides and refreshes the per-view snapshot of
+     * global defaults when [globalPaletteVersion] changes. Only public TerminalColors APIs are used.
+     */
+    public void setScopedPalette(int[] overrides, int globalPaletteVersion) {
+        boolean changed = false;
+        if (mGlobalDefaultsVersion != globalPaletteVersion) {
+            mGlobalDefaults.reset();
+            mGlobalDefaultsVersion = globalPaletteVersion;
+            changed = true;
+        }
+        if (overrides == null) {
+            if (mScopedPaletteOverrides == null) return;
+            mScopedPaletteOverrides = null;
+            invalidate();
+            return;
+        }
+        final int paletteLength = mGlobalDefaults.mCurrentColors.length;
+        if (mScopedPaletteOverrides == null || mScopedPaletteOverrides.length != paletteLength) {
+            mScopedPaletteOverrides = new int[paletteLength];
+            changed = true;
+        }
+        final int count = Math.min(overrides.length, paletteLength);
+        for (int i = 0; i < count; i++) {
+            if (mScopedPaletteOverrides[i] != overrides[i]) {
+                changed = true;
+                break;
+            }
+        }
+        if (!changed && count == paletteLength) return;
+        for (int i = 0; i < paletteLength; i++) {
+            mScopedPaletteOverrides[i] = i < count ? overrides[i] : 0;
+        }
+        invalidate();
+    }
+
+    /**
+     * Builds this view's effective palette into one reused array: the emulator's palette with scoped defaults applied
+     * only where the emulator still has the global default (so OSC-set colors and truecolor are preserved).
+     */
+    private int[] scopedPaletteForDraw() {
+        if (mScopedPaletteOverrides == null || mEmulator == null) return null;
+        final int[] current = mEmulator.mColors.mCurrentColors;
+        final int[] global = mGlobalDefaults.mCurrentColors;
+        if (mScopedDrawPalette == null || mScopedDrawPalette.length != current.length) {
+            mScopedDrawPalette = new int[current.length];
+        }
+        final int count = current.length;
+        for (int i = 0; i < count; i++) {
+            final int override = i < mScopedPaletteOverrides.length ? mScopedPaletteOverrides[i] : 0;
+            final int globalAt = i < global.length ? global[i] : 0;
+            mScopedDrawPalette[i] = (override != 0 && current[i] == globalAt) ? override : current[i];
+        }
+        return mScopedDrawPalette;
+    }
 
     private TextSelectionCursorController mTextSelectionCursorController;
 
@@ -1221,7 +1293,9 @@ public final class TerminalView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (mEmulator == null) {
-            canvas.drawColor(0XFF000000);
+            final int scopedBg = mScopedPaletteOverrides != null
+                ? mScopedPaletteOverrides[TextStyle.COLOR_INDEX_BACKGROUND] : 0;
+            canvas.drawColor(scopedBg != 0 ? scopedBg : 0XFF000000);
         } else {
             canvas.save();
             canvas.clipRect(0, 0, getWidth(), getHeight());
@@ -1232,7 +1306,7 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mTopRow, mSubRowOffset, sel[0], sel[1], sel[2], sel[3], mTopPadding, mScrollPixelY);
+            mRenderer.render(mEmulator, canvas, mTopRow, mSubRowOffset, sel[0], sel[1], sel[2], sel[3], mTopPadding, mScrollPixelY, scopedPaletteForDraw());
 
             // render the text selection handles
             renderTextSelection();

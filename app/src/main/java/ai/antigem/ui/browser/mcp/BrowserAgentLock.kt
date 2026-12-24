@@ -1,5 +1,6 @@
 package ai.antigem.ui.browser.mcp
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import android.content.Context
 import android.net.Uri
@@ -216,6 +217,7 @@ object BrowserAgentLock {
  */
 @Composable
 fun BrowserAgentLockOverlay(onUnlock: () -> Unit, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     var dx by remember { mutableFloatStateOf(0f) }
     var dy by remember { mutableFloatStateOf(0f) }
     var pillW by remember { mutableIntStateOf(0) }
@@ -257,7 +259,7 @@ fun BrowserAgentLockOverlay(onUnlock: () -> Unit, modifier: Modifier = Modifier)
             Text(L.browser.browserAgentLock.aiControlsThisTab, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.width(2.dp))
             TextButton(onClick = onUnlock, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) {
-                Text(L.browser.screen.unlock, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ai.antigem.theme.AppColors.warning)
+                Text(L.browser.screen.unlock, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = windowColors.warning)
             }
         }
     }

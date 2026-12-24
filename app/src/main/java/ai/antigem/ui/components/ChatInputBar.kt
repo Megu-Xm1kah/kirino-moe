@@ -147,8 +147,10 @@ fun LiveAudioWaveform(
     amplitudes: List<Float>,
     isPaused: Boolean,
     modifier: Modifier = Modifier,
-    barColor: Color = ai.antigem.theme.AppColors.danger
+    barColor: Color = Color.Unspecified
 ) {
+    val windowColors = LocalWindowColors.current
+    val resolvedBarColor = if (barColor == Color.Unspecified) windowColors.danger else barColor
     Canvas(modifier = modifier) {
         val count = amplitudes.size.coerceAtLeast(1)
         val spacing = 2.dp.toPx()
@@ -165,7 +167,7 @@ fun LiveAudioWaveform(
             val top = midY - (barHeight / 2f)
 
             drawRoundRect(
-                color = if (isPaused) barColor.copy(alpha = 0.35f) else barColor,
+                color = if (isPaused) resolvedBarColor.copy(alpha = 0.35f) else resolvedBarColor,
                 topLeft = Offset(x, top),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
@@ -266,13 +268,28 @@ fun ChatInputBar(
     onShowArtifacts: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val coroutineScope = rememberCoroutineScope()
     val isDark = isAppInDarkTheme()
     val haptic = LocalHapticFeedback.current
     // one crisp theme-derived hairline around the composer
-    val composerBorder = ai.antigem.theme.AppColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
+    val composerBorder = windowColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
+    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
+    val composerShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
+    val composerBorderWidth = chatMaterial.borderDp ?: 1.dp
+    val composerMaterial = if (chatMaterial.customized) {
+        Modifier.wallpaperBackdropMaterial(
+            surface = SurfaceKind.CHAT,
+            shape = composerShape,
+            fill = windowColors.card,
+            opacity = chatMaterial.opacity,
+            borderWidth = composerBorderWidth,
+            borderColor = composerBorder,
+            blurDp = chatMaterial.blurDp
+        )
+    } else Modifier
 
     // Audio recording & Speech-to-Text state
     var recordMode by remember { mutableStateOf(AudioRecordMode.VOICE_NOTE) }
@@ -670,7 +687,7 @@ fun ChatInputBar(
     val canSend = hasText || attachments.isNotEmpty()
     // attachments still being prepared or copied must be ready first (they go with the message)
     val attachmentsBusy = isUploadingAttachment || attachmentProgress.isNotEmpty()
-    val familyColor = if (selectedModel.family == ModelFamily.CLAUDE) ClaudeTerracotta else GeminiBlue
+    val familyColor = if (selectedModel.family == ModelFamily.CLAUDE) windowColors.primary else windowColors.info
     val fileLinkHandler = LocalFileLinkHandler.current
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     // lines of the typed text (all of them, also those scrolled out of the 6-line box): the expand button from 3 on
@@ -710,10 +727,11 @@ fun ChatInputBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (expanded) Modifier.weight(1f) else Modifier),
-                shape = RoundedCornerShape(24.dp),
-                color = ai.antigem.theme.AppColors.card,
-                border = BorderStroke(1.dp, composerBorder)
+                    .then(if (expanded) Modifier.weight(1f) else Modifier)
+                    .then(composerMaterial),
+                shape = composerShape,
+                color = if (chatMaterial.customized) Color.Transparent else windowColors.card,
+                border = if (chatMaterial.customized) null else BorderStroke(1.dp, composerBorder)
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")
@@ -739,8 +757,8 @@ fun ChatInputBar(
                                 .size(9.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isRecordingPaused) ai.antigem.theme.AppColors.warning
-                                    else ai.antigem.theme.AppColors.danger.copy(alpha = pulseAlpha)
+                                    if (isRecordingPaused) windowColors.warning
+                                    else windowColors.danger.copy(alpha = pulseAlpha)
                                 )
                                 // TalkBack says "Recording" / "Recording paused" (remembered: the pulse redraws this every frame)
                                 .then(remember(isRecordingPaused) {
@@ -759,14 +777,14 @@ fun ChatInputBar(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            color = if (isRecordingPaused) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurface
+                            color = if (isRecordingPaused) windowColors.warning else MaterialTheme.colorScheme.onSurface
                         )
 
                         if (recordMode == AudioRecordMode.TRANSCRIBE) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
-                                color = ClaudeTerracotta.copy(alpha = 0.15f)
+                                color = windowColors.primary.copy(alpha = 0.15f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -776,14 +794,14 @@ fun ChatInputBar(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = null,
                                         modifier = Modifier.size(10.dp),
-                                        tint = ClaudeTerracotta
+                                        tint = windowColors.primary
                                     )
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Text(
                                         text = L.components.chatInputBar.transcribe,
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = ClaudeTerracotta
+                                        color = windowColors.primary
                                     )
                                 }
                             }
@@ -800,7 +818,7 @@ fun ChatInputBar(
                                 .height(26.dp)
                                 .padding(horizontal = 4.dp)
                                 .clearAndSetSemantics { },
-                            barColor = if (isRecordingPaused) ai.antigem.theme.AppColors.warning else ai.antigem.theme.AppColors.danger
+                            barColor = if (isRecordingPaused) windowColors.warning else windowColors.danger
                         )
 
                         Spacer(modifier = Modifier.width(4.dp))
@@ -809,15 +827,15 @@ fun ChatInputBar(
                         Surface(
                             onClick = { togglePauseAudioRecording() },
                             shape = CircleShape,
-                            color = if (isRecordingPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
-                            border = BorderStroke(1.dp, if (isRecordingPaused) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
+                            color = if (isRecordingPaused) windowColors.warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, if (isRecordingPaused) windowColors.warning else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isRecordingPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                     contentDescription = if (isRecordingPaused) L.components.chatInputBar.resume else L.common.pause,
-                                    tint = if (isRecordingPaused) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurface,
+                                    tint = if (isRecordingPaused) windowColors.warning else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -864,7 +882,7 @@ fun ChatInputBar(
                         Surface(
                             onClick = { stopAudioRecording(andSend = true) },
                             shape = CircleShape,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             modifier = Modifier.size(34.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -888,10 +906,10 @@ fun ChatInputBar(
                         if (isLiveDictating) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isDictationPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.12f) else GeminiBlue.copy(alpha = 0.12f),
+                                color = if (isDictationPaused) windowColors.warning.copy(alpha = 0.12f) else windowColors.info.copy(alpha = 0.12f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isDictationPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.4f) else GeminiBlue.copy(alpha = 0.4f)
+                                    if (isDictationPaused) windowColors.warning.copy(alpha = 0.4f) else windowColors.info.copy(alpha = 0.4f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -905,7 +923,7 @@ fun ChatInputBar(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(if (isDictationPaused) ai.antigem.theme.AppColors.warning else ai.antigem.theme.AppColors.danger)
+                                            .background(if (isDictationPaused) windowColors.warning else windowColors.danger)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
@@ -928,14 +946,14 @@ fun ChatInputBar(
                                             }
                                         },
                                         shape = CircleShape,
-                                        color = if (isDictationPaused) ai.antigem.theme.AppColors.warning.copy(alpha = 0.18f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                        color = if (isDictationPaused) windowColors.warning.copy(alpha = 0.18f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                                         modifier = Modifier.size(26.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = if (isDictationPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                                 contentDescription = if (isDictationPaused) L.components.chatInputBar.resume else L.common.pause,
-                                                tint = if (isDictationPaused) ai.antigem.theme.AppColors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (isDictationPaused) windowColors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         }
@@ -947,14 +965,14 @@ fun ChatInputBar(
                                     Surface(
                                         onClick = { stopLiveDictation() },
                                         shape = CircleShape,
-                                        color = ai.antigem.theme.AppColors.danger.copy(alpha = 0.12f),
+                                        color = windowColors.danger.copy(alpha = 0.12f),
                                         modifier = Modifier.size(26.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Default.Stop,
                                                 contentDescription = L.common.stop,
-                                                tint = ai.antigem.theme.AppColors.danger,
+                                                tint = windowColors.danger,
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         }
@@ -967,8 +985,8 @@ fun ChatInputBar(
                         if (isTranscribingAudio) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = ClaudeTerracotta.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.4f)),
+                                color = windowColors.primary.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.4f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -980,13 +998,13 @@ fun ChatInputBar(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(13.dp),
                                         strokeWidth = 2.dp,
-                                        color = ClaudeTerracotta
+                                        color = windowColors.primary
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = L.components.chatInputBar.transcribingAudioViaAgyHub,
                                         fontSize = 12.sp,
-                                        color = ClaudeTerracotta,
+                                        color = windowColors.primary,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                                     )
@@ -1024,7 +1042,7 @@ fun ChatInputBar(
                             unfocusedIndicatorColor = Color.Transparent,
                             focusedTextColor = MaterialTheme.colorScheme.onSurface,
                             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = ClaudeTerracotta
+                            cursorColor = windowColors.primary
                         ),
                         textStyle = TextStyle(
                             fontSize = 15.sp,
@@ -1081,7 +1099,7 @@ fun ChatInputBar(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(14.dp),
                                             strokeWidth = 2.dp,
-                                            color = ClaudeTerracotta
+                                            color = windowColors.primary
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
@@ -1190,14 +1208,14 @@ fun ChatInputBar(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Mic,
                                                     contentDescription = null,
-                                                    tint = ClaudeTerracotta,
+                                                    tint = windowColors.primary,
                                                     modifier = Modifier.size(20.dp).padding(start = 4.dp)
                                                 )
                                             } else {
                                                 Icon(
                                                     imageVector = Icons.AutoMirrored.Outlined.InsertDriveFile,
                                                     contentDescription = null,
-                                                    tint = ClaudeTerracotta,
+                                                    tint = windowColors.primary,
                                                     modifier = Modifier.size(20.dp).padding(start = 4.dp)
                                                 )
                                             }
@@ -1226,7 +1244,7 @@ fun ChatInputBar(
                                                             .padding(top = 2.dp)
                                                             .height(3.dp)
                                                             .clip(RoundedCornerShape(2.dp)),
-                                                        color = ClaudeTerracotta
+                                                        color = windowColors.primary
                                                     )
                                                 } else if (att.reference && att.size > 0) {
                                                     Text(
@@ -1272,7 +1290,7 @@ fun ChatInputBar(
                             Icon(
                                 imageVector = Icons.Outlined.ImageNotSupported,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1316,10 +1334,10 @@ fun ChatInputBar(
                             Surface(
                                 onClick = onToggleComposerLock,
                                 shape = CircleShape,
-                                color = if (composerLocked) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
+                                color = if (composerLocked) windowColors.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (composerLocked) ClaudeTerracotta.copy(alpha = 0.45f)
+                                    if (composerLocked) windowColors.primary.copy(alpha = 0.45f)
                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 ),
                                 modifier = Modifier
@@ -1331,7 +1349,7 @@ fun ChatInputBar(
                                         imageVector = if (composerLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                         contentDescription = if (composerLocked) L.components.chatInputBar.composerLocked
                                             else L.components.chatInputBar.composerUnlocked,
-                                        tint = if (composerLocked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        tint = if (composerLocked) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                         modifier = Modifier.size(17.dp)
                                     )
                                 }
@@ -1386,7 +1404,9 @@ fun ChatInputBar(
                                     if (pctText != null) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         // same colour as the model picker's meter for % limits, green for USD balance
-                                        val badgeColor = if (left != null) ai.antigem.ui.models.quotaLeftColor(left) else ai.antigem.theme.AppColors.success
+                                        val badgeColor = if (left != null) {
+                                            ai.antigem.ui.models.quotaLeftColor(left, windowColors)
+                                        } else windowColors.success
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
@@ -1482,10 +1502,10 @@ fun ChatInputBar(
                             Surface(
                                 onClick = onStartVoiceCall,
                                 shape = CircleShape,
-                                color = if (voiceCallActive) GeminiBlue else MaterialTheme.colorScheme.background,
+                                color = if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.background,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (voiceCallActive) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    if (voiceCallActive) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)
@@ -1514,10 +1534,10 @@ fun ChatInputBar(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = if (isLiveDictating) GeminiBlue.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
+                                color = if (isLiveDictating) windowColors.info.copy(alpha = 0.15f) else MaterialTheme.colorScheme.background,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isLiveDictating) GeminiBlue.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                    if (isLiveDictating) windowColors.info.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 ),
                                 modifier = Modifier
                                     .size(34.dp)
@@ -1527,7 +1547,7 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Rounded.GraphicEq,
                                         contentDescription = if (isLiveDictating) L.components.chatInputBar.stopDictation else L.components.chatInputBar.liveDictation,
-                                        tint = if (isLiveDictating) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                        tint = if (isLiveDictating) windowColors.info else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1547,11 +1567,11 @@ fun ChatInputBar(
                             val queuedSend = !showStop && canSend && (isStreaming || isBackgroundActive) && !sendBlocked
                             val queuedAmber = Color(0xFFF59E0B)
                             val actionColor = when {
-                                showStop -> ClaudeTerracotta
+                                showStop -> windowColors.primary
                                 sendBlocked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                 queuedSend -> queuedAmber
-                                isBackgroundActive -> ai.antigem.theme.AppColors.warning
-                                else -> ClaudeTerracotta
+                                isBackgroundActive -> windowColors.warning
+                                else -> windowColors.primary
                             }
                             val sendStateDesc = if (showStop) null else when {
                                 !isAuth -> L.common.needsSignIn
@@ -1618,9 +1638,9 @@ fun ChatInputBar(
                                             contentDescription = null,
                                             tint = when {
                                                 mode == "stop" -> Color.White
-                                                sendBlocked -> ai.antigem.theme.AppColors.textSecondary
+                                                sendBlocked -> windowColors.textSecondary
                                                 mode == "queue" -> Color(0xFF1F1300)
-                                                isBackgroundActive -> ai.antigem.theme.AppColors.onBackground
+                                                isBackgroundActive -> windowColors.onBackground
                                                 else -> Color.White
                                             },
                                             modifier = Modifier.size(if (mode == "stop") 18.dp else 19.dp)
@@ -1641,15 +1661,15 @@ fun ChatInputBar(
                                     Icon(
                                         imageVector = Icons.Default.ArrowUpward,
                                         contentDescription = L.common.send,
-                                        tint = ai.antigem.theme.AppColors.textSecondary,
+                                        tint = windowColors.textSecondary,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
                         } else {
                             // Claude-style Microphone Voice Recorder Button
-                            val voiceBgColor = ai.antigem.theme.AppColors.onBackground
-                            val voiceIconColor = ai.antigem.theme.AppColors.background
+                            val voiceBgColor = windowColors.onBackground
+                            val voiceIconColor = windowColors.background
 
                             Surface(
                                 onClick = {

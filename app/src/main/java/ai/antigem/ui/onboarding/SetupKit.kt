@@ -1,7 +1,7 @@
 package ai.antigem.ui.onboarding
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import androidx.compose.animation.AnimatedContent
@@ -223,6 +223,7 @@ internal fun SetupPrimaryButton(
     color: Color = MaterialTheme.colorScheme.primary,
     contentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
+    val windowColors = LocalWindowColors.current
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -230,8 +231,8 @@ internal fun SetupPrimaryButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = color,
             contentColor = contentColor,
-            disabledContainerColor = AppColors.fill,
-            disabledContentColor = AppColors.textSecondary
+            disabledContainerColor = windowColors.fill,
+            disabledContentColor = windowColors.textSecondary
         ),
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
     ) {
@@ -256,10 +257,11 @@ internal fun SetupTextButton(text: String, onClick: () -> Unit, modifier: Modifi
 /** A plain card of the setup (the app's card color, a thin border). [tint] colors it softly (success, warning). */
 @Composable
 internal fun SetupCard(modifier: Modifier = Modifier, tint: Color? = null, content: @Composable ColumnScope.() -> Unit) {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = tint?.copy(alpha = 0.08f) ?: AppColors.card,
-        border = BorderStroke(1.dp, tint?.copy(alpha = 0.35f) ?: AppColors.border.copy(alpha = 0.6f)),
+        color = tint?.copy(alpha = 0.08f) ?: windowColors.card,
+        border = BorderStroke(1.dp, tint?.copy(alpha = 0.35f) ?: windowColors.border.copy(alpha = 0.6f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(16.dp), content = content)
@@ -441,7 +443,8 @@ private class ConfettiPiece(val vx: Float, val vy: Float, val rot: Float, val sp
 /** One burst of confetti from near the top of [modifier]'s area, falling away in about 1.7 s. Draws nothing after. */
 @Composable
 internal fun ConfettiBurst(modifier: Modifier = Modifier, originY: Float = 0.2f) {
-    val palette = listOf(MaterialTheme.colorScheme.primary, AppColors.success, AppColors.warning, AppColors.info, AppColors.accentPink)
+    val windowColors = LocalWindowColors.current
+    val palette = listOf(MaterialTheme.colorScheme.primary, windowColors.success, windowColors.warning, windowColors.info, windowColors.accentPink)
     val density = LocalDensity.current.density
     val pieces = remember {
         val rnd = kotlin.random.Random(System.nanoTime())

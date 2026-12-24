@@ -45,6 +45,9 @@ fun LocalServerOutputDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
+    val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalPaletteVersion = ThemeTerminal.version
     val status by LocalServerManager.status.collectAsState()
     val serverSession by LocalServerManager.serverSession.collectAsState()
     val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
@@ -84,10 +87,10 @@ fun LocalServerOutputDialog(
         }
     }
 
-    val dialogBg = ai.antigem.theme.AppColors.editorBg
-    val dialogBorder = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder)
-    val consoleBg = ai.antigem.theme.AppColors.terminalBg
-    val textPrimary = ai.antigem.theme.AppColors.editorText
+    val dialogBg = windowColors.editorBg
+    val dialogBorder = BorderStroke(1.dp, windowColors.editorBorder)
+    val consoleBg = windowColors.terminalBg
+    val textPrimary = windowColors.editorText
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -125,12 +128,12 @@ fun LocalServerOutputDialog(
                     ) {
                         // Static Status Dot (no animation/blinking)
                         val dotColor = when (status) {
-                            is LocalServerStatus.Running -> ai.antigem.theme.AppColors.success
-                            is LocalServerStatus.Starting -> ai.antigem.theme.AppColors.warning
-                            is LocalServerStatus.Stopping -> ai.antigem.theme.AppColors.warning
-                            is LocalServerStatus.Stopped -> ai.antigem.theme.AppColors.editorMuted
-                            is LocalServerStatus.Error -> ai.antigem.theme.AppColors.danger
-                            is LocalServerStatus.Idle -> ai.antigem.theme.AppColors.editorMuted
+                            is LocalServerStatus.Running -> windowColors.success
+                            is LocalServerStatus.Starting -> windowColors.warning
+                            is LocalServerStatus.Stopping -> windowColors.warning
+                            is LocalServerStatus.Stopped -> windowColors.editorMuted
+                            is LocalServerStatus.Error -> windowColors.danger
+                            is LocalServerStatus.Idle -> windowColors.editorMuted
                         }
 
                         Box(
@@ -205,7 +208,7 @@ fun LocalServerOutputDialog(
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = L.components.localServerOutput.startServer,
-                                    tint = if (status is LocalServerStatus.Stopping) Color.Gray else ClaudeTerracotta,
+                                    tint = if (status is LocalServerStatus.Stopping) Color.Gray else windowColors.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -220,7 +223,7 @@ fun LocalServerOutputDialog(
                                 Icon(
                                     imageVector = Icons.Default.Stop,
                                     contentDescription = L.components.localServerOutput.stopServer,
-                                    tint = ai.antigem.theme.AppColors.danger,
+                                    tint = windowColors.danger,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -250,7 +253,7 @@ fun LocalServerOutputDialog(
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp)),
                     color = consoleBg,
-                    border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder)
+                    border = BorderStroke(1.dp, windowColors.editorBorder)
                 ) {
                     val currentSession = serverSession
                     if (currentSession != null) {
@@ -258,6 +261,7 @@ fun LocalServerOutputDialog(
                             factory = { ctx ->
                                 TerminalView(ctx, null).apply {
                                     setTextSize(terminalTextSize)
+                                    setScopedPalette(scopedPalette, terminalPaletteVersion)
                                     isFocusable = false
                                     isFocusableInTouchMode = false
                                     addReadOutputA11yAction { a11yTranscript = it }
@@ -316,6 +320,7 @@ fun LocalServerOutputDialog(
                             update = { tv ->
                                 currentTerminalView = tv
                                 tv.setTextSize(terminalTextSize)
+                                tv.setScopedPalette(scopedPalette, terminalPaletteVersion)
                                 tv.setTerminalSizeListener { cols, rows, widthPx, heightPx ->
                                     currentSession.updateSize(cols, rows, widthPx, heightPx)
                                 }
@@ -355,7 +360,7 @@ fun LocalServerOutputDialog(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
                                 lineHeight = 13.sp,
-                                color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+                                color = windowColors.onTerminal(windowColors.editorText)
                             )
                         }
                     } else {
@@ -370,7 +375,7 @@ fun LocalServerOutputDialog(
                                 text = L.components.localServerOutput.noBridgeProcessRunningTapRestart,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
-                                color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorMuted, 0.6f),
+                                color = windowColors.onTerminal(windowColors.editorMuted, 0.6f),
                                 lineHeight = 18.sp
                             )
                         }

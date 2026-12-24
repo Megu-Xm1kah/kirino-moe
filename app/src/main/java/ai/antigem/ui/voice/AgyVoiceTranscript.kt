@@ -1,5 +1,6 @@
 package ai.antigem.ui.voice
 
+import ai.antigem.theme.LocalWindowColors
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.voice.VoiceChatRecord
-import ai.antigem.theme.GeminiBlue
 import ai.antigem.ui.chat.ChatFeedItem
 import ai.antigem.i18n.L
 
@@ -55,6 +55,7 @@ private fun clockTime(context: Context, ms: Long): String = android.text.format.
  */
 @Composable
 fun VoiceCallMarker(item: ChatFeedItem.VoiceCall, onOpen: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val time = clockTime(context, item.startedAt)
     val label = when {
@@ -65,7 +66,7 @@ fun VoiceCallMarker(item: ChatFeedItem.VoiceCall, onOpen: () -> Unit) {
     ai.antigem.ui.components.WaveDivider(
         label = label,
         icon = Icons.Rounded.HeadsetMic,
-        tint = if (item.live) GeminiBlue else null,
+        tint = if (item.live) windowColors.info else null,
         onClick = onOpen
     )
 }
@@ -74,6 +75,7 @@ fun VoiceCallMarker(item: ChatFeedItem.VoiceCall, onOpen: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgyVoiceTranscriptSheet(record: VoiceChatRecord, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val subtle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -86,7 +88,7 @@ fun AgyVoiceTranscriptSheet(record: VoiceChatRecord, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.HeadsetMic, null, tint = GeminiBlue, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.HeadsetMic, null, tint = windowColors.info, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(L.voice.agyVoiceTranscript.voiceTranscript, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -126,7 +128,7 @@ fun AgyVoiceTranscriptSheet(record: VoiceChatRecord, onDismiss: () -> Unit) {
                             )
                         }
                         else -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-                            Text(L.voice.agyVoiceTranscript.voiceValue((time?.let { " · $it" } ?: "")), fontSize = 10.5.sp, color = GeminiBlue.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                            Text(L.voice.agyVoiceTranscript.voiceValue((time?.let { " · $it" } ?: "")), fontSize = 10.5.sp, color = windowColors.info.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
                             Text(l.text, fontSize = 14.5.sp, lineHeight = 20.sp, modifier = Modifier.widthIn(max = 320.dp))
                         }
                     }

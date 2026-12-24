@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -25,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.privatespace.PrivateSpace
 import ai.antigem.data.privatespace.SpaceSettings
-import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 
@@ -43,6 +43,7 @@ internal fun autoLockLabel(seconds: Int): String = when {
 
 @Composable
 internal fun SpaceSettingsScreen(onBack: () -> Unit, showMessage: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val settings by PrivateSpace.settings.collectAsState()
     val quick by PrivateSpace.quick.collectAsState()
     val items by PrivateSpace.items.collectAsState()
@@ -124,7 +125,7 @@ internal fun SpaceSettingsScreen(onBack: () -> Unit, showMessage: (String) -> Un
             SettingsHeader(L.privateSpace.settings.aboutSection)
             ActionRow(Icons.Outlined.Shield, L.privateSpace.settings.howProtected, null) { showHow = !showHow }
             if (showHow) {
-                Surface(shape = RoundedCornerShape(12.dp), color = ClaudeTerracotta.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = windowColors.primary.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
                     Text(L.privateSpace.settings.howProtectedText, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
                 }
             }
@@ -185,6 +186,7 @@ private fun SettingsHeader(text: String) {
 
 @Composable
 private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, danger: Boolean = false, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -193,7 +195,7 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, dange
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = onClick)
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = if (danger) color else ClaudeTerracotta, modifier = Modifier.size(24.dp))
+            Icon(icon, null, tint = if (danger) color else windowColors.primary, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = color)

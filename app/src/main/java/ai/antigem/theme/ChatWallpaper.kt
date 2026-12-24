@@ -93,6 +93,14 @@ object ChatWallpaper {
     private fun themeFile(themeId: String): File? =
         appContext?.filesDir?.let { File(File(it, THEME_DIR), themeId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg") }
 
+    /**
+     * The private picture file location of the custom theme [themeId], or null before the app is initialized.
+     *
+     * Internal use by bundle code only, for registered themes and newly allocated IDs: returns the location without
+     * touching the filesystem (no existence check, no directory or file creation).
+     */
+    internal fun bundleWallpaperFile(themeId: String): java.io.File? = themeFile(themeId)
+
     // ------------------------------------------------------------------------------------------------ pictures
 
     /** Reads a saved picture and makes it ready to draw (the sharp one only when [keepSharp]); null when unreadable. */
@@ -177,9 +185,12 @@ object ChatWallpaper {
 
     // ------------------------------------------------------------------------------------------------ theme pictures
 
-    /** The picture of the custom theme [t] when it has one and it is loaded; starts loading it otherwise. */
-    fun themeImageOf(t: AppTheme): WallpaperImage? {
-        if (t.wallpaper != AppTheme.WALLPAPER_IMAGE) return null
+    /**
+     * The picture of the custom theme [t] when it has one and it is loaded; starts loading it otherwise.
+     * [wallpaper] is the wallpaper choice to resolve (a surface's own appearance may override [AppTheme.wallpaper]).
+     */
+    fun themeImageOf(t: AppTheme, wallpaper: String? = t.wallpaper): WallpaperImage? {
+        if (wallpaper != AppTheme.WALLPAPER_IMAGE) return null
         themeImage?.let { (id, img) -> if (id == t.id) return img }
         if (themeImageLoading != t.id) {
             themeImageLoading = t.id

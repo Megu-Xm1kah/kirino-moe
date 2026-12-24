@@ -36,7 +36,7 @@ import ai.antigem.data.daemon.FileNode
 import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import ai.antigem.ui.components.a11yMinTouchTarget
@@ -75,6 +75,7 @@ fun ProjectSidebar(
     onRefreshTree: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var projectsDropdownExpanded by mutableStateOf(false)
     var selectedTab by remember { mutableStateOf(SidebarTab.EXPLORER) }
     var showCreateFileDialog by remember { mutableStateOf<String?>(null) } // parentPath
@@ -168,7 +169,7 @@ fun ProjectSidebar(
                                             Text(
                                                 text = proj.name,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                                color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -268,7 +269,7 @@ fun ProjectSidebar(
 
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (selectedTab == SidebarTab.SOURCE_CONTROL) ClaudeTerracotta.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                color = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier
                     .weight(1f)
                     .a11yMinTouchTarget(talkBackOn)
@@ -283,14 +284,14 @@ fun ProjectSidebar(
                         imageVector = Icons.Default.AltRoute,
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
-                        tint = if (selectedTab == SidebarTab.SOURCE_CONTROL) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = L.ide.projectSidebar.git,
                         fontSize = 11.5.sp,
                         fontWeight = if (selectedTab == SidebarTab.SOURCE_CONTROL) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selectedTab == SidebarTab.SOURCE_CONTROL) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (selectedTab == SidebarTab.SOURCE_CONTROL) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -416,7 +417,7 @@ fun ProjectSidebar(
                             Icon(
                                 imageVector = Icons.Default.CloudOff,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.danger,
+                                tint = windowColors.danger,
                                 modifier = Modifier.size(32.dp)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -520,7 +521,7 @@ fun ProjectSidebar(
                 Icon(
                     imageVector = if (isNewFolderMode) Icons.Default.CreateNewFolder else Icons.Default.NoteAdd,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(28.dp)
                 )
             },
@@ -548,7 +549,7 @@ fun ProjectSidebar(
                         }
                     },
                     enabled = newItemName.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.common.create)
                 }
@@ -570,7 +571,7 @@ fun ProjectSidebar(
                 Icon(
                     imageVector = Icons.Default.DriveFileRenameOutline,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(28.dp)
                 )
             },
@@ -601,7 +602,7 @@ fun ProjectSidebar(
                         }
                     },
                     enabled = renameInput.trim().isNotBlank() && renameInput.trim() != node.name,
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.common.rename)
                 }
@@ -730,6 +731,7 @@ fun FileTreeNodeItem(
     talkBackOn: Boolean = false
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
     val isActive = activeFilePath == node.path
@@ -826,7 +828,7 @@ fun FileTreeNodeItem(
                                 Icon(
                                     imageVector = Icons.Default.NoteAdd,
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -856,7 +858,7 @@ fun FileTreeNodeItem(
                                 Icon(
                                     imageVector = Icons.Default.Terminal,
                                     contentDescription = null,
-                                    tint = ai.antigem.theme.AppColors.success,
+                                    tint = windowColors.success,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -889,7 +891,7 @@ fun FileTreeNodeItem(
                                 Icon(
                                     imageVector = Icons.Outlined.Share,
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },

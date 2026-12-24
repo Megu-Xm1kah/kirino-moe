@@ -1,5 +1,6 @@
 package ai.antigem.ui.updater
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,8 +35,6 @@ import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.updater.AppUpdateInfo
 import ai.antigem.data.updater.AppUpdateManager
 import ai.antigem.data.updater.DownloadState
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
@@ -54,6 +53,7 @@ fun AppUpdateDialog(
     updateInfo: AppUpdateInfo,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val updateManager = remember { AppUpdateManager(context) }
@@ -128,7 +128,7 @@ fun AppUpdateDialog(
                         )
                         Text(
                             text = if (updateInfo.isCritical) L.updater.appUpdate.criticalRelease else L.updater.appUpdate.releaseUpdate,
-                            color = if (updateInfo.isCritical) QuotaRed else primaryColor,
+                            color = if (updateInfo.isCritical) windowColors.danger else primaryColor,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -315,20 +315,20 @@ fun AppUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(QuotaGreen.copy(alpha = 0.12f))
-                                .border(1.dp, QuotaGreen.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                .background(windowColors.success.copy(alpha = 0.12f))
+                                .border(1.dp, windowColors.success.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                                 .padding(8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = QuotaGreen,
+                                tint = windowColors.success,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = L.updater.appUpdate.downloadedLaunchingInstaller,
-                                color = QuotaGreen,
+                                color = windowColors.success,
                                 fontSize = 12.sp
                             )
                         }
@@ -340,20 +340,20 @@ fun AppUpdateDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(QuotaRed.copy(alpha = 0.12f))
-                                .border(1.dp, QuotaRed.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                                .background(windowColors.danger.copy(alpha = 0.12f))
+                                .border(1.dp, windowColors.danger.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                                 .padding(8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = QuotaRed,
+                                tint = windowColors.danger,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = L.updater.appUpdate.downloadFailedMessage(state.message),
-                                color = QuotaRed,
+                                color = windowColors.danger,
                                 fontSize = 11.5.sp,
                                 maxLines = 2,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }

@@ -47,6 +47,7 @@ fun FloatingTerminalInspector(
     authPreferences: AuthPreferences,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     val tabs by SshSessionManager.tabs.collectAsState()
     val activeTabId by SshSessionManager.activeTabId.collectAsState()
@@ -67,10 +68,10 @@ fun FloatingTerminalInspector(
         Surface(
             onClick = { isInspectorOpen = true },
             shape = RoundedCornerShape(20.dp),
-            color = ai.antigem.theme.AppColors.editorBg.copy(alpha = 0.94f),
+            color = windowColors.editorBg.copy(alpha = 0.94f),
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (runningCommandsCount > 0) ClaudeTerracotta.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.15f)
+                if (runningCommandsCount > 0) windowColors.primary.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.15f)
             ),
             shadowElevation = 6.dp,
             modifier = Modifier.padding(horizontal = 8.dp)
@@ -85,7 +86,7 @@ fun FloatingTerminalInspector(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(ClaudeTerracotta)
+                            .background(windowColors.primary)
                     )
                 } else {
                     Box(
@@ -94,8 +95,8 @@ fun FloatingTerminalInspector(
                             .clip(CircleShape)
                             .background(
                                 when (connectionStatus) {
-                                    SshConnectionStatus.CONNECTED -> QuotaGreen
-                                    SshConnectionStatus.CONNECTING -> ClaudeTerracotta
+                                    SshConnectionStatus.CONNECTED -> windowColors.success
+                                    SshConnectionStatus.CONNECTING -> windowColors.primary
                                     SshConnectionStatus.ERROR -> Color.Red
                                     else -> Color.Gray
                                 }
@@ -123,7 +124,7 @@ fun FloatingTerminalInspector(
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = L.common.terminal,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -180,6 +181,7 @@ private fun TerminalInspectorDialogContent(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     var commandInput by remember { mutableStateOf("") }
     var isExecutingManual by remember { mutableStateOf(false) }
@@ -199,7 +201,7 @@ private fun TerminalInspectorDialogContent(
             .fillMaxSize()
             .padding(12.dp),
         shape = RoundedCornerShape(18.dp),
-        color = ai.antigem.theme.AppColors.editorBg,
+        color = windowColors.editorBg,
         tonalElevation = 8.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
     ) {
@@ -208,14 +210,14 @@ private fun TerminalInspectorDialogContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.editorPanel)
+                    .background(windowColors.editorPanel)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(18.dp)
                 )
 
@@ -247,7 +249,7 @@ private fun TerminalInspectorDialogContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.editorBg)
+                    .background(windowColors.editorBg)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -262,11 +264,11 @@ private fun TerminalInspectorDialogContent(
                             .padding(end = 6.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onSelectTab(tab.id) },
-                        color = if (isSelected) ai.antigem.theme.AppColors.editorLine else ai.antigem.theme.AppColors.editorBg,
+                        color = if (isSelected) windowColors.editorLine else windowColors.editorBg,
                         shape = RoundedCornerShape(8.dp),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
+                            if (isSelected) windowColors.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
                         )
                     ) {
                         Row(
@@ -280,9 +282,9 @@ private fun TerminalInspectorDialogContent(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            isBusy -> ClaudeTerracotta
+                                            isBusy -> windowColors.primary
                                             isKilled -> Color.Red
-                                            else -> QuotaGreen
+                                            else -> windowColors.success
                                         }
                                     )
                             )
@@ -316,7 +318,7 @@ private fun TerminalInspectorDialogContent(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onCreateTab() },
-                    color = ai.antigem.theme.AppColors.editorPanel,
+                    color = windowColors.editorPanel,
                     shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
                 ) {
@@ -327,7 +329,7 @@ private fun TerminalInspectorDialogContent(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = L.components.floatingTerminalInspector.newSession,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -339,7 +341,7 @@ private fun TerminalInspectorDialogContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ai.antigem.theme.AppColors.editorPanel)
+                        .background(windowColors.editorPanel)
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -381,7 +383,7 @@ private fun TerminalInspectorDialogContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.terminalBg)
+                    .background(windowColors.terminalBg)
                     .padding(8.dp)
             ) {
                 if (activeTab == null || activeTab.commands.isEmpty()) {
@@ -427,7 +429,7 @@ private fun TerminalInspectorDialogContent(
             // Interactive Manual Command Execution Bar
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = ai.antigem.theme.AppColors.editorBg,
+                color = windowColors.editorBg,
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
             ) {
                 Row(
@@ -438,7 +440,7 @@ private fun TerminalInspectorDialogContent(
                 ) {
                     Text(
                         text = "$",
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -452,12 +454,12 @@ private fun TerminalInspectorDialogContent(
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = ai.antigem.theme.AppColors.onTerminal(Color.White),
-                            unfocusedTextColor = ai.antigem.theme.AppColors.onTerminal(Color.White),
-                            focusedBorderColor = ClaudeTerracotta,
-                            unfocusedBorderColor = ai.antigem.theme.AppColors.onTerminal(Color.White.copy(alpha = 0.15f)),
-                            focusedContainerColor = ai.antigem.theme.AppColors.terminalBg,
-                            unfocusedContainerColor = ai.antigem.theme.AppColors.terminalBg
+                            focusedTextColor = windowColors.onTerminal(Color.White),
+                            unfocusedTextColor = windowColors.onTerminal(Color.White),
+                            focusedBorderColor = windowColors.primary,
+                            unfocusedBorderColor = windowColors.onTerminal(Color.White.copy(alpha = 0.15f)),
+                            focusedContainerColor = windowColors.terminalBg,
+                            unfocusedContainerColor = windowColors.terminalBg
                         )
                     )
 
@@ -491,7 +493,7 @@ private fun TerminalInspectorDialogContent(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (commandInput.isNotBlank()) ClaudeTerracotta else Color.DarkGray)
+                            .background(if (commandInput.isNotBlank()) windowColors.primary else Color.DarkGray)
                     ) {
                         if (isExecutingManual) {
                             Icon(
@@ -521,6 +523,7 @@ private fun TerminalCommandCard(
     onKill: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val isRunning = command.status == CommandStatus.RUNNING
     val isSuccess = command.status == CommandStatus.SUCCESS || (command.status != CommandStatus.FAILED && command.exitCode == 0)
     val isFailed = command.status == CommandStatus.FAILED || (command.exitCode != null && command.exitCode != 0)
@@ -529,12 +532,12 @@ private fun TerminalCommandCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
-        color = ai.antigem.theme.AppColors.editorBg,
+        color = windowColors.editorBg,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             when {
-                isRunning -> ClaudeTerracotta.copy(alpha = 0.5f)
-                isSuccess -> QuotaGreen.copy(alpha = 0.3f)
+                isRunning -> windowColors.primary.copy(alpha = 0.5f)
+                isSuccess -> windowColors.success.copy(alpha = 0.3f)
                 isFailed || isTerminated -> Color.Red.copy(alpha = 0.35f)
                 else -> Color.White.copy(alpha = 0.08f)
             }
@@ -551,7 +554,7 @@ private fun TerminalCommandCard(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -568,14 +571,14 @@ private fun TerminalCommandCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(if (isSuccess) QuotaGreen.copy(alpha = 0.15f) else Color.Red.copy(alpha = 0.15f))
+                            .background(if (isSuccess) windowColors.success.copy(alpha = 0.15f) else Color.Red.copy(alpha = 0.15f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = "exit ${command.exitCode}",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSuccess) QuotaGreen else Color.Red
+                            color = if (isSuccess) windowColors.success else Color.Red
                         )
                     }
                 }
@@ -615,7 +618,7 @@ private fun TerminalCommandCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.terminalBg)
+                    .background(windowColors.terminalBg)
                     .padding(6.dp)
             ) {
                 if (command.output.isEmpty()) {
@@ -631,7 +634,7 @@ private fun TerminalCommandCard(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
-                        color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText),
+                        color = windowColors.onTerminal(windowColors.editorText),
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())

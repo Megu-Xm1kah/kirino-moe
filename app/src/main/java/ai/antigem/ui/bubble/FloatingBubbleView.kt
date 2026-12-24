@@ -1,5 +1,6 @@
 package ai.antigem.ui.bubble
 
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -23,7 +24,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
-import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
@@ -41,6 +41,7 @@ fun FloatingBubbleContent(
     onSnap: () -> Unit,
     onDismissToDropZone: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     var isPressed by remember { mutableStateOf(false) }
@@ -116,7 +117,7 @@ fun FloatingBubbleContent(
                     width = 2.dp,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            ClaudeTerracotta,
+                            windowColors.primary,
                             MaterialTheme.colorScheme.primary
                         )
                     )

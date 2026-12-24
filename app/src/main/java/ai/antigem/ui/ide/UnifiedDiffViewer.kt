@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import java.io.File
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.DiffLineKind
@@ -57,6 +57,7 @@ fun UnifiedDiffViewer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val fileName = remember(filePath) { File(filePath).name }
 
     val parsedLines = remember(rawDiff) {
@@ -93,11 +94,11 @@ fun UnifiedDiffViewer(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(ai.antigem.theme.AppColors.editorBg)
+            .background(windowColors.editorBg)
     ) {
         // --- 1. Diff Header Toolbar ---
         Surface(
-            color = ai.antigem.theme.AppColors.editorPanel,
+            color = windowColors.editorPanel,
             tonalElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -110,7 +111,7 @@ fun UnifiedDiffViewer(
                 Icon(
                     imageVector = Icons.Default.Difference,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -125,16 +126,16 @@ fun UnifiedDiffViewer(
                             fontSize = 13.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = ai.antigem.theme.AppColors.editorText,
+                            color = windowColors.editorText,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(4.dp),
                             color = when {
-                                commitHash != null -> ClaudeTerracotta.copy(alpha = 0.25f)
-                                isStaged -> ai.antigem.theme.AppColors.success.copy(alpha = 0.25f)
-                                else -> ai.antigem.theme.AppColors.warning.copy(alpha = 0.25f)
+                                commitHash != null -> windowColors.primary.copy(alpha = 0.25f)
+                                isStaged -> windowColors.success.copy(alpha = 0.25f)
+                                else -> windowColors.warning.copy(alpha = 0.25f)
                             }
                         ) {
                             Text(
@@ -147,9 +148,9 @@ fun UnifiedDiffViewer(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 color = when {
-                                    commitHash != null -> ClaudeTerracotta
-                                    isStaged -> ai.antigem.theme.AppColors.success
-                                    else -> ai.antigem.theme.AppColors.warning
+                                    commitHash != null -> windowColors.primary
+                                    isStaged -> windowColors.success
+                                    else -> windowColors.warning
                                 },
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )
@@ -160,7 +161,7 @@ fun UnifiedDiffViewer(
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = ai.antigem.theme.AppColors.editorMuted
+                        color = windowColors.editorMuted
                     )
                 }
 
@@ -170,12 +171,12 @@ fun UnifiedDiffViewer(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .background(ai.antigem.theme.AppColors.editorBg, RoundedCornerShape(4.dp))
+                        .background(windowColors.editorBg, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(text = "+$additionsCount", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ai.antigem.theme.AppColors.success)
+                    Text(text = "+$additionsCount", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = windowColors.success)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "-$deletionsCount", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ai.antigem.theme.AppColors.danger)
+                    Text(text = "-$deletionsCount", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = windowColors.danger)
                 }
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -188,7 +189,7 @@ fun UnifiedDiffViewer(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = L.ide.unifiedDiffViewer.openCurrentFileEditable,
-                        tint = ai.antigem.theme.AppColors.success,
+                        tint = windowColors.success,
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -201,7 +202,7 @@ fun UnifiedDiffViewer(
                     Icon(
                         imageVector = Icons.Default.History,
                         contentDescription = L.ide.unifiedDiffViewer.openRevisionFileReadOnly,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -214,7 +215,7 @@ fun UnifiedDiffViewer(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = L.ide.unifiedDiffViewer.closeDiff,
-                        tint = ai.antigem.theme.AppColors.editorMuted,
+                        tint = windowColors.editorMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -258,18 +259,19 @@ fun UnifiedDiffViewer(
 
 @Composable
 private fun DiffLineRow(line: ParsedDiffLine, wordRanges: List<IntRange>) {
+    val windowColors = LocalWindowColors.current
     val (bgColor, textColor, gutterSign) = when (line.type) {
-        DiffLineType.Addition -> Triple(ai.antigem.theme.AppColors.editorAddedBg, ai.antigem.theme.AppColors.editorAddedText, "+")
-        DiffLineType.Deletion -> Triple(ai.antigem.theme.AppColors.editorRemovedBg, ai.antigem.theme.AppColors.editorRemovedText, "-")
-        DiffLineType.HunkHeader -> Triple(ai.antigem.theme.AppColors.editorInfoBg, ai.antigem.theme.AppColors.editorInfoText, "@")
-        DiffLineType.Meta -> Triple(ai.antigem.theme.AppColors.editorPanel, ai.antigem.theme.AppColors.editorMuted, " ")
-        DiffLineType.Context -> Triple(Color.Transparent, ai.antigem.theme.AppColors.editorText, " ")
+        DiffLineType.Addition -> Triple(windowColors.editorAddedBg, windowColors.editorAddedText, "+")
+        DiffLineType.Deletion -> Triple(windowColors.editorRemovedBg, windowColors.editorRemovedText, "-")
+        DiffLineType.HunkHeader -> Triple(windowColors.editorInfoBg, windowColors.editorInfoText, "@")
+        DiffLineType.Meta -> Triple(windowColors.editorPanel, windowColors.editorMuted, " ")
+        DiffLineType.Context -> Triple(Color.Transparent, windowColors.editorText, " ")
     }
 
     // a stronger tint of the line's own colour over the changed words; the line colour stays when nothing pairs
     val wordBg = when (line.type) {
-        DiffLineType.Addition -> wordBackground(ai.antigem.theme.AppColors.editorAddedBg, ai.antigem.theme.AppColors.editorAddedText)
-        DiffLineType.Deletion -> wordBackground(ai.antigem.theme.AppColors.editorRemovedBg, ai.antigem.theme.AppColors.editorRemovedText)
+        DiffLineType.Addition -> wordBackground(windowColors.editorAddedBg, windowColors.editorAddedText)
+        DiffLineType.Deletion -> wordBackground(windowColors.editorRemovedBg, windowColors.editorRemovedText)
         else -> Color.Transparent
     }
     val codeText = remember(line.text, wordRanges, wordBg) {
@@ -287,7 +289,7 @@ private fun DiffLineRow(line: ParsedDiffLine, wordRanges: List<IntRange>) {
         Row(
             modifier = Modifier
                 .width(68.dp)
-                .background(ai.antigem.theme.AppColors.editorBg)
+                .background(windowColors.editorBg)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -295,13 +297,13 @@ private fun DiffLineRow(line: ParsedDiffLine, wordRanges: List<IntRange>) {
                 text = line.oldLineNum?.toString() ?: "",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
-                color = ai.antigem.theme.AppColors.editorMuted
+                color = windowColors.editorMuted
             )
             Text(
                 text = line.newLineNum?.toString() ?: "",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
-                color = ai.antigem.theme.AppColors.editorMuted
+                color = windowColors.editorMuted
             )
         }
 

@@ -1,5 +1,6 @@
 package ai.antigem.ui.browser.mcp
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.i18n.L
 import androidx.compose.foundation.background
@@ -52,11 +53,12 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CdpEndpointSheet(onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { CdpEndpoint.load(context) } }
     val endpoint by CdpEndpoint.state.collectAsState()
     val bridge by CdpBridge.state.collectAsState()
-    val warning = ai.antigem.theme.AppColors.warning
+    val warning = windowColors.warning
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
 
     ModalBottomSheet(
@@ -148,8 +150,9 @@ private fun Section(title: String) {
 
 @Composable
 private fun CopyRow(text: String, secret: Boolean = true) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
-    Surface(shape = RoundedCornerShape(10.dp), color = ai.antigem.theme.AppColors.fill, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(10.dp), color = windowColors.fill, modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp)) {
             Text(
                 text, fontSize = 12.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace,

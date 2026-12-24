@@ -3,7 +3,7 @@ package ai.antigem.ui.onboarding
 import ai.antigem.data.updater.AppUpdateInfo
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.themeWallpaper
 import ai.antigem.ui.chat.ChatViewModel
 import ai.antigem.ui.components.PermissionUtils
@@ -73,6 +73,7 @@ fun OnboardingHost(
     onOpenUpdate: () -> Unit,
     onFinished: (FirstSetup.Linux?) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = viewModel.authPreferences
@@ -124,7 +125,7 @@ fun OnboardingHost(
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val glow by animateColorAsState(
-            (if (step == SetupStep.DONE) AppColors.success else MaterialTheme.colorScheme.primary).copy(alpha = 0.10f),
+            (if (step == SetupStep.DONE) windowColors.success else MaterialTheme.colorScheme.primary).copy(alpha = 0.10f),
             tween(600),
             label = "setupGlow"
         )

@@ -91,8 +91,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.local.LocalPtySession
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -289,6 +288,7 @@ fun TerminalSessionsDrawer(
     /** The gear; null = no gear (no settings screen where this terminal runs). */
     onOpenSettings: (() -> Unit)?
 ) {
+    val windowColors = LocalWindowColors.current
     var renaming by remember { mutableStateOf<LocalPtySession?>(null) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     val isShown by remember(state) { derivedStateOf { state.isShown } }
@@ -319,7 +319,7 @@ fun TerminalSessionsDrawer(
                     .width(DRAWER_WIDTH)
                     .fillMaxHeight()
                     .offset { IntOffset(((state.fraction - 1f) * state.widthPx).roundToInt(), 0) },
-                color = AppColors.editorPanel,
+                color = windowColors.editorPanel,
                 shadowElevation = 12.dp
             ) {
                 Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -334,7 +334,7 @@ fun TerminalSessionsDrawer(
                             Icon(
                                 imageVector = Icons.Outlined.Settings,
                                 contentDescription = L.components.terminalSessionsDrawer.terminalSettings,
-                                tint = AppColors.editorText.copy(alpha = 0.8f),
+                                tint = windowColors.editorText.copy(alpha = 0.8f),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -357,7 +357,7 @@ fun TerminalSessionsDrawer(
                         }
                     }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = AppColors.editorText.copy(alpha = 0.15f))
+                    HorizontalDivider(thickness = 0.5.dp, color = windowColors.editorText.copy(alpha = 0.15f))
                     // settings (only where the terminal has a settings screen), keyboard, new session, close all
                     Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         if (onOpenSettings != null) {
@@ -400,7 +400,7 @@ fun TerminalSessionsDrawer(
                             contentDescription = L.components.terminalSessionsDrawer.closeAllSessions,
                             modifier = Modifier.weight(1f),
                             enabled = sessions.isNotEmpty(),
-                            tint = AppColors.danger,
+                            tint = windowColors.danger,
                             onClick = { confirmCloseAll = true }
                         )
                     }
@@ -421,12 +421,12 @@ fun TerminalSessionsDrawer(
         AlertDialog(
             onDismissRequest = { confirmCloseAll = false },
             shape = RoundedCornerShape(18.dp),
-            containerColor = AppColors.editorBg,
+            containerColor = windowColors.editorBg,
             icon = {
                 Icon(
                     imageVector = Icons.Outlined.StopCircle,
                     contentDescription = null,
-                    tint = AppColors.danger,
+                    tint = windowColors.danger,
                     modifier = Modifier.size(26.dp)
                 )
             },
@@ -442,7 +442,7 @@ fun TerminalSessionsDrawer(
                 Text(
                     L.components.terminalSessionsDrawer.closeAllSessionsMessage,
                     fontSize = 13.sp,
-                    color = AppColors.editorText,
+                    color = windowColors.editorText,
                     lineHeight = 18.sp
                 )
             },
@@ -453,7 +453,7 @@ fun TerminalSessionsDrawer(
                         state.snapClosed()
                         onCloseAllSessions()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.danger),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(L.components.terminalSessionsDrawer.closeAll, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -476,13 +476,14 @@ private fun DrawerSessionRow(
     onRename: () -> Unit,
     onClose: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val title by session.title.collectAsState()
     val exited by session.isExited.collectAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .background(if (isActive) ClaudeTerracotta.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (isActive) windowColors.primary.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClickLabel = L.components.terminalSessionsDrawer.switchToThisSession, onClick = onClick)
             // TalkBack: which session is shown and which has ended (colour and strike-through showed it)
             .semantics {
@@ -498,7 +499,7 @@ private fun DrawerSessionRow(
             text = title,
             fontSize = 14.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-            color = if (exited) AppColors.danger else if (isActive) ClaudeTerracotta else Color.White,
+            color = if (exited) windowColors.danger else if (isActive) windowColors.primary else Color.White,
             textDecoration = if (exited) TextDecoration.LineThrough else null,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -508,7 +509,7 @@ private fun DrawerSessionRow(
             Icon(
                 imageVector = Icons.Outlined.Edit,
                 contentDescription = L.components.terminalSessionsDrawer.renameSessionName(title),
-                tint = AppColors.editorText.copy(alpha = 0.75f),
+                tint = windowColors.editorText.copy(alpha = 0.75f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -517,7 +518,7 @@ private fun DrawerSessionRow(
             Icon(
                 imageVector = Icons.Outlined.Delete,
                 contentDescription = L.components.terminalSessionsDrawer.closeSessionName(title),
-                tint = AppColors.danger.copy(alpha = 0.85f),
+                tint = windowColors.danger.copy(alpha = 0.85f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -531,12 +532,14 @@ private fun DrawerButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tint: Color = ClaudeTerracotta,
+    tint: Color = Color.Unspecified,
     /** What TalkBack calls the long press ("New Bash session" instead of "long press"). */
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
+    val resolvedTint = if (tint == Color.Unspecified) windowColors.primary else tint
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -547,7 +550,7 @@ private fun DrawerButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) tint else Color.Gray,
+            tint = if (enabled) resolvedTint else Color.Gray,
             modifier = Modifier.size(22.dp)
         )
     }
@@ -560,6 +563,7 @@ internal fun RenameSessionDialog(
     onRename: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     // a tmux tab shows as "T 2: name": edit just the name
     val current = remember(session.id) { session.title.value.replace(Regex("^T \\d+(: )?"), "") }
     var text by remember(session.id) { mutableStateOf(TextFieldValue(current, TextRange(current.length))) }
@@ -574,7 +578,7 @@ internal fun RenameSessionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(18.dp),
-        containerColor = AppColors.editorBg,
+        containerColor = windowColors.editorBg,
         title = { Text(L.components.terminalSessionsDrawer.renameSession, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White) },
         text = {
             OutlinedTextField(
@@ -585,9 +589,9 @@ internal fun RenameSessionDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = ClaudeTerracotta,
-                    unfocusedBorderColor = AppColors.editorText.copy(alpha = 0.3f),
-                    cursorColor = ClaudeTerracotta
+                    focusedBorderColor = windowColors.primary,
+                    unfocusedBorderColor = windowColors.editorText.copy(alpha = 0.3f),
+                    cursorColor = windowColors.primary
                 ),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
@@ -598,7 +602,7 @@ internal fun RenameSessionDialog(
             Button(
                 onClick = { submit() },
                 enabled = text.text.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(L.common.rename, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

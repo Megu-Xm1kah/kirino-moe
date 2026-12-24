@@ -54,7 +54,7 @@ import ai.antigem.data.checkpoint.CheckpointPreview
 import ai.antigem.data.checkpoint.CheckpointSummary
 import ai.antigem.data.checkpoint.ProjectCheckpoints
 import ai.antigem.domain.model.AgentKind
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
 import kotlinx.coroutines.launch
@@ -101,6 +101,7 @@ fun CheckpointRestoreSheet(
     otherRunningChats: Int = 0,
     onDelete: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<SheetState>(SheetState.Loading) }
     var mode by remember { mutableStateOf(if (onRestoreChat != null) RestoreMode.CHAT_AND_FILES else RestoreMode.FILES) }
@@ -131,7 +132,7 @@ fun CheckpointRestoreSheet(
                 SheetState.Loading -> Busy(L.checkpoint.restore.comparingTheProjectWithThisCheckpoint)
                 SheetState.Working -> Busy(L.checkpoint.restore.restoring)
                 is SheetState.Failed -> {
-                    Notice(Icons.Outlined.ErrorOutline, AppColors.danger, s.message, live = true)
+                    Notice(Icons.Outlined.ErrorOutline, windowColors.danger, s.message, live = true)
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onDismiss) { Text(L.common.close) }
@@ -144,10 +145,10 @@ fun CheckpointRestoreSheet(
                     PreviewBody(projectPath, checkpoint, pv, files = mode.files)
                     if (agentBusy) {
                         Spacer(Modifier.height(10.dp))
-                        Notice(Icons.Outlined.WarningAmber, AppColors.danger, L.checkpoint.restore.theAgentIsStillWorkingIn)
+                        Notice(Icons.Outlined.WarningAmber, windowColors.danger, L.checkpoint.restore.theAgentIsStillWorkingIn)
                     } else if (otherRunningChats > 0) {
                         Spacer(Modifier.height(10.dp))
-                        Notice(Icons.Outlined.WarningAmber, AppColors.warning,
+                        Notice(Icons.Outlined.WarningAmber, windowColors.warning,
                             L.checkpoint.restore.otherChatsStillRunning(otherRunningChats))
                     }
                     if (onRestoreChat != null) {
@@ -175,7 +176,7 @@ fun CheckpointRestoreSheet(
                     val nothingToRestore = !mode.chat && pv.files.isEmpty()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         if (onDelete != null) {
-                            TextButton(onClick = onDelete) { Text(L.common.delete, color = AppColors.danger) }
+                            TextButton(onClick = onDelete) { Text(L.common.delete, color = windowColors.danger) }
                         }
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = onDismiss) { Text(L.common.cancel) }
@@ -213,7 +214,7 @@ fun CheckpointRestoreSheet(
                 is SheetState.Done -> DoneBody(s, projectPath, onDismiss, onUndone = { state = SheetState.Undone }, onUndoing = { state = SheetState.Working },
                     onUndoFailed = { state = SheetState.Failed(it) })
                 SheetState.Undone -> {
-                    Notice(Icons.Outlined.CheckCircle, AppColors.success, L.checkpoint.restore.restoreUndoneTheFilesAreAs, live = true)
+                    Notice(Icons.Outlined.CheckCircle, windowColors.success, L.checkpoint.restore.restoreUndoneTheFilesAreAs, live = true)
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Button(onClick = onDismiss) { Text(L.common.done) }
@@ -280,19 +281,20 @@ internal fun Notice(icon: ImageVector, color: Color, text: String, live: Boolean
 
 @Composable
 private fun PreviewBody(projectPath: String, cp: CheckpointSummary, pv: CheckpointPreview, files: Boolean) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     if (!files) {
-        Notice(Icons.Outlined.Info, AppColors.info,
+        Notice(Icons.Outlined.Info, windowColors.info,
             if (pv.files.isNotEmpty()) L.checkpoint.restore.filesStayAsTheyAreNow(pv.files.size) else L.checkpoint.restore.filesStayAsTheyAreNow2)
         return
     }
     if (pv.files.isEmpty()) {
-        Notice(Icons.Outlined.CheckCircle, AppColors.success, L.checkpoint.restore.noFileChangesTheProjectsFiles)
+        Notice(Icons.Outlined.CheckCircle, windowColors.success, L.checkpoint.restore.noFileChangesTheProjectsFiles)
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (pv.modified > 0) CountChip(Icons.Outlined.Edit, AppColors.warning, L.checkpoint.restore.countChanged(pv.modified))
-            if (pv.recreated > 0) CountChip(Icons.Outlined.AddCircleOutline, AppColors.success, L.checkpoint.restore.recreatedComeBack(pv.recreated))
-            if (pv.deleted > 0) CountChip(Icons.Outlined.RemoveCircleOutline, AppColors.danger, L.checkpoint.restore.countRemoved(pv.deleted))
+            if (pv.modified > 0) CountChip(Icons.Outlined.Edit, windowColors.warning, L.checkpoint.restore.countChanged(pv.modified))
+            if (pv.recreated > 0) CountChip(Icons.Outlined.AddCircleOutline, windowColors.success, L.checkpoint.restore.recreatedComeBack(pv.recreated))
+            if (pv.deleted > 0) CountChip(Icons.Outlined.RemoveCircleOutline, windowColors.danger, L.checkpoint.restore.countRemoved(pv.deleted))
         }
         Spacer(Modifier.height(10.dp))
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
@@ -311,7 +313,7 @@ private fun PreviewBody(projectPath: String, cp: CheckpointSummary, pv: Checkpoi
         Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             shown.forEach { w ->
-                Notice(Icons.Outlined.WarningAmber, if (w.kind == "other_chats" || w.kind == "mid_turn" || w.kind == "late") AppColors.warning else AppColors.info, w.text)
+                Notice(Icons.Outlined.WarningAmber, if (w.kind == "other_chats" || w.kind == "mid_turn" || w.kind == "late") windowColors.warning else windowColors.info, w.text)
             }
             if (pv.laterChats.isNotEmpty()) {
                 Column(Modifier.padding(start = 6.dp)) {
@@ -350,13 +352,14 @@ private fun CountChip(icon: ImageVector, color: Color, text: String) {
 
 @Composable
 private fun FileRow(projectPath: String, checkpointId: String, f: CheckpointFileChange) {
+    val windowColors = LocalWindowColors.current
     var open by remember { mutableStateOf(false) }
     var diff by remember { mutableStateOf<String?>(null) }
     var diffError by remember { mutableStateOf<String?>(null) }
     val (icon, color, label) = when (f.change) {
-        "deleted" -> Triple(Icons.Outlined.RemoveCircleOutline, AppColors.danger, "removed")
-        "recreated" -> Triple(Icons.Outlined.AddCircleOutline, AppColors.success, L.checkpoint.restore.comesBack)
-        else -> Triple(Icons.Outlined.Edit, AppColors.warning, "changed")
+        "deleted" -> Triple(Icons.Outlined.RemoveCircleOutline, windowColors.danger, "removed")
+        "recreated" -> Triple(Icons.Outlined.AddCircleOutline, windowColors.success, L.checkpoint.restore.comesBack)
+        else -> Triple(Icons.Outlined.Edit, windowColors.warning, "changed")
     }
     LaunchedEffect(open) {
         if (open && diff == null && !f.binary) {
@@ -382,9 +385,9 @@ private fun FileRow(projectPath: String, checkpointId: String, f: CheckpointFile
             if (f.binary) {
                 Text(L.checkpoint.restore.binary, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                if (f.added > 0) Text("+${f.added}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.success, fontFamily = FontFamily.Monospace)
+                if (f.added > 0) Text("+${f.added}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success, fontFamily = FontFamily.Monospace)
                 if (f.added > 0 && f.removed > 0) Spacer(Modifier.width(5.dp))
-                if (f.removed > 0) Text("−${f.removed}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppColors.danger, fontFamily = FontFamily.Monospace)
+                if (f.removed > 0) Text("−${f.removed}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = windowColors.danger, fontFamily = FontFamily.Monospace)
             }
             Spacer(Modifier.width(6.dp))
             Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
@@ -393,7 +396,7 @@ private fun FileRow(projectPath: String, checkpointId: String, f: CheckpointFile
             Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
                 when {
                     f.binary -> Text(L.checkpoint.restore.aBinaryFileItIsPut, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    diffError != null -> Text(diffError!!, fontSize = 12.sp, color = AppColors.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    diffError != null -> Text(diffError!!, fontSize = 12.sp, color = windowColors.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     diff == null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).semantics { contentDescription = L.common.loading })
                     else -> DiffBlock(diff!!)
                 }
@@ -405,21 +408,22 @@ private fun FileRow(projectPath: String, checkpointId: String, f: CheckpointFile
 /** A unified diff (now → checkpoint): green lines come back, red ones go away. */
 @Composable
 private fun DiffBlock(diff: String) {
+    val windowColors = LocalWindowColors.current
     val lines = remember(diff) {
         diff.lines().dropWhile { !it.startsWith("@@") }.let { if (it.isEmpty()) diff.lines() else it }
     }
     val maxLines = 500
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppColors.codeBg)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(windowColors.codeBg)
             .horizontalScroll(rememberScrollState()).padding(vertical = 6.dp)
     ) {
         lines.take(maxLines).forEach { line ->
             val (bg, fg) = when {
-                line.startsWith("+") -> AppColors.success.copy(alpha = 0.14f) to AppColors.success
-                line.startsWith("-") -> AppColors.danger.copy(alpha = 0.14f) to AppColors.danger
-                line.startsWith("@@") -> Color.Transparent to AppColors.info
+                line.startsWith("+") -> windowColors.success.copy(alpha = 0.14f) to windowColors.success
+                line.startsWith("-") -> windowColors.danger.copy(alpha = 0.14f) to windowColors.danger
+                line.startsWith("@@") -> Color.Transparent to windowColors.info
                 line.startsWith("\\") -> Color.Transparent to MaterialTheme.colorScheme.onSurfaceVariant
-                else -> Color.Transparent to AppColors.codeText
+                else -> Color.Transparent to windowColors.codeText
             }
             Text(
                 line.ifEmpty { " " },
@@ -438,6 +442,7 @@ private fun DoneBody(
     s: SheetState.Done, projectPath: String, onDismiss: () -> Unit,
     onUndone: () -> Unit, onUndoing: () -> Unit, onUndoFailed: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val r = s.result
     val parts = listOfNotNull(
@@ -446,8 +451,8 @@ private fun DoneBody(
         r.deleted.takeIf { it > 0 }?.let { "$it removed" }
     )
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(56.dp).clip(CircleShape).background(AppColors.success.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.CheckCircle, null, tint = AppColors.success, modifier = Modifier.size(32.dp))
+        Box(Modifier.size(56.dp).clip(CircleShape).background(windowColors.success.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.CheckCircle, null, tint = windowColors.success, modifier = Modifier.size(32.dp))
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -465,7 +470,7 @@ private fun DoneBody(
     }
     if (r.errors.isNotEmpty()) {
         Spacer(Modifier.height(10.dp))
-        Notice(Icons.Outlined.ErrorOutline, AppColors.danger, r.errors.take(8).joinToString("\n") + if (r.errors.size > 8) "\n… ${r.errors.size - 8} more" else "")
+        Notice(Icons.Outlined.ErrorOutline, windowColors.danger, r.errors.take(8).joinToString("\n") + if (r.errors.size > 8) "\n… ${r.errors.size - 8} more" else "")
     }
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

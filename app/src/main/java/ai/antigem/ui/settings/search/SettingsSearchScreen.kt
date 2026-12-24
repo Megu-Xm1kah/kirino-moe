@@ -1,7 +1,7 @@
 package ai.antigem.ui.settings.search
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.ui.settings.SettingsSection
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
@@ -147,8 +147,9 @@ internal fun rememberSettingsSearchState(): SettingsSearchState {
 /** The icon and color of a top page, as on the main Settings page. */
 @Composable
 private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
-    val c = ai.antigem.theme.AppColors
+    val c = windowColors
     return when (section) {
+    val windowColors = LocalWindowColors.current
         SettingsSection.THEMES -> Icons.Outlined.Palette to c.accentPink
         SettingsSection.LANGUAGE -> Icons.Outlined.Translate to c.accentTeal
         SettingsSection.APPEARANCE -> Icons.Outlined.Tune to c.accentAlt
@@ -156,7 +157,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.FILE_PICKER -> Icons.Outlined.FolderShared to c.warning
         SettingsSection.SERVERS -> Icons.Outlined.Dns to c.info
         SettingsSection.AGENTS -> Icons.Outlined.SmartToy to MaterialTheme.colorScheme.primary
-        SettingsSection.ANTIGRAVITY -> Icons.Outlined.RocketLaunch to ai.antigem.theme.GeminiBlue
+        SettingsSection.ANTIGRAVITY -> Icons.Outlined.RocketLaunch to windowColors.info
         SettingsSection.CLAUDE -> Icons.Outlined.AutoAwesome to ai.antigem.ui.components.ClaudeAccent
         SettingsSection.OPENCODE -> Icons.Outlined.Code to ai.antigem.ui.components.OpenCodeAccent
         SettingsSection.CODEX -> Icons.Outlined.Terminal to ai.antigem.ui.components.CodexAccent
@@ -172,9 +173,9 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.GLOBAL_CONTEXT -> Icons.Outlined.Public to c.accentTeal
         SettingsSection.AGENT_MEMORY -> Icons.Outlined.Psychology to c.accentAlt
         SettingsSection.AGENT_HISTORY -> Icons.Outlined.History to c.info
-        SettingsSection.AGY_CLI -> Icons.Outlined.Terminal to ai.antigem.theme.GeminiBlue
-        SettingsSection.AGY_CLOUD -> Icons.Outlined.Cloud to ai.antigem.theme.GeminiBlue
-        SettingsSection.AGY_VOICE -> Icons.Outlined.HeadsetMic to ai.antigem.theme.GeminiBlue
+        SettingsSection.AGY_CLI -> Icons.Outlined.Terminal to windowColors.info
+        SettingsSection.AGY_CLOUD -> Icons.Outlined.Cloud to windowColors.info
+        SettingsSection.AGY_VOICE -> Icons.Outlined.HeadsetMic to windowColors.info
         SettingsSection.UBUNTU_CHROOT -> Icons.Outlined.Computer to c.accentIndigo
         SettingsSection.TERMUX_API -> Icons.Outlined.Api to c.accentTeal
         SettingsSection.DEV_LOGS -> Icons.Outlined.Article to c.accentAlt
@@ -203,12 +204,13 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
 /** The pill at the top of the main Settings page; a tap opens search. */
 @Composable
 fun SettingsSearchPill(onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(ai.antigem.theme.AppColors.card)
+            .background(windowColors.card)
             .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.06f)), RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
@@ -233,6 +235,7 @@ internal fun SettingsSearchScreen(
     onOpen: (SettingsIndexEntry) -> Unit,
     onClose: () -> Unit,
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     val focus = remember { FocusRequester() }
@@ -316,8 +319,8 @@ internal fun SettingsSearchScreen(
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(ai.antigem.theme.AppColors.card)
-                    .border(BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.55f)), RoundedCornerShape(24.dp))
+                    .background(windowColors.card)
+                    .border(BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.55f)), RoundedCornerShape(24.dp))
                     .padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -335,7 +338,7 @@ internal fun SettingsSearchScreen(
                         onValueChange = setQuery,
                         singleLine = true,
                         textStyle = TextStyle(fontSize = 15.sp, color = onSurface),
-                        cursorBrush = SolidColor(ClaudeTerracotta),
+                        cursorBrush = SolidColor(windowColors.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         // the keyboard's search key opens the best result
                         keyboardActions = KeyboardActions(onSearch = { hits.firstOrNull()?.let { open(it.entry) } }),
@@ -375,7 +378,7 @@ internal fun SettingsSearchScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        L.common.clear, fontSize = 12.5.sp, color = ClaudeTerracotta,
+                                        L.common.clear, fontSize = 12.5.sp, color = windowColors.primary,
                                         modifier = Modifier.clearAndSetSemantics { }.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -386,7 +389,7 @@ internal fun SettingsSearchScreen(
                                     Row(
                                         Modifier
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(ai.antigem.theme.AppColors.card)
+                                            .background(windowColors.card)
                                             // the cursor after the last letter, ready to type on (TalkBack: "double tap to search")
                                             .clickable(onClickLabel = L.common.search) {
                                                 setQuery(TextFieldValue(q, TextRange(q.length))); talkBackToField()
@@ -462,16 +465,18 @@ internal fun SettingsSearchScreen(
 
 @Composable
 private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta, modifier = modifier.semantics { heading() })
+    val windowColors = LocalWindowColors.current
+    Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = windowColors.primary, modifier = modifier.semantics { heading() })
 }
 
 /** Results in one rounded card, like a Settings page's rows. */
 @Composable
 private fun ResultCard(hits: List<SettingsHit>, showTop: Boolean, onOpen: (SettingsIndexEntry) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val shape = RoundedCornerShape(18.dp)
     val onSurface = MaterialTheme.colorScheme.onSurface
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(ai.antigem.theme.AppColors.card)
+        Modifier.fillMaxWidth().clip(shape).background(windowColors.card)
             .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.06f)), shape)
     ) {
         hits.forEachIndexed { i, h ->
@@ -492,6 +497,7 @@ private fun highlighted(text: String, ranges: List<IntRange>, color: Color): Ann
 
 @Composable
 private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndexEntry) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val e = hit.entry
     val onSurface = MaterialTheme.colorScheme.onSurface
     // the place under the card's page: "Chat alerts" (the whole path in Recently opened)
@@ -505,7 +511,7 @@ private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndex
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                highlighted(e.title, hit.ranges, ClaudeTerracotta), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
+                highlighted(e.title, hit.ranges, windowColors.primary), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis
             )
             if (place.isNotBlank()) {

@@ -1,5 +1,6 @@
 package ai.antigem.ui.browser
 
+import ai.antigem.theme.LocalWindowColors
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
@@ -83,7 +84,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
 import java.net.URLEncoder
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
@@ -138,6 +138,7 @@ fun BrowserScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val sessionManager = BrowserSessionManager.instance
     val tabs = sessionManager.tabs
     val isDarkTheme = ai.antigem.theme.isAppInDarkTheme()
@@ -351,7 +352,7 @@ fun BrowserScreen(
     }
 
     val hasActivePage = activeTab != null && activeTab.url.isNotBlank() && activeTab.url != "about:blank"
-    val subtleDivider = ai.antigem.theme.AppColors.border.copy(alpha = if (isDarkTheme) 0.35f else 0.7f)
+    val subtleDivider = windowColors.border.copy(alpha = if (isDarkTheme) 0.35f else 0.7f)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -370,7 +371,7 @@ fun BrowserScreen(
                     val isHttps = activeTab?.url?.startsWith("https://", ignoreCase = true) == true
                     val isLocal = activeTab?.url?.contains("localhost") == true || activeTab?.url?.contains("127.0.0.1") == true
                     val pillBorderColor by animateColorAsState(
-                        targetValue = if (isAddressFocused) ClaudeTerracotta.copy(alpha = 0.85f) else Color.Transparent,
+                        targetValue = if (isAddressFocused) windowColors.primary.copy(alpha = 0.85f) else Color.Transparent,
                         label = "pillBorder"
                     )
                     val showHostOnly = !isAddressFocused && hasActivePage
@@ -392,7 +393,7 @@ fun BrowserScreen(
                                 }
                             },
                         shape = RoundedCornerShape(22.dp),
-                        color = ai.antigem.theme.AppColors.fill,
+                        color = windowColors.fill,
                         border = BorderStroke(1.5.dp, pillBorderColor)
                     ) {
                         Row(
@@ -403,9 +404,9 @@ fun BrowserScreen(
                         ) {
                             val badgeTint = when {
                                 isAddressFocused || !hasActivePage -> MaterialTheme.colorScheme.onSurfaceVariant
-                                isHttps -> ai.antigem.theme.AppColors.success
-                                isLocal -> ClaudeTerracotta
-                                else -> ai.antigem.theme.AppColors.warning
+                                isHttps -> windowColors.success
+                                isLocal -> windowColors.primary
+                                else -> windowColors.warning
                             }
                             Box(
                                 modifier = Modifier
@@ -474,7 +475,7 @@ fun BrowserScreen(
                                     fontWeight = FontWeight.Normal
                                 ),
                                 singleLine = true,
-                                cursorBrush = SolidColor(ClaudeTerracotta),
+                                cursorBrush = SolidColor(windowColors.primary),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     imeAction = ImeAction.Go
@@ -604,7 +605,7 @@ fun BrowserScreen(
                         BrowserBarIconButton(
                             icon = if (isHomePage) Icons.Rounded.Home else Icons.Outlined.Home,
                             contentDescription = L.common.home,
-                            tint = if (isHomePage) ClaudeTerracotta else null,
+                            tint = if (isHomePage) windowColors.primary else null,
                             onClick = {
                                 sessionManager.openUrl("about:blank", tabId = activeTabId, newTab = false)
                                 textFieldValue = TextFieldValue("")
@@ -650,7 +651,7 @@ fun BrowserScreen(
                         BrowserBarIconButton(
                             icon = Icons.Rounded.MoreHoriz,
                             contentDescription = L.browser.screen.moreOptions,
-                            tint = if (showMoreMenu) ClaudeTerracotta else null,
+                            tint = if (showMoreMenu) windowColors.primary else null,
                             onClick = { showMoreMenu = true }
                         )
                     }
@@ -782,7 +783,7 @@ fun BrowserScreen(
                     LinearProgressIndicator(
                         progress = { animatedProgress },
                         modifier = Modifier.fillMaxSize(),
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         trackColor = Color.Transparent
                     )
                 }
@@ -984,6 +985,7 @@ private fun BrowserMenuSheet(
     onAutomationEndpoint: () -> Unit,
     onCloseBrowser: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Slide the sheet away first, then run the action
@@ -994,8 +996,8 @@ private fun BrowserMenuSheet(
         }
     }
 
-    val groupColor = ai.antigem.theme.AppColors.fill
-    val dividerColor = ai.antigem.theme.AppColors.border.copy(alpha = 0.5f)
+    val groupColor = windowColors.fill
+    val dividerColor = windowColors.border.copy(alpha = 0.5f)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1032,7 +1034,7 @@ private fun BrowserMenuSheet(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                        .background(windowColors.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1042,7 +1044,7 @@ private fun BrowserMenuSheet(
                             else -> Icons.Rounded.Language
                         },
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1192,13 +1194,14 @@ private fun BrowserMenuTile(
     // an on/off tile (Desktop, DevTools): TalkBack says "Switch, On / Off" instead of "Button"
     isSwitch: Boolean = false
 ) {
+    val windowColors = LocalWindowColors.current
     val container by animateColorAsState(
-        targetValue = if (active) ClaudeTerracotta.copy(alpha = 0.14f) else ai.antigem.theme.AppColors.fill,
+        targetValue = if (active) windowColors.primary.copy(alpha = 0.14f) else windowColors.fill,
         label = "tileBg"
     )
     val contentColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-        active -> ClaudeTerracotta
+        active -> windowColors.primary
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     }
     Column(
@@ -1206,7 +1209,7 @@ private fun BrowserMenuTile(
             .clip(RoundedCornerShape(18.dp))
             .background(container)
             .border(
-                BorderStroke(1.dp, if (active) ClaudeTerracotta.copy(alpha = 0.35f) else Color.Transparent),
+                BorderStroke(1.dp, if (active) windowColors.primary.copy(alpha = 0.35f) else Color.Transparent),
                 RoundedCornerShape(18.dp)
             )
             .then(
@@ -1286,6 +1289,7 @@ private fun SearchHistoryOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val trimmed = currentInput.trim()
     val filteredHistory = remember(trimmed, historyItems.size) {
         if (trimmed.isBlank()) {
@@ -1316,9 +1320,9 @@ private fun SearchHistoryOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             shape = RoundedCornerShape(16.dp),
-            color = ai.antigem.theme.AppColors.card,
+            color = windowColors.card,
             shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.border)
+            border = BorderStroke(1.dp, windowColors.border)
         ) {
             Column(
                 modifier = Modifier
@@ -1337,7 +1341,7 @@ private fun SearchHistoryOverlay(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -1360,7 +1364,7 @@ private fun SearchHistoryOverlay(
                                 .graphicsLayer { rotationZ = 135f } // North-East Arrow
                         )
                     }
-                    HorizontalDivider(color = ai.antigem.theme.AppColors.border)
+                    HorizontalDivider(color = windowColors.border)
                 }
 
                 if (filteredHistory.isEmpty()) {
@@ -1499,6 +1503,7 @@ private fun SpeedDialHomeView(
     onAddShortcut: (String, String) -> Unit,
     onRemoveShortcut: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var showAddDialog by remember { mutableStateOf(false) }
     var shortcutToDelete by remember { mutableStateOf<BrowserSessionManager.SpeedDialShortcut?>(null) }
 
@@ -1581,7 +1586,7 @@ private fun SpeedDialHomeView(
                             showAddDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.common.add)
                 }
@@ -1630,8 +1635,9 @@ private fun ShortcutItemView(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val circleBg = ai.antigem.theme.AppColors.fill
-    val circleBorder = ai.antigem.theme.AppColors.border
+    val windowColors = LocalWindowColors.current
+    val circleBg = windowColors.fill
+    val circleBorder = windowColors.border
 
     val isGoogle = shortcut.title.equals("google", ignoreCase = true)
     val isYouTube = shortcut.title.equals("youtube", ignoreCase = true)
@@ -1713,8 +1719,9 @@ private fun AddShortcutItemView(
     isDark: Boolean,
     onClick: () -> Unit
 ) {
-    val circleBg = ai.antigem.theme.AppColors.fill
-    val circleBorder = ai.antigem.theme.AppColors.border
+    val windowColors = LocalWindowColors.current
+    val circleBg = windowColors.fill
+    val circleBorder = windowColors.border
 
     Column(
         modifier = Modifier
@@ -1768,6 +1775,7 @@ private fun TabOverviewScreen(
     onDeleteAllTabs: () -> Unit,
     onCloseOverview: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
     var recentlyClosedTab by remember { mutableStateOf<BrowserTabSession?>(null) }
     var showUndoSnackbar by remember { mutableStateOf(false) }
@@ -1791,11 +1799,11 @@ private fun TabOverviewScreen(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = ai.antigem.theme.AppColors.background,
+        containerColor = windowColors.background,
         topBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = ai.antigem.theme.AppColors.card,
+                color = windowColors.card,
                 shadowElevation = 2.dp
             ) {
                 Row(
@@ -1845,7 +1853,7 @@ private fun TabOverviewScreen(
                     }
 
                     TextButton(onClick = onCloseOverview) {
-                        Text(L.common.done, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                        Text(L.common.done, fontWeight = FontWeight.Bold, color = windowColors.primary)
                     }
                 }
             }
@@ -1853,9 +1861,9 @@ private fun TabOverviewScreen(
         bottomBar = {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = ai.antigem.theme.AppColors.card,
+                color = windowColors.card,
                 shadowElevation = 8.dp,
-                border = if (!isDarkTheme) BorderStroke(0.5.dp, ai.antigem.theme.AppColors.border) else null
+                border = if (!isDarkTheme) BorderStroke(0.5.dp, windowColors.border) else null
             ) {
                 Row(
                     modifier = Modifier
@@ -1882,7 +1890,7 @@ private fun TabOverviewScreen(
                     Button(
                         onClick = onNewTab,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ClaudeTerracotta,
+                            containerColor = windowColors.primary,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(20.dp),
@@ -1932,9 +1940,9 @@ private fun TabOverviewScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = ai.antigem.theme.AppColors.inverseSurface,
+                    color = windowColors.inverseSurface,
                     shadowElevation = 8.dp,
-                    border = BorderStroke(1.dp, ai.antigem.theme.AppColors.border)
+                    border = BorderStroke(1.dp, windowColors.border)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1950,7 +1958,7 @@ private fun TabOverviewScreen(
                         )
                         Text(
                             text = L.common.undo,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
@@ -2012,6 +2020,7 @@ private fun TabCardView(
     onClick: () -> Unit,
     onClose: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var offsetX by remember { mutableStateOf(0f) }
 
     Surface(
@@ -2047,10 +2056,10 @@ private fun TabCardView(
             }
             .clickable(role = Role.Button) { onClick() },
         shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
+        color = windowColors.card,
         border = BorderStroke(
             if (isSelected) 2.dp else 1.dp,
-            if (isSelected) ClaudeTerracotta else ai.antigem.theme.AppColors.border
+            if (isSelected) windowColors.primary else windowColors.border
         ),
         shadowElevation = if (isSelected) 4.dp else 1.dp
     ) {
@@ -2060,7 +2069,7 @@ private fun TabCardView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(38.dp)
-                    .background(ai.antigem.theme.AppColors.fill)
+                    .background(windowColors.fill)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -2073,7 +2082,7 @@ private fun TabCardView(
                         imageVector = if (tab.url.startsWith("https://")) Icons.Default.Lock else Icons.Outlined.Language,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp),
-                        tint = if (tab.url.startsWith("https://")) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (tab.url.startsWith("https://")) windowColors.success else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -2092,14 +2101,14 @@ private fun TabCardView(
                     Row(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
-                            .background(ClaudeTerracotta.copy(alpha = 0.16f), RoundedCornerShape(50))
+                            .background(windowColors.primary.copy(alpha = 0.16f), RoundedCornerShape(50))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.SmartToy,
                             contentDescription = L.browser.screen.lockedByAi,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
@@ -2107,7 +2116,7 @@ private fun TabCardView(
                             text = L.browser.screen.ai,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             modifier = Modifier.clearAndSetSemantics { }
                         )
                     }
@@ -2130,7 +2139,7 @@ private fun TabCardView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ai.antigem.theme.AppColors.background),
+                    .background(windowColors.background),
                 contentAlignment = Alignment.TopCenter
             ) {
                 val preview = tab.previewBitmap
@@ -2151,7 +2160,7 @@ private fun TabCardView(
                         Icon(
                             imageVector = if (tab.url.isBlank() || tab.url == "about:blank") Icons.Outlined.Home else Icons.Outlined.Language,
                             contentDescription = null,
-                            tint = ClaudeTerracotta.copy(alpha = 0.5f),
+                            tint = windowColors.primary.copy(alpha = 0.5f),
                             modifier = Modifier.size(36.dp)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -2180,6 +2189,7 @@ fun BrowserDiagnosticOverlay(
     onSearchGoogle: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var showDetails by remember { mutableStateOf(false) }
     val lastErr = tab.lastError
     val isStalled = tab.isStalled
@@ -2202,8 +2212,8 @@ fun BrowserDiagnosticOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                if (isDark) ai.antigem.theme.AppColors.background.copy(alpha = 0.94f)
-                else ai.antigem.theme.AppColors.background.copy(alpha = 0.96f)
+                if (isDark) windowColors.background.copy(alpha = 0.94f)
+                else windowColors.background.copy(alpha = 0.96f)
             )
             .padding(20.dp),
         contentAlignment = Alignment.Center
@@ -2211,9 +2221,9 @@ fun BrowserDiagnosticOverlay(
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(
-                containerColor = ai.antigem.theme.AppColors.card
+                containerColor = windowColors.card
             ),
-            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.border),
+            border = BorderStroke(1.dp, windowColors.border),
             elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
             modifier = Modifier
                 .fillMaxWidth()
@@ -2229,13 +2239,13 @@ fun BrowserDiagnosticOverlay(
                     modifier = Modifier
                         .size(54.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                        .background(windowColors.primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isStalled) Icons.Outlined.HourglassEmpty else Icons.Outlined.WarningAmber,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -2246,7 +2256,7 @@ fun BrowserDiagnosticOverlay(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = ai.antigem.theme.AppColors.onBackground,
+                    color = windowColors.onBackground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics {
                         heading()
@@ -2260,8 +2270,8 @@ fun BrowserDiagnosticOverlay(
                 if (targetUrl.isNotBlank() && targetUrl != "about:blank") {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = ai.antigem.theme.AppColors.fill,
-                        border = BorderStroke(0.8.dp, ai.antigem.theme.AppColors.border),
+                        color = windowColors.fill,
+                        border = BorderStroke(0.8.dp, windowColors.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -2269,7 +2279,7 @@ fun BrowserDiagnosticOverlay(
                             style = TextStyle(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
-                                color = ai.antigem.theme.AppColors.onBackground
+                                color = windowColors.onBackground
                             ),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -2284,7 +2294,7 @@ fun BrowserDiagnosticOverlay(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = ai.antigem.theme.AppColors.textSecondary,
+                    color = windowColors.textSecondary,
                     textAlign = TextAlign.Center,
                     lineHeight = 20.sp
                 )
@@ -2317,12 +2327,12 @@ fun BrowserDiagnosticOverlay(
                                 text = if (showDetails) L.browser.screen.hideDiagnosticLogs else L.browser.screen.showDiagnosticLogsCount(recentLogs.size),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                             Icon(
                                 imageVector = if (showDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -2331,7 +2341,7 @@ fun BrowserDiagnosticOverlay(
                     AnimatedVisibility(visible = showDetails) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = ai.antigem.theme.AppColors.fill,
+                            color = windowColors.fill,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 8.dp)
@@ -2344,7 +2354,7 @@ fun BrowserDiagnosticOverlay(
                                         style = TextStyle(
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 11.sp,
-                                            color = if (log.level == "ERROR") ai.antigem.theme.AppColors.danger else errColor
+                                            color = if (log.level == "ERROR") windowColors.danger else errColor
                                         ),
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
@@ -2366,7 +2376,7 @@ fun BrowserDiagnosticOverlay(
                     Button(
                         onClick = onReload,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ClaudeTerracotta,
+                            containerColor = windowColors.primary,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -2409,6 +2419,7 @@ fun BrowserDiagnosticOverlay(
  */
 @Composable
 private fun BrowserAiLockOverlay(busy: Boolean, onScreen: Boolean, onUnlock: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // Only while this tab is on screen: the browser stays composed behind chat/Jarvis, and hide()/clearFocus act on
@@ -2463,7 +2474,7 @@ private fun BrowserAiLockOverlay(busy: Boolean, onScreen: Boolean, onUnlock: () 
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                         modifier = Modifier.height(28.dp)
                     ) {
-                        Text(L.browser.screen.unlock, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ai.antigem.theme.AppColors.warning)
+                        Text(L.browser.screen.unlock, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = windowColors.warning)
                     }
                 }
             }
