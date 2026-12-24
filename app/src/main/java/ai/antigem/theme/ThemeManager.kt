@@ -100,6 +100,15 @@ object ThemeManager {
 
     fun schemeOf(theme: AppTheme): ColorScheme = resolve(theme).scheme
 
+    /**
+     * The resolved colors of [theme], using the same resolver/cache as [colors] but without changing the active
+     * global theme. Used for explicit per-window theme snapshots.
+     */
+    fun colorsOf(theme: AppTheme): ThemeColors = resolve(theme).colors
+
+    /** Theme preferences, used by [ThemeOverrides] for per-window overrides. */
+    internal fun windowThemePreferences(): SharedPreferences? = prefs
+
     /** Every token of [theme] as ARGB (Material slots it leaves to Material's defaults included). */
     fun resolvedColors(theme: AppTheme): Map<String, Long> {
         val r = resolve(theme)

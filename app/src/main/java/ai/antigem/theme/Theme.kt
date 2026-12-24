@@ -87,32 +87,36 @@ fun isSystemInDarkThemeRobust(): Boolean {
 @Composable
 fun GeminiTheme(
     darkTheme: Boolean = isSystemInDarkThemeRobust(),
+    scope: ThemeScope = ThemeScope(),
     content: @Composable () -> Unit
 ) {
-    // the light or dark theme the user picked (Settings → Themes, or theme_mcp); see ThemeManager
-    ThemeManager.setEffectiveDark(darkTheme)
-    val colorScheme = ThemeManager.schemeOf(ThemeManager.themeFor(darkTheme))
+    val view = LocalView.current
+    val activity = view.context as? Activity
+    val isSecondaryWindow = activity is ai.antigem.ui.bubble.FloatingChatActivity
+    // the light or dark theme the user picked (Settings → Themes, or theme_mcp); only the main window updates the
+    // global dark state, so a secondary window can never overwrite it
+    if (!isSecondaryWindow) ThemeManager.setEffectiveDark(darkTheme)
+    // this window's theme: its chat/project overrides (if any), else the global theme for this side
+    val activeTheme = ThemeOverrides.resolve(scope, darkTheme, ThemeManager.themeFor(darkTheme))
+    val colorScheme = ThemeManager.schemeOf(activeTheme)
+    // the resolved colors for this explicit theme, without swapping any global singleton
+    val themeColors = ThemeManager.colorsOf(activeTheme)
     // the terminal emulator takes its colors from the theme too
-    val themeColors = ThemeManager.colors
     SideEffect { ThemeTerminal.apply(themeColors) }
 
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        val activity = view.context as? Activity
-        if (activity != null && activity !is ai.antigem.ui.bubble.FloatingChatActivity) {
-            SideEffect {
-                val window = activity.window
-                // Transparent, not the theme colour: the app paints its own background behind the status bar
-                // (edge-to-edge), so the drawer and its scrim can extend over it. On targetSdk 28 an opaque colour
-                // is drawn on top of the app and hid the top of the drawer.
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                window.navigationBarColor = colorScheme.background.toArgb()
-                // what shows behind the app during transitions: the theme, not the white splash layer
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colorScheme.background.toArgb()))
-                val insetsController = WindowCompat.getInsetsController(window, view)
-                insetsController.isAppearanceLightStatusBars = !darkTheme
-                insetsController.isAppearanceLightNavigationBars = !darkTheme
-            }
+    if (!view.isInEditMode && activity != null && !isSecondaryWindow) {
+        SideEffect {
+            val window = activity.window
+            // Transparent, not the theme colour: the app paints its own background behind the status bar
+            // (edge-to-edge), so the drawer and its scrim can extend over it. On targetSdk 28 an opaque colour
+            // is drawn on top of the app and hid the top of the drawer.
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = colorScheme.background.toArgb()
+            // what shows behind the app during transitions: the theme, not the white splash layer
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colorScheme.background.toArgb()))
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
         }
     }
 
@@ -127,7 +131,6 @@ fun GeminiTheme(
         if (platformClipboard is ai.antigem.data.clipboard.SafeComposeClipboard) platformClipboard
         else ai.antigem.data.clipboard.SafeComposeClipboard(context, platformClipboard)
     }
-    val activeTheme = ThemeManager.themeFor(darkTheme)
     val themeId = activeTheme.id
     val uiFont = activeTheme.appearance?.uiFont
     val monoFont = activeTheme.appearance?.monoFont
@@ -143,6 +146,9 @@ fun GeminiTheme(
         ?: androidx.compose.ui.text.font.FontFamily.Monospace
     val provided = buildList {
         add(LocalIsDarkTheme provides darkTheme)
+        add(LocalThemeScope provides scope)
+        add(LocalWindowTheme provides activeTheme)
+        add(LocalWindowColors provides themeColors)
         add(ai.antigem.i18n.LocalLanguageVersion provides languageVersion)
         add(androidx.compose.ui.platform.LocalClipboard provides safeClipboard)
         add(LocalMonoFontFamily provides monoFontFamily)
