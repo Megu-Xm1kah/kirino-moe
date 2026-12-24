@@ -347,76 +347,80 @@ fun ThemeAppearanceSettings(
                     }
                 }
 
-                SearchableSetting(
-                    SettingsSection.THEMES,
-                    L.settings.themeAppearance.opacity,
-                    hint = L.settings.themeAppearance.opacityHint,
-                    keywords = "material opacity transparency"
-                ) {
-                    AppearanceSlider(
-                        title = L.settings.themeAppearance.opacity,
-                        value = style.opacity,
-                        inheritedValue = 1f,
-                        range = SurfaceStyle.OPACITY_MIN..SurfaceStyle.OPACITY_MAX,
-                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                        onChange = { value -> updateStyle { it.copy(opacity = value) } }
-                    )
-                }
-
-                SearchableSetting(
-                    SettingsSection.THEMES,
-                    L.settings.themeAppearance.border,
-                    hint = L.settings.themeAppearance.borderHint,
-                    keywords = "material border width outline"
-                ) {
-                    AppearanceSlider(
-                        title = L.settings.themeAppearance.border,
-                        value = style.borderDp,
-                        inheritedValue = 0f,
-                        range = SurfaceStyle.BORDER_DP_MIN..SurfaceStyle.BORDER_DP_MAX,
-                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                        onChange = { value -> updateStyle { it.copy(borderDp = value) } }
-                    )
-                }
-
-                SearchableSetting(
-                    SettingsSection.THEMES,
-                    L.settings.themeAppearance.corners,
-                    hint = L.settings.themeAppearance.cornersHint,
-                    keywords = "material corner radius shape"
-                ) {
-                    AppearanceSlider(
-                        title = L.settings.themeAppearance.corners,
-                        value = style.cornerDp,
-                        inheritedValue = 0f,
-                        range = SurfaceStyle.CORNER_DP_MIN..SurfaceStyle.CORNER_DP_MAX,
-                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                        onChange = { value -> updateStyle { it.copy(cornerDp = value) } }
-                    )
-                }
-
-                SearchableSetting(
-                    SettingsSection.THEMES,
-                    L.settings.themeAppearance.blur,
-                    hint = L.settings.themeAppearance.blurHint,
-                    keywords = "material blur glass backdrop"
-                ) {
-                    Column {
+                // The terminal has no material layer: hide its material controls, while its persisted fields
+                // (opacity, borderDp, cornerDp, blurDp) stay untouched in the draft and on save.
+                if (surface != AppearanceSurface.TERMINAL) {
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeAppearance.opacity,
+                        hint = L.settings.themeAppearance.opacityHint,
+                        keywords = "material opacity transparency"
+                    ) {
                         AppearanceSlider(
-                            title = L.settings.themeAppearance.blur,
-                            value = style.blurDp,
-                            inheritedValue = 0f,
-                            range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
-                            format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                            enabled = blurSupported,
-                            onChange = { value -> updateStyle { it.copy(blurDp = value) } }
+                            title = L.settings.themeAppearance.opacity,
+                            value = style.opacity,
+                            inheritedValue = 1f,
+                            range = SurfaceStyle.OPACITY_MIN..SurfaceStyle.OPACITY_MAX,
+                            format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                            onChange = { value -> updateStyle { it.copy(opacity = value) } }
                         )
-                        if (!blurSupported) {
-                            Text(
-                                L.settings.themeAppearance.blurUnsupported,
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    }
+
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeAppearance.border,
+                        hint = L.settings.themeAppearance.borderHint,
+                        keywords = "material border width outline"
+                    ) {
+                        AppearanceSlider(
+                            title = L.settings.themeAppearance.border,
+                            value = style.borderDp,
+                            inheritedValue = 0f,
+                            range = SurfaceStyle.BORDER_DP_MIN..SurfaceStyle.BORDER_DP_MAX,
+                            format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                            onChange = { value -> updateStyle { it.copy(borderDp = value) } }
+                        )
+                    }
+
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeAppearance.corners,
+                        hint = L.settings.themeAppearance.cornersHint,
+                        keywords = "material corner radius shape"
+                    ) {
+                        AppearanceSlider(
+                            title = L.settings.themeAppearance.corners,
+                            value = style.cornerDp,
+                            inheritedValue = 0f,
+                            range = SurfaceStyle.CORNER_DP_MIN..SurfaceStyle.CORNER_DP_MAX,
+                            format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                            onChange = { value -> updateStyle { it.copy(cornerDp = value) } }
+                        )
+                    }
+
+                    SearchableSetting(
+                        SettingsSection.THEMES,
+                        L.settings.themeAppearance.blur,
+                        hint = L.settings.themeAppearance.blurHint,
+                        keywords = "material blur glass backdrop"
+                    ) {
+                        Column {
+                            AppearanceSlider(
+                                title = L.settings.themeAppearance.blur,
+                                value = style.blurDp,
+                                inheritedValue = 0f,
+                                range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
+                                format = { L.settings.themeAppearance.valueDp(round1(it)) },
+                                enabled = blurSupported,
+                                onChange = { value -> updateStyle { it.copy(blurDp = value) } }
                             )
+                            if (!blurSupported) {
+                                Text(
+                                    L.settings.themeAppearance.blurUnsupported,
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                )
+                            }
                         }
                     }
                 }
