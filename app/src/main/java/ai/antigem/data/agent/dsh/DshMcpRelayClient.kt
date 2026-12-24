@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -115,6 +116,8 @@ private val relayHopByHop = setOf(
 object DshMcpRelayClient {
 
     private const val TAG = "DshMcpRelay"
+    /** How long an on-demand relay lease stays alive after the last cloud activity when autoConnectCloud is off. */
+    private const val ON_DEMAND_LEASE_MS = 20L * 60L * 1_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -128,6 +131,8 @@ object DshMcpRelayClient {
     private var watchJob: Job? = null
     private var connJob: Job? = null
     private var socket: WebSocket? = null
+    private val leaseActive = MutableStateFlow(false)
+    private var leaseJob: Job? = null
 
     /** Serializes every WebSocket send (responses and pongs from concurrent local calls never interleave). */
     private val sendMutex = Mutex()
@@ -163,11 +168,43 @@ object DshMcpRelayClient {
     /** Starts (or keeps) the relay watcher for [context]; see [syncConfig]. */
     fun start(context: Context) = syncConfig(context)
 
+    /**
+     * Marks active cloud usage (a remote bridge request or incoming relayed MCP call). When
+     * `autoConnectCloud` is off, this brings the reverse MCP relay online on demand for
+     * [ON_DEMAND_LEASE_MS] of idle time so cloud agents can reach phone MCP tools without
+     * requiring background auto-connect on startup.
+     */
+    fun noteCloudActivity(context: Context? = null) {
+        if (context != null) syncConfig(context)
+        synchronized(lock) {
+            if (appContext == null) return
+            leaseActive.value = true
+            leaseJob?.cancel()
+            leaseJob = scope.launch {
+                delay(ON_DEMAND_LEASE_MS)
+                synchronized(lock) {
+                    leaseActive.value = false
+                    leaseJob = null
+                }
+            }
+        }
+    }
+
+    /** Immediately drops any on-demand lease (e.g. when the user puts the cloud box to sleep). */
+    fun releaseCloudActivity() {
+        synchronized(lock) {
+            leaseJob?.cancel(); leaseJob = null
+            leaseActive.value = false
+        }
+    }
+
     /** Stops watching the config and closes the phone socket. [syncConfig]/[start] bring it back. */
     fun stop() {
         synchronized(lock) {
             watchJob?.cancel(); watchJob = null
             connJob?.cancel(); connJob = null
+            leaseJob?.cancel(); leaseJob = null
+            leaseActive.value = false
             socket?.close(1000, null); socket = null
         }
         _state.value = RelayState.Disabled
@@ -208,19 +245,30 @@ object DshMcpRelayClient {
                 .collect { box -> config.value = readConfig(box) }
         }
         try {
-            config.collect { cfg ->
-                synchronized(lock) {
-                    connJob?.cancel(); connJob = null
-                    socket?.close(1000, null); socket = null
+            combine(config, leaseActive) { cfg, leased -> cfg to leased }
+                .distinctUntilChanged { old, new ->
+                    val oldActive = old.first.relayEnabled && (old.first.autoConnect || old.second) &&
+                        old.first.url.isNotBlank() && old.first.token.isNotBlank()
+                    val newActive = new.first.relayEnabled && (new.first.autoConnect || new.second) &&
+                        new.first.url.isNotBlank() && new.first.token.isNotBlank()
+                    oldActive == newActive &&
+                        old.first.url == new.first.url &&
+                        old.first.token == new.first.token &&
+                        old.first.machine == new.first.machine
                 }
-                if (!cfg.relayEnabled || !cfg.autoConnect || cfg.url.isBlank() || cfg.token.isBlank()) {
-                    // autoConnectCloud off: close the relay cleanly and stay idle (no background reconnects)
-                    _state.value = RelayState.Disabled
-                } else {
-                    val job = scope.launch { connectLoop(cfg.url, cfg.token, cfg.machine) }
-                    synchronized(lock) { connJob = job }
+                .collect { (cfg, leased) ->
+                    synchronized(lock) {
+                        connJob?.cancel(); connJob = null
+                        socket?.close(1000, null); socket = null
+                    }
+                    if (!cfg.relayEnabled || (!cfg.autoConnect && !leased) || cfg.url.isBlank() || cfg.token.isBlank()) {
+                        // autoConnectCloud off and no active cloud lease: stay idle (no background reconnects)
+                        _state.value = RelayState.Disabled
+                    } else {
+                        val job = scope.launch { connectLoop(cfg.url, cfg.token, cfg.machine) }
+                        synchronized(lock) { connJob = job }
+                    }
                 }
-            }
         } finally {
             boxWatch.cancel()
             sp.unregisterOnSharedPreferenceChangeListener(listener)
@@ -248,7 +296,7 @@ object DshMcpRelayClient {
             // autoConnectCloud can be turned off without the watcher cancelling us yet (or before the
             // preference listener runs): never dial the remote host behind the user's back
             val ctx = appContext
-            if (ctx != null && !DshPreferences.isAutoConnectCloud(ctx)) {
+            if (ctx != null && !DshPreferences.isAutoConnectCloud(ctx) && !leaseActive.value) {
                 _state.value = RelayState.Disabled
                 return
             }
@@ -352,6 +400,7 @@ object DshMcpRelayClient {
         when (frame.type) {
             "ping" -> sendFrame(webSocket, RelayResponseFrame(type = "pong"))
             "http_req" -> {
+                noteCloudActivity()
                 val answer = runCatching { forwardLocal(frame) }
                     .getOrElse { e ->
                         if (e is CancellationException) throw e

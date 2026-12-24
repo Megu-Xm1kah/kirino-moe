@@ -160,6 +160,7 @@ class OpenCodeBridgeClient(
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         // remote calls always carry the bridge token (and the InstaBox gate token when the URL has one):
         // applied here, the one choke point every HTTP request goes through, exactly as DshBridgeClient does
+        if (remote) ai.antigem.data.agent.dsh.DshMcpRelayClient.noteCloudActivity()
         val authed = if (remote) dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build() else request
         client.newCall(authed).execute().use { resp ->
             val text = resp.body?.string().orEmpty()

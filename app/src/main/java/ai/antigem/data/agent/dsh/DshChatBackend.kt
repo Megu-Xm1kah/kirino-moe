@@ -367,6 +367,7 @@ class DshChatBackend(
 
     private fun allowExplicitRequest() {
         explicitRequest = true
+        DshMcpRelayClient.noteCloudActivity(application)
         startBackgroundLoops()
     }
 

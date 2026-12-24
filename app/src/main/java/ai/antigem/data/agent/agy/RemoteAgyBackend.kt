@@ -209,6 +209,7 @@ class RemoteAgyClient(private val prefs: DshPreferences) {
     }
 
     private suspend fun execute(request: Request, quick: Boolean = false): String = withContext(Dispatchers.IO) {
+        ai.antigem.data.agent.dsh.DshMcpRelayClient.noteCloudActivity()
         val authed = dshApplyAuth(request.newBuilder(), remoteBase(), remoteToken()).build()
         (if (quick) quickClient else client).newCall(authed).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
