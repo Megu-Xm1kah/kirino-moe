@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,123 +63,174 @@ fun ThemeDraftPreview(
     val scheme = ThemeManager.schemeOf(draftTheme)
     val tokens = runCatching { ThemeManager.resolvedColors(draftTheme) }.getOrDefault(emptyMap())
     @Suppress("UNUSED_VARIABLE") val languageVersion = LocalLanguageVersion.current
+    val draftAppearance = draftTheme.appearance
+    val uiTuning = draftAppearance?.typography?.get("ui")
+    val chatTuning = draftAppearance?.typography?.get("chat")
+    val codeTuning = draftAppearance?.typography?.get("code")
+    val uiFontFamily = ThemeFonts.rememberThemeFont(draftAppearance?.uiFont, uiTuning?.weight, uiTuning?.italic)
+    val chatFontFamily = ThemeFonts.rememberThemeFont(
+        draftAppearance?.chatFont ?: draftAppearance?.uiFont,
+        chatTuning?.weight,
+        chatTuning?.italic
+    )
+    val monoFontFamily = ThemeFonts.rememberThemeFont(
+        draftAppearance?.monoFont,
+        codeTuning?.weight,
+        codeTuning?.italic
+    ) ?: FontFamily.Monospace
+    val previewFonts = PreviewFonts(
+        uiFamily = uiFontFamily,
+        chatFamily = chatFontFamily,
+        codeFamily = monoFontFamily,
+        uiTuning = uiTuning,
+        chatTuning = chatTuning,
+        codeTuning = codeTuning
+    )
     val baseTypography = remember(draftTheme.id) { ThemeExtras.typographyFor(draftTheme.id) }
-    val uiFontFamily = ThemeFonts.rememberThemeFont(draftTheme.appearance?.uiFont)
     val typography = remember(baseTypography, uiFontFamily) {
         ThemeFonts.withFontFamily(baseTypography, uiFontFamily)
     }
-    val monoFontFamily = ThemeFonts.rememberThemeFont(draftTheme.appearance?.monoFont) ?: FontFamily.Monospace
     // Separate layers: recording one wallpaper draw must never overwrite another.
     val wallpaperLayer = rememberGraphicsLayer()
     val chatWallpaperLayer = rememberGraphicsLayer()
     MaterialTheme(colorScheme = scheme, typography = typography) {
         CompositionLocalProvider(LocalMonoFontFamily provides monoFontFamily) {
-        val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
-        val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
-            resolveDraftWallpaper(draftTheme, SurfaceKind.CHAT, scheme)
-        } else null
-        val style = SurfaceWallpaper.styleOf(draftTheme, surface)
-        val material = SurfaceMaterial.materialOf(draftTheme, surface)
-        val bubbleMaterial = SurfaceMaterial.chatOf(draftTheme)
-        val ambient = AmbientEffects.normalize(style?.ambient)
-        val background = token(tokens, "background", scheme.background)
-        val terminalBg = token(tokens, "terminal_bg", scheme.background)
-        val terminalFg = token(tokens, "terminal_fg", scheme.onBackground)
-        val card = token(tokens, "card", scheme.surface)
-        val border = token(tokens, "border", scheme.outline)
-        val shape = RoundedCornerShape(12.dp)
-        val sidebarShape: Shape = material.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(160.dp)
-                .clip(shape)
-                .border(1.dp, scheme.outline.copy(alpha = 0.25f), shape)
-                .drawBehind {
-                    val hasWallpaper = wallpaper.image != null || wallpaper.art != null
-                    if (surface == SurfaceKind.TERMINAL) {
-                        drawRect(terminalBg)
-                        // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
-                        // else the terminal override; the old 55 % layer stays unless a terminal fade is set
-                        if (ChatWallpaper.inTerminal) {
-                            if (!wallpaper.framing.customized && !wallpaper.effects.customized) {
-                                if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+            val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
+            val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
+                resolveDraftWallpaper(draftTheme, SurfaceKind.CHAT, scheme)
+            } else null
+            val style = SurfaceWallpaper.styleOf(draftTheme, surface)
+            val material = SurfaceMaterial.materialOf(draftTheme, surface)
+            val topBar = resolvePreviewComponent(draftAppearance, ComponentStyles.TOP_BAR)
+            val composer = resolvePreviewComponent(draftAppearance, ComponentStyles.COMPOSER)
+            val bubbles = resolvePreviewComponent(draftAppearance, ComponentStyles.BUBBLES)
+            val sidebarHeader = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_HEADER, rawOnly = true)
+            val sidebarRow = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_ROW, rawOnly = true)
+            val sidebarFooter = resolvePreviewComponent(draftAppearance, ComponentStyles.SIDEBAR_FOOTER, rawOnly = true)
+            val terminal = resolvePreviewComponent(draftAppearance, ComponentStyles.TERMINAL)
+            val bubbleMaterial = previewBubbleMaterial(draftTheme, bubbles.style)
+            val ambient = AmbientEffects.normalize(style?.ambient)
+            val background = token(tokens, "background", scheme.background)
+            val terminalBg = token(tokens, "terminal_bg", scheme.background)
+            val terminalFg = token(tokens, "terminal_fg", scheme.onBackground)
+            val card = token(tokens, "card", scheme.surface)
+            val border = token(tokens, "border", scheme.outline)
+            val shape = RoundedCornerShape(12.dp)
+            val sidebarShape: Shape = DrawerBackdrop.sheetShape(DrawerBackdrop.cornerRadius(material))
+            val sidebarStyle = draftAppearance?.sidebar
+            val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
+            val sidebarOverlay = if (surface == SurfaceKind.SIDEBAR) {
+                Modifier
+                    .appearanceTintBehind(sidebarTint, sidebarShape)
+                    .appearanceBorder(
+                        style = sidebarStyle,
+                        edge = AppearanceEdge.DRAWER,
+                        shape = sidebarShape,
+                        fallbackColor = scheme.outline.copy(alpha = 0.7f),
+                        fallbackWidth = 0.dp
+                    )
+            } else Modifier
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(160.dp)
+                    .clip(shape)
+                    .border(1.dp, scheme.outline.copy(alpha = 0.25f), shape)
+                    .drawBehind {
+                        val hasWallpaper = wallpaper.image != null || wallpaper.art != null
+                        if (surface == SurfaceKind.TERMINAL) {
+                            drawRect(terminalBg)
+                            // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
+                            // else the terminal override; the old 55 % layer stays unless a terminal fade is set
+                            if (ChatWallpaper.inTerminal) {
+                                if (!wallpaper.framing.customized && !wallpaper.effects.customized) {
+                                    if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+                                        drawPreviewWallpaperLayer(
+                                            base = scheme.background,
+                                            alpha = 0.55f,
+                                            image = chatWallpaper.image,
+                                            art = chatWallpaper.art,
+                                            fade = chatWallpaper.fade,
+                                            framing = chatWallpaper.framing,
+                                            effects = chatWallpaper.effects,
+                                            blurLayer = chatWallpaperLayer
+                                        )
+                                    }
+                                } else if (hasWallpaper) {
                                     drawPreviewWallpaperLayer(
                                         base = scheme.background,
-                                        alpha = 0.55f,
-                                        image = chatWallpaper.image,
-                                        art = chatWallpaper.art,
-                                        fade = chatWallpaper.fade,
-                                        framing = chatWallpaper.framing,
-                                        effects = chatWallpaper.effects,
-                                        blurLayer = chatWallpaperLayer
+                                        alpha = if (wallpaper.framing.fade == null) 0.55f else 1f,
+                                        image = wallpaper.image,
+                                        art = wallpaper.art,
+                                        fade = wallpaper.fade,
+                                        framing = wallpaper.framing,
+                                        effects = wallpaper.effects,
+                                        blurLayer = wallpaperLayer
                                     )
                                 }
-                            } else if (hasWallpaper) {
-                                drawPreviewWallpaperLayer(
-                                    base = scheme.background,
-                                    alpha = if (wallpaper.framing.fade == null) 0.55f else 1f,
+                            }
+                        } else {
+                            drawRect(background)
+                            if (hasWallpaper) {
+                                drawPreviewSurface(
                                     image = wallpaper.image,
                                     art = wallpaper.art,
+                                    base = scheme.background,
                                     fade = wallpaper.fade,
                                     framing = wallpaper.framing,
                                     effects = wallpaper.effects,
                                     blurLayer = wallpaperLayer
                                 )
                             }
+                            if (surface == SurfaceKind.SIDEBAR) {
+                                drawSidebarMaterial(sidebarShape, material, scheme, hasWallpaper)
+                            }
                         }
-                    } else {
-                        drawRect(background)
-                        if (hasWallpaper) {
-                            drawPreviewSurface(
-                                image = wallpaper.image,
-                                art = wallpaper.art,
-                                base = scheme.background,
-                                fade = wallpaper.fade,
-                                framing = wallpaper.framing,
-                                effects = wallpaper.effects,
-                                blurLayer = wallpaperLayer
+                        if (ambient != null) {
+                            drawAmbientStatic(
+                                effect = ambient,
+                                base = if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
+                                primary = scheme.primary,
+                                secondary = scheme.secondary,
+                                tertiary = scheme.tertiary
                             )
                         }
-                        if (surface == SurfaceKind.SIDEBAR) {
-                            drawSidebarMaterial(sidebarShape, material, scheme, hasWallpaper)
-                        }
                     }
-                    if (ambient != null) {
-                        drawAmbientStatic(
-                            effect = ambient,
-                            base = if (surface == SurfaceKind.TERMINAL) terminalBg else scheme.background,
-                            primary = scheme.primary,
-                            secondary = scheme.secondary,
-                            tertiary = scheme.tertiary
-                        )
-                    }
+                    .then(sidebarOverlay)
+            ) {
+                when (surface) {
+                    SurfaceKind.CHAT -> ChatSample(
+                        scheme = scheme,
+                        topBar = topBar,
+                        composer = composer,
+                        bubbles = bubbles,
+                        bubbleMaterial = bubbleMaterial,
+                        hasWallpaper = wallpaper.image != null || wallpaper.art != null,
+                        card = card,
+                        border = border,
+                        fonts = previewFonts
+                    )
+                    SurfaceKind.SIDEBAR -> SidebarSample(
+                        scheme = scheme,
+                        card = card,
+                        border = border,
+                        material = material,
+                        bubbleMaterial = bubbleMaterial,
+                        sidebarHeader = sidebarHeader,
+                        sidebarRow = sidebarRow,
+                        sidebarFooter = sidebarFooter,
+                        fonts = previewFonts
+                    )
+                    SurfaceKind.TERMINAL -> TerminalSample(
+                        scheme = scheme,
+                        foreground = terminalFg,
+                        background = terminalBg,
+                        terminal = terminal,
+                        bubbleMaterial = bubbleMaterial,
+                        fonts = previewFonts
+                    )
                 }
-        ) {
-            when (surface) {
-                SurfaceKind.CHAT -> ChatSample(
-                    scheme = scheme,
-                    material = material,
-                    bubbleMaterial = bubbleMaterial,
-                    hasWallpaper = wallpaper.image != null || wallpaper.art != null,
-                    card = card,
-                    border = border
-                )
-                SurfaceKind.SIDEBAR -> SidebarSample(
-                    scheme = scheme,
-                    card = card,
-                    border = border,
-                    material = material,
-                    bubbleMaterial = bubbleMaterial
-                )
-                SurfaceKind.TERMINAL -> TerminalSample(
-                    scheme = scheme,
-                    foreground = terminalFg,
-                    material = material,
-                    bubbleMaterial = bubbleMaterial
-                )
             }
-        }
         }
     }
 }
@@ -240,12 +290,11 @@ private fun DrawScope.drawSidebarMaterial(
         hasWallpaper -> Color.Transparent
         else -> scheme.surface
     }
-    val borderWidth = material.borderDp ?: 0.dp
-    if (fill.alpha > 0f || borderWidth > 0.dp) {
+    if (fill.alpha > 0f) {
         drawSurfaceMaterial(
             shape = shape,
             fill = fill,
-            borderWidth = borderWidth,
+            borderWidth = 0.dp,
             borderColor = scheme.outline.copy(alpha = 0.7f)
         )
     }
@@ -303,28 +352,43 @@ private fun token(tokens: Map<String, Long>, key: String, fallback: Color): Colo
 @Composable
 private fun ChatSample(
     scheme: androidx.compose.material3.ColorScheme,
-    material: SurfaceMaterialSpec,
+    topBar: PreviewComponent,
+    composer: PreviewComponent,
+    bubbles: PreviewComponent,
     bubbleMaterial: ChatBubbleMaterial,
     hasWallpaper: Boolean,
     card: Color,
-    border: Color
+    border: Color,
+    fonts: PreviewFonts
 ) {
-    val topShape: Shape = material.cornerDp?.let { RoundedCornerShape(it) } ?: RectangleShape
-    val composerShape = material.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
-    val blurFallback = material.blurDp != null && material.blurDp > 0.dp
+    val topMaterial = topBar.material
+    val composerMaterial = composer.material
+    val topShape: Shape = topMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
+    val composerShape = composerMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
+    val topBlurFallback = (topMaterial.blurDp ?: 0.dp) > 0.dp
     val topFill = SurfaceMaterial.withOpacity(
         scheme.background,
-        material.opacity ?: when {
-            blurFallback -> 0.80f
+        topMaterial.opacity ?: when {
+            topBlurFallback -> 0.80f
             hasWallpaper -> 0f
             else -> 1f
         }
     )
+    val composerBlurFallback = (composerMaterial.blurDp ?: 0.dp) > 0.dp
     val composerFill = SurfaceMaterial.withOpacity(
         card,
-        material.opacity ?: if (blurFallback) 0.80f else 1f
+        composerMaterial.opacity ?: if (composerBlurFallback) 0.80f else 1f
     )
     val borderColor = scheme.outline.copy(alpha = 0.7f)
+    val bubbleShape = SurfaceMaterial.bubbleShape(bubbleMaterial)
+    val bubbleBorderFallback = when (bubbleMaterial.style) {
+        BubbleStyle.OUTLINED -> scheme.outline.copy(alpha = 0.7f)
+        BubbleStyle.GLASS -> scheme.onSurface.copy(alpha = 0.18f)
+        else -> scheme.onSurface.copy(alpha = 0.22f)
+    }
+    val uiLabelMedium = fonts.ui(MaterialTheme.typography.labelMedium)
+    val uiLabelSmall = fonts.ui(MaterialTheme.typography.labelSmall)
+    val chatLabelSmall = fonts.chat(MaterialTheme.typography.labelSmall)
     val bubbleGap = when (bubbleMaterial.density) {
         ChatDensity.COMPACT -> 2.dp
         ChatDensity.NORMAL -> 4.dp
@@ -349,10 +413,18 @@ private fun ChatSample(
                     drawSurfaceMaterial(
                         shape = topShape,
                         fill = topFill,
-                        borderWidth = material.borderDp ?: 0.dp,
-                        borderColor = borderColor
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
                     )
                 }
+                .appearanceTintBehind(topBar.tint, topShape)
+                .appearanceBorder(
+                    style = topBar.style,
+                    edge = AppearanceEdge.HEADER,
+                    shape = topShape,
+                    fallbackColor = borderColor,
+                    fallbackWidth = 0.dp
+                )
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -361,7 +433,7 @@ private fun ChatSample(
             Text(
                 text = L.common.chat,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
+                style = uiLabelMedium,
                 color = scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -392,8 +464,16 @@ private fun ChatSample(
                     text = L.chat.screen.howCanIHelpYouToday,
                     modifier = Modifier
                         .chatBubbleBackground(bubbleMaterial)
+                        .appearanceTintBehind(bubbles.tint, bubbleShape)
+                        .appearanceBorder(
+                            style = bubbles.style,
+                            edge = AppearanceEdge.COMPONENT,
+                            shape = bubbleShape,
+                            fallbackColor = bubbleBorderFallback,
+                            fallbackWidth = if (bubbleMaterial.style == BubbleStyle.OUTLINED) 1.dp else 0.dp
+                        )
                         .padding(horizontal = bubblePadH, vertical = bubblePadV),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = chatLabelSmall,
                     fontSize = 8.5.sp,
                     lineHeight = 10.sp,
                     color = scheme.onSurface,
@@ -407,8 +487,16 @@ private fun ChatSample(
                     text = L.common.send,
                     modifier = Modifier
                         .chatBubbleBackground(bubbleMaterial)
+                        .appearanceTintBehind(bubbles.tint, bubbleShape)
+                        .appearanceBorder(
+                            style = bubbles.style,
+                            edge = AppearanceEdge.COMPONENT,
+                            shape = bubbleShape,
+                            fallbackColor = bubbleBorderFallback,
+                            fallbackWidth = if (bubbleMaterial.style == BubbleStyle.OUTLINED) 1.dp else 0.dp
+                        )
                         .padding(horizontal = bubblePadH, vertical = bubblePadV),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = chatLabelSmall,
                     fontSize = 8.5.sp,
                     lineHeight = 10.sp,
                     color = scheme.onSurface,
@@ -426,10 +514,18 @@ private fun ChatSample(
                     drawSurfaceMaterial(
                         shape = composerShape,
                         fill = composerFill,
-                        borderWidth = material.borderDp ?: 1.dp,
-                        borderColor = border.copy(alpha = if (material.borderDp == null) 0.75f else 0.7f)
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
                     )
                 }
+                .appearanceTintBehind(composer.tint, composerShape)
+                .appearanceBorder(
+                    style = composer.style,
+                    edge = AppearanceEdge.COMPONENT,
+                    shape = composerShape,
+                    fallbackColor = border.copy(alpha = 0.75f),
+                    fallbackWidth = 1.dp
+                )
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -437,6 +533,7 @@ private fun ChatSample(
             Text(
                 text = L.chat.screen.askAQuestionBrainstormIdeasOr,
                 modifier = Modifier.weight(1f),
+                style = uiLabelSmall,
                 fontSize = 8.sp,
                 color = scheme.onSurfaceVariant.copy(alpha = 0.65f),
                 maxLines = 1,
@@ -453,10 +550,18 @@ private fun SidebarSample(
     card: Color,
     border: Color,
     material: SurfaceMaterialSpec,
-    bubbleMaterial: ChatBubbleMaterial
+    bubbleMaterial: ChatBubbleMaterial,
+    sidebarHeader: PreviewComponent,
+    sidebarRow: PreviewComponent,
+    sidebarFooter: PreviewComponent,
+    fonts: PreviewFonts
 ) {
-    val searchShape = RoundedCornerShape(8.dp)
+    val searchShape = RoundedCornerShape(8.5.dp)
     val searchFill = SurfaceMaterial.withOpacity(card, material.opacity ?: 0.55f)
+    val borderColor = border.copy(alpha = 0.7f)
+    val rowShape = RoundedCornerShape(5.dp)
+    val headerShape = RoundedCornerShape(4.dp)
+    val uiStyle = fonts.ui(MaterialTheme.typography.labelSmall)
     val rowGap = when (bubbleMaterial.density) {
         ChatDensity.COMPACT -> 1.dp
         ChatDensity.NORMAL -> 2.dp
@@ -476,10 +581,16 @@ private fun SidebarSample(
                     drawSurfaceMaterial(
                         shape = searchShape,
                         fill = searchFill,
-                        borderWidth = material.borderDp ?: 0.dp,
-                        borderColor = border.copy(alpha = 0.5f)
+                        borderWidth = 0.dp,
+                        borderColor = Color.Transparent
                     )
                 }
+                .previewAppearanceComponent(
+                    component = sidebarHeader,
+                    shape = searchShape,
+                    fallbackFill = scheme.surface,
+                    borderFallbackColor = borderColor
+                )
                 .padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -492,7 +603,7 @@ private fun SidebarSample(
             )
             Text(
                 text = L.drawer.chatHistoryDrawer.searchChats,
-                style = MaterialTheme.typography.labelSmall,
+                style = uiStyle,
                 fontSize = 8.sp,
                 color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                 maxLines = 1,
@@ -500,21 +611,111 @@ private fun SidebarSample(
             )
         }
         Spacer(Modifier.height(rowGap))
-        SidebarHeader(text = L.drawer.chatHistoryDrawer.pinned, accent = scheme.primary, pin = true)
-        SidebarRow(title = L.chat.screen.newChat, time = L.common.justNow, selected = true, dot = scheme.primary, scheme = scheme)
-        SidebarRow(title = L.common.theme, time = L.common.justNow, selected = false, dot = scheme.tertiary, scheme = scheme)
+        SidebarHeader(
+            text = L.drawer.chatHistoryDrawer.pinned,
+            accent = scheme.primary,
+            pin = true,
+            component = sidebarHeader,
+            shape = headerShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
+        SidebarRow(
+            title = L.chat.screen.newChat,
+            time = L.common.justNow,
+            selected = true,
+            dot = scheme.primary,
+            scheme = scheme,
+            component = sidebarRow,
+            shape = rowShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
+        SidebarRow(
+            title = L.common.theme,
+            time = L.common.justNow,
+            selected = false,
+            dot = scheme.tertiary,
+            scheme = scheme,
+            component = sidebarRow,
+            shape = rowShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
         Spacer(Modifier.height(rowGap))
-        SidebarHeader(text = L.drawer.chatHistoryDrawer.today, accent = scheme.secondary, pin = false)
-        SidebarRow(title = L.common.settings, time = "", selected = false, dot = scheme.secondary, scheme = scheme)
-        SidebarRow(title = L.common.terminal, time = "", selected = false, dot = scheme.outline, scheme = scheme)
+        SidebarHeader(
+            text = L.drawer.chatHistoryDrawer.today,
+            accent = scheme.secondary,
+            pin = false,
+            component = sidebarHeader,
+            shape = headerShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
+        SidebarRow(
+            title = L.common.settings,
+            time = "",
+            selected = false,
+            dot = scheme.secondary,
+            scheme = scheme,
+            component = sidebarRow,
+            shape = rowShape,
+            borderColor = borderColor,
+            fonts = fonts
+        )
+        Spacer(Modifier.height(rowGap))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(15.dp)
+                .previewAppearanceComponent(
+                    component = sidebarFooter,
+                    shape = RoundedCornerShape(6.dp),
+                    fallbackFill = scheme.surface,
+                    borderFallbackColor = borderColor
+                )
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = L.common.settings,
+                style = uiStyle,
+                fontSize = 7.5.sp,
+                color = scheme.onSurface.copy(alpha = 0.65f),
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = L.common.more,
+                style = uiStyle,
+                fontSize = 7.5.sp,
+                color = scheme.onSurface.copy(alpha = 0.55f),
+                maxLines = 1
+            )
+        }
     }
 }
 
 @Composable
-private fun SidebarHeader(text: String, accent: Color, pin: Boolean) {
+private fun SidebarHeader(
+    text: String,
+    accent: Color,
+    pin: Boolean,
+    component: PreviewComponent,
+    shape: Shape,
+    borderColor: Color,
+    fonts: PreviewFonts
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .previewAppearanceComponent(
+                component = component,
+                shape = shape,
+                fallbackFill = MaterialTheme.colorScheme.surface,
+                borderFallbackColor = borderColor
+            )
             .padding(horizontal = 2.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -529,6 +730,7 @@ private fun SidebarHeader(text: String, accent: Color, pin: Boolean) {
         }
         Text(
             text = text,
+            style = fonts.ui(MaterialTheme.typography.labelSmall),
             fontSize = 7.5.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.2.sp,
@@ -544,12 +746,22 @@ private fun SidebarRow(
     time: String,
     selected: Boolean,
     dot: Color,
-    scheme: androidx.compose.material3.ColorScheme
+    scheme: androidx.compose.material3.ColorScheme,
+    component: PreviewComponent,
+    shape: Shape,
+    borderColor: Color,
+    fonts: PreviewFonts
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(5.dp))
+            .clip(shape)
+            .previewAppearanceComponent(
+                component = component,
+                shape = shape,
+                fallbackFill = scheme.surface,
+                borderFallbackColor = borderColor
+            )
             .background(if (selected) scheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
             .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -559,6 +771,7 @@ private fun SidebarRow(
         Text(
             text = title,
             modifier = Modifier.weight(1f),
+            style = fonts.ui(MaterialTheme.typography.labelSmall),
             fontSize = 8.5.sp,
             color = scheme.onSurface,
             maxLines = 1,
@@ -567,6 +780,7 @@ private fun SidebarRow(
         if (time.isNotBlank()) {
             Text(
                 text = time,
+                style = fonts.ui(MaterialTheme.typography.labelSmall),
                 fontSize = 7.sp,
                 color = scheme.onSurfaceVariant.copy(alpha = 0.6f),
                 maxLines = 1
@@ -579,18 +793,18 @@ private fun SidebarRow(
 private fun TerminalSample(
     scheme: androidx.compose.material3.ColorScheme,
     foreground: Color,
-    material: SurfaceMaterialSpec,
-    bubbleMaterial: ChatBubbleMaterial
+    background: Color,
+    terminal: PreviewComponent,
+    bubbleMaterial: ChatBubbleMaterial,
+    fonts: PreviewFonts
 ) {
     val mono = LocalMonoFontFamily.current
+    val codeStyle = fonts.code(MaterialTheme.typography.bodySmall)
     val lineHeight = when (bubbleMaterial.density) {
         ChatDensity.COMPACT -> 9.sp
         ChatDensity.NORMAL -> 10.sp
         ChatDensity.COZY -> 11.sp
     }
-    val headerShape = material.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(4.dp)
-    val headerFill = SurfaceMaterial.withOpacity(scheme.surface, material.opacity ?: 0f)
-    val headerBorder = material.borderDp ?: 0.dp
     val lines = listOf(
         "$ theme --preview" to scheme.primary,
         "  palette   ready" to foreground.copy(alpha = 0.85f),
@@ -601,24 +815,21 @@ private fun TerminalSample(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(4.dp)
+            .previewAppearanceComponent(
+                component = terminal,
+                shape = RoundedCornerShape(6.dp),
+                fallbackFill = background,
+                borderFallbackColor = scheme.outline.copy(alpha = 0.6f),
+                fallbackBorderWidth = 0.dp
+            )
+            .padding(horizontal = 5.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(14.dp)
-                .drawBehind {
-                    if (headerFill.alpha > 0f || headerBorder > 0.dp) {
-                        drawSurfaceMaterial(
-                            shape = headerShape,
-                            fill = headerFill,
-                            borderWidth = headerBorder,
-                            borderColor = scheme.outline.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-                .padding(horizontal = 3.dp),
+                .height(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -626,8 +837,8 @@ private fun TerminalSample(
             Text(
                 text = L.common.terminal,
                 fontFamily = mono,
+                style = codeStyle,
                 fontSize = 8.sp,
-                fontWeight = FontWeight.SemiBold,
                 color = foreground,
                 maxLines = 1
             )
@@ -635,6 +846,7 @@ private fun TerminalSample(
             Text(
                 text = L.common.preview,
                 fontFamily = mono,
+                style = codeStyle,
                 fontSize = 7.sp,
                 color = foreground.copy(alpha = 0.5f),
                 maxLines = 1
@@ -644,6 +856,7 @@ private fun TerminalSample(
             Text(
                 text = line,
                 fontFamily = mono,
+                style = codeStyle,
                 fontSize = 8.sp,
                 lineHeight = lineHeight,
                 color = color,
