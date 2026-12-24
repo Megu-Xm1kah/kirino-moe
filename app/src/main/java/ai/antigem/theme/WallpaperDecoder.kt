@@ -51,7 +51,7 @@ object WallpaperDecoder {
 
     data class PixelSize(val width: Int, val height: Int)
 
-    private class CacheKey(
+    private data class CacheKey(
         val path: String,
         val lastModified: Long,
         val length: Long,

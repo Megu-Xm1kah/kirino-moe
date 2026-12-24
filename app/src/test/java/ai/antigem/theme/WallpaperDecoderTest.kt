@@ -1,7 +1,9 @@
 package ai.antigem.theme
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,4 +128,44 @@ class WallpaperDecoderTest {
         assertFalse(WallpaperDecoder.isKnownOrientation(0))
         assertFalse(WallpaperDecoder.isKnownOrientation(9))
     }
+
+    @Test
+    fun cacheKeyUsesValueEqualityAcrossAllIdentityFields() {
+        val source = sourceFile("app/src/main/java/ai/antigem/theme/WallpaperDecoder.kt")
+        assertTrue("CacheKey must be a private data class", source.contains("private data class CacheKey("))
+
+        val type = Class.forName("ai.antigem.theme.WallpaperDecoder\$CacheKey")
+        val ctor = type.getDeclaredConstructor(
+            String::class.java,
+            Long::class.javaPrimitiveType!!,
+            Long::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!
+        )
+        ctor.isAccessible = true
+        fun key(
+            path: String = "/wallpaper.jpg",
+            lastModified: Long = 1L,
+            length: Long = 2L,
+            mode: Int = 0,
+            size: Int = 100
+        ) = ctor.newInstance(path, lastModified, length, mode, size)
+
+        val first = key()
+        val same = key()
+        assertEquals(first, same)
+        assertEquals(first.hashCode(), same.hashCode())
+
+        assertNotEquals(first, key(path = "/other.jpg"))
+        assertNotEquals(first, key(lastModified = 9L))
+        assertNotEquals(first, key(length = 9L))
+        assertNotEquals(first, key(mode = 1))
+        assertNotEquals(first, key(size = 101))
+    }
+
+    private fun sourceFile(path: String): String =
+        listOf(File(path), File("..", path), File("../..", path))
+            .firstOrNull { it.isFile }
+            ?.readText()
+            ?: error("source file $path not found from ${File(".").absolutePath}")
 }

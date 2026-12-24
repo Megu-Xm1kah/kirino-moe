@@ -444,10 +444,12 @@ internal fun SettingsDialog(
         modifier = Modifier
             .fillMaxSize()
             .pageWallpaper()
-            .componentMaterial(
-                key = "settings",
-                shape = settingsChromeShape,
-                fallbackFill = settingsChromeFill
+            .then(
+                if (settingsOverride != null) Modifier.componentMaterial(
+                    key = "settings",
+                    shape = settingsChromeShape,
+                    fallbackFill = settingsChromeFill
+                ) else Modifier
             ),
         color = settingsChromeColor
     ) {
@@ -968,10 +970,12 @@ internal fun SettingsDialog(
                     .fillMaxSize()
                     .pageWallpaper()
                     .background(settingsChromeColor)
-                    .componentMaterial(
-                        key = "settings",
-                        shape = settingsChromeShape,
-                        fallbackFill = settingsChromeFill
+                    .then(
+                        if (settingsOverride != null) Modifier.componentMaterial(
+                            key = "settings",
+                            shape = settingsChromeShape,
+                            fallbackFill = settingsChromeFill
+                        ) else Modifier
                     )
                     // touches stop here, not on the page underneath
                     .pointerInput(Unit) { detectTapGestures { } }

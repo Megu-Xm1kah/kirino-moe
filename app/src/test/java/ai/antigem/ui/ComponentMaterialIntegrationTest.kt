@@ -1,6 +1,7 @@
 package ai.antigem.ui
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +33,13 @@ class ComponentMaterialIntegrationTest {
         }
         val calls = Regex("key\\s*=\\s*\"settings\"").findAll(settings).count()
         assertTrue("expected settings componentMaterial on the shell and search overlay, found $calls", calls >= 2)
+        val gated = Regex("if \\(settingsOverride != null\\) Modifier\\.componentMaterial\\(").findAll(settings).count()
+        assertEquals("both settings componentMaterial calls must be gated on settingsOverride != null", 2, gated)
+        assertTrue(
+            "settings background must stay chatPartBackground (via settingsChromeFill/settingsChromeColor)",
+            settings.contains("val settingsChromeFill = chatPartBackground()") &&
+                settings.contains("val settingsChromeColor = if (settingsOverride != null) Color.Transparent else settingsChromeFill")
+        )
     }
 
     @Test
