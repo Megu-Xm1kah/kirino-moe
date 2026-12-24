@@ -359,8 +359,9 @@ class CompanionSessionControllerTest {
 
             fx.backend.currentConversation.value = Conversation(id = "chat-A", title = "A")
             advanceUntilIdle()
+            assertEquals(0, fx.backend.detachCalls)
             fx.lifecycle.stop()
-            assertEquals(2, fx.backend.detachCalls)
+            assertEquals(1, fx.backend.detachCalls)
             fx.lifecycle.start()
             advanceUntilIdle()
             assertEquals(listOf("chat-A"), fx.backend.selectCalls)
