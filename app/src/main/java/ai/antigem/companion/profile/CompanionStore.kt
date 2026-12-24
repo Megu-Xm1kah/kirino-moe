@@ -23,7 +23,6 @@ import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -44,6 +43,7 @@ internal const val PROFILE_TRANSACTION_PERSONA_STAGE = "persona.new"
 internal const val PROFILE_TRANSACTION_CONFIG_STAGE = "config.new"
 
 private const val PROFILE_CREATE_STAGING_PREFIX = ".staging-"
+private const val PROFILE_LOCK_STRIPES = 64
 private const val READ_BUFFER_BYTES = 8 * 1024
 private val COMPANION_ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 private val EPISODE_DATE_REGEX = Regex("\\d{4}-\\d{2}-\\d{2}")
@@ -64,8 +64,8 @@ private val EPISODE_FILE_REGEX = Regex("(\\d{4}-\\d{2}-\\d{2})\\.md")
  *
  * Reads never create directories or files. All paths are kept inside the companion directory,
  * symlinks on the managed path are refused, reads are byte-bounded and strictly UTF-8 decoded,
- * writes are replaced atomically, and all operations for one companion are serialized by one
- * per-profile lock.
+ * writes are replaced atomically, and all operations for one companion are serialized by a
+ * process-wide bounded striped lock keyed by normalized home and companion ID.
  */
 class CompanionStore internal constructor(
     home: File,
@@ -76,7 +76,6 @@ class CompanionStore internal constructor(
     private val homeRoot: File = home.absoluteFile.normalize()
     private val companionsRoot: File = File(File(homeRoot, COMPANION_STORAGE_DIR), COMPANIONS_DIR)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
-    private val profileLocks = ConcurrentHashMap<String, Any>()
 
     // ---- Profile ----
 
@@ -1151,12 +1150,21 @@ class CompanionStore internal constructor(
     private suspend fun <T> withProfileLock(id: String, block: (CoroutineContext) -> T): T {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-        val lock = profileLocks.computeIfAbsent(id) { Any() }
+        val lock = lockForProfile(id)
         return synchronized(lock) {
             ctx.ensureActive()
             recoverProfileTransactionLocked(ctx, id)
             block(ctx)
         }
+    }
+
+    private fun lockForProfile(id: String): Any {
+        val key = "${homeRoot.path}\u0000$id"
+        return PROFILE_LOCKS[Math.floorMod(key.hashCode(), PROFILE_LOCKS.size)]
+    }
+
+    private companion object {
+        private val PROFILE_LOCKS = Array(PROFILE_LOCK_STRIPES) { Any() }
     }
 
     private fun validateCompanionId(id: String) {

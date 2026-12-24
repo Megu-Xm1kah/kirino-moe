@@ -18,6 +18,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CompanionStoreTest {
     private lateinit var home: File
@@ -721,5 +723,88 @@ class CompanionStoreTest {
         val failure = expectFailure { store.readProfile("gemini-chan") }
         assertTrue(failure is CompanionStorageException)
         assertEquals(initial.persona, File(dir, "persona.md").readText())
+    }
+
+    @Test fun competingSavesAcrossStoreInstancesAreSerializedWithoutMixedReads() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "base persona",
+            config = CompanionConfig(
+                harness = "base-harness",
+                model = "base-model",
+                pack = "base-pack",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.PREFERENCES)
+            )
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+
+        val desiredA = initial.copy(
+            persona = "persona A",
+            config = initial.config.copy(
+                harness = "harness A",
+                model = "model A",
+                pack = "pack A",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
+            )
+        )
+        val desiredB = initial.copy(
+            persona = "persona B",
+            config = initial.config.copy(
+                harness = "harness B",
+                model = "model B",
+                pack = "pack B",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.RELATIONSHIPS)
+            )
+        )
+
+        val aEnteredTransaction = CountDownLatch(1)
+        val bStarted = CountDownLatch(1)
+        val bReachedReplacement = CountDownLatch(1)
+        val storeA = CompanionStore(home) { target ->
+            if (target.name == COMPANION_PERSONA_FILE) {
+                aEnteredTransaction.countDown()
+                assertTrue(
+                    "store A did not observe store B starting",
+                    bStarted.await(2, TimeUnit.SECONDS)
+                )
+                assertFalse(
+                    "store B entered a transaction while store A held the profile lock",
+                    bReachedReplacement.await(300, TimeUnit.MILLISECONDS)
+                )
+            }
+        }
+        val storeB = CompanionStore(home) { target ->
+            if (target.name == COMPANION_PERSONA_FILE) {
+                bReachedReplacement.countDown()
+            }
+        }
+
+        val resultA = async(Dispatchers.IO) {
+            storeA.saveProfileSettings(initial, desiredA)
+        }
+        assertTrue(
+            "store A did not start its transaction",
+            aEnteredTransaction.await(2, TimeUnit.SECONDS)
+        )
+        val resultB = async(Dispatchers.IO) {
+            storeB.saveProfileSettings(initial, desiredB)
+        }
+        bStarted.countDown()
+
+        val savedA = resultA.await()
+        val savedB = resultB.await()
+        assertEquals(1, listOf(savedA, savedB).count { it })
+        assertTrue(savedA)
+        assertFalse(savedB)
+        assertEquals(1L, bReachedReplacement.count)
+
+        val loadedByA = storeA.readProfile("gemini-chan")!!
+        val loadedByB = storeB.readProfile("gemini-chan")!!
+        assertEquals(loadedByA, loadedByB)
+        assertEquals(desiredA, loadedByA)
+        assertEquals(
+            setOf(CompanionMemoryCategory.ONGOING),
+            loadedByA.config.disabledMemoryCategories
+        )
     }
 }
