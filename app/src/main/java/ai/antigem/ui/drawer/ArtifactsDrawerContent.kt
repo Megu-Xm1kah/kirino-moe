@@ -31,8 +31,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import ai.antigem.domain.model.ArtifactSnapshot
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.ArtifactDownloadHelper
 import ai.antigem.ui.components.FullScreenImageDialog
 import ai.antigem.ui.components.LocalChatIsBox
@@ -54,6 +53,7 @@ fun ArtifactsDrawerContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = LocalSnackbarHostState.current
     val fileLinkHandler = LocalFileLinkHandler.current
@@ -82,13 +82,13 @@ fun ArtifactsDrawerContent(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(ClaudeTerracotta.copy(alpha = 0.15f)),
+                    .background(windowColors.primary.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Layers,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -109,14 +109,14 @@ fun ArtifactsDrawerContent(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = ClaudeTerracotta.copy(alpha = 0.18f),
-                        border = BorderStroke(0.8.dp, ClaudeTerracotta.copy(alpha = 0.35f))
+                        color = windowColors.primary.copy(alpha = 0.18f),
+                        border = BorderStroke(0.8.dp, windowColors.primary.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = "${artifacts.size}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
@@ -348,6 +348,7 @@ private fun ArtifactCardItem(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val isImage = isImageArtifact(artifact)
     val isPlan = artifact.name.contains("plan", ignoreCase = true) || artifact.absoluteUri.contains("plan", ignoreCase = true)
     val isWalkthrough = artifact.name.contains("walkthrough", ignoreCase = true) || artifact.absoluteUri.contains("walkthrough", ignoreCase = true)
@@ -410,9 +411,9 @@ private fun ArtifactCardItem(
                     }
                 } else {
                     val (icon, bgTint, iconTint) = when {
-                        isPlan -> Triple(Icons.Outlined.AutoAwesome, ClaudeTerracotta.copy(alpha = 0.16f), ClaudeTerracotta)
-                        isWalkthrough -> Triple(Icons.Outlined.Description, GeminiBlue.copy(alpha = 0.16f), GeminiBlue)
-                        else -> Triple(Icons.AutoMirrored.Outlined.InsertDriveFile, ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.16f), ai.antigem.theme.AppColors.accentTeal)
+                        isPlan -> Triple(Icons.Outlined.AutoAwesome, windowColors.primary.copy(alpha = 0.16f), windowColors.primary)
+                        isWalkthrough -> Triple(Icons.Outlined.Description, windowColors.info.copy(alpha = 0.16f), windowColors.info)
+                        else -> Triple(Icons.AutoMirrored.Outlined.InsertDriveFile, windowColors.accentTeal.copy(alpha = 0.16f), windowColors.accentTeal)
                     }
                     Box(
                         modifier = Modifier

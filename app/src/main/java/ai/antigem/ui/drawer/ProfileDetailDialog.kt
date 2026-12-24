@@ -38,8 +38,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.ui.components.label
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
@@ -69,6 +68,7 @@ fun ProfileDetailDialog(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var confirmSignOut by remember { mutableStateOf(false) }
     if (confirmSignOut) {
         ai.antigem.ui.agents.ConfirmSignOutDialog(
@@ -126,13 +126,13 @@ fun ProfileDetailDialog(
                     modifier = Modifier
                         .size(76.dp)
                         .clip(CircleShape)
-                        .border(2.5.dp, ClaudeTerracotta, CircleShape),
+                        .border(2.5.dp, windowColors.primary, CircleShape),
                     contentScale = ContentScale.Crop,
                     loading = {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(ClaudeTerracotta),
+                                .background(windowColors.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             val initial = authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
@@ -148,7 +148,7 @@ fun ProfileDetailDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(ClaudeTerracotta),
+                                .background(windowColors.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             val initial = authInfo.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
@@ -191,8 +191,8 @@ fun ProfileDetailDialog(
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = ClaudeTerracotta.copy(alpha = 0.12f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.35f))
+                        color = windowColors.primary.copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.35f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -201,7 +201,7 @@ fun ProfileDetailDialog(
                             Icon(
                                 imageVector = Icons.Outlined.WorkspacePremium,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -209,7 +209,7 @@ fun ProfileDetailDialog(
                                 text = tierName,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ClaudeTerracotta
+                                color = windowColors.primary
                             )
                             if (authInfo.planName.isNotBlank() && authInfo.planName != tierName) {
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -217,7 +217,7 @@ fun ProfileDetailDialog(
                                     text = "•  ${authInfo.planName}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = ClaudeTerracotta.copy(alpha = 0.8f)
+                                    color = windowColors.primary.copy(alpha = 0.8f)
                                 )
                             }
                         }
@@ -246,7 +246,7 @@ fun ProfileDetailDialog(
                                         Icon(
                                             imageVector = Icons.Outlined.Token,
                                             contentDescription = null,
-                                            tint = QuotaGreen,
+                                            tint = windowColors.success,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -281,7 +281,7 @@ fun ProfileDetailDialog(
                                         Icon(
                                             imageVector = Icons.Outlined.Speed,
                                             contentDescription = null,
-                                            tint = ClaudeTerracotta,
+                                            tint = windowColors.primary,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -351,7 +351,7 @@ fun ProfileDetailDialog(
                     Icon(
                         imageVector = Icons.Outlined.VerifiedUser,
                         contentDescription = L.drawer.profileDetail.status,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -389,7 +389,7 @@ fun ProfileDetailDialog(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = L.drawer.profileDetail.upgrade,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -402,7 +402,7 @@ fun ProfileDetailDialog(
                             Text(
                                 text = if (authInfo.upgradeSubscriptionText.isNotBlank()) authInfo.upgradeSubscriptionText else L.drawer.profileDetail.manageUpgradePlan,
                                 fontSize = 12.sp,
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

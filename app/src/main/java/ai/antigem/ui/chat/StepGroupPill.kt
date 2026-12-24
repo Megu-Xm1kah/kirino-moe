@@ -47,9 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.domain.model.ToolType
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.MarkdownBlock
 import ai.antigem.ui.components.formatDuration
 import ai.antigem.ui.teams.readableAccentOn
@@ -78,12 +76,13 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     }
 
     val background = MaterialTheme.colorScheme.background
+    val windowColors = LocalWindowColors.current
     // every foreground is adjusted to stay readable (>= 4.5:1) on both themes
     val textColor = MaterialTheme.colorScheme.onSurface.readableAccentOn(background)
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant.readableAccentOn(background)
-    val successColor = QuotaGreen.readableAccentOn(background)
-    val errorColor = AppColors.danger.readableAccentOn(background)
-    val liveColor = ClaudeTerracotta.readableAccentOn(background)
+    val successColor = windowColors.success.readableAccentOn(background)
+    val errorColor = windowColors.danger.readableAccentOn(background)
+    val liveColor = windowColors.primary.readableAccentOn(background)
 
     // tabular digits: clocks and counts never change width as the numbers change
     val textStyle = remember(textColor) {

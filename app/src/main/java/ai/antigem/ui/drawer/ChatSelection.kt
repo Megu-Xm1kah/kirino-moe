@@ -2,7 +2,7 @@ package ai.antigem.ui.drawer
 
 import ai.antigem.data.preferences.DrawerSwipePrefs
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 import androidx.compose.foundation.background
@@ -49,14 +49,15 @@ import androidx.compose.ui.unit.sp
 /** The circle that replaces the harness mark on a row while selecting. */
 @Composable
 internal fun SelectionCheck(checked: Boolean) {
+    val windowColors = LocalWindowColors.current
     Box(
         modifier = Modifier
             .size(18.dp)
             .clip(CircleShape)
-            .background(if (checked) ClaudeTerracotta else Color.Transparent)
+            .background(if (checked) windowColors.primary else Color.Transparent)
             .border(
                 width = 1.5.dp,
-                color = if (checked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                color = if (checked) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -81,6 +82,7 @@ internal fun SelectionHeader(
     onClose: () -> Unit,
     onSelectAll: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -116,7 +118,7 @@ internal fun SelectionHeader(
             else L.drawer.chatHistoryDrawer.selectAllCount(selectAllCount),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ClaudeTerracotta,
+            color = windowColors.primary,
             modifier = Modifier
                 .a11yMinTouchTarget(LocalTalkBackOn.current)
                 .clip(RoundedCornerShape(8.dp))
@@ -193,6 +195,7 @@ internal fun BatchTrashDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -232,7 +235,7 @@ internal fun BatchTrashDialog(
                     Text(
                         text = L.drawer.chatHistoryDrawer.runningChatsKept(runningCount),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = ai.antigem.theme.AppColors.warning,
+                        color = windowColors.warning,
                         lineHeight = 20.sp
                     )
                 }
@@ -368,14 +371,15 @@ private fun SwipeDirectionEditor(
 
 @Composable
 private fun SwipeActionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Text(
         text = label,
         fontSize = 11.5.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        color = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (selected) windowColors.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp)
     )

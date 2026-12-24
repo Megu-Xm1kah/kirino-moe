@@ -5,7 +5,7 @@ import ai.antigem.data.agent.agy.AgyWebLink
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.browser.BrowserSessionManager
 import ai.antigem.ui.components.AgyAccent
 import ai.antigem.ui.components.AppToastHelper
@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AgyBrowserDialog(cascadeId: String?, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var link by remember { mutableStateOf<AgyWebLink?>(null) }
@@ -87,7 +88,7 @@ fun AgyBrowserDialog(cascadeId: String?, onDismiss: () -> Unit) {
                             if (cascadeId != null) L.chat.agyBrowser.antigravitysWebPageOpensOnThis else L.chat.agyBrowser.antigravitysWebPageOpensOnIts,
                             fontSize = 13.sp, lineHeight = 18.sp
                         )
-                        if (otherMachine) Text(L.chat.agyBrowser.theServerRunsOnAnotherMachine, fontSize = 12.sp, color = AppColors.warning)
+                        if (otherMachine) Text(L.chat.agyBrowser.theServerRunsOnAnotherMachine, fontSize = 12.sp, color = windowColors.warning)
                     }
                 }
                 error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }

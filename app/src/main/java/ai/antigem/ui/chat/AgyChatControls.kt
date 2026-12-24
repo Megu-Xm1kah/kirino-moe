@@ -52,8 +52,8 @@ import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.AiModel
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.claude.ClaudePickerSheet
 import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.PickerOption
@@ -98,11 +98,11 @@ private fun presetIcon(p: AgyPreset): ImageVector = when (p) {
 }
 
 // the colours of the presets' badges in Settings
-private fun presetColor(p: AgyPreset): Color = when (p) {
-    AgyPreset.DEFAULT -> AppColors.accentTeal
-    AgyPreset.FULL_MACHINE -> AppColors.warning
-    AgyPreset.TURBO -> QuotaGreen
-    AgyPreset.CUSTOM -> AppColors.accentAlt
+private fun presetColor(p: AgyPreset, colors: ThemeColors): Color = when (p) {
+    AgyPreset.DEFAULT -> colors.accentTeal
+    AgyPreset.FULL_MACHINE -> colors.warning
+    AgyPreset.TURBO -> colors.success
+    AgyPreset.CUSTOM -> colors.accentAlt
 }
 
 /** (auto-execution policy, file access policy) of a preset, the values Settings writes. */
@@ -149,6 +149,7 @@ fun AgyControlsStrip(
     onCompact: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val security by viewModel.globalSecuritySettings.collectAsState()
     val projects by viewModel.projectsList.collectAsState()
     val models by viewModel.enabledModels.collectAsState()
@@ -193,7 +194,7 @@ fun AgyControlsStrip(
             ControlChip(
                 text = presetLabel(p),
                 icon = presetIcon(p),
-                color = presetColor(p),
+                color = presetColor(p, windowColors),
                 highlighted = p != AgyPreset.DEFAULT,
                 onClick = { presetSheet = true }
             )
@@ -238,7 +239,7 @@ fun AgyControlsStrip(
                 PickerOption(
                     title = presetLabel(p),
                     description = presetDescription(p),
-                    color = presetColor(p),
+                    color = presetColor(p, windowColors),
                     selected = p == current,
                     icon = presetIcon(p),
                     onClick = {
