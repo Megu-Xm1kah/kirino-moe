@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.pageWallpaper
 import ai.antigem.theme.chatPartBackground
 import android.os.Build
@@ -50,7 +51,6 @@ import ai.antigem.data.privatespace.QuickNotice
 import ai.antigem.data.privatespace.QuickUnlockState
 import ai.antigem.data.privatespace.SpaceHardwareKeys
 import ai.antigem.data.privatespace.SpaceStatus
-import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 
@@ -203,6 +203,7 @@ private fun SetupFlow(onClose: () -> Unit, onStarted: () -> Unit, onFinished: ()
 
 @Composable
 private fun SetupIntro(onClose: () -> Unit, onCreate: () -> Unit, onRestore: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Column(Modifier.fillMaxSize()) {
         SpaceTopBar(L.privateSpace.title, onBack = onClose)
         Column(
@@ -210,8 +211,8 @@ private fun SetupIntro(onClose: () -> Unit, onCreate: () -> Unit, onRestore: () 
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(Modifier.height(12.dp))
-            Box(Modifier.size(88.dp).clip(CircleShape).background(ClaudeTerracotta.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Shield, null, tint = ClaudeTerracotta, modifier = Modifier.size(48.dp))
+            Box(Modifier.size(88.dp).clip(CircleShape).background(windowColors.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Shield, null, tint = windowColors.primary, modifier = Modifier.size(48.dp))
             }
             Spacer(Modifier.height(18.dp))
             Text(L.privateSpace.setup.headline, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
@@ -250,6 +251,7 @@ internal fun MasterPasswordFields(
     passwordLabel: String = L.privateSpace.setup.masterPassword,
     onSubmit: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val long = password.length >= PasswordTools.MASTER_MIN_LENGTH
     val strong = PasswordTools.strength(password).score >= 3
     val matches = password.isNotEmpty() && password == confirm
@@ -266,7 +268,7 @@ internal fun MasterPasswordFields(
         RuleRow(strong, L.privateSpace.setup.ruleStrong)
         RuleRow(matches, L.privateSpace.setup.ruleMatch)
     }
-    InfoCard(Icons.Outlined.Lightbulb, L.privateSpace.setup.passwordTip, color = ClaudeTerracotta)
+    InfoCard(Icons.Outlined.Lightbulb, L.privateSpace.setup.passwordTip, color = windowColors.primary)
 }
 
 internal fun masterPasswordReady(password: String, confirm: String): Boolean =
@@ -333,6 +335,7 @@ private fun SetupPassword(onBack: () -> Unit, onStarted: () -> Unit, onCreated: 
 /** Shows a recovery key once: copy, save as a file, and confirm it was kept. */
 @Composable
 internal fun RecoveryKeyScreen(recoveryKey: String, title: String, onBack: (() -> Unit)?, onContinue: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     var saved by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
@@ -373,7 +376,7 @@ internal fun RecoveryKeyScreen(recoveryKey: String, title: String, onBack: (() -
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -508,6 +511,7 @@ private fun QuickCard(
     onToggle: (Boolean) -> Unit,
     extra: (@Composable () -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -519,7 +523,7 @@ private fun QuickCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Switch) { onToggle(!checked) }
             ) {
-                Icon(icon, null, tint = if (enabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.size(26.dp))
+                Icon(icon, null, tint = if (enabled) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f), modifier = Modifier.size(26.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -599,6 +603,7 @@ private enum class LockMode { PIN, PASSWORD, RECOVERY }
 
 @Composable
 private fun LockScreen(onClose: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val quick by PrivateSpace.quick.collectAsState()
     val pinUsable = quick.pinEnabled && !quick.masterDue
@@ -686,8 +691,8 @@ private fun LockScreen(onClose: () -> Unit) {
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(Modifier.size(72.dp).clip(CircleShape).background(ClaudeTerracotta.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Lock, null, tint = ClaudeTerracotta, modifier = Modifier.size(36.dp))
+            Box(Modifier.size(72.dp).clip(CircleShape).background(windowColors.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Lock, null, tint = windowColors.primary, modifier = Modifier.size(36.dp))
             }
             Spacer(Modifier.height(12.dp))
             Text(L.privateSpace.lock.locked, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
@@ -841,6 +846,7 @@ internal fun TypedConfirmDialog(title: String, text: String, word: String, confi
 
 @Composable
 private fun NewPasswordAfterRecovery(onClose: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -870,7 +876,7 @@ private fun NewPasswordAfterRecovery(onClose: () -> Unit) {
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            InfoCard(Icons.Outlined.Key, L.privateSpace.recovery.newPasswordIntro, color = ClaudeTerracotta)
+            InfoCard(Icons.Outlined.Key, L.privateSpace.recovery.newPasswordIntro, color = windowColors.primary)
             MasterPasswordFields(password, { password = it }, confirm, { confirm = it }, passwordLabel = L.privateSpace.settings.newPassword, onSubmit = { save() })
             BusyButton(L.common.save, busy = busy, enabled = ready, onClick = { save() })
         }

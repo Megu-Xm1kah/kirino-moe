@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatPartBackground
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -54,7 +55,6 @@ import ai.antigem.data.privatespace.SpaceHistoryEntry
 import ai.antigem.data.privatespace.SpaceItem
 import ai.antigem.data.privatespace.SpaceItemType
 import ai.antigem.data.privatespace.Totp
-import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
@@ -175,6 +175,7 @@ private fun SpaceList(
     onSettings: () -> Unit,
     showMessage: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val items by PrivateSpace.items.collectAsState()
     val quick by PrivateSpace.quick.collectAsState()
@@ -228,7 +229,7 @@ private fun SpaceList(
                         )
                         if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Close, contentDescription = L.common.clear) }
                     } else {
-                        Icon(Icons.Outlined.Shield, null, tint = ClaudeTerracotta, modifier = Modifier.padding(start = 4.dp).size(20.dp))
+                        Icon(Icons.Outlined.Shield, null, tint = windowColors.primary, modifier = Modifier.padding(start = 4.dp).size(20.dp))
                         Text(
                             L.privateSpace.title,
                             fontSize = 20.sp,
@@ -318,7 +319,7 @@ private fun SpaceList(
 
             if (filter != SpaceFilter.TRASH) {
                 Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)) {
-                    FloatingActionButton(onClick = { showNewMenu = true }, containerColor = ClaudeTerracotta, contentColor = Color.White) {
+                    FloatingActionButton(onClick = { showNewMenu = true }, containerColor = windowColors.primary, contentColor = Color.White) {
                         Icon(Icons.Outlined.Add, contentDescription = L.privateSpace.list.add)
                     }
                     DropdownMenu(expanded = showNewMenu, onDismissRequest = { showNewMenu = false }) {
@@ -614,6 +615,7 @@ private fun FieldView(field: SpaceField, onCopy: (String) -> Unit) {
 
 @Composable
 private fun TotpView(label: String, secret: String, onCopy: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val periodMs = remember(secret) { (Totp.parse(secret)?.period ?: 30) * 1000L }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // the countdown ticks every second, but only while the page is on screen
@@ -641,7 +643,7 @@ private fun TotpView(label: String, secret: String, onCopy: (String) -> Unit) {
                         progress = { secondsLeft / code.period.toFloat() },
                         modifier = Modifier.size(34.dp),
                         strokeWidth = 3.dp,
-                        color = if (secondsLeft <= 5) Color(0xFFEF4444) else ClaudeTerracotta
+                        color = if (secondsLeft <= 5) Color(0xFFEF4444) else windowColors.primary
                     )
                     Text("$secondsLeft", fontSize = 11.sp)
                 }

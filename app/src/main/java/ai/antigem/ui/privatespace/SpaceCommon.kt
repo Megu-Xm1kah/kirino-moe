@@ -1,5 +1,6 @@
 package ai.antigem.ui.privatespace
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.chatPartBackground
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
@@ -68,7 +69,6 @@ import ai.antigem.data.privatespace.PasswordTools
 import ai.antigem.data.privatespace.SpaceField
 import ai.antigem.data.privatespace.SpaceFieldKind
 import ai.antigem.data.privatespace.SpaceItemType
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.i18n.L
 
 internal fun Context.findActivity(): Activity? {
@@ -434,6 +434,7 @@ internal fun PinPad(
     onFingerprint: (() -> Unit)? = null,
     onSubmit: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -446,7 +447,7 @@ internal fun PinPad(
             repeat(shown) { i ->
                 Box(
                     Modifier.size(14.dp).clip(CircleShape).background(
-                        if (i < entered) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+                        if (i < entered) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
                     )
                 )
             }
@@ -524,10 +525,11 @@ private fun PinIconKey(icon: ImageVector, description: String, enabled: Boolean,
 
 @Composable
 internal fun BusyButton(text: String, busy: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     Button(
         onClick = onClick,
         enabled = enabled && !busy,
-        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White),
         modifier = modifier.fillMaxWidth().height(50.dp)
     ) {
         if (busy) {
@@ -556,8 +558,9 @@ internal fun InfoCard(icon: ImageVector, text: String, color: Color = MaterialTh
 
 @Composable
 internal fun BulletRow(icon: ImageVector, text: String) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Icon(icon, null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = windowColors.primary, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f))
     }
