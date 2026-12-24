@@ -23,6 +23,24 @@
       "frames": 4,
       "fps": 10,
       "loop": false
+    },
+    "thinking": {
+      "sheet": "thinking.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "working": {
+      "sheet": "working.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "waiting": {
+      "sheet": "waiting.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
     }
   }
 }
