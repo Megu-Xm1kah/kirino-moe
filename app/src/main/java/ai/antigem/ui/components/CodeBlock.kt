@@ -68,15 +68,46 @@ import kotlinx.coroutines.delay
 import java.util.regex.Pattern
 import ai.antigem.i18n.L
 
-// Syntax colors come from the app theme (syntax_* tokens; One Dark in the default themes)
-private val SynKeyword: Color get() = AppColors.syntaxKeyword
-private val SynType: Color get() = AppColors.syntaxType
-private val SynString: Color get() = AppColors.syntaxString
-private val SynNumber: Color get() = AppColors.syntaxNumber
-private val SynComment: Color get() = AppColors.syntaxComment
-private val SynAnnotation: Color get() = AppColors.syntaxAnnotation
-private val SynFunction: Color get() = AppColors.syntaxFunction
-private val SynPunctuation: Color get() = AppColors.syntaxPunctuation
+/** Theme colors used by code highlighting and diff rows, captured from the window snapshot. */
+internal data class CodePalette(
+    val keyword: Color,
+    val type: Color,
+    val string: Color,
+    val number: Color,
+    val comment: Color,
+    val annotation: Color,
+    val function: Color,
+    val punctuation: Color,
+    val codeText: Color,
+    val addedText: Color,
+    val addedBg: Color,
+    val removedText: Color,
+    val removedBg: Color,
+    val infoText: Color,
+    val infoBg: Color
+) {
+    companion object {
+        fun of(c: ThemeColors): CodePalette = CodePalette(
+            keyword = c.syntaxKeyword,
+            type = c.syntaxType,
+            string = c.syntaxString,
+            number = c.syntaxNumber,
+            comment = c.syntaxComment,
+            annotation = c.syntaxAnnotation,
+            function = c.syntaxFunction,
+            punctuation = c.syntaxPunctuation,
+            codeText = c.codeText,
+            addedText = c.editorAddedText,
+            addedBg = c.editorAddedBg,
+            removedText = c.editorRemovedText,
+            removedBg = c.editorRemovedBg,
+            infoText = c.editorInfoText,
+            infoBg = c.editorInfoBg
+        )
+
+        fun default(dark: Boolean): CodePalette = of(ThemeManager.colorsOf(BuiltInThemes.default(dark)))
+    }
+}
 
 /**
  * Checks whether a code block is runnable / previewable as an interactive Web/HTML/SVG Artifact.
@@ -222,6 +253,8 @@ fun CodeBlock(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
+    val palette = remember(windowColors) { CodePalette.of(windowColors) }
     var isCopied by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
     var reloadKey by remember { mutableStateOf(0) }
@@ -240,18 +273,18 @@ fun CodeBlock(
     }
 
     // a very long block is highlighted off the main thread (shown plain for a moment) so it never stalls scrolling
-    var cachedCode by remember(code, language) {
+    var cachedCode by remember(code, language, palette) {
         mutableStateOf(
-            CodeBlockCache.getIfPresent(code, language)
-                ?: if (code.length <= CodeBlockCache.ASYNC_HIGHLIGHT_CHARS) CodeBlockCache.getOrCompute(code, language)
+            CodeBlockCache.getIfPresent(code, language, palette)
+                ?: if (code.length <= CodeBlockCache.ASYNC_HIGHLIGHT_CHARS) CodeBlockCache.getOrCompute(code, language, palette)
                 else CodeBlockCache.plain(code)
         )
     }
     if (code.length > CodeBlockCache.ASYNC_HIGHLIGHT_CHARS) {
-        LaunchedEffect(code, language) {
-            if (CodeBlockCache.getIfPresent(code, language) !== cachedCode) {
+        LaunchedEffect(code, language, palette) {
+            if (CodeBlockCache.getIfPresent(code, language, palette) !== cachedCode) {
                 cachedCode = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    CodeBlockCache.getOrCompute(code, language)
+                    CodeBlockCache.getOrCompute(code, language, palette)
                 }
             }
         }
@@ -281,14 +314,14 @@ fun CodeBlock(
             .fillMaxWidth()
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(CodeBlockBgDark)
+            .background(windowColors.codeBg)
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
     ) {
         // Header Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CodeBlockBgDark.copy(alpha = 0.95f))
+                .background(windowColors.codeBg.copy(alpha = 0.95f))
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -307,14 +340,14 @@ fun CodeBlock(
                     text = language.ifEmpty { "code" }.uppercase(),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     letterSpacing = 0.5.sp
                 )
                 if (lineCount > 1) {
                     Text(
                         text = "•  $lineCount lines",
                         fontSize = 10.5.sp,
-                        color = AppColors.codeText.copy(alpha = 0.5f)
+                        color = palette.codeText.copy(alpha = 0.5f)
                     )
                 }
             }
@@ -331,7 +364,7 @@ fun CodeBlock(
                     Icon(
                         imageVector = if (selectedTab == 1) Icons.Outlined.Code else Icons.Outlined.Visibility,
                         contentDescription = if (selectedTab == 1) L.components.codeBlock.showCode else L.components.codeBlock.showPreview,
-                        tint = if (selectedTab == 1) ClaudeTerracotta else AppColors.codeText.copy(alpha = 0.7f),
+                        tint = if (selectedTab == 1) windowColors.primary else palette.codeText.copy(alpha = 0.7f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -347,7 +380,7 @@ fun CodeBlock(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = L.components.codeBlock.reloadPreview,
-                            tint = AppColors.codeText.copy(alpha = 0.7f),
+                            tint = palette.codeText.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -362,7 +395,7 @@ fun CodeBlock(
                 Icon(
                     imageVector = Icons.Outlined.OpenInFull,
                     contentDescription = L.components.codeBlock.fullscreen,
-                    tint = AppColors.codeText.copy(alpha = 0.7f),
+                    tint = palette.codeText.copy(alpha = 0.7f),
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -376,7 +409,7 @@ fun CodeBlock(
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (isExpanded) L.components.codeBlock.collapseCodeBlock else L.components.codeBlock.expandFullHeight,
-                        tint = if (isExpanded) ClaudeTerracotta else AppColors.codeText.copy(alpha = 0.7f),
+                        tint = if (isExpanded) windowColors.primary else palette.codeText.copy(alpha = 0.7f),
                         modifier = Modifier.size(17.dp)
                     )
                 }
@@ -396,14 +429,14 @@ fun CodeBlock(
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = L.common.copied,
-                        tint = QuotaGreen,
+                        tint = windowColors.success,
                         modifier = Modifier.size(16.dp)
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = L.components.codeBlock.copyCode,
-                        tint = AppColors.codeText.copy(alpha = 0.7f),
+                        tint = palette.codeText.copy(alpha = 0.7f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -418,7 +451,7 @@ fun CodeBlock(
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = L.components.codeBlock.runInTerminal,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -469,8 +502,8 @@ fun CodeBlock(
             val horizontalScroll = rememberScrollState()
             // a ```diff block paints each line's colour across the whole row, behind the one selectable Text
             val isDiffBlock = remember(language) { language.lowercase().trim() in setOf("diff", "patch", "udiff") }
-            val diffBackgrounds = remember(displayText.text, isDiffBlock) {
-                if (isDiffBlock) diffLineBackgrounds(displayText.text) else emptyList()
+            val diffBackgrounds = remember(displayText.text, isDiffBlock, palette) {
+                if (isDiffBlock) diffLineBackgrounds(displayText.text, palette) else emptyList()
             }
             var diffLayout by remember(displayText.text, isDiffBlock) { mutableStateOf<TextLayoutResult?>(null) }
 
@@ -537,7 +570,7 @@ fun CodeBlock(
                         // TalkBack: "Expanded" / "Collapsed"
                         .semantics { stateDescription = if (isExpanded) L.components.a11y.expanded else L.components.a11y.collapsed }
                         .clickable(role = Role.Button) { toggleExpand() },
-                    color = CodeBlockBgDark.copy(alpha = 0.7f)
+                    color = windowColors.codeBg.copy(alpha = 0.7f)
                 ) {
                     Row(
                         modifier = Modifier
@@ -552,7 +585,7 @@ fun CodeBlock(
                             text = footerText,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             // TalkBack reads it without the ▲ / ▼ ("black down-pointing triangle")
                             modifier = Modifier.clearAndSetSemantics { contentDescription = footerText.replace("▲", "").replace("▼", "").trim() }
                         )
@@ -560,7 +593,7 @@ fun CodeBlock(
                         Icon(
                             imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -623,7 +656,7 @@ fun CodeBlock(
                                     Icon(
                                         imageVector = if (selectedTab == 1) Icons.Outlined.Code else Icons.Outlined.Visibility,
                                         contentDescription = if (selectedTab == 1) L.components.codeBlock.showCode else L.components.codeBlock.showPreview,
-                                        tint = if (selectedTab == 1) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (selectedTab == 1) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
@@ -653,7 +686,7 @@ fun CodeBlock(
                                 Icon(
                                     imageVector = if (modalCopied) Icons.Default.Check else Icons.Outlined.ContentCopy,
                                     contentDescription = L.components.codeBlock.copyCode,
-                                    tint = if (modalCopied) QuotaGreen else MaterialTheme.colorScheme.onSurface
+                                    tint = if (modalCopied) windowColors.success else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         },
@@ -709,7 +742,7 @@ fun CodeBlock(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(CodeBlockBgDark)
+                                .background(windowColors.codeBg)
                                 .verticalScroll(modalVerticalScroll)
                         ) {
                             // Line numbers gutter
@@ -718,7 +751,7 @@ fun CodeBlock(
                                 fontFamily = LocalMonoFontFamily.current,
                                 fontSize = 12.5.sp,
                                 lineHeight = 20.sp,
-                                color = ai.antigem.theme.AppColors.editorMuted,
+                                color = windowColors.editorMuted,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier
                                     .padding(start = 12.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)
@@ -777,8 +810,8 @@ object CodeBlockCache {
     /** Room for highlighted blocks, in estimated bytes: hundreds of normal blocks, only a few giant ones. */
     private const val MAX_BYTES = 16 * 1024 * 1024
 
-    /** The exact code and language (not a hash: two blocks whose hashes collide never share a result). */
-    private data class Key(val code: String, val language: String)
+    /** The exact code, language and window palette (not a hash: collisions never share a result). */
+    private data class Key(val code: String, val language: String, val palette: CodePalette)
 
     private val cache = object : android.util.LruCache<Key, CachedCodeBlock>(MAX_BYTES) {
         override fun sizeOf(key: Key, value: CachedCodeBlock): Int = estimateBytes(key, value)
@@ -791,23 +824,31 @@ object CodeBlockCache {
         return (chars * 2 + spans * 48 + 64).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
-    private fun keyOf(code: String, language: String) = Key(code, language.lowercase().trim())
+    private fun keyOf(code: String, language: String, palette: CodePalette) =
+        Key(code, language.lowercase().trim(), palette)
 
     fun prewarm(code: String, language: String) {
-        getOrCompute(code, language)
+        getOrCompute(code, language, CodePalette.default(true))
     }
 
     /** The highlighted block when it is cached, without computing it. */
-    fun getIfPresent(code: String, language: String): CachedCodeBlock? = cache.get(keyOf(code, language))
+    fun getIfPresent(code: String, language: String): CachedCodeBlock? =
+        getIfPresent(code, language, CodePalette.default(true))
+
+    internal fun getIfPresent(code: String, language: String, palette: CodePalette): CachedCodeBlock? =
+        cache.get(keyOf(code, language, palette))
 
     /** [code] without colours (instant), shown while a very long block is highlighted in the background. */
     fun plain(code: String): CachedCodeBlock = split(AnnotatedString(code))
 
-    fun getOrCompute(code: String, language: String): CachedCodeBlock {
-        val key = keyOf(code, language)
+    fun getOrCompute(code: String, language: String): CachedCodeBlock =
+        getOrCompute(code, language, CodePalette.default(true))
+
+    internal fun getOrCompute(code: String, language: String, palette: CodePalette): CachedCodeBlock {
+        val key = keyOf(code, language, palette)
         val hit = cache.get(key)
         if (hit != null) return hit
-        val cached = split(highlightSyntax(code, key.language))
+        val cached = split(highlightSyntax(code, key.language, palette))
         cache.put(key, cached)
         return cached
     }
@@ -859,12 +900,12 @@ private val FUNCTION_PATTERN = Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)(?=\\
  * added / removed / info background (null = a plain line). The text itself keeps its colours from
  * [highlightDiffBlock]; these are drawn across the whole row, not just behind the characters.
  */
-private fun diffLineBackgrounds(code: String): List<Color?> = code.split('\n').map { line ->
+private fun diffLineBackgrounds(code: String, palette: CodePalette): List<Color?> = code.split('\n').map { line ->
     when {
         line.startsWith("+++") || line.startsWith("---") -> null
-        line.startsWith("+") -> AppColors.editorAddedBg
-        line.startsWith("-") -> AppColors.editorRemovedBg
-        line.startsWith("@@") -> AppColors.editorInfoBg
+        line.startsWith("+") -> palette.addedBg
+        line.startsWith("-") -> palette.removedBg
+        line.startsWith("@@") -> palette.infoBg
         else -> null
     }
 }
@@ -874,7 +915,7 @@ private fun diffLineBackgrounds(code: String): List<Color?> = code.split('\n').m
  * background, removed lines (a leading -, but not ---) on the removed one, and @@ hunk headers on the info one.
  * The + / - / @@ markers stay in the text.
  */
-private fun highlightDiffBlock(code: String): AnnotatedString = buildAnnotatedString {
+private fun highlightDiffBlock(code: String, palette: CodePalette): AnnotatedString = buildAnnotatedString {
     code.split('\n').forEachIndexed { index, line ->
         if (index > 0) append('\n')
         val start = length
@@ -882,14 +923,14 @@ private fun highlightDiffBlock(code: String): AnnotatedString = buildAnnotatedSt
         if (start == length) return@forEachIndexed
         val style = when {
             line.startsWith("+++") || line.startsWith("---") ->
-                SpanStyle(color = AppColors.codeText, fontWeight = FontWeight.Bold)
+                SpanStyle(color = palette.codeText, fontWeight = FontWeight.Bold)
             line.startsWith("+") ->
-                SpanStyle(color = AppColors.editorAddedText, background = AppColors.editorAddedBg)
+                SpanStyle(color = palette.addedText, background = palette.addedBg)
             line.startsWith("-") ->
-                SpanStyle(color = AppColors.editorRemovedText, background = AppColors.editorRemovedBg)
+                SpanStyle(color = palette.removedText, background = palette.removedBg)
             line.startsWith("@@") ->
-                SpanStyle(color = AppColors.editorInfoText, background = AppColors.editorInfoBg)
-            else -> SpanStyle(color = AppColors.codeText)
+                SpanStyle(color = palette.infoText, background = palette.infoBg)
+            else -> SpanStyle(color = palette.codeText)
         }
         addStyle(style, start, length)
     }
@@ -898,10 +939,10 @@ private fun highlightDiffBlock(code: String): AnnotatedString = buildAnnotatedSt
 /**
  * Fast regex-based lexical tokenizer for syntax highlighting with precompiled patterns and zero allocations.
  */
-private fun highlightSyntax(code: String, lang: String): AnnotatedString {
+private fun highlightSyntax(code: String, lang: String, palette: CodePalette): AnnotatedString {
     // a ```diff block: coloured like a file edit's card (added green, removed red, hunk headers blue)
     if (lang.lowercase().trim() in setOf("diff", "patch", "udiff")) {
-        return highlightDiffBlock(code)
+        return highlightDiffBlock(code, palette)
     }
     val builder = AnnotatedString.Builder(code)
 
@@ -923,16 +964,16 @@ private fun highlightSyntax(code: String, lang: String): AnnotatedString {
         "sql" -> COMMENT_SQL
         else -> COMMENT_GENERIC
     }
-    addMatches(commentPat, SpanStyle(color = SynComment, fontStyle = FontStyle.Italic))
+    addMatches(commentPat, SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic))
 
     // 2. Strings
-    addMatches(STRING_PATTERN, SpanStyle(color = SynString))
+    addMatches(STRING_PATTERN, SpanStyle(color = palette.string))
 
     // 3. Numbers
-    addMatches(NUMBER_PATTERN, SpanStyle(color = SynNumber))
+    addMatches(NUMBER_PATTERN, SpanStyle(color = palette.number))
 
     // 4. Annotations
-    addMatches(ANNOTATION_PATTERN, SpanStyle(color = SynAnnotation, fontWeight = FontWeight.SemiBold))
+    addMatches(ANNOTATION_PATTERN, SpanStyle(color = palette.annotation, fontWeight = FontWeight.SemiBold))
 
     // 5. Keywords
     val kwPat = when (lang) {
@@ -942,21 +983,21 @@ private fun highlightSyntax(code: String, lang: String): AnnotatedString {
         "sql" -> SQL_KW_PATTERN
         else -> GENERAL_KW_PATTERN
     }
-    addMatches(kwPat, SpanStyle(color = SynKeyword, fontWeight = FontWeight.Bold))
+    addMatches(kwPat, SpanStyle(color = palette.keyword, fontWeight = FontWeight.Bold))
 
     // 6. Types / Classes
-    addMatches(TYPES_PATTERN, SpanStyle(color = SynType, fontWeight = FontWeight.SemiBold))
+    addMatches(TYPES_PATTERN, SpanStyle(color = palette.type, fontWeight = FontWeight.SemiBold))
 
     // 7. Function invocations
     try {
         val fnMatcher = FUNCTION_PATTERN.matcher(code)
         while (fnMatcher.find()) {
-            spans.add(Span(fnMatcher.start(1), fnMatcher.end(1), SpanStyle(color = SynFunction)))
+            spans.add(Span(fnMatcher.start(1), fnMatcher.end(1), SpanStyle(color = palette.function)))
         }
     } catch (_: Exception) {}
 
     // Apply default text color
-    builder.addStyle(SpanStyle(color = AppColors.codeText), 0, code.length)
+    builder.addStyle(SpanStyle(color = palette.codeText), 0, code.length)
 
     // Apply all non-overlapping / prioritized spans
     spans.sortedWith(compareBy<Span> { it.start }.thenByDescending { it.end }).forEach { span ->
