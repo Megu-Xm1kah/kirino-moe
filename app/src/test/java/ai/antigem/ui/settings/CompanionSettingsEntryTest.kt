@@ -31,6 +31,60 @@ class CompanionSettingsEntryTest {
     }
 
     @Test
+    fun nestedProfileRowsOpenTheProfileEditor() {
+        listOf(
+            L.settings.companionProfile.persona,
+            L.settings.companionProfile.memoryPreferences,
+            L.settings.companionProfile.memoryRelationships,
+            L.settings.companionProfile.memoryOngoing,
+            L.settings.companionProfile.memoryEpisodes,
+            L.settings.companionProfile.brainHarness,
+            L.settings.companionProfile.brainModel,
+            L.settings.companionProfile.save
+        ).forEach { title ->
+            assertTrue(title, isCompanionProfileEditorSearchTarget(title))
+            assertTrue(title, shouldOpenCompanionSettingsForSearch(
+                section = SettingsSection.THEMES,
+                title = title,
+                token = 21L,
+                lastHandledToken = null
+            ))
+        }
+    }
+
+    @Test
+    fun outerProfileAndMascotRowsDoNotOpenTheNestedProfileEditor() {
+        listOf(
+            L.settings.mascot.title,
+            L.settings.mascot.size,
+            L.settings.companionProfile.title,
+            L.settings.companionProfile.open,
+            L.settings.chatWallpaper.title,
+            null,
+            ""
+        ).forEach { title ->
+            assertFalse(title.toString(), isCompanionProfileEditorSearchTarget(title))
+        }
+    }
+
+    @Test
+    fun nestedProfileSearchDoesNotRepeatForTheSameToken() {
+        val title = L.settings.companionProfile.persona
+        assertTrue(shouldOpenCompanionSettingsForSearch(
+            section = SettingsSection.THEMES,
+            title = title,
+            token = 31L,
+            lastHandledToken = null
+        ))
+        assertFalse(shouldOpenCompanionSettingsForSearch(
+            section = SettingsSection.THEMES,
+            title = title,
+            token = 31L,
+            lastHandledToken = 31L
+        ))
+    }
+
+    @Test
     fun unrelatedAndBlankTitlesDoNotOpenCompanionSettings() {
         assertFalse(isCompanionSettingsSearchTarget(L.settings.chatWallpaper.title))
         assertFalse(isCompanionSettingsSearchTarget(null))

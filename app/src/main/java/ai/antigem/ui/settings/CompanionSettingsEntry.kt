@@ -63,10 +63,28 @@ internal fun companionSettingsSearchTitles(): Set<String> = setOf(
     L.settings.companionProfile.brainModel
 )
 
+/** Every Settings search title that lives inside the nested companion profile editor. */
+internal fun companionProfileEditorSearchTitles(): Set<String> = setOf(
+    L.settings.companionProfile.persona,
+    L.settings.companionProfile.memoryPreferences,
+    L.settings.companionProfile.memoryRelationships,
+    L.settings.companionProfile.memoryOngoing,
+    L.settings.companionProfile.memoryEpisodes,
+    L.settings.companionProfile.brainHarness,
+    L.settings.companionProfile.brainModel,
+    L.settings.companionProfile.save
+)
+
 /** Whether a Settings search target belongs to the Gemini Chan settings or companion profile cards. */
 internal fun isCompanionSettingsSearchTarget(title: String?): Boolean {
     val value = title?.trim().orEmpty()
     return value.isNotEmpty() && value in companionSettingsSearchTitles()
+}
+
+/** Whether a Settings search target lives inside the nested companion profile editor. */
+internal fun isCompanionProfileEditorSearchTarget(title: String?): Boolean {
+    val value = title?.trim().orEmpty()
+    return value.isNotEmpty() && value in companionProfileEditorSearchTitles()
 }
 
 /**
@@ -92,6 +110,7 @@ internal fun shouldOpenCompanionSettingsForSearch(
 internal fun CompanionSettingsEntry(cardBg: Color) {
     var open by remember { mutableStateOf(false) }
     var lastHandledSearchToken by remember { mutableStateOf<Long?>(null) }
+    var profileEditorSearchToken by remember { mutableStateOf<Long?>(null) }
     val openCompanion = LocalOpenCompanion.current
     val searchTarget = SettingsSearchNav.target
 
@@ -106,6 +125,7 @@ internal fun CompanionSettingsEntry(cardBg: Color) {
         ) {
             lastHandledSearchToken = target.token
             open = true
+            profileEditorSearchToken = target.token.takeIf { isCompanionProfileEditorSearchTarget(target.title) }
         }
     }
 
@@ -128,7 +148,10 @@ internal fun CompanionSettingsEntry(cardBg: Color) {
                 .clickable(
                     role = Role.Button,
                     onClickLabel = L.settings.companionSettings.open
-                ) { open = true }
+                ) {
+                    profileEditorSearchToken = null
+                    open = true
+                }
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -159,17 +182,29 @@ internal fun CompanionSettingsEntry(cardBg: Color) {
         val routedOpenCompanion: (() -> Unit)? = openCompanion?.let { opener ->
             {
                 open = false
+                profileEditorSearchToken = null
                 opener()
             }
         }
         CompositionLocalProvider(LocalOpenCompanion provides routedOpenCompanion) {
-            CompanionSettingsDialog(cardBg = cardBg, onDismiss = { open = false })
+            CompanionSettingsDialog(
+                cardBg = cardBg,
+                profileEditorSearchToken = profileEditorSearchToken,
+                onDismiss = {
+                    open = false
+                    profileEditorSearchToken = null
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun CompanionSettingsDialog(cardBg: Color, onDismiss: () -> Unit) {
+private fun CompanionSettingsDialog(
+    cardBg: Color,
+    profileEditorSearchToken: Long?,
+    onDismiss: () -> Unit
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -219,7 +254,10 @@ private fun CompanionSettingsDialog(cardBg: Color, onDismiss: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     MascotSettingsCard(cardBg = cardBg)
-                    CompanionProfileSettingsCard(cardBg = cardBg)
+                    CompanionProfileSettingsCard(
+                        cardBg = cardBg,
+                        openOnSearchToken = profileEditorSearchToken
+                    )
                 }
             }
         }
