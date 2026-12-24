@@ -102,12 +102,8 @@ import ai.antigem.data.agent.claude.ClaudeMcpAddRequest
 import ai.antigem.data.agent.claude.ClaudePluginAction
 import ai.antigem.data.agent.claude.ClaudePreferences
 import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.GeminiPurple
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.components.ClaudeAccent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -270,6 +266,7 @@ private fun activeProjectPath(): String? =
 
 @Composable
 private fun AccountPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val status by deps.account.status.collectAsState()
     val statusError by deps.account.statusError.collectAsState()
     val usage by deps.account.usage.collectAsState()
@@ -318,7 +315,7 @@ private fun AccountPage(deps: ClaudeSettingsDeps) {
             Text(
                 "${j.kind}: " + if (j.running) L.claude.settings.running else L.claude.settings.finishedExitExitCode(j.exit_code),
                 fontSize = 12.sp,
-                color = if (!j.running && j.exit_code != 0) QuotaRed else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                color = if (!j.running && j.exit_code != 0) windowColors.danger else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
             )
             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f), modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -349,7 +346,7 @@ private fun AccountPage(deps: ClaudeSettingsDeps) {
                         auth.authMethod?.let { "via $it" }).joinToString(" · "))
                 }
                 var confirmSignOut by remember { mutableStateOf(false) }
-                OutlinedButton(onClick = { confirmSignOut = true }, enabled = !busy) { Text(L.common.signOut, color = QuotaRed) }
+                OutlinedButton(onClick = { confirmSignOut = true }, enabled = !busy) { Text(L.common.signOut, color = windowColors.danger) }
                 if (confirmSignOut) {
                     ai.antigem.ui.agents.ConfirmSignOutDialog(
                         ai.antigem.domain.model.AgentKind.CLAUDE.label(), auth.email,
@@ -388,7 +385,7 @@ private fun AccountPage(deps: ClaudeSettingsDeps) {
                 if (usageRefreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp, color = ClaudeAccent)
                 else IconButton(onClick = { deps.account.refreshUsage(force = true) }) { Icon(Icons.Outlined.Refresh, L.claude.settings.refreshUsage) }
             }
-            usageError?.let { Text(L.claude.settings.couldNotUpdateValue(it), fontSize = 12.sp, color = QuotaRed) }
+            usageError?.let { Text(L.claude.settings.couldNotUpdateValue(it), fontSize = 12.sp, color = windowColors.danger) }
             val u = usage ?: return@ClaudeCard
             val rl = u.rate_limits
             if (rl == null || !u.rate_limits_available) {
@@ -531,6 +528,7 @@ private fun DefaultsPage(deps: ClaudeSettingsDeps) {
 
 @Composable
 private fun PermissionsPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val settings by deps.config.settings.collectAsState()
     LaunchedEffect(Unit) { deps.config.loadSettings() }
     var newRule by remember { mutableStateOf("") }
@@ -578,7 +576,7 @@ private fun PermissionsPage(deps: ClaudeSettingsDeps) {
         OutlinedTextField(newRule, { newRule = it }, singleLine = true, placeholder = { Text(L.claude.settings.bashNpmRunTest) }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("allow" to QuotaGreen, "ask" to QuotaAmber, "deny" to QuotaRed).forEach { (b, c) ->
+            listOf("allow" to windowColors.success, "ask" to windowColors.warning, "deny" to windowColors.danger).forEach { (b, c) ->
                 ControlChip(b.replaceFirstChar { it.uppercase() }, highlighted = behavior == b, color = if (behavior == b) c else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), onClick = { behavior = b })
             }
             Spacer(Modifier.weight(1f))
@@ -596,7 +594,7 @@ private fun PermissionsPage(deps: ClaudeSettingsDeps) {
             rules.forEach { rule ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(rule, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    IconButton(onClick = { deps.config.removeRule(b, rule) }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f)) }
+                    IconButton(onClick = { deps.config.removeRule(b, rule) }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f)) }
                 }
             }
         }
@@ -608,6 +606,7 @@ private fun PermissionsPage(deps: ClaudeSettingsDeps) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun McpPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val servers by deps.config.mcpServers.collectAsState()
     val loading by deps.config.mcpLoading.collectAsState()
     val ops by deps.config.mcpOps.collectAsState()
@@ -636,13 +635,13 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
     fun local(endpoint: McpEndpoint) =
         ClaudeMcpAddRequest(name = endpoint.serverName, transport = "http", url = endpoint.urlAt("http://127.0.0.1:${bridge.DEFAULT_PORT}"), headers = deviceHeaders)
     val presets = listOfNotNull(
-        ClaudeMcpPreset(L.common.miniAppDeveloper, L.claude.settings.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
-        ClaudeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local(McpEndpoint.BROWSER), individual = true),
-        ClaudeMcpPreset(L.common.terminal, L.claude.settings.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local(McpEndpoint.TERMINAL), individual = true),
-        ClaudeMcpPreset(L.common.notesToDos, L.claude.settings.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(McpEndpoint.NOTES), individual = true),
-        ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(McpEndpoint.THEME), individual = true),
-        ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
-        ClaudeMcpPreset(L.common.stitch, L.claude.settings.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
+        ClaudeMcpPreset(L.common.miniAppDeveloper, L.claude.settings.buildTestSignMiniApps, Icons.Outlined.Apps, windowColors.info, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
+        ClaudeMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, windowColors.info, local(McpEndpoint.BROWSER), individual = true),
+        ClaudeMcpPreset(L.common.terminal, L.claude.settings.runCommandsInTheTerminal, Icons.Outlined.Terminal, windowColors.success, local(McpEndpoint.TERMINAL), individual = true),
+        ClaudeMcpPreset(L.common.notesToDos, L.claude.settings.readEditYourNotes, Icons.Outlined.EditNote, windowColors.warning, local(McpEndpoint.NOTES), individual = true),
+        ClaudeMcpPreset(L.common.theme, L.claude.settings.createSwitchAppThemes, Icons.Outlined.Palette, windowColors.accentAlt, local(McpEndpoint.THEME), individual = true),
+        ClaudeMcpPreset(L.common.language, L.claude.settings.translateTheAppAddLanguages, Icons.Outlined.Translate, windowColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
+        ClaudeMcpPreset(L.common.stitch, L.claude.settings.googleStitchUiDesignApiKey, Icons.Outlined.Palette, windowColors.accentPink,
             ClaudeMcpAddRequest(name = "stitch", transport = "http", url = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
     )
     Text(
@@ -741,10 +740,10 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
         val op = ops[srv.name]
         val (statusColor, statusLabel) = when {
             op != null -> ClaudeAccent to op
-            srv.status == "connected" -> QuotaGreen to L.claude.settings.connected
-            srv.status == "pending" -> QuotaAmber to L.claude.settings.starting
-            srv.status == "failed" -> QuotaRed to L.common.failed
-            srv.status == "needs-auth" -> QuotaAmber to L.common.needsSignIn
+            srv.status == "connected" -> windowColors.success to L.claude.settings.connected
+            srv.status == "pending" -> windowColors.warning to L.claude.settings.starting
+            srv.status == "failed" -> windowColors.danger to L.common.failed
+            srv.status == "needs-auth" -> windowColors.warning to L.common.needsSignIn
             srv.status == "disabled" -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f) to L.common.disabled
             else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f) to srv.status.ifBlank { L.claude.settings.unknown }.replaceFirstChar { it.uppercase() }
         }
@@ -755,8 +754,8 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
             (cfg?.get("args") as? kotlinx.serialization.json.JsonArray)?.joinToString(" ") { (it as? JsonPrimitive)?.content.orEmpty() }).joinToString(" ").trim()
         ClaudeCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(transportColor(transport).copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Extension, null, tint = transportColor(transport), modifier = Modifier.size(18.dp))
+                Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(transportColor(transport, windowColors).copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Extension, null, tint = transportColor(transport, windowColors), modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -779,7 +778,7 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
                             modifier = Modifier.semantics { contentDescription = srv.name }
                         )
                         if (srv.scope in setOf("user", "project", "local")) IconButton(onClick = { toDelete = srv }) {
-                            Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f))
+                            Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f))
                         }
                     }
                 }
@@ -797,9 +796,9 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { expandedErrors = if (open) expandedErrors - srv.name else expandedErrors + srv.name },
-                    shape = RoundedCornerShape(8.dp), color = QuotaRed.copy(alpha = 0.08f)
+                    shape = RoundedCornerShape(8.dp), color = windowColors.danger.copy(alpha = 0.08f)
                 ) {
-                    Text(err, fontSize = 11.5.sp, color = QuotaRed, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                    Text(err, fontSize = 11.5.sp, color = windowColors.danger, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
             }
@@ -846,17 +845,20 @@ private fun McpPage(deps: ClaudeSettingsDeps) {
                 TextButton(onClick = {
                     deps.config.removeMcp(srv.name, srv.scope, cwd)
                     toDelete = null
-                }) { Text(L.common.remove, color = QuotaRed) }
+                }) { Text(L.common.remove, color = windowColors.danger) }
             },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text(L.common.cancel) } }
         )
     }
 }
 
-private fun transportColor(transport: String) = if (transport == "stdio") ai.antigem.theme.AppColors.accentAlt else ai.antigem.theme.AppColors.info
+private fun transportColor(transport: String, colors: ThemeColors) = if (transport == "stdio") colors.accentAlt else colors.info
 
 @Composable
-private fun TransportBadge(transport: String) = Badge(if (transport == "stdio") L.claude.settings.stdio else transport.uppercase(), transportColor(transport))
+private fun TransportBadge(transport: String) = Badge(
+    if (transport == "stdio") L.claude.settings.stdio else transport.uppercase(),
+    transportColor(transport, LocalWindowColors.current)
+)
 
 @Composable
 private fun Badge(text: String, color: Color) {
@@ -898,8 +900,8 @@ private fun AddMcpDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 error?.let {
-                    Surface(shape = RoundedCornerShape(8.dp), color = QuotaRed.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
-                        Text(it, fontSize = 12.sp, color = QuotaRed, modifier = Modifier.padding(8.dp))
+                    Surface(shape = RoundedCornerShape(8.dp), color = windowColors.danger.copy(alpha = 0.08f), modifier = Modifier.fillMaxWidth()) {
+                        Text(it, fontSize = 12.sp, color = windowColors.danger, modifier = Modifier.padding(8.dp))
                     }
                 }
                 OutlinedTextField(name, { name = it.trim() }, label = { Text(L.common.name) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -955,6 +957,7 @@ private fun AddMcpDialog(
 
 @Composable
 private fun PluginsPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val data by deps.config.plugins.collectAsState()
     val ops by deps.config.pluginOps.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
@@ -1068,7 +1071,7 @@ private fun PluginsPage(deps: ClaudeSettingsDeps) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                                 OutlinedButton(onClick = { deps.config.pluginAction("update", ClaudePluginAction(plugin = p.key)) }, enabled = op == null) { Text(L.common.update, fontSize = 12.sp) }
                                 OutlinedButton(onClick = { deps.config.pluginAction("uninstall", ClaudePluginAction(plugin = p.key, scope = p.scope)) }, enabled = op == null) {
-                                    Text(L.common.uninstall, fontSize = 12.sp, color = QuotaRed)
+                                    Text(L.common.uninstall, fontSize = 12.sp, color = windowColors.danger)
                                 }
                             }
                         }
@@ -1095,7 +1098,7 @@ private fun PluginsPage(deps: ClaudeSettingsDeps) {
                                 }
                                 when {
                                     op != null -> PluginProgress(op)
-                                    p.key in installedIds -> Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                                    p.key in installedIds -> Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success)
                                     else -> Button(onClick = { deps.config.pluginAction("install", ClaudePluginAction(plugin = p.key, scope = "user")) },
                                         colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent)) { Text(L.common.install, fontSize = 12.sp) }
                                 }
@@ -1157,7 +1160,7 @@ private fun PluginsPage(deps: ClaudeSettingsDeps) {
                                             Icon(Icons.Outlined.Refresh, L.claude.settings.refreshCatalog)
                                         }
                                         IconButton(onClick = { deps.config.pluginAction("marketplace-remove", ClaudePluginAction(name = m.name)) }) {
-                                            Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f))
+                                            Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f))
                                         }
                                     }
                                 }
@@ -1185,7 +1188,7 @@ private fun PluginsPage(deps: ClaudeSettingsDeps) {
                                         }
                                         when {
                                             pop != null -> PluginProgress(pop)
-                                            p.key in installedIds -> Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                                            p.key in installedIds -> Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success)
                                             else -> Button(onClick = { deps.config.pluginAction("install", ClaudePluginAction(plugin = p.key, scope = "user")) },
                                                 colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent)) { Text(L.common.install, fontSize = 12.sp) }
                                         }
@@ -1239,6 +1242,7 @@ private fun PluginProgress(action: String) {
 
 @Composable
 private fun MemoryPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val memory by deps.config.memory.collectAsState()
     val auto by deps.config.autoMemory.collectAsState()
     // the project Claude chats run in: the open project, otherwise the bridge's default workspace
@@ -1302,7 +1306,7 @@ private fun MemoryPage(deps: ClaudeSettingsDeps) {
         val a = auto
         when {
             a == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ClaudeAccent)
-            a.error != null -> Text(a.error, fontSize = 12.sp, color = QuotaRed)
+            a.error != null -> Text(a.error, fontSize = 12.sp, color = windowColors.danger)
             a.files.isEmpty() -> Hint(L.claude.settings.noNotesYetAskClaudeTo)
             else -> {
                 Hint(a.dir)
@@ -1317,7 +1321,7 @@ private fun MemoryPage(deps: ClaudeSettingsDeps) {
                             Text(f.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                             Hint(java.text.SimpleDateFormat("d MMM yyyy, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(f.modified)))
                         }
-                        IconButton(onClick = { noteToDelete = f.name }) { Icon(Icons.Outlined.Delete, L.common.delete, tint = QuotaRed.copy(alpha = 0.8f)) }
+                        IconButton(onClick = { noteToDelete = f.name }) { Icon(Icons.Outlined.Delete, L.common.delete, tint = windowColors.danger.copy(alpha = 0.8f)) }
                     }
                     if (open) {
                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f), modifier = Modifier.fillMaxWidth()) {
@@ -1338,7 +1342,7 @@ private fun MemoryPage(deps: ClaudeSettingsDeps) {
                 TextButton(onClick = {
                     deps.config.deleteAutoMemory(cwd, name)
                     noteToDelete = null
-                }) { Text(L.common.delete, color = QuotaRed) }
+                }) { Text(L.common.delete, color = windowColors.danger) }
             },
             dismissButton = { TextButton(onClick = { noteToDelete = null }) { Text(L.common.cancel) } }
         )
@@ -1349,6 +1353,7 @@ private fun MemoryPage(deps: ClaudeSettingsDeps) {
 
 @Composable
 private fun AdvancedPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val settings by deps.config.settings.collectAsState()
     val path by deps.config.settingsPath.collectAsState()
     val error by deps.config.settingsError.collectAsState()
@@ -1359,7 +1364,7 @@ private fun AdvancedPage(deps: ClaudeSettingsDeps) {
 
     Hint(L.claude.settings.everyClaudeCodeSettingLivesHere)
     if (path.isNotBlank()) Hint(path)
-    error?.let { Text(it, color = QuotaRed, fontSize = 12.sp) }
+    error?.let { Text(it, color = windowColors.danger, fontSize = 12.sp) }
     OutlinedTextField(
         value = text,
         onValueChange = {
@@ -1370,7 +1375,7 @@ private fun AdvancedPage(deps: ClaudeSettingsDeps) {
         modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp),
         isError = parseError != null
     )
-    parseError?.let { Text(it, color = QuotaRed, fontSize = 12.sp) }
+    parseError?.let { Text(it, color = windowColors.danger, fontSize = 12.sp) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { deps.config.loadSettings() }) { Text(L.common.reload) }
         Button(onClick = {

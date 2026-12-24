@@ -91,9 +91,7 @@ import ai.antigem.data.agent.claude.contextLabel
 import ai.antigem.data.agent.claude.limitsOf
 import ai.antigem.data.agent.claude.thinkingLabel
 import ai.antigem.data.agent.claude.tokenLabel
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.ClaudeAccent
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.mergedIntoRow
@@ -153,6 +151,7 @@ private val PRESETS get() = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProvidersPage(deps: ClaudeSettingsDeps) {
+    val windowColors = LocalWindowColors.current
     val backend = deps.backend
     val context = LocalContext.current
     val providers by backend.providers.collectAsState()
@@ -186,7 +185,7 @@ fun ProvidersPage(deps: ClaudeSettingsDeps) {
     }
 
     settingsEndpoint?.let { endpoint ->
-        Surface(shape = RoundedCornerShape(12.dp), color = QuotaAmber.copy(alpha = 0.1f), border = BorderStroke(1.dp, QuotaAmber.copy(alpha = 0.4f))) {
+        Surface(shape = RoundedCornerShape(12.dp), color = windowColors.warning.copy(alpha = 0.1f), border = BorderStroke(1.dp, windowColors.warning.copy(alpha = 0.4f))) {
             Column(Modifier.padding(12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(L.claude.providers.settingsJsonSendsEveryChatTo(endpoint), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text(
@@ -297,7 +296,7 @@ fun ProvidersPage(deps: ClaudeSettingsDeps) {
             onDismissRequest = { toDelete = null },
             title = { Text("Remove ${p.name}?", fontWeight = FontWeight.Bold) },
             text = { Text(L.claude.providers.itsKeyHeadersAndModelsAre, fontSize = 13.5.sp) },
-            confirmButton = { TextButton(onClick = { backend.deleteProvider(p.id); toDelete = null }) { Text(L.common.remove, color = QuotaRed) } },
+            confirmButton = { TextButton(onClick = { backend.deleteProvider(p.id); toDelete = null }) { Text(L.common.remove, color = windowColors.danger) } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text(L.common.cancel) } }
         )
     }
@@ -313,6 +312,7 @@ private fun ProviderCard(
     onDelete: () -> Unit,
     onTest: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     var expanded by remember(p.id) { mutableStateOf(false) }
     ClaudeCard {
@@ -322,7 +322,7 @@ private fun ProviderCard(
                 Text(p.base_url, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, L.common.edit) }
-            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f)) }
+            IconButton(onClick = onDelete) { Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f)) }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             p.api_key_hint?.let { Badge(L.claude.providers.keyValue(it)) }
@@ -374,7 +374,8 @@ private fun Badge(text: String) {
 
 @Composable
 private fun TestResultView(r: ClaudeProviderTestResult) {
-    val color = if (r.ok) QuotaGreen else QuotaRed
+    val windowColors = LocalWindowColors.current
+    val color = if (r.ok) windowColors.success else windowColors.danger
     Surface(shape = RoundedCornerShape(10.dp), color = color.copy(alpha = 0.1f), border = BorderStroke(1.dp, color.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
             Icon(if (r.ok) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline, null, tint = color, modifier = Modifier.size(18.dp))
@@ -431,6 +432,7 @@ private fun ProviderEditor(
     onDismiss: () -> Unit,
     onSave: (ClaudeProvider, (String?) -> Unit) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val isNew = initial.id.isBlank()
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -579,7 +581,7 @@ private fun ProviderEditor(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     note?.let { Text(it, fontSize = 12.sp, color = muted) }
-                    error?.let { Text(it, fontSize = 12.5.sp, color = QuotaRed, fontWeight = FontWeight.SemiBold) }
+                    error?.let { Text(it, fontSize = 12.5.sp, color = windowColors.danger, fontWeight = FontWeight.SemiBold) }
 
                     // ---- connection
                     EditorSection(L.claude.providers.connection, L.claude.providers.whereTheChatSendsItsRequests) {
@@ -649,7 +651,7 @@ private fun ProviderEditor(
                             if (fetching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ClaudeAccent)
                             fetchRaw?.let { raw ->
                                 IconButton(onClick = { showRaw = true }) {
-                                    Icon(Icons.Outlined.Code, L.claude.providers.showTheRawResponse, tint = if (raw.status in 200..299) ClaudeAccent else QuotaAmber)
+                                    Icon(Icons.Outlined.Code, L.claude.providers.showTheRawResponse, tint = if (raw.status in 200..299) ClaudeAccent else windowColors.warning)
                                 }
                             }
                         }
@@ -660,7 +662,7 @@ private fun ProviderEditor(
                             )
                         }
                         fetchError?.let { msg ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = QuotaRed.copy(alpha = 0.1f), border = BorderStroke(1.dp, QuotaRed.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = windowColors.danger.copy(alpha = 0.1f), border = BorderStroke(1.dp, windowColors.danger.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(L.claude.providers.couldNotFetchTheModels, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     Text(msg, fontSize = 11.5.sp)
@@ -668,7 +670,7 @@ private fun ProviderEditor(
                             }
                         }
                         fetchNote?.let { msg ->
-                            Surface(shape = RoundedCornerShape(10.dp), color = QuotaAmber.copy(alpha = 0.1f), border = BorderStroke(1.dp, QuotaAmber.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = windowColors.warning.copy(alpha = 0.1f), border = BorderStroke(1.dp, windowColors.warning.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(L.claude.providers.noModelsToAdd, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     Text(msg, fontSize = 11.5.sp)
@@ -690,7 +692,7 @@ private fun ProviderEditor(
                                             L.claude.providers.canReason.takeIf { m.can_think }
                                         ).joinToString(" · "),
                                         fontSize = 10.5.sp, fontFamily = FontFamily.Monospace,
-                                        color = if (m.contextLabel(draft) != null) muted else QuotaAmber, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        color = if (m.contextLabel(draft) != null) muted else windowColors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 TextButton(enabled = !testing, onClick = { runTest(m.id) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
@@ -1012,6 +1014,7 @@ private fun ModelIdField(
 /** The request and the raw answer of a model fetch, so a server problem can be told from an app problem. */
 @Composable
 private fun RawResponseDialog(raw: ClaudeFetchRaw, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     val verdict = when {
@@ -1045,7 +1048,7 @@ private fun RawResponseDialog(raw: ClaudeFetchRaw, onDismiss: () -> Unit) {
                         fontSize = 11.sp, color = muted
                     )
                 }
-                if (raw.paging_error.isNotBlank()) Text(L.claude.providers.stoppedEarlyPagingError(raw.paging_error), fontSize = 11.sp, color = QuotaAmber)
+                if (raw.paging_error.isNotBlank()) Text(L.claude.providers.stoppedEarlyPagingError(raw.paging_error), fontSize = 11.sp, color = windowColors.warning)
                 Text(L.claude.providers.theBodyBelowIsTheFirst, fontSize = 10.5.sp, color = muted)
                 Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
                     Column(Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(8.dp)) {

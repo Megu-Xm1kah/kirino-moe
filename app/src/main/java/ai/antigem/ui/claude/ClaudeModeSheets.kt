@@ -47,17 +47,21 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.components.ClaudeAccent
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /** Color of a permission mode (chip, picker icon). */
 @Composable
-fun permissionModeColor(mode: String): Color = when (mode) {
-    "plan" -> ai.antigem.theme.AppColors.accentTeal
-    "acceptEdits" -> ai.antigem.theme.AppColors.success
-    "auto" -> ai.antigem.theme.AppColors.accentAlt
-    "bypassPermissions" -> ai.antigem.theme.AppColors.danger
-    "dontAsk" -> ai.antigem.theme.AppColors.warning
-    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+fun permissionModeColor(mode: String): Color {
+    val windowColors = LocalWindowColors.current
+    return when (mode) {
+        "plan" -> windowColors.accentTeal
+        "acceptEdits" -> windowColors.success
+        "auto" -> windowColors.accentAlt
+        "bypassPermissions" -> windowColors.danger
+        "dontAsk" -> windowColors.warning
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+    }
 }
 
 fun permissionModeIcon(mode: String): ImageVector = when (mode) {
