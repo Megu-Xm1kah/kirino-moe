@@ -168,7 +168,7 @@ fun Modifier.themeWallpaper(): Modifier {
     val hasWallpaper = hasThemeWallpaper()
     val key = if (hasWallpaper) sharedWallpaperKey(SurfaceKind.CHAT) else null
     val ambient = surfaceAmbient(SurfaceKind.CHAT)
-    if (key != null && PageWallpaperCache.readyKey.value == key) {
+    if (key != null && PageWallpaperCache.imageFor(key) != null) {
         return drawSharedWallpaper(MaterialTheme.colorScheme.background, 1f, key).then(ambient)
     }
     return when {
@@ -410,58 +410,92 @@ fun Modifier.themeCardWallpaper(t: AppTheme): Modifier {
 }
 
 /**
- * The one full-window wallpaper picture the whole app shares (the chat, the sidebar, the terminal, Settings, Notes,
+ * The full-window wallpaper pictures the app shares (the chat, the sidebar, the terminal, Settings, Notes,
  * Private Space, the Network inspector, Files): drawn once on a background thread for the current theme / picture /
- * window size, then everything only copies it. One picture for all of them (one each would hold ~10 MB apiece).
+ * window size, then everything only copies it. Default surfaces share one picture; a surface with its own look
+ * keeps its own entry instead of evicting the others. Kept bounded (a few window-sized pictures at most).
  */
 private object PageWallpaperCache {
-    /** (what it was drawn for, the picture). */
-    @Volatile
-    var image: Pair<String, ImageBitmap>? = null
-    /** What [image] was drawn for, as Compose state: what shows it draws again (the chat switches to it) when it is set. */
-    val readyKey = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private const val MAX_ENTRIES = 3
+    private const val MAX_BYTES = 48 * 1024 * 1024
+    private class Entry(val image: ImageBitmap, val bytes: Int)
+
+    /** key → picture, least recently used first. */
+    private val images = LinkedHashMap<String, Entry>(0, 0.75f, true)
+    private var totalBytes = 0
+    /** key → its drawing in progress (one drawing per key, shared by every surface asking for it). */
+    private val pending = HashMap<String, kotlinx.coroutines.Deferred<ImageBitmap?>>()
+    /** Bumped by [trim]: a drawing started before a trim never lands in the cache afterwards. */
+    private var generation = 0
+    /** Bumped whenever a picture is added or trimmed, as Compose state: what shows one draws again. */
+    val version = androidx.compose.runtime.mutableIntStateOf(0)
     /** The app window's size, set by the chat ([themeWallpaper]): the size every user asks for. Zero until known. */
     val areaSize = androidx.compose.runtime.mutableStateOf(IntSize.Zero)
-    private var pending: Pair<String, kotlinx.coroutines.Deferred<ImageBitmap?>>? = null
-    /** The key last asked for: only its drawing is kept (guarded by this object's lock). */
-    private var latest: String? = null
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+
+    /** The finished picture for [key], if it is still kept. */
+    @Synchronized
+    fun imageFor(key: String): ImageBitmap? = images[key]?.image
 
     /** The picture for [key], drawn by [render] once however many pages ask at the same time; null when it failed. */
     @Synchronized
     fun request(key: String, render: () -> ImageBitmap): kotlinx.coroutines.Deferred<ImageBitmap?> {
-        latest = key
-        pending?.let { (k, d) -> if (k == key) return d }
+        images[key]?.let { return kotlinx.coroutines.CompletableDeferred(it.image) }
+        pending[key]?.let { return it }
+        val gen = generation
         val job = scope.async {
             try {
                 val picture = render()
-                // kept only while it is still the one last asked for: a drawing for an older size or theme (the phone
-                // turned twice, quickly) that ends after a newer one must not replace it
-                val current = synchronized(this@PageWallpaperCache) {
-                    (latest == key).also { if (it) image = key to picture }
-                }
-                if (current) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        if (image?.first == key) readyKey.value = key
+                // kept only while this request was not trimmed while it was drawing
+                val kept = synchronized(this@PageWallpaperCache) {
+                    if (generation != gen) false else {
+                        putLocked(key, picture)
+                        true
                     }
                 }
-                picture.takeIf { current }
+                if (kept) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                        synchronized(this@PageWallpaperCache) {
+                            if (generation == gen) version.intValue++
+                        }
+                    }
+                }
+                picture.takeIf { kept }
             } catch (_: Throwable) {
                 // OutOfMemoryError included: the pages keep their plain background; the next page shown tries again
-                synchronized(this@PageWallpaperCache) { if (pending?.first == key) pending = null }
                 null
             }
         }
-        pending = key to job
+        pending[key] = job
+        job.invokeOnCompletion {
+            synchronized(this@PageWallpaperCache) {
+                if (pending[key] === job) pending.remove(key)
+            }
+        }
         return job
+    }
+
+    private fun putLocked(key: String, picture: ImageBitmap) {
+        val bytes = picture.width * picture.height * 4
+        images.remove(key)?.let { totalBytes -= it.bytes }
+        images[key] = Entry(picture, bytes)
+        totalBytes += bytes
+        val iterator = images.entries.iterator()
+        while (iterator.hasNext() && images.size > 1 && (images.size > MAX_ENTRIES || totalBytes > MAX_BYTES)) {
+            val oldest = iterator.next()
+            totalBytes -= oldest.value.bytes
+            iterator.remove()
+        }
     }
 
     @Synchronized
     fun trim() {
-        image = null
-        pending = null
-        // the chat goes back to drawing its own until the shared picture is drawn again (off the main thread)
-        readyKey.value = null
+        generation++
+        pending.clear()
+        images.clear()
+        totalBytes = 0
+        // the pages go back to their plain background until the picture is drawn again (off the main thread)
+        version.intValue++
     }
 }
 
@@ -536,7 +570,7 @@ private fun sharedWallpaperKey(surface: SurfaceKind): String? {
     val key = if ((image == null && art == null) || area.width <= 0 || area.height <= 0) null
     else "${theme.id}|${theme.wallpaper}|$mode|${System.identityHashCode(image)}|$fade|${base.value}|${area.width}x${area.height}|${density.density}${framing.keyPart()}"
     androidx.compose.runtime.LaunchedEffect(key) {
-        if (key == null || PageWallpaperCache.image?.first == key) return@LaunchedEffect
+        if (key == null || PageWallpaperCache.imageFor(key) != null) return@LaunchedEffect
         try {
             PageWallpaperCache.request(key) { renderPageWallpaper(area, density, base, art, image, fade, framing) }.await()
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -553,11 +587,12 @@ private fun sharedWallpaperKey(surface: SurfaceKind): String? {
  * never takes the app down.
  */
 private fun Modifier.drawSharedWallpaper(paint: Color, alpha: Float, key: String?): Modifier = drawBehind {
-    val ready = PageWallpaperCache.readyKey.value
+    // reading the version subscribes this draw to new pictures and trims
+    PageWallpaperCache.version.intValue
     drawRect(paint)
-    if (key == null || ready != key) return@drawBehind
+    if (key == null) return@drawBehind
     try {
-        val img = PageWallpaperCache.image?.takeIf { it.first == key }?.second ?: return@drawBehind
+        val img = PageWallpaperCache.imageFor(key) ?: return@drawBehind
         // drawn at the window's size from the top left; only something bigger than the window scales it up
         val s = max(1f, max(size.width / img.width, size.height / img.height))
         drawImage(
