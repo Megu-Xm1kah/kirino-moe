@@ -21,7 +21,8 @@ object ThemeMcp {
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
         "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
         "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4, cornerDp 0 to 48, and ambient " +
-        "(none, stars, dust, sparkles or aurora). Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
+        "(none, stars, dust, sparkles or aurora); wallpaper controls wallpaperBlurDp 0 to 32, brightness 0 to 2 (1 unchanged), " +
+        "saturation 0 to 2 (1 unchanged) and dim 0 to 1. Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
         "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
         "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
         "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
@@ -57,7 +58,7 @@ object ThemeMcp {
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
     private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
-        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}; null clears the whole surface"
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, ambient}; null clears the whole surface"
     ).apply {
         put("properties", JSONObject().apply {
             put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
@@ -68,6 +69,10 @@ object ThemeMcp {
             put("vignette", prop("number", "0 to 1: extra darkening toward the edges; null clears it"))
             put("opacity", prop("number", "0 to 1: opacity of this surface's material; null keeps the theme's default"))
             put("blurDp", prop("number", "0 to 32: backdrop blur of this surface's material in dp; null keeps the theme's default"))
+            put("wallpaperBlurDp", prop("number", "0 to 32: blur of this surface's wallpaper in dp; null clears the override and inherits the theme's wallpaper"))
+            put("brightness", prop("number", "0 to 2: brightness of this surface's wallpaper (1 = unchanged); null clears the override and inherits the theme's wallpaper"))
+            put("saturation", prop("number", "0 to 2: saturation of this surface's wallpaper (1 = unchanged); null clears the override and inherits the theme's wallpaper"))
+            put("dim", prop("number", "0 to 1: darkening of this surface's wallpaper; null clears the override and inherits the theme's wallpaper"))
             put("borderDp", prop("number", "0 to 4: border width of this surface's material in dp; null keeps the theme's default"))
             put("cornerDp", prop("number", "0 to 48: corner radius of this surface's material in dp; null keeps the theme's default"))
             put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
@@ -75,7 +80,7 @@ object ThemeMcp {
     }
 
     private val appearanceProp = "appearance" to prop("object",
-        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}, " +
+        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, ambient}, " +
             "plus root fields uiFont, monoFont, density and bubbleStyle. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
             "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
@@ -262,6 +267,10 @@ object ThemeMcp {
                 "vignette" -> style = style.copy(vignette = boundedNumber(o, raw, "$label.vignette", SurfaceStyle.VIGNETTE_MIN, SurfaceStyle.VIGNETTE_MAX, style.vignette, problems))
                 "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
                 "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "wallpaperblurdp", "wallpaper_blur_dp" -> style = style.copy(wallpaperBlurDp = boundedNumber(o, raw, "$label.wallpaperBlurDp", SurfaceStyle.WALLPAPER_BLUR_DP_MIN, SurfaceStyle.WALLPAPER_BLUR_DP_MAX, style.wallpaperBlurDp, problems))
+                "brightness" -> style = style.copy(brightness = boundedNumber(o, raw, "$label.brightness", SurfaceStyle.BRIGHTNESS_MIN, SurfaceStyle.BRIGHTNESS_MAX, style.brightness, problems))
+                "saturation" -> style = style.copy(saturation = boundedNumber(o, raw, "$label.saturation", SurfaceStyle.SATURATION_MIN, SurfaceStyle.SATURATION_MAX, style.saturation, problems))
+                "dim" -> style = style.copy(dim = boundedNumber(o, raw, "$label.dim", SurfaceStyle.DIM_MIN, SurfaceStyle.DIM_MAX, style.dim, problems))
                 "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
                 "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
                 "ambient" -> {

@@ -8,7 +8,8 @@ import org.json.JSONObject
  * Every field is optional and null by default: null inherits what the app does today (the theme's shared wallpaper,
  * flat fade, no zoom or offsets, no extra vignette, no material changes, no ambient effect), so a theme with no
  * appearance looks exactly as before. Values are bounded: fade/opacity/vignette 0..1, zoom 1..4, offsetX/offsetY
- * -1..1, blurDp 0..32, borderDp 0..4, cornerDp 0..48; ambient is one of [SurfaceStyle.AMBIENTS].
+ * -1..1, blurDp 0..32, borderDp 0..4, cornerDp 0..48, wallpaperBlurDp 0..32, brightness 0..2, saturation 0..2,
+ * dim 0..1; ambient is one of [SurfaceStyle.AMBIENTS].
  */
 data class SurfaceStyle(
     /**
@@ -37,6 +38,14 @@ data class SurfaceStyle(
     val opacity: Float? = null,
     /** Backdrop blur of this surface's material in dp, 0..32. Null keeps the theme's default. */
     val blurDp: Float? = null,
+    /** Blur of this surface's wallpaper in dp, 0..32. Null clears it and inherits the theme's normal wallpaper. */
+    val wallpaperBlurDp: Float? = null,
+    /** Brightness of this surface's wallpaper, 0..2 (1 = unchanged). Null clears it and inherits the theme's normal wallpaper. */
+    val brightness: Float? = null,
+    /** Saturation of this surface's wallpaper, 0..2 (1 = unchanged). Null clears it and inherits the theme's normal wallpaper. */
+    val saturation: Float? = null,
+    /** Darkening of this surface's wallpaper, 0..1. Null clears it and inherits the theme's normal wallpaper. */
+    val dim: Float? = null,
     /** Border width of this surface's material in dp, 0..4. Null keeps the theme's default. */
     val borderDp: Float? = null,
     /** Corner radius of this surface's material in dp, 0..48. Null keeps the theme's default. */
@@ -50,7 +59,8 @@ data class SurfaceStyle(
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
         wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null &&
-            opacity == null && blurDp == null && borderDp == null && cornerDp == null && ambient == null
+            opacity == null && blurDp == null && wallpaperBlurDp == null && brightness == null && saturation == null &&
+            dim == null && borderDp == null && cornerDp == null && ambient == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -61,6 +71,10 @@ data class SurfaceStyle(
         vignette = vignette?.takeIf { it.isFinite() }?.coerceIn(VIGNETTE_MIN, VIGNETTE_MAX),
         opacity = opacity?.takeIf { it.isFinite() }?.coerceIn(OPACITY_MIN, OPACITY_MAX),
         blurDp = blurDp?.takeIf { it.isFinite() }?.coerceIn(BLUR_DP_MIN, BLUR_DP_MAX),
+        wallpaperBlurDp = wallpaperBlurDp?.takeIf { it.isFinite() }?.coerceIn(WALLPAPER_BLUR_DP_MIN, WALLPAPER_BLUR_DP_MAX),
+        brightness = brightness?.takeIf { it.isFinite() }?.coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX),
+        saturation = saturation?.takeIf { it.isFinite() }?.coerceIn(SATURATION_MIN, SATURATION_MAX),
+        dim = dim?.takeIf { it.isFinite() }?.coerceIn(DIM_MIN, DIM_MAX),
         borderDp = borderDp?.takeIf { it.isFinite() }?.coerceIn(BORDER_DP_MIN, BORDER_DP_MAX),
         cornerDp = cornerDp?.takeIf { it.isFinite() }?.coerceIn(CORNER_DP_MIN, CORNER_DP_MAX),
         ambient = ambient?.let { normalizeAmbient(it) }
@@ -76,6 +90,10 @@ data class SurfaceStyle(
         vignette?.let { put(KEY_VIGNETTE, it.toDouble()) }
         opacity?.let { put(KEY_OPACITY, it.toDouble()) }
         blurDp?.let { put(KEY_BLUR_DP, it.toDouble()) }
+        wallpaperBlurDp?.let { put(KEY_WALLPAPER_BLUR_DP, it.toDouble()) }
+        brightness?.let { put(KEY_BRIGHTNESS, it.toDouble()) }
+        saturation?.let { put(KEY_SATURATION, it.toDouble()) }
+        dim?.let { put(KEY_DIM, it.toDouble()) }
         borderDp?.let { put(KEY_BORDER_DP, it.toDouble()) }
         cornerDp?.let { put(KEY_CORNER_DP, it.toDouble()) }
         ambient?.let { put(KEY_AMBIENT, it) }
@@ -90,6 +108,10 @@ data class SurfaceStyle(
         const val KEY_VIGNETTE = "vignette"
         const val KEY_OPACITY = "opacity"
         const val KEY_BLUR_DP = "blurDp"
+        const val KEY_WALLPAPER_BLUR_DP = "wallpaperBlurDp"
+        const val KEY_BRIGHTNESS = "brightness"
+        const val KEY_SATURATION = "saturation"
+        const val KEY_DIM = "dim"
         const val KEY_BORDER_DP = "borderDp"
         const val KEY_CORNER_DP = "cornerDp"
         const val KEY_AMBIENT = "ambient"
@@ -113,6 +135,14 @@ data class SurfaceStyle(
         const val OPACITY_MAX = 1f
         const val BLUR_DP_MIN = 0f
         const val BLUR_DP_MAX = 32f
+        const val WALLPAPER_BLUR_DP_MIN = 0f
+        const val WALLPAPER_BLUR_DP_MAX = 32f
+        const val BRIGHTNESS_MIN = 0f
+        const val BRIGHTNESS_MAX = 2f
+        const val SATURATION_MIN = 0f
+        const val SATURATION_MAX = 2f
+        const val DIM_MIN = 0f
+        const val DIM_MAX = 1f
         const val BORDER_DP_MIN = 0f
         const val BORDER_DP_MAX = 4f
         const val CORNER_DP_MIN = 0f
@@ -121,6 +151,7 @@ data class SurfaceStyle(
         /** Older / alternative snake_case JSON key accepted when reading offsets. */
         private const val KEY_OFFSET_X_ALT = "offset_x"
         private const val KEY_OFFSET_Y_ALT = "offset_y"
+        private const val KEY_WALLPAPER_BLUR_DP_ALT = "wallpaper_blur_dp"
 
         /**
          * A wallpaper reference in its stored form: "none" (explicitly off), "art:<id>" for a drawn wallpaper,
@@ -156,6 +187,10 @@ data class SurfaceStyle(
                 vignette = number(o, KEY_VIGNETTE),
                 opacity = number(o, KEY_OPACITY),
                 blurDp = number(o, KEY_BLUR_DP),
+                wallpaperBlurDp = number(o, KEY_WALLPAPER_BLUR_DP) ?: number(o, KEY_WALLPAPER_BLUR_DP_ALT),
+                brightness = number(o, KEY_BRIGHTNESS),
+                saturation = number(o, KEY_SATURATION),
+                dim = number(o, KEY_DIM),
                 borderDp = number(o, KEY_BORDER_DP),
                 cornerDp = number(o, KEY_CORNER_DP),
                 ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null
