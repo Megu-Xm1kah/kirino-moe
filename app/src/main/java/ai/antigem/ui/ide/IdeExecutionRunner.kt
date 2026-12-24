@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import ai.antigem.data.local.LocalPtySession
 import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeTerminal
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -59,6 +61,8 @@ fun IdeExecutionRunnerSheet(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalBg = LocalWindowColors.current.terminalBg
 
     var sessionKey by remember { mutableStateOf(request.id) }
     var terminalTextSize by remember { mutableIntStateOf((13 * density.density).toInt().coerceIn(16, 60)) }
@@ -289,7 +293,7 @@ fun IdeExecutionRunnerSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(ai.antigem.theme.AppColors.terminalBg)
+                    .background(terminalBg)
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 key(sessionKey) {
@@ -297,6 +301,7 @@ fun IdeExecutionRunnerSheet(
                         factory = { ctx ->
                             TerminalView(ctx, null).apply {
                                 setTextSize(terminalTextSize)
+                                setScopedPalette(scopedPalette)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
                                 addReadOutputA11yAction { a11yTranscript = it }
@@ -390,6 +395,7 @@ fun IdeExecutionRunnerSheet(
                         update = { tv ->
                             currentTerminalView = tv
                             tv.setTextSize(terminalTextSize)
+                            tv.setScopedPalette(scopedPalette)
                             tv.setTerminalInputListener(object : TerminalView.TerminalInputListener {
                                 override fun onTerminalInput(text: String) {
                                     ptySession.write(text)

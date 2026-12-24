@@ -45,6 +45,7 @@ fun LocalServerOutputDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scopedPalette = ThemeTerminal.rememberScopedPalette()
     val status by LocalServerManager.status.collectAsState()
     val serverSession by LocalServerManager.serverSession.collectAsState()
     val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
@@ -86,7 +87,7 @@ fun LocalServerOutputDialog(
 
     val dialogBg = ai.antigem.theme.AppColors.editorBg
     val dialogBorder = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder)
-    val consoleBg = ai.antigem.theme.AppColors.terminalBg
+    val consoleBg = LocalWindowColors.current.terminalBg
     val textPrimary = ai.antigem.theme.AppColors.editorText
 
     Dialog(
@@ -258,6 +259,7 @@ fun LocalServerOutputDialog(
                             factory = { ctx ->
                                 TerminalView(ctx, null).apply {
                                     setTextSize(terminalTextSize)
+                                    setScopedPalette(scopedPalette)
                                     isFocusable = false
                                     isFocusableInTouchMode = false
                                     addReadOutputA11yAction { a11yTranscript = it }
@@ -316,6 +318,7 @@ fun LocalServerOutputDialog(
                             update = { tv ->
                                 currentTerminalView = tv
                                 tv.setTextSize(terminalTextSize)
+                                tv.setScopedPalette(scopedPalette)
                                 tv.setTerminalSizeListener { cols, rows, widthPx, heightPx ->
                                     currentSession.updateSize(cols, rows, widthPx, heightPx)
                                 }

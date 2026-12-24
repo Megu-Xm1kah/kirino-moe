@@ -139,6 +139,9 @@ fun LocalTerminalContent(
     onOpenSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
+    val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val resolvedBackgroundColor = if (scopedPalette != null) windowColors.terminalBg else backgroundColor
 
     val sessions by LocalTerminalManager.sessions.collectAsState()
     val activeSessionId by LocalTerminalManager.activeSessionId.collectAsState()
@@ -199,7 +202,7 @@ fun LocalTerminalContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(backgroundColor),
+                .background(resolvedBackgroundColor),
             contentAlignment = Alignment.Center
         ) {
             if (showLoading) Column(
@@ -522,7 +525,7 @@ fun LocalTerminalContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(backgroundColor)
+            .background(resolvedBackgroundColor)
             .navigationBarsPadding()
             // Final keyboard height at animation start: one resize instead of a per-frame terminal reflow
             .windowInsetsPadding(WindowInsets.imeAnimationTarget)
@@ -530,14 +533,14 @@ fun LocalTerminalContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(backgroundColor)
+                .background(resolvedBackgroundColor)
         ) {
             if (customSession != null && showSessionHeader) {
                 val isSessExited by activeSession.isExited.collectAsState()
                 val activeTitle by activeSession.title.collectAsState()
                 val currentOnDragDelta by rememberUpdatedState(onDragDelta)
                 Surface(
-                    color = backgroundColor,
+                    color = resolvedBackgroundColor,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                     modifier = Modifier
@@ -659,8 +662,8 @@ fun LocalTerminalContent(
                     // the theme's wallpaper (or the user's picture) behind the terminal's text, more faded than in the
                     // chat; a run's terminal keeps its plain background and still gets the terminal's ambient effect
                     .then(
-                        if (customSession == null) Modifier.terminalWallpaper(backgroundColor)
-                        else Modifier.background(backgroundColor).surfaceAmbient(SurfaceKind.TERMINAL, backgroundColor)
+                        if (customSession == null) Modifier.terminalWallpaper(resolvedBackgroundColor)
+                        else Modifier.background(resolvedBackgroundColor).surfaceAmbient(SurfaceKind.TERMINAL, resolvedBackgroundColor)
                     )
                     .padding(horizontal = 4.dp)
             ) {
@@ -670,6 +673,7 @@ fun LocalTerminalContent(
                             TerminalView(ctx, null).apply {
                                 setTopPadding(if (customSession != null) 0 else statusBarHeightPx)
                                 setTextSize(terminalTextSize)
+                                setScopedPalette(scopedPalette)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
                                 addReadOutputA11yAction { a11yTranscript = it }
@@ -858,6 +862,7 @@ fun LocalTerminalContent(
                         update = { tv ->
                             tv.setTopPadding(if (customSession != null) 0 else statusBarHeightPx)
                             tv.setTextSize(terminalTextSize)
+                            tv.setScopedPalette(scopedPalette)
                             if (tv.currentSession != activeSession.terminalSession) {
                                 tv.attachSession(activeSession.terminalSession)
                                 activeSession.terminalSession.emulator?.setCursorStyle()
@@ -970,9 +975,9 @@ fun LocalTerminalContent(
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            0.0f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0.85f),
-                            0.7f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0.53f),
-                            1.0f to ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0f)
+                            0.0f to resolvedBackgroundColor.copy(alpha = 0.85f),
+                            0.7f to resolvedBackgroundColor.copy(alpha = 0.53f),
+                            1.0f to resolvedBackgroundColor.copy(alpha = 0f)
                         )
                     )
             )

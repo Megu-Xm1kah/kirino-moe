@@ -57,6 +57,17 @@ public final class TerminalRenderer {
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, float subRowOffset,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2,
                              int topPadding, float scrollPixelY) {
+        render(mEmulator, canvas, topRow, subRowOffset, selectionY1, selectionY2, selectionX1, selectionX2,
+            topPadding, scrollPixelY, null);
+    }
+
+    /**
+     * Render the terminal using an optional per-view draw palette. The palette is only read: the emulator's own
+     * colors and the static default scheme are never written.
+     */
+    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, float subRowOffset,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2,
+                             int topPadding, float scrollPixelY, int[] drawPalette) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
         final int minTranscriptRow = -mEmulator.getScreen().getActiveTranscriptRows();
         final int lineSpacing = mFontLineSpacing;
@@ -75,7 +86,8 @@ public final class TerminalRenderer {
         final int cursorRow = mEmulator.getCursorRow();
         final boolean cursorVisible = mEmulator.shouldCursorBeVisible();
         final TerminalBuffer screen = mEmulator.getScreen();
-        final int[] palette = mEmulator.mColors.mCurrentColors;
+        final int[] palette = (drawPalette != null && drawPalette.length >= TextStyle.NUM_INDEXED_COLORS)
+            ? drawPalette : mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();
 
         if (reverseVideo)
@@ -128,7 +140,7 @@ public final class TerminalRenderer {
                     } else {
                         final int columnWidthSinceLastRun = column - lastRunStartColumn;
                         final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-                        int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
+                        int cursorColor = lastRunInsideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
                         boolean invertCursorTextColor = false;
                         if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
                             invertCursorTextColor = true;
@@ -157,7 +169,7 @@ public final class TerminalRenderer {
 
             final int columnWidthSinceLastRun = columns - lastRunStartColumn;
             final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-            int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
+            int cursorColor = lastRunInsideCursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
             boolean invertCursorTextColor = false;
             if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
                 invertCursorTextColor = true;
