@@ -127,6 +127,8 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var loaded by remember { mutableStateOf<CompanionProfile?>(null) }
     var persona by remember { mutableStateOf("") }
+    var harness by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
     var disabled by remember { mutableStateOf<Set<CompanionMemoryCategory>>(emptySet()) }
     var loadError by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
@@ -141,6 +143,8 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
             val profile = store.readProfile(CompanionProfiles.DEFAULT_ID)
             loaded = profile
             persona = profile?.persona.orEmpty()
+            harness = profile?.config?.harness.orEmpty()
+            model = profile?.config?.model.orEmpty()
             disabled = profile?.config?.disabledMemoryCategories ?: emptySet()
         } catch (e: CancellationException) {
             throw e
@@ -158,9 +162,12 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     }
 
     // True while the draft differs from the last loaded/saved baseline (or the profile does not exist yet).
-    val hasUnsavedChanges = loaded == null ||
-        persona != loaded.persona ||
-        disabled != loaded.config.disabledMemoryCategories
+    val baseline = loaded
+    val hasUnsavedChanges = baseline == null ||
+        persona != baseline.persona ||
+        harness != baseline.config.harness ||
+        model != baseline.config.model ||
+        disabled != baseline.config.disabledMemoryCategories
 
     fun save() {
         if (saving || loading || loadError || saveConflict) return
@@ -176,6 +183,8 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                     id = CompanionProfiles.DEFAULT_ID,
                     persona = persona,
                     config = (expected?.config ?: CompanionConfig()).copy(
+                        harness = harness,
+                        model = model,
                         disabledMemoryCategories = disabled
                     )
                 )
@@ -275,6 +284,23 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                                 )
                             }
                         }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+
+                        CompanionBrainPicker(
+                            harness = harness,
+                            model = model,
+                            onHarnessChange = {
+                                harness = it
+                                savedNotice = false
+                                saveError = false
+                            },
+                            onModelChange = {
+                                model = it
+                                savedNotice = false
+                                saveError = false
+                            }
+                        )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 
