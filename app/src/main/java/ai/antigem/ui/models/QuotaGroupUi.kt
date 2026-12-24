@@ -54,26 +54,35 @@ import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaPillWindow
 import ai.antigem.domain.model.QuotaWindowUi
 import ai.antigem.domain.model.quotaPercentText
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 import ai.antigem.ui.agents.SegmentedSelector
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
 
-/** Green / amber / red by the share left. */
-fun quotaLeftColor(remaining: Float): Color = when {
-    remaining > 0.5f -> QuotaGreen
-    remaining > 0.2f -> QuotaAmber
-    else -> QuotaRed
+/** Green / amber / red by the share left, using explicit colors for a window-scoped caller. */
+fun quotaLeftColor(remaining: Float, success: Color, warning: Color, danger: Color): Color = when {
+    remaining > 0.5f -> success
+    remaining > 0.2f -> warning
+    else -> danger
 }
+
+/** Green / amber / red by the share left, from [colors] (a window snapshot). */
+fun quotaLeftColor(remaining: Float, colors: ThemeColors): Color =
+    quotaLeftColor(remaining, colors.success, colors.warning, colors.danger)
+
+/** Green / amber / red by the share left, from the app's global colors (existing API). */
+fun quotaLeftColor(remaining: Float): Color =
+    quotaLeftColor(remaining, AppColors.success, AppColors.warning, AppColors.danger)
 
 /** "5h ▬▬▬▭ 85% · 2h 4m": a limit's share left as a small meter. */
 @Composable
 fun QuotaMeter(window: QuotaWindowUi, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val pctText = quotaPercentText(window.remaining, window.oneDecimal)
-    val color = quotaLeftColor(window.remaining)
+    val color = quotaLeftColor(window.remaining, windowColors)
     val fill by animateFloatAsState(window.remaining.coerceIn(0f, 1f), label = "quota_meter")
     val time = formatCleanCountdown(window.resetIso, window.countdown)
     val muted = MaterialTheme.colorScheme.onSurface

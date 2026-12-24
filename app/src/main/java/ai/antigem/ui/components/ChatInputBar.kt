@@ -1404,12 +1404,9 @@ fun ChatInputBar(
                                     if (pctText != null) {
                                         Spacer(modifier = Modifier.width(4.dp))
                                         // same colour as the model picker's meter for % limits, green for USD balance
-                                        val badgeColor = when {
-                                            left == null -> windowColors.success
-                                            left > 0.5f -> windowColors.success
-                                            left > 0.2f -> windowColors.warning
-                                            else -> windowColors.danger
-                                        }
+                                        val badgeColor = if (left != null) {
+                                            ai.antigem.ui.models.quotaLeftColor(left, windowColors)
+                                        } else windowColors.success
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
