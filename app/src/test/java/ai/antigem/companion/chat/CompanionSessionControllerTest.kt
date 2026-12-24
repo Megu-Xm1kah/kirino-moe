@@ -139,6 +139,7 @@ class CompanionSessionControllerTest {
         id: String,
         persona: Boolean = true,
         approvals: Boolean = true,
+        profileGuard: CompanionProfileGuard? = null,
         isIdAdoption: (String, String) -> Boolean = { _, _ -> false }
     ): Fixture {
         val backend = FakeBackend(id)
@@ -154,6 +155,7 @@ class CompanionSessionControllerTest {
             scope = scope,
             personaConfigured = personaFlow,
             approvalHandlerAvailable = approvalFlow,
+            profileGuard = profileGuard,
             isIdAdoption = isIdAdoption,
             onConversationIdChanged = { oldId, newId -> changed += oldId to newId }
         )
@@ -417,6 +419,80 @@ class CompanionSessionControllerTest {
             assertFalse(fx.controller.active.value)
             assertFalse(fx.controller.canSend.value)
             assertFalse(fx.controller.send("after close"))
+            assertTrue(fx.backend.sent.isEmpty())
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun profileRevisionChangeGatesSendSynchronouslyBeforeObserverRuns() = runTest {
+        val revision = MutableStateFlow(1L)
+        val guard = CompanionProfileGuard(expectedRevision = 1L, revision = revision)
+        val fx = fixture("chat-A", profileGuard = guard)
+        try {
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            assertTrue(fx.controller.canSend.value)
+            assertFalse(fx.controller.requiresReopen.value)
+
+            revision.value = 2L
+            // No scheduler advance: the synchronous gate itself must fail closed and tear down.
+            assertFalse(fx.controller.send("must not send"))
+            assertTrue(fx.backend.sent.isEmpty())
+            assertTrue(fx.controller.requiresReopen.value)
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.canSend.value)
+            assertNotNull(fx.controller.problem.value)
+            assertTrue(fx.backend.stopCalls >= 1)
+            assertTrue(fx.backend.detachCalls >= 1)
+            assertFalse(fx.controller.send("still blocked"))
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun profileRevisionChangeTearsDownActiveSessionFromObserver() = runTest {
+        val revision = MutableStateFlow(1L)
+        val guard = CompanionProfileGuard(expectedRevision = 1L, revision = revision)
+        val fx = fixture("chat-A", profileGuard = guard)
+        try {
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            assertTrue(fx.controller.canSend.value)
+
+            revision.value = 2L
+            advanceUntilIdle()
+
+            assertTrue(fx.controller.requiresReopen.value)
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.canSend.value)
+            assertNotNull(fx.controller.problem.value)
+            assertTrue(fx.backend.sent.isEmpty())
+            assertTrue(fx.backend.stopCalls >= 1)
+            assertTrue(fx.backend.detachCalls >= 1)
+            assertFalse(fx.controller.send("must not send after teardown"))
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun staleProfileGuardPreventsRestart() = runTest {
+        val revision = MutableStateFlow(1L)
+        val guard = CompanionProfileGuard(expectedRevision = 1L, revision = revision)
+        val fx = fixture("chat-A", profileGuard = guard)
+        try {
+            advanceUntilIdle()
+            fx.lifecycle.stop()
+            revision.value = 2L
+            fx.lifecycle.start()
+            advanceUntilIdle()
+
+            assertFalse(fx.controller.active.value)
+            assertTrue(fx.controller.requiresReopen.value)
+            assertEquals(1, fx.backend.startCalls)
             assertTrue(fx.backend.sent.isEmpty())
         } finally {
             fx.close()
