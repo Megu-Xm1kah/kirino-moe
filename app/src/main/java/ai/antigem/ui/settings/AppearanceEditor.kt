@@ -3,6 +3,7 @@ package ai.antigem.ui.settings
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -629,6 +634,96 @@ internal fun AppearanceEditorDialog(
                                     )
                                 }
                             }
+
+                            // Border style is surface-specific first (chat/sidebar); component overrides can layer on top later.
+                            EditorCard {
+                                EditorSectionHeader(
+                                    L.settings.themeAppearance.borderStyleTitle,
+                                    L.settings.themeAppearance.borderStyleHint
+                                )
+                                if (style.borderDp == 0f) {
+                                    Text(
+                                        L.settings.themeAppearance.borderWidthZeroHint,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                                    )
+                                }
+                                SearchableSetting(
+                                    SettingsSection.THEMES,
+                                    L.settings.themeAppearance.borderMode,
+                                    hint = L.settings.themeAppearance.borderModeHint,
+                                    keywords = "border mode style adaptive separator outline inner glow gradient none"
+                                ) {
+                                    Column {
+                                        Text(
+                                            L.settings.themeAppearance.borderMode,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            SurfaceStyle.BORDER_MODES.forEach { mode ->
+                                                val selected = style.borderMode == mode ||
+                                                    (mode == SurfaceStyle.BORDER_MODE_ADAPTIVE && style.borderMode == null)
+                                                AppearanceChoice(borderModeLabel(mode), selected) {
+                                                    updateStyle {
+                                                        it.copy(
+                                                            borderMode = if (mode == SurfaceStyle.BORDER_MODE_ADAPTIVE) null else mode
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                SearchableSetting(
+                                    SettingsSection.THEMES,
+                                    L.settings.themeAppearance.borderColor,
+                                    hint = L.settings.themeAppearance.borderColorHint,
+                                    keywords = "border color hex palette swatch"
+                                ) {
+                                    BorderColorControl(
+                                        label = L.settings.themeAppearance.borderColor,
+                                        value = style.borderColor,
+                                        onChange = { color -> updateStyle { it.copy(borderColor = color) } }
+                                    )
+                                }
+                                SearchableSetting(
+                                    SettingsSection.THEMES,
+                                    L.settings.themeAppearance.borderEndColor,
+                                    hint = L.settings.themeAppearance.borderEndColorHint,
+                                    keywords = "border end color gradient hex palette swatch"
+                                ) {
+                                    BorderColorControl(
+                                        label = L.settings.themeAppearance.borderEndColor,
+                                        value = style.borderEndColor,
+                                        onChange = { color -> updateStyle { it.copy(borderEndColor = color) } }
+                                    )
+                                }
+                                SearchableSetting(
+                                    SettingsSection.THEMES,
+                                    L.settings.themeAppearance.borderOpacity,
+                                    hint = L.settings.themeAppearance.borderOpacityHint,
+                                    keywords = "border opacity alpha percent"
+                                ) {
+                                    AppearanceSlider(
+                                        title = L.settings.themeAppearance.borderOpacity,
+                                        value = style.borderOpacity,
+                                        inheritedValue = 1f,
+                                        range = SurfaceStyle.BORDER_OPACITY_MIN..SurfaceStyle.BORDER_OPACITY_MAX,
+                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
+                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+                                        onChange = { value -> updateStyle("slider:${surface.name}:borderOpacity") { it.copy(borderOpacity = value) } },
+                                        onClear = { updateStyle { it.copy(borderOpacity = null) } },
+                                        onChangeFinished = { history.endCoalescing() }
+                                    )
+                                }
+                            }
                         }
 
                         EditorCard {
@@ -781,6 +876,111 @@ private fun EditorSectionHeader(title: String, hint: String) {
             fontSize = 11.5.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
         )
+    }
+}
+
+internal val AppearanceBorderPalette = listOf(
+    "#FFFFFF", "#000000", "#FF4FD8", "#8B5CF6", "#00ACC1", "#22C55E", "#F59E0B", "#EF4444"
+)
+
+private fun borderModeLabel(mode: String): String = when (mode) {
+    SurfaceStyle.BORDER_MODE_NONE -> L.settings.themeAppearance.borderModeNone
+    SurfaceStyle.BORDER_MODE_SEPARATOR -> L.settings.themeAppearance.borderModeSeparator
+    SurfaceStyle.BORDER_MODE_OUTLINE -> L.settings.themeAppearance.borderModeOutline
+    SurfaceStyle.BORDER_MODE_INNER_GLOW -> L.settings.themeAppearance.borderModeInnerGlow
+    SurfaceStyle.BORDER_MODE_GRADIENT -> L.settings.themeAppearance.borderModeGradient
+    SurfaceStyle.BORDER_MODE_ADAPTIVE -> L.settings.themeAppearance.borderModeAdaptive
+    else -> mode
+}
+
+private fun borderSwatchColor(hex: String): Color {
+    val rgb = hex.removePrefix("#").toLongOrNull(16) ?: 0L
+    return Color((0xFF000000L or (rgb and 0xFFFFFFL)).toInt())
+}
+
+@Composable
+private fun BorderColorControl(
+    label: String,
+    value: String?,
+    onChange: (String?) -> Unit
+) {
+    val windowColors = LocalWindowColors.current
+    var text by remember(value) { mutableStateOf(value.orEmpty()) }
+    val trimmed = text.trim()
+    val normalized = SurfaceStyle.normalizeBorderColor(trimmed)
+    val invalid = trimmed.isNotEmpty() && normalized == null
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { raw ->
+                val next = raw.take(7)
+                text = next
+                if (next.isBlank()) {
+                    onChange(null)
+                } else {
+                    SurfaceStyle.normalizeBorderColor(next)?.let { onChange(it) }
+                }
+            },
+            label = { Text(label) },
+            placeholder = { Text(L.settings.themeAppearance.inherited) },
+            singleLine = true,
+            isError = invalid,
+            supportingText = if (invalid) {
+                { Text(L.settings.themeAppearance.borderColorInvalid) }
+            } else null,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                L.settings.themeAppearance.borderPalette,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+            Spacer(Modifier.width(8.dp))
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppearanceBorderPalette.forEach { hex ->
+                    val selected = value == hex
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(borderSwatchColor(hex))
+                            .border(
+                                if (selected) 2.dp else 1.dp,
+                                if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                CircleShape
+                            )
+                            .semantics { contentDescription = hex }
+                            .clickable {
+                                text = hex
+                                onChange(hex)
+                            }
+                    )
+                }
+            }
+        }
+        if (value != null) {
+            Text(
+                L.settings.themeAppearance.clearOverride,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = windowColors.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        text = ""
+                        onChange(null)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
     }
 }
 

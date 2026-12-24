@@ -9,7 +9,8 @@ import org.json.JSONObject
  * flat fade, no zoom or offsets, no extra vignette, no material changes, no ambient effect), so a theme with no
  * appearance looks exactly as before. Values are bounded: fade/opacity/vignette 0..1, zoom 1..4, offsetX/offsetY
  * -1..1, blurDp 0..32, borderDp 0..4, cornerDp 0..48, wallpaperBlurDp 0..32, brightness 0..2, saturation 0..2,
- * dim 0..1; ambient is one of [SurfaceStyle.AMBIENTS].
+ * dim 0..1, borderOpacity 0..1; borderMode is one of [SurfaceStyle.BORDER_MODES] (null means adaptive) and
+ * borderColor/borderEndColor are #RRGGBB; ambient is one of [SurfaceStyle.AMBIENTS].
  */
 data class SurfaceStyle(
     /**
@@ -51,6 +52,17 @@ data class SurfaceStyle(
     /** Corner radius of this surface's material in dp, 0..48. Null keeps the theme's default. */
     val cornerDp: Float? = null,
     /**
+     * Border style: one of [BORDER_MODES] ("none" explicitly turns it off; "adaptive" follows the surface). Null
+     * clears the override and inherits the theme's default, which is adaptive.
+     */
+    val borderMode: String? = null,
+    /** Border color as #RRGGBB. Null clears the override and inherits the theme's color. */
+    val borderColor: String? = null,
+    /** End color of a gradient border as #RRGGBB. Null clears the override and inherits the theme's color. */
+    val borderEndColor: String? = null,
+    /** Opacity of the border, 0..1. Null clears the override and inherits the theme's default. */
+    val borderOpacity: Float? = null,
+    /**
      * Ambient background effect: one of [AMBIENTS] ("none" explicitly turns it off; the renderer handles it). Null
      * clears the override and inherits the theme's default.
      */
@@ -60,7 +72,8 @@ data class SurfaceStyle(
     fun isEmpty(): Boolean =
         wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null &&
             opacity == null && blurDp == null && wallpaperBlurDp == null && brightness == null && saturation == null &&
-            dim == null && borderDp == null && cornerDp == null && ambient == null
+            dim == null && borderDp == null && cornerDp == null && borderMode == null && borderColor == null &&
+            borderEndColor == null && borderOpacity == null && ambient == null
 
     /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
@@ -77,6 +90,10 @@ data class SurfaceStyle(
         dim = dim?.takeIf { it.isFinite() }?.coerceIn(DIM_MIN, DIM_MAX),
         borderDp = borderDp?.takeIf { it.isFinite() }?.coerceIn(BORDER_DP_MIN, BORDER_DP_MAX),
         cornerDp = cornerDp?.takeIf { it.isFinite() }?.coerceIn(CORNER_DP_MIN, CORNER_DP_MAX),
+        borderMode = borderMode?.let { normalizeBorderMode(it) },
+        borderColor = borderColor?.let { normalizeBorderColor(it) },
+        borderEndColor = borderEndColor?.let { normalizeBorderColor(it) },
+        borderOpacity = borderOpacity?.takeIf { it.isFinite() }?.coerceIn(BORDER_OPACITY_MIN, BORDER_OPACITY_MAX),
         ambient = ambient?.let { normalizeAmbient(it) }
     )
 
@@ -96,6 +113,10 @@ data class SurfaceStyle(
         dim?.let { put(KEY_DIM, it.toDouble()) }
         borderDp?.let { put(KEY_BORDER_DP, it.toDouble()) }
         cornerDp?.let { put(KEY_CORNER_DP, it.toDouble()) }
+        borderMode?.let { put(KEY_BORDER_MODE, it) }
+        borderColor?.let { put(KEY_BORDER_COLOR, it) }
+        borderEndColor?.let { put(KEY_BORDER_END_COLOR, it) }
+        borderOpacity?.let { put(KEY_BORDER_OPACITY, it.toDouble()) }
         ambient?.let { put(KEY_AMBIENT, it) }
     }
 
@@ -114,6 +135,10 @@ data class SurfaceStyle(
         const val KEY_DIM = "dim"
         const val KEY_BORDER_DP = "borderDp"
         const val KEY_CORNER_DP = "cornerDp"
+        const val KEY_BORDER_MODE = "borderMode"
+        const val KEY_BORDER_COLOR = "borderColor"
+        const val KEY_BORDER_END_COLOR = "borderEndColor"
+        const val KEY_BORDER_OPACITY = "borderOpacity"
         const val KEY_AMBIENT = "ambient"
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
@@ -147,6 +172,24 @@ data class SurfaceStyle(
         const val BORDER_DP_MAX = 4f
         const val CORNER_DP_MIN = 0f
         const val CORNER_DP_MAX = 48f
+        const val BORDER_OPACITY_MIN = 0f
+        const val BORDER_OPACITY_MAX = 1f
+
+        /** Explicit border style tokens. Null mode means [BORDER_MODE_ADAPTIVE]. */
+        const val BORDER_MODE_NONE = "none"
+        const val BORDER_MODE_SEPARATOR = "separator"
+        const val BORDER_MODE_OUTLINE = "outline"
+        const val BORDER_MODE_INNER_GLOW = "inner_glow"
+        const val BORDER_MODE_GRADIENT = "gradient"
+        const val BORDER_MODE_ADAPTIVE = "adaptive"
+        val BORDER_MODES = listOf(
+            BORDER_MODE_NONE,
+            BORDER_MODE_SEPARATOR,
+            BORDER_MODE_OUTLINE,
+            BORDER_MODE_INNER_GLOW,
+            BORDER_MODE_GRADIENT,
+            BORDER_MODE_ADAPTIVE
+        )
 
         /** Older / alternative snake_case JSON key accepted when reading offsets. */
         private const val KEY_OFFSET_X_ALT = "offset_x"
@@ -175,6 +218,24 @@ data class SurfaceStyle(
             return v.takeIf { it in AMBIENTS }
         }
 
+        /**
+         * A border mode in its stored form: one of [BORDER_MODES] (lowercase), or null when it is not one of those.
+         * A null [SurfaceStyle.borderMode] means adaptive.
+         */
+        fun normalizeBorderMode(value: String?): String? {
+            val v = value?.trim()?.lowercase().orEmpty()
+            return v.takeIf { it in BORDER_MODES }
+        }
+
+        /** A border color in its stored form: #RRGGBB (uppercase), or null when it is not a valid color. */
+        fun normalizeBorderColor(value: String?): String? {
+            val v = value?.trim().orEmpty()
+            if (!BORDER_COLOR_PATTERN.matches(v)) return null
+            return v.uppercase()
+        }
+
+        private val BORDER_COLOR_PATTERN = Regex("^#[0-9A-Fa-f]{6}$")
+
         /** Reads a style from JSON, clamped to bounds; null when it has no field set. */
         fun fromJson(o: JSONObject?): SurfaceStyle? {
             if (o == null) return null
@@ -193,6 +254,10 @@ data class SurfaceStyle(
                 dim = number(o, KEY_DIM),
                 borderDp = number(o, KEY_BORDER_DP),
                 cornerDp = number(o, KEY_CORNER_DP),
+                borderMode = if (o.has(KEY_BORDER_MODE) && !o.isNull(KEY_BORDER_MODE)) normalizeBorderMode(o.optString(KEY_BORDER_MODE)) else null,
+                borderColor = if (o.has(KEY_BORDER_COLOR) && !o.isNull(KEY_BORDER_COLOR)) normalizeBorderColor(o.optString(KEY_BORDER_COLOR)) else null,
+                borderEndColor = if (o.has(KEY_BORDER_END_COLOR) && !o.isNull(KEY_BORDER_END_COLOR)) normalizeBorderColor(o.optString(KEY_BORDER_END_COLOR)) else null,
+                borderOpacity = number(o, KEY_BORDER_OPACITY),
                 ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null
             ).bounded()
             return style.takeUnless { it.isEmpty() }

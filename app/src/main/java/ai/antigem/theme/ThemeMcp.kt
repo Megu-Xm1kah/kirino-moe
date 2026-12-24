@@ -20,8 +20,9 @@ object ThemeMcp {
         "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture. " +
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
         "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
-        "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4, cornerDp 0 to 48, and ambient " +
-        "(none, stars, dust, sparkles or aurora); wallpaper controls wallpaperBlurDp 0 to 32, brightness 0 to 2 (1 unchanged), " +
+        "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4 (0 disables the border), cornerDp 0 to 48, and ambient " +
+        "(none, stars, dust, sparkles or aurora); border style takes borderMode (none, separator, outline, inner_glow, gradient or adaptive; null means adaptive), " +
+        "borderColor and borderEndColor (#RRGGBB) and borderOpacity 0 to 1; wallpaper controls wallpaperBlurDp 0 to 32, brightness 0 to 2 (1 unchanged), " +
         "saturation 0 to 2 (1 unchanged) and dim 0 to 1. Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
         "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
         "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
@@ -58,7 +59,7 @@ object ThemeMcp {
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
     private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
-        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, ambient}; null clears the whole surface"
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, ambient}; null clears the whole surface"
     ).apply {
         put("properties", JSONObject().apply {
             put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
@@ -73,14 +74,18 @@ object ThemeMcp {
             put("brightness", prop("number", "0 to 2: brightness of this surface's wallpaper (1 = unchanged); null clears the override and inherits the theme's wallpaper"))
             put("saturation", prop("number", "0 to 2: saturation of this surface's wallpaper (1 = unchanged); null clears the override and inherits the theme's wallpaper"))
             put("dim", prop("number", "0 to 1: darkening of this surface's wallpaper; null clears the override and inherits the theme's wallpaper"))
-            put("borderDp", prop("number", "0 to 4: border width of this surface's material in dp; null keeps the theme's default"))
+            put("borderDp", prop("number", "0 to 4: border width of this surface's material in dp (0 disables the border); null keeps the theme's default"))
             put("cornerDp", prop("number", "0 to 48: corner radius of this surface's material in dp; null keeps the theme's default"))
+            put("borderMode", prop("string", "Border style: \"none\" disables it, \"adaptive\" follows the surface; null clears the override and inherits the theme's default (adaptive); omitted on update keeps the previous choice", SurfaceStyle.BORDER_MODES))
+            put("borderColor", prop("string", "Border color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
+            put("borderEndColor", prop("string", "Gradient border end color as #RRGGBB; null clears the override and inherits the theme's color; omitted on update keeps the previous choice"))
+            put("borderOpacity", prop("number", "0 to 1: border opacity; null clears the override and inherits the theme's default; omitted on update keeps the previous choice"))
             put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
         })
     }
 
     private val appearanceProp = "appearance" to prop("object",
-        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, ambient}, " +
+        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, wallpaperBlurDp, brightness, saturation, dim, borderDp, cornerDp, borderMode, borderColor, borderEndColor, borderOpacity, ambient}, " +
             "plus root fields uiFont, monoFont, density and bubbleStyle. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
             "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
@@ -273,6 +278,38 @@ object ThemeMcp {
                 "dim" -> style = style.copy(dim = boundedNumber(o, raw, "$label.dim", SurfaceStyle.DIM_MIN, SurfaceStyle.DIM_MAX, style.dim, problems))
                 "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
                 "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
+                "bordermode", "border_mode" -> {
+                    if (o.isNull(raw)) {
+                        // JSON null clears the override so the surface inherits the theme's adaptive border again
+                        style = style.copy(borderMode = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeBorderMode(given)
+                        if (normalized != null) style = style.copy(borderMode = normalized)
+                        else problems += "$label.borderMode \"$given\" is not one of ${SurfaceStyle.BORDER_MODES.joinToString(", ")}"
+                    }
+                }
+                "bordercolor", "border_color" -> {
+                    if (o.isNull(raw)) {
+                        style = style.copy(borderColor = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeBorderColor(given)
+                        if (normalized != null) style = style.copy(borderColor = normalized)
+                        else problems += "$label.borderColor \"$given\" must be a #RRGGBB color"
+                    }
+                }
+                "borderendcolor", "border_end_color" -> {
+                    if (o.isNull(raw)) {
+                        style = style.copy(borderEndColor = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeBorderColor(given)
+                        if (normalized != null) style = style.copy(borderEndColor = normalized)
+                        else problems += "$label.borderEndColor \"$given\" must be a #RRGGBB color"
+                    }
+                }
+                "borderopacity", "border_opacity" -> style = style.copy(borderOpacity = boundedNumber(o, raw, "$label.borderOpacity", SurfaceStyle.BORDER_OPACITY_MIN, SurfaceStyle.BORDER_OPACITY_MAX, style.borderOpacity, problems))
                 "ambient" -> {
                     if (o.isNull(raw)) {
                         // JSON null clears the override so the surface inherits the theme's ambient default again
