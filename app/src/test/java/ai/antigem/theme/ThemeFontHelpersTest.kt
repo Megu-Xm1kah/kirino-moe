@@ -87,4 +87,17 @@ class ThemeFontHelpersTest {
         assertTrue(isLocalFontProtected("draft_font", themes, setOf("draft_font")))
         assertFalse(isLocalFontProtected("unused_font", themes, setOf("font:other_font")))
     }
+
+    @Test
+    fun chatFontOnlySavedThemeBlocksDeletion() {
+        val chatOnly = AppTheme(
+            id = "custom_chat_font",
+            name = "Chat font",
+            dark = false,
+            appearance = ThemeAppearance(chatFont = "font:chat_font")
+        )
+
+        assertTrue(isLocalFontProtected("chat_font", listOf(chatOnly), emptySet()))
+        assertFalse(isLocalFontProtected("other_font", listOf(chatOnly), emptySet()))
+    }
 }

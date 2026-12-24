@@ -53,11 +53,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -108,6 +111,18 @@ internal data class CodePalette(
         fun default(dark: Boolean): CodePalette = of(ThemeManager.colorsOf(BuiltInThemes.default(dark)))
     }
 }
+
+/** Base code text style with the theme's code font tuning applied (and the mono family kept as fallback). */
+internal fun tunedCodeTextStyle(
+    tuning: FontTuning?,
+    family: FontFamily?,
+    fontSize: TextUnit,
+    lineHeight: TextUnit
+): TextStyle = TextStyle(
+    fontFamily = family,
+    fontSize = fontSize,
+    lineHeight = lineHeight
+).withFontTuning(tuning, family)
 
 /**
  * Checks whether a code block is runnable / previewable as an interactive Web/HTML/SVG Artifact.
@@ -255,6 +270,10 @@ fun CodeBlock(
     val context = LocalContext.current
     val windowColors = LocalWindowColors.current
     val hasComponentStyle = LocalWindowTheme.current.appearance?.componentOverride("code") != null
+    val codeTuning = LocalWindowTheme.current.appearance?.typography?.get("code")
+    val monoFontFamily = LocalMonoFontFamily.current
+    val inlineCodeStyle = tunedCodeTextStyle(codeTuning, monoFontFamily, 12.5.sp, 19.sp)
+    val fullscreenCodeStyle = tunedCodeTextStyle(codeTuning, monoFontFamily, 12.5.sp, 20.sp)
     val palette = remember(windowColors) { CodePalette.of(windowColors) }
     var isCopied by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
@@ -539,9 +558,7 @@ fun CodeBlock(
                 val codeText: @Composable () -> Unit = {
                     Text(
                         text = displayText,
-                        fontFamily = LocalMonoFontFamily.current,
-                        fontSize = 12.5.sp,
-                        lineHeight = 19.sp,
+                        style = inlineCodeStyle,
                         softWrap = false,
                         onTextLayout = {
                             if (isDiffBlock) diffLayout = it
@@ -753,9 +770,7 @@ fun CodeBlock(
                             // Line numbers gutter
                             Text(
                                 text = lineNumbersText,
-                                fontFamily = LocalMonoFontFamily.current,
-                                fontSize = 12.5.sp,
-                                lineHeight = 20.sp,
+                                style = fullscreenCodeStyle,
                                 color = windowColors.editorMuted,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier
@@ -782,9 +797,7 @@ fun CodeBlock(
                             ) {
                                 Text(
                                     text = cachedCode.fullText,
-                                    fontFamily = LocalMonoFontFamily.current,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 20.sp,
+                                    style = fullscreenCodeStyle,
                                     softWrap = false
                                 )
                             }

@@ -60,6 +60,8 @@ internal fun isLocalFontProtected(id: String, themes: Iterable<AppTheme>, draftV
     if (draftValues.any { referencesLocalFont(it, id) }) return true
     return themes.any { theme ->
         val appearance = theme.appearance ?: return@any false
-        referencesLocalFont(appearance.uiFont, id) || referencesLocalFont(appearance.monoFont, id)
+        referencesLocalFont(appearance.uiFont, id) ||
+            referencesLocalFont(appearance.monoFont, id) ||
+            referencesLocalFont(appearance.chatFont, id)
     }
 }
