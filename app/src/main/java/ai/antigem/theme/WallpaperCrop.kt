@@ -43,6 +43,41 @@ internal data class WallpaperCropGeometry(
 }
 
 /**
+ * Tracks motion since a gesture started until it passes the touch slop. Zoom changes are
+ * multiplied together so a slow, gradual pinch still crosses the slop once its total scale change
+ * is large enough; pan only counts movement on pannable crop axes so non-pannable drags remain
+ * available to a surrounding scroll container.
+ */
+internal class WallpaperCropTouchSlop(private val touchSlop: Float) {
+    private var accumulatedZoom = 1f
+    private var accumulatedPan = Offset.Zero
+
+    var pastTouchSlop: Boolean = false
+        private set
+
+    /** Adds one frame and returns whether the gesture has now passed the touch slop. */
+    fun add(zoomChange: Float, pan: Offset, centroidSize: Float): Boolean {
+        if (!pastTouchSlop) {
+            if (zoomChange.isFinite() && zoomChange > 0f) {
+                val nextZoom = accumulatedZoom * zoomChange
+                if (nextZoom.isFinite() && nextZoom > 0f) accumulatedZoom = nextZoom
+            }
+            if (pan.x.isFinite() && pan.y.isFinite()) {
+                accumulatedPan = Offset(
+                    accumulatedPan.x + pan.x,
+                    accumulatedPan.y + pan.y
+                )
+            }
+            val zoomMotion = abs(1f - accumulatedZoom) * centroidSize
+            if (zoomMotion > touchSlop || accumulatedPan.getDistance() > touchSlop) {
+                pastTouchSlop = true
+            }
+        }
+        return pastTouchSlop
+    }
+}
+
+/**
  * Gestures for the wallpaper crop editor preview: pinch to zoom around the focal point (1..4) and
  * drag to move the normalized focus offsets within -1..1. Only the crop fields of [SurfaceStyle]
  * are changed; every other field is preserved.
@@ -64,9 +99,7 @@ fun Modifier.wallpaperCropGestures(
     return this.pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
-            var pastTouchSlop = false
-            var zoomMotion = 0f
-            var panMotion = Offset.Zero
+            val touchSlop = WallpaperCropTouchSlop(viewConfiguration.touchSlop)
             var workingStyle: SurfaceStyle? = null
             var active = true
             while (active) {
@@ -88,18 +121,15 @@ fun Modifier.wallpaperCropGestures(
                     if (geometry?.canPanX == true) panChange.x else 0f,
                     if (geometry?.canPanY == true) panChange.y else 0f
                 )
-                if (!pastTouchSlop) {
+                if (!touchSlop.pastTouchSlop) {
                     val centroidSize = event.calculateCentroidSize(useCurrent = false)
-                    val zoomDelta = if (zoomChange.isFinite()) abs(1f - zoomChange) else 0f
-                    zoomMotion = max(zoomMotion, zoomDelta * centroidSize)
-                    panMotion = Offset(panMotion.x + effectivePan.x, panMotion.y + effectivePan.y)
-                    if (zoomMotion > viewConfiguration.touchSlop ||
-                        panMotion.getDistance() > viewConfiguration.touchSlop
-                    ) {
-                        pastTouchSlop = true
-                    }
+                    touchSlop.add(
+                        zoomChange = zoomChange,
+                        pan = effectivePan,
+                        centroidSize = centroidSize
+                    )
                 }
-                if (pastTouchSlop) {
+                if (touchSlop.pastTouchSlop) {
                     val centroid = event.calculateCentroid(useCurrent = false)
                         .takeUnless { it == Offset.Unspecified }
                         ?: Offset(viewportWidth / 2f, viewportHeight / 2f)

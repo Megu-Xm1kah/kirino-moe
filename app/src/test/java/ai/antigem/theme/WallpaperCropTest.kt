@@ -271,6 +271,54 @@ class WallpaperCropTest {
     }
 
     @Test
+    fun slowMultiFramePinchCrossesTouchSlopWithoutJumping() {
+        val slop = WallpaperCropTouchSlop(touchSlop = 18f)
+        val frameZoom = 1.001f
+        val centroidSize = 500f
+        val singleFrameMotion = kotlin.math.abs(1f - frameZoom) * centroidSize
+        assertTrue(singleFrameMotion < 18f)
+
+        var style = SurfaceStyle(zoom = 1f, offsetX = 0f, offsetY = 0f)
+        var crossedAtFrame = -1
+        var frames = 0
+        while (frames < 200 && !slop.pastTouchSlop) {
+            val past = slop.add(
+                zoomChange = frameZoom,
+                pan = Offset.Zero,
+                centroidSize = centroidSize
+            )
+            if (past) {
+                crossedAtFrame = frames
+                // Only the crossing frame's small delta is applied: no accumulated zoom jump.
+                style = applyWallpaperCropZoom(
+                    style = style,
+                    imageAspect = 1f,
+                    viewportWidth = 100f,
+                    viewportHeight = 100f,
+                    zoomChange = frameZoom,
+                    centroid = Offset(50f, 50f)
+                )
+            }
+            frames++
+        }
+        assertTrue(crossedAtFrame > 1)
+        assertEquals(frameZoom, style.zoom!!, delta)
+    }
+
+    @Test
+    fun touchSlopIgnoresScrollOnNonPannableAxisAndUsesCumulativePan() {
+        val slop = WallpaperCropTouchSlop(touchSlop = 18f)
+        repeat(100) {
+            assertFalse(slop.add(zoomChange = 1f, pan = Offset.Zero, centroidSize = 500f))
+        }
+        val panSlop = WallpaperCropTouchSlop(touchSlop = 18f)
+        repeat(9) {
+            assertFalse(panSlop.add(zoomChange = 1f, pan = Offset(2f, 0f), centroidSize = 500f))
+        }
+        assertTrue(panSlop.add(zoomChange = 1f, pan = Offset(2f, 0f), centroidSize = 500f))
+    }
+
+    @Test
     fun invalidAndNoOpTransformsReturnTheSameStyle() {
         val base = SurfaceStyle(zoom = 2f, offsetX = 0.3f, offsetY = -0.4f)
         assertSame(
