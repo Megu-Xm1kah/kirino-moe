@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import ai.antigem.data.local.LocalPtySession
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeTerminal
 import com.termux.terminal.TerminalSession
@@ -526,21 +525,21 @@ private fun IdeTermKey(
 
     val backgroundColor = when {
         isPressed -> windowColors.editorLine
-        isLocked -> ClaudeTerracotta.copy(alpha = 0.5f)
-        isActive -> ClaudeTerracotta.copy(alpha = 0.25f)
+        isLocked -> windowColors.primary.copy(alpha = 0.5f)
+        isActive -> windowColors.primary.copy(alpha = 0.25f)
         else -> windowColors.editorPanel
     }
 
     val textColor = when {
         isPressed -> Color.White
         isLocked -> Color.White
-        isActive -> ClaudeTerracotta
+        isActive -> windowColors.primary
         else -> windowColors.editorText
     }
 
     val border = when {
-        isLocked -> BorderStroke(1.dp, ClaudeTerracotta)
-        isActive -> BorderStroke(0.5.dp, ClaudeTerracotta.copy(alpha = 0.5f))
+        isLocked -> BorderStroke(1.dp, windowColors.primary)
+        isActive -> BorderStroke(0.5.dp, windowColors.primary.copy(alpha = 0.5f))
         else -> BorderStroke(0.5.dp, windowColors.editorBorder)
     }
 

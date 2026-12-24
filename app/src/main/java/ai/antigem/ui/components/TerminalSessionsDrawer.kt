@@ -91,7 +91,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.local.LocalPtySession
-import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -484,7 +483,7 @@ private fun DrawerSessionRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .background(if (isActive) ClaudeTerracotta.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (isActive) windowColors.primary.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(onClickLabel = L.components.terminalSessionsDrawer.switchToThisSession, onClick = onClick)
             // TalkBack: which session is shown and which has ended (colour and strike-through showed it)
             .semantics {
@@ -500,7 +499,7 @@ private fun DrawerSessionRow(
             text = title,
             fontSize = 14.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-            color = if (exited) windowColors.danger else if (isActive) ClaudeTerracotta else Color.White,
+            color = if (exited) windowColors.danger else if (isActive) windowColors.primary else Color.White,
             textDecoration = if (exited) TextDecoration.LineThrough else null,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -533,12 +532,14 @@ private fun DrawerButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tint: Color = ClaudeTerracotta,
+    tint: Color = Color.Unspecified,
     /** What TalkBack calls the long press ("New Bash session" instead of "long press"). */
     onLongClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
+    val resolvedTint = if (tint == Color.Unspecified) windowColors.primary else tint
     Box(
         modifier = modifier
             .fillMaxHeight()
@@ -549,7 +550,7 @@ private fun DrawerButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (enabled) tint else Color.Gray,
+            tint = if (enabled) resolvedTint else Color.Gray,
             modifier = Modifier.size(22.dp)
         )
     }
@@ -588,9 +589,9 @@ internal fun RenameSessionDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = ClaudeTerracotta,
+                    focusedBorderColor = windowColors.primary,
                     unfocusedBorderColor = windowColors.editorText.copy(alpha = 0.3f),
-                    cursorColor = ClaudeTerracotta
+                    cursorColor = windowColors.primary
                 ),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submit() }),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
@@ -601,7 +602,7 @@ internal fun RenameSessionDialog(
             Button(
                 onClick = { submit() },
                 enabled = text.text.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(L.common.rename, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

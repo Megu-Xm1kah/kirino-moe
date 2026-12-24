@@ -208,7 +208,7 @@ fun LocalServerOutputDialog(
                                 Icon(
                                     imageVector = Icons.Default.PlayArrow,
                                     contentDescription = L.components.localServerOutput.startServer,
-                                    tint = if (status is LocalServerStatus.Stopping) Color.Gray else ClaudeTerracotta,
+                                    tint = if (status is LocalServerStatus.Stopping) Color.Gray else windowColors.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

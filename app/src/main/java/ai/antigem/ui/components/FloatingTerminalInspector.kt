@@ -71,7 +71,7 @@ fun FloatingTerminalInspector(
             color = windowColors.editorBg.copy(alpha = 0.94f),
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (runningCommandsCount > 0) ClaudeTerracotta.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.15f)
+                if (runningCommandsCount > 0) windowColors.primary.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.15f)
             ),
             shadowElevation = 6.dp,
             modifier = Modifier.padding(horizontal = 8.dp)
@@ -86,7 +86,7 @@ fun FloatingTerminalInspector(
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(ClaudeTerracotta)
+                            .background(windowColors.primary)
                     )
                 } else {
                     Box(
@@ -95,8 +95,8 @@ fun FloatingTerminalInspector(
                             .clip(CircleShape)
                             .background(
                                 when (connectionStatus) {
-                                    SshConnectionStatus.CONNECTED -> QuotaGreen
-                                    SshConnectionStatus.CONNECTING -> ClaudeTerracotta
+                                    SshConnectionStatus.CONNECTED -> windowColors.success
+                                    SshConnectionStatus.CONNECTING -> windowColors.primary
                                     SshConnectionStatus.ERROR -> Color.Red
                                     else -> Color.Gray
                                 }
@@ -124,7 +124,7 @@ fun FloatingTerminalInspector(
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = L.common.terminal,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -217,7 +217,7 @@ private fun TerminalInspectorDialogContent(
                 Icon(
                     imageVector = Icons.Default.Terminal,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(18.dp)
                 )
 
@@ -268,7 +268,7 @@ private fun TerminalInspectorDialogContent(
                         shape = RoundedCornerShape(8.dp),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
+                            if (isSelected) windowColors.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
                         )
                     ) {
                         Row(
@@ -282,9 +282,9 @@ private fun TerminalInspectorDialogContent(
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            isBusy -> ClaudeTerracotta
+                                            isBusy -> windowColors.primary
                                             isKilled -> Color.Red
-                                            else -> QuotaGreen
+                                            else -> windowColors.success
                                         }
                                     )
                             )
@@ -329,7 +329,7 @@ private fun TerminalInspectorDialogContent(
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = L.components.floatingTerminalInspector.newSession,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
@@ -440,7 +440,7 @@ private fun TerminalInspectorDialogContent(
                 ) {
                     Text(
                         text = "$",
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -456,7 +456,7 @@ private fun TerminalInspectorDialogContent(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = windowColors.onTerminal(Color.White),
                             unfocusedTextColor = windowColors.onTerminal(Color.White),
-                            focusedBorderColor = ClaudeTerracotta,
+                            focusedBorderColor = windowColors.primary,
                             unfocusedBorderColor = windowColors.onTerminal(Color.White.copy(alpha = 0.15f)),
                             focusedContainerColor = windowColors.terminalBg,
                             unfocusedContainerColor = windowColors.terminalBg
@@ -493,7 +493,7 @@ private fun TerminalInspectorDialogContent(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (commandInput.isNotBlank()) ClaudeTerracotta else Color.DarkGray)
+                            .background(if (commandInput.isNotBlank()) windowColors.primary else Color.DarkGray)
                     ) {
                         if (isExecutingManual) {
                             Icon(
@@ -536,8 +536,8 @@ private fun TerminalCommandCard(
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
             when {
-                isRunning -> ClaudeTerracotta.copy(alpha = 0.5f)
-                isSuccess -> QuotaGreen.copy(alpha = 0.3f)
+                isRunning -> windowColors.primary.copy(alpha = 0.5f)
+                isSuccess -> windowColors.success.copy(alpha = 0.3f)
                 isFailed || isTerminated -> Color.Red.copy(alpha = 0.35f)
                 else -> Color.White.copy(alpha = 0.08f)
             }
@@ -554,7 +554,7 @@ private fun TerminalCommandCard(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -571,14 +571,14 @@ private fun TerminalCommandCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(if (isSuccess) QuotaGreen.copy(alpha = 0.15f) else Color.Red.copy(alpha = 0.15f))
+                            .background(if (isSuccess) windowColors.success.copy(alpha = 0.15f) else Color.Red.copy(alpha = 0.15f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = "exit ${command.exitCode}",
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSuccess) QuotaGreen else Color.Red
+                            color = if (isSuccess) windowColors.success else Color.Red
                         )
                     }
                 }

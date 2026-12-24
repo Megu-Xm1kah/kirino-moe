@@ -215,7 +215,7 @@ fun LocalTerminalContent(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 CircularProgressIndicator(
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(28.dp)
                 )
@@ -1061,13 +1061,13 @@ fun LocalTerminalContent(
                                             modifier = Modifier
                                                 .size(6.dp)
                                                 .clip(CircleShape)
-                                                .background(if (sessExited) windowColors.danger else QuotaGreen)
+                                                .background(if (sessExited) windowColors.danger else windowColors.success)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = sessTitle,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) ClaudeTerracotta else Color.White,
+                                            color = if (isSelected) windowColors.primary else Color.White,
                                             fontSize = 13.sp,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -1118,14 +1118,14 @@ fun LocalTerminalContent(
                                 Icon(
                                     imageVector = Icons.Default.Add,
                                     contentDescription = L.components.localTerminal.newTab,
-                                    tint = if (!isSyncingTmux) ClaudeTerracotta else Color.Gray,
+                                    tint = if (!isSyncingTmux) windowColors.primary else Color.Gray,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
                                         text = L.components.localTerminal.newSession,
-                                        color = if (!isSyncingTmux) ClaudeTerracotta else Color.Gray,
+                                        color = if (!isSyncingTmux) windowColors.primary else Color.Gray,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -1145,7 +1145,7 @@ fun LocalTerminalContent(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
                             .size(12.dp),
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         strokeWidth = 1.5.dp
                     )
                 }
@@ -1357,24 +1357,24 @@ private fun ExtraKey(
     }
 
     val backgroundColor = when {
-        showingPopup -> ClaudeTerracotta.copy(alpha = 0.45f)
+        showingPopup -> windowColors.primary.copy(alpha = 0.45f)
         isPressed -> windowColors.editorLine
-        isLocked -> ClaudeTerracotta.copy(alpha = 0.5f)
-        isActive -> ClaudeTerracotta.copy(alpha = 0.25f)
+        isLocked -> windowColors.primary.copy(alpha = 0.5f)
+        isActive -> windowColors.primary.copy(alpha = 0.25f)
         else -> Color.Transparent
     }
 
     val textColor = when {
         isPressed -> Color.White
         isLocked -> Color.White
-        isActive -> ClaudeTerracotta
+        isActive -> windowColors.primary
         // Termux: white keys on its black bar; a light terminal: the terminal's own (dark) text color
         else -> windowColors.onTerminal(Color.White)
     }
 
     val border = when {
-        isLocked -> BorderStroke(1.dp, ClaudeTerracotta)
-        isActive -> BorderStroke(0.5.dp, ClaudeTerracotta.copy(alpha = 0.5f))
+        isLocked -> BorderStroke(1.dp, windowColors.primary)
+        isActive -> BorderStroke(0.5.dp, windowColors.primary.copy(alpha = 0.5f))
         else -> null
     }
 
@@ -1468,7 +1468,7 @@ private fun TerminalTextInputBox(
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 15.sp),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(ClaudeTerracotta),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(windowColors.primary),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     imeAction = androidx.compose.ui.text.input.ImeAction.Send
                 ),
@@ -1487,7 +1487,7 @@ private fun TerminalTextInputBox(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardReturn,
                 contentDescription = L.components.localTerminal.putInTheTerminalEnter,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(20.dp)
             )
         }
