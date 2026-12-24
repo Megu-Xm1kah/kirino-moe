@@ -113,7 +113,8 @@ object AmbientEffects {
 /**
  * Draws [surface]'s ambient effect from [SurfaceStyle.ambient] behind the content of this element, over its solid
  * background or wallpaper. Nothing (and no animation clock) is added when the effect is null, [AmbientEffects.NONE]
- * or the platform asks for reduced motion; the clock also pauses while the app is not at least STARTED.
+ * or the platform asks for reduced motion; the clock also pauses while the app is not at least STARTED or when the
+ * user-local "Pause ambient animations" switch is on. Pausing keeps the static scene and the theme's ambient choice.
  *
  * Only the draw phase reads the animated phase, so frames do not recompose the content.
  */
@@ -127,7 +128,13 @@ fun Modifier.surfaceAmbient(
     val inspection = LocalInspectionMode.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val reducedMotion = rememberReducedMotion()
-    val animate = !inspection && !reducedMotion && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val pauseAmbientAnimations = rememberAmbientAnimationsPaused()
+    val animate = shouldAnimateAmbient(
+        inspection = inspection,
+        platformReducedMotion = reducedMotion,
+        pauseAmbientAnimations = pauseAmbientAnimations,
+        lifecycleStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    )
     val phaseState: State<Float>? = if (animate) {
         val transition = rememberInfiniteTransition(label = "ambient_${surface.name.lowercase()}")
         transition.animateFloat(
