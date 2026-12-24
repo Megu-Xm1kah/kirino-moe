@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -22,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.companion.chat.LocalOpenCompanion
 import ai.antigem.companion.mascot.MascotPreferences
 import ai.antigem.companion.mascot.MascotSettings
 import ai.antigem.i18n.L
@@ -38,6 +40,7 @@ fun MascotSettingsCard(cardBg: Color) {
     val context = LocalContext.current
     val settings = MascotPreferences.current()
     val update: (MascotSettings) -> Unit = { MascotPreferences.update(context, it) }
+    val openCompanion = LocalOpenCompanion.current
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -59,6 +62,21 @@ fun MascotSettingsCard(cardBg: Color) {
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
+            }
+
+            if (openCompanion != null) {
+                SearchableSetting(
+                    SettingsSection.THEMES,
+                    L.settings.mascot.openCompanion,
+                    keywords = "open gemini chan companion chat"
+                ) {
+                    OutlinedButton(
+                        onClick = { openCompanion() },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(L.settings.mascot.openCompanion, fontSize = 12.5.sp)
+                    }
+                }
             }
 
             SearchableSetting(

@@ -7734,6 +7734,7 @@
     "settings.themeOverrides.pickerProjectDark": "Project theme · Dark",
     "settings.themeOverrides.pickerHint": "Only this window's current chat or project changes. Global theme selections and unsaved drafts stay intact.",
     "settings.mascot.title": "Gemini Chan",
+    "settings.mascot.openCompanion": "Open Gemini Chan",
     "settings.mascot.hide": "Hide mascot",
     "settings.mascot.resetPosition": "Reset position",
     "settings.mascot.quiet": "Quiet mode",
