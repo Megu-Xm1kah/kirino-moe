@@ -5401,19 +5401,21 @@ private fun ChatTopBar(
         label = "top_bar_line"
     )
     val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
-    val materialShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RectangleShape
+    val headerStyle = LocalWindowTheme.current.appearance?.componentStyle("topBar")
+    val chatMaterial = remember(headerStyle) { DrawerBackdrop.materialOf(headerStyle) }
+    val materialShape: Shape = chatMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
     val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
     val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
         else MaterialTheme.colorScheme.background
     val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val explicitHeaderBorder = DrawerBackdrop.hasExplicitBorder(headerStyle)
     val materialModifier = if (chatMaterial.customized) {
         Modifier.wallpaperBackdropMaterial(
             surface = SurfaceKind.CHAT,
             shape = materialShape,
             fill = materialBaseFill,
             opacity = chatMaterial.opacity,
-            borderWidth = chatMaterial.borderDp ?: 0.dp,
+            borderWidth = 0.dp,
             borderColor = materialBorderColor,
             blurDp = chatMaterial.blurDp
         )
@@ -5423,9 +5425,16 @@ private fun ChatTopBar(
         expandedHeight = 52.dp,
         modifier = Modifier
             .then(materialModifier)
+            .appearanceBorder(
+                style = headerStyle,
+                edge = AppearanceEdge.HEADER,
+                shape = materialShape,
+                fallbackColor = materialBorderColor,
+                fallbackWidth = 0.dp
+            )
             .drawWithContent {
                 drawContent()
-                if (topBarLineAlpha > 0f) {
+                if (!explicitHeaderBorder && topBarLineAlpha > 0f) {
                     drawLine(
                         color = topBarLineColor.copy(alpha = topBarLineColor.alpha * topBarLineAlpha),
                         start = androidx.compose.ui.geometry.Offset(0f, size.height - 0.5f),

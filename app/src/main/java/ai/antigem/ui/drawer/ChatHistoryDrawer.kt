@@ -1,8 +1,10 @@
 package ai.antigem.ui.drawer
 
+import ai.antigem.theme.AppearanceEdge
 import ai.antigem.theme.DrawerBackdrop
-import ai.antigem.theme.drawerExposedBorder
 import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.LocalWindowTheme
+import ai.antigem.theme.appearanceBorder
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.hasSurfaceWallpaper
 import ai.antigem.theme.rememberSurfaceMaterial
@@ -1063,10 +1065,10 @@ fun ChatHistoryDrawer(
     // the sidebar's wallpaper (its own appearance, else the theme's shared wallpaper): drawn behind a see-through
     // sheet, cut to its shape. Material opacity, border and corner radius come from appearance.sidebar.
     val showSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val sidebarStyle = LocalWindowTheme.current.appearance?.sidebar
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
     val sidebarShape = DrawerBackdrop.sheetShape(sidebarCorner)
-    val sidebarBorderWidth = sidebarMaterial.borderDp ?: 0.dp
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
     val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
@@ -1085,22 +1087,19 @@ fun ChatHistoryDrawer(
             blurDp = if (showSidebarWallpaper) sidebarMaterial.blurDp else null
         )
     } else Modifier
-    val sidebarLayoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val sidebarBorderModifier = if (sidebarBorderWidth > 0.dp) {
-        Modifier.drawerExposedBorder(
-            radius = sidebarCorner,
-            width = sidebarBorderWidth,
-            color = sidebarBorderColor,
-            layoutDirection = sidebarLayoutDirection
-        )
-    } else Modifier
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
             .clip(sidebarShape)
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
             .then(sidebarMaterialModifier)
-            .then(sidebarBorderModifier),
+            .appearanceBorder(
+                style = sidebarStyle,
+                edge = AppearanceEdge.DRAWER,
+                shape = sidebarShape,
+                fallbackColor = sidebarBorderColor,
+                fallbackWidth = 0.dp
+            ),
         drawerShape = sidebarShape,
         drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized) Color.Transparent
             else MaterialTheme.colorScheme.surface,

@@ -3,27 +3,19 @@ package ai.antigem.theme
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlin.math.min
 
 /**
  * Geometry, material and blur helpers owned by the chat drawer.
  *
  * The drawer sits against the physical start edge of the screen, so only its exposed end corners are rounded and
- * only its exposed end edge gets a border. When the drawer is transparent and has no wallpaper of its own, a
- * requested sidebar blur is applied to the chat content underneath through the Android 12+ RenderEffect; older
- * versions keep a readable scrim instead.
+ * its appearance border is delegated to [appearanceBorder] with [AppearanceEdge.DRAWER]. When the drawer is
+ * transparent and has no wallpaper of its own, a requested sidebar blur is applied to the chat content underneath
+ * through the Android 12+ RenderEffect; older versions keep a readable scrim instead.
  */
 object DrawerBackdrop {
     val DEFAULT_CORNER_RADIUS: Dp = 16.dp
@@ -45,6 +37,31 @@ object DrawerBackdrop {
     /** Only the exposed end corners are rounded; RoundedCornerShape mirrors start/end for RTL. */
     fun sheetShape(radius: Dp): RoundedCornerShape =
         RoundedCornerShape(topEnd = radius, bottomEnd = radius)
+
+    /** The chat header rounds only its bottom corners; its top edge stays at the status bar. */
+    fun headerShape(radius: Dp): RoundedCornerShape =
+        RoundedCornerShape(bottomStart = radius, bottomEnd = radius)
+
+    /** Resolves a [SurfaceStyle] into the material fields used by [wallpaperBackdropMaterial]. */
+    fun materialOf(style: SurfaceStyle?): SurfaceMaterialSpec = SurfaceMaterialSpec(
+        opacity = style?.opacity?.coerceIn(0f, 1f),
+        blurDp = style?.blurDp?.coerceIn(0f, MAX_BLUR_DP)?.let { it.dp },
+        borderDp = style?.borderDp?.coerceIn(0f, 4f)?.let { it.dp },
+        cornerDp = style?.cornerDp?.coerceIn(0f, 48f)?.let { it.dp }
+    )
+
+    /**
+     * True when the style explicitly configures a border (including explicit none or width 0), so the chat
+     * header's scrolled-under divider must not double it.
+     */
+    fun hasExplicitBorder(style: SurfaceStyle?): Boolean =
+        style != null && (
+            style.borderMode != null ||
+                style.borderDp != null ||
+                style.borderColor != null ||
+                style.borderEndColor != null ||
+                style.borderOpacity != null
+            )
 
     /** Hardware RenderEffect blur is available on Android 12 (API 31) and newer. */
     fun supportsContentBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
@@ -76,9 +93,7 @@ object DrawerBackdrop {
         return if (supportsBlur) explicit ?: CONTENT_BLUR_TINT
         else maxOf(explicit ?: 0f, FALLBACK_SCRIM_ALPHA)
     }
-
 }
-
 
 /** Blurs the composable content under the open drawer, never the drawer itself. */
 internal fun Modifier.drawerContentBackdrop(
@@ -94,41 +109,5 @@ internal fun Modifier.drawerContentBackdrop(
     return this.graphicsLayer {
         renderEffect = BlurEffect(radius.toPx(), radius.toPx(), TileMode.Clamp)
         clip = true
-    }
-}
-
-/** Draws the material border only along the drawer's exposed end edge, avoiding physical screen corners. */
-internal fun Modifier.drawerExposedBorder(
-    radius: Dp,
-    width: Dp,
-    color: Color,
-    layoutDirection: LayoutDirection
-): Modifier {
-    if (width <= 0.dp) return this
-    return this.drawWithCache {
-        val path = exposedBorderPath(size, radius.toPx(), layoutDirection)
-        val stroke = width.toPx()
-        onDrawWithContent {
-            drawContent()
-            drawPath(path, color, style = Stroke(width = stroke))
-        }
-    }
-}
-
-/** Path of the drawer's exposed end edge (right in LTR, left in RTL), following the end corner radii. */
-internal fun exposedBorderPath(size: Size, radius: Float, layoutDirection: LayoutDirection): Path {
-    val r = radius.coerceIn(0f, min(size.width, size.height) / 2f)
-    return Path().apply {
-        if (layoutDirection == LayoutDirection.Rtl) {
-            moveTo(r, 0f)
-            if (r > 0f) arcTo(Rect(0f, 0f, r * 2f, r * 2f), -90f, -90f, false)
-            lineTo(0f, size.height - r)
-            if (r > 0f) arcTo(Rect(0f, size.height - r * 2f, r * 2f, size.height), 180f, -90f, false)
-        } else {
-            moveTo(size.width - r, 0f)
-            if (r > 0f) arcTo(Rect(size.width - r * 2f, 0f, size.width, r * 2f), -90f, 90f, false)
-            lineTo(size.width, size.height - r)
-            if (r > 0f) arcTo(Rect(size.width - r * 2f, size.height - r * 2f, size.width, size.height), 0f, 90f, false)
-        }
     }
 }

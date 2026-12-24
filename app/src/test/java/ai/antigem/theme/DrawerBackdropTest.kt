@@ -69,4 +69,30 @@ class DrawerBackdropTest {
         assertEquals(0.dp, DrawerBackdrop.cornerRadius(SurfaceMaterialSpec(cornerDp = -1.dp)))
         assertEquals(48.dp, DrawerBackdrop.cornerRadius(SurfaceMaterialSpec(cornerDp = 80.dp)))
     }
+
+    @Test
+    fun headerMaterialResolvesStyleFieldsAndClampsRanges() {
+        val resolved = DrawerBackdrop.materialOf(
+            SurfaceStyle(opacity = 0.6f, blurDp = 40f, borderDp = 8f, cornerDp = 12f)
+        )
+        assertEquals(0.6f, resolved.opacity ?: -1f, 0.0001f)
+        assertEquals(32f, resolved.blurDp?.value ?: -1f, 0f)
+        assertEquals(4f, resolved.borderDp?.value ?: -1f, 0f)
+        assertEquals(12f, resolved.cornerDp?.value ?: -1f, 0f)
+        val defaults = DrawerBackdrop.materialOf(null)
+        assertEquals(null, defaults.opacity)
+        assertEquals(null, defaults.blurDp)
+        assertEquals(null, defaults.borderDp)
+        assertEquals(null, defaults.cornerDp)
+    }
+
+    @Test
+    fun explicitBorderDetectionIncludesNoneAndZeroWidth() {
+        assertFalse(DrawerBackdrop.hasExplicitBorder(null))
+        assertFalse(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(opacity = 0.5f)))
+        assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderDp = 0f)))
+        assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderDp = 1f)))
+        assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderMode = SurfaceStyle.BORDER_MODE_NONE)))
+        assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderColor = "#112233")))
+    }
 }
