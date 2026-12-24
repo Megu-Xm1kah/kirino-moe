@@ -1,6 +1,6 @@
 package ai.antigem.ui.settings.search
 
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.settings.SettingsSection
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -90,6 +90,7 @@ fun Modifier.searchTarget(section: SettingsSection, title: String): Modifier {
     val t = SettingsSearchNav.target ?: return this
     if (t.section != section || t.title != title) return this
     return this.composed {
+        val windowColors = LocalWindowColors.current
         val requester = remember { BringIntoViewRequester() }
         val flash = remember { Animatable(0f) }
         // the row's height, from its last draw (a plain holder: drawing must not change state)
@@ -123,7 +124,7 @@ fun Modifier.searchTarget(section: SettingsSection, title: String): Modifier {
                 drawContent()
                 if (flash.value > 0f) {
                     drawRoundRect(
-                        ClaudeTerracotta.copy(alpha = 0.22f * flash.value),
+                        windowColors.primary.copy(alpha = 0.22f * flash.value),
                         cornerRadius = CornerRadius(14.dp.toPx())
                     )
                 }
