@@ -127,15 +127,27 @@ fun GeminiTheme(
         if (platformClipboard is ai.antigem.data.clipboard.SafeComposeClipboard) platformClipboard
         else ai.antigem.data.clipboard.SafeComposeClipboard(context, platformClipboard)
     }
+    val activeTheme = ThemeManager.themeFor(darkTheme)
+    val themeId = activeTheme.id
+    val uiFont = activeTheme.appearance?.uiFont
+    val monoFont = activeTheme.appearance?.monoFont
+    // the theme's own typography (ThemeExtras) stays the base; the theme's uiFont (preset or local font:<id>)
+    // overrides only the family, keeping every style's weight, size and line height. Keyed by the values so editing
+    // the same custom theme refreshes the fonts.
+    val baseTypography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
+    val uiFontFamily = ThemeFonts.rememberThemeFont(uiFont)
+    val typography = androidx.compose.runtime.remember(baseTypography, uiFontFamily) {
+        ThemeFonts.withFontFamily(baseTypography, uiFontFamily)
+    }
+    val monoFontFamily = ThemeFonts.rememberThemeFont(monoFont)
+        ?: androidx.compose.ui.text.font.FontFamily.Monospace
     val provided = buildList {
         add(LocalIsDarkTheme provides darkTheme)
         add(ai.antigem.i18n.LocalLanguageVersion provides languageVersion)
         add(androidx.compose.ui.platform.LocalClipboard provides safeClipboard)
+        add(LocalMonoFontFamily provides monoFontFamily)
         if (rtl) add(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl)
     }.toTypedArray()
-    // the theme's font, for the few themes that have one (TEST, see ThemeExtras)
-    val themeId = ThemeManager.themeFor(darkTheme).id
-    val typography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
     CompositionLocalProvider(*provided) {
         MaterialTheme(
             colorScheme = colorScheme,

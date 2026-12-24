@@ -54,7 +54,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -132,7 +131,7 @@ private fun PreviewLinkDialog(url: String?, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(L.components.codeBlock.openLink) },
-        text = { Text(url, fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
+        text = { Text(url, fontFamily = LocalMonoFontFamily.current, fontSize = 12.sp) },
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
@@ -502,7 +501,7 @@ fun CodeBlock(
                 val codeText: @Composable () -> Unit = {
                     Text(
                         text = displayText,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = LocalMonoFontFamily.current,
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp,
                         softWrap = false,
@@ -716,7 +715,7 @@ fun CodeBlock(
                             // Line numbers gutter
                             Text(
                                 text = lineNumbersText,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = LocalMonoFontFamily.current,
                                 fontSize = 12.5.sp,
                                 lineHeight = 20.sp,
                                 color = ai.antigem.theme.AppColors.editorMuted,
@@ -745,7 +744,7 @@ fun CodeBlock(
                             ) {
                                 Text(
                                     text = cachedCode.fullText,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = LocalMonoFontFamily.current,
                                     fontSize = 12.5.sp,
                                     lineHeight = 20.sp,
                                     softWrap = false
