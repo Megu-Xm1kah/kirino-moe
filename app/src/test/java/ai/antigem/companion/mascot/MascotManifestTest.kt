@@ -1,0 +1,147 @@
+package ai.antigem.companion.mascot
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MascotManifestTest {
+    @Test
+    fun parsesGeminiChanManifest() {
+        val result = MascotManifest.parse(MascotPlaybackTest.GEMINI_CHAN_MANIFEST)
+        assertTrue(result is MascotManifestResult.Valid)
+        val manifest = (result as MascotManifestResult.Valid).manifest
+        assertEquals(1, manifest.version)
+        assertEquals("gemini-chan", manifest.id)
+        assertEquals(128, manifest.frameWidth)
+        assertEquals(128, manifest.frameHeight)
+        assertEquals(64, manifest.anchorX)
+        assertEquals(120, manifest.anchorY)
+        assertEquals(listOf("idle", "drag", "landing"), manifest.states.keys.toList())
+
+        val idle = manifest.states.getValue("idle")
+        assertEquals("idle.png", idle.sheet)
+        assertEquals(4, idle.frames)
+        assertEquals(8, idle.fps)
+        assertTrue(idle.loop)
+
+        val landing = manifest.states.getValue("landing")
+        assertEquals("landing.png", landing.sheet)
+        assertEquals(4, landing.frames)
+        assertEquals(10, landing.fps)
+        assertFalse(landing.loop)
+
+        assertEquals("idle", manifest.resolve("missing").name)
+        assertEquals("drag", manifest.resolve("drag").name)
+        assertEquals("idle", manifest.effectiveStateName("missing"))
+        assertTrue(manifest.hasState("drag"))
+        assertFalse(manifest.hasState("missing"))
+    }
+
+    @Test
+    fun rejectsUnsupportedVersion() {
+        val result = MascotManifest.parse(manifestWith("\"version\": 1", "\"version\": 2"))
+        assertInvalidWith(result, MascotManifestErrorCode.UNSUPPORTED_VERSION)
+    }
+
+    @Test
+    fun rejectsMissingIdle() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1, "id": "gemini-chan", "frameWidth": 128, "frameHeight": 128,
+              "anchorX": 64, "anchorY": 120,
+              "states": {"drag": {"sheet": "drag.png", "frames": 4, "fps": 8, "loop": true}}
+            }
+            """.trimIndent(),
+        )
+        assertInvalidWith(result, MascotManifestErrorCode.MISSING_IDLE_STATE)
+    }
+
+    @Test
+    fun rejectsUnsafeSheetNames() {
+        val bad = listOf("../idle.png", "sub/idle.png", "sub\\\\idle.png", "idle.jpg", ".png", "..png", "idle..png", "")
+        for (sheet in bad) {
+            val json = """
+                {
+                  "version": 1, "id": "gemini-chan", "frameWidth": 128, "frameHeight": 128,
+                  "anchorX": 64, "anchorY": 120,
+                  "states": {"idle": {"sheet": "$sheet", "frames": 4, "fps": 8, "loop": true}}
+                }
+            """.trimIndent()
+            val result = MascotManifest.parse(json)
+            assertTrue("sheet \"$sheet\" should be rejected, got $result", result is MascotManifestResult.Invalid)
+            val codes = (result as MascotManifestResult.Invalid).errors.map { it.code }
+            assertTrue("sheet \"$sheet\" codes: $codes", MascotManifestErrorCode.UNSAFE_SHEET_NAME in codes)
+        }
+        assertTrue(MascotManifest.isSafeSheetName("idle.png"))
+        assertTrue(MascotManifest.isSafeSheetName("Gemini-Chan_01.png"))
+        assertFalse(MascotManifest.isSafeSheetName("../idle.png"))
+    }
+
+    @Test
+    fun rejectsBadNumbersAndLoop() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1, "id": "gemini-chan", "frameWidth": 0, "frameHeight": 128,
+              "anchorX": 64, "anchorY": 129,
+              "states": {"idle": {"sheet": "idle.png", "frames": 0, "fps": 121, "loop": "yes"}}
+            }
+            """.trimIndent(),
+        )
+        assertTrue(result is MascotManifestResult.Invalid)
+        val codes = (result as MascotManifestResult.Invalid).errors.map { it.code }.toSet()
+        assertTrue(MascotManifestErrorCode.INVALID_FRAME_WIDTH in codes)
+        assertTrue(MascotManifestErrorCode.INVALID_ANCHOR_Y in codes)
+        assertTrue(MascotManifestErrorCode.INVALID_FRAMES in codes)
+        assertTrue(MascotManifestErrorCode.INVALID_FPS in codes)
+        assertTrue(MascotManifestErrorCode.INVALID_LOOP in codes)
+    }
+
+    @Test
+    fun rejectsStripWiderThanLimit() {
+        val result = MascotManifest.parse(
+            """
+            {
+              "version": 1, "id": "gemini-chan", "frameWidth": 4096, "frameHeight": 128,
+              "anchorX": 64, "anchorY": 120,
+              "states": {"idle": {"sheet": "idle.png", "frames": 16, "fps": 8, "loop": true}}
+            }
+            """.trimIndent(),
+        )
+        assertInvalidWith(result, MascotManifestErrorCode.STRIP_TOO_WIDE)
+    }
+
+    @Test
+    fun rejectsMalformedJsonAndNonObjectRoot() {
+        assertInvalidWith(MascotManifest.parse("{not json"), MascotManifestErrorCode.INVALID_JSON)
+        assertInvalidWith(MascotManifest.parse("[]"), MascotManifestErrorCode.NOT_AN_OBJECT)
+    }
+
+    @Test
+    fun rejectsStringsWhereIntegersAreRequired() {
+        val result = MascotManifest.parse(manifestWith("\"fps\": 8", "\"fps\": \"8\""))
+        assertInvalidWith(result, MascotManifestErrorCode.INVALID_FPS)
+    }
+
+    @Test
+    fun ignoresUnknownFields() {
+        val result = MascotManifest.parse(
+            manifestWith("\"version\": 1", "\"version\": 1, \"future\": {\"x\": 1}"),
+        )
+        assertTrue(result is MascotManifestResult.Valid)
+    }
+
+    private fun manifestWith(from: String, to: String): String {
+        val base = MascotPlaybackTest.GEMINI_CHAN_MANIFEST
+        assertTrue("base manifest must contain $from", base.contains(from))
+        return base.replace(from, to)
+    }
+
+    private fun assertInvalidWith(result: MascotManifestResult, code: MascotManifestErrorCode) {
+        assertTrue("expected invalid ($code), got $result", result is MascotManifestResult.Invalid)
+        val codes = (result as MascotManifestResult.Invalid).errors.map { it.code }
+        assertTrue("expected $code in $codes", code in codes)
+    }
+}
