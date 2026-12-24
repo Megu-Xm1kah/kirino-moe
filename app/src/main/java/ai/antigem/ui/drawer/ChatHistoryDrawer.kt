@@ -2997,7 +2997,7 @@ private fun ChatHistoryItemRow(
                     Icon(
                         imageVector = Icons.Filled.Cloud,
                         contentDescription = L.drawer.chatHistoryDrawer.cloudChat,
-                        tint = ai.antigem.theme.windowColors.info.copy(alpha = if (isSelected) 1f else 0.85f),
+                        tint = windowColors.info.copy(alpha = if (isSelected) 1f else 0.85f),
                         modifier = Modifier.size(18.dp)
                     )
                 } else {
