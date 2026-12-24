@@ -417,16 +417,21 @@ fun Modifier.themeCardWallpaper(t: AppTheme): Modifier {
  */
 private object PageWallpaperCache {
     private const val MAX_ENTRIES = 3
-    private const val MAX_BYTES = 48 * 1024 * 1024
-    private class Entry(val image: ImageBitmap, val bytes: Int)
+    private const val MAX_BYTES = 48L * 1024L * 1024L
+    /** At most one full-window picture is drawn at a time: bounded peak memory. */
+    private const val MAX_CONCURRENT_RENDERS = 1
+    private class Entry(val image: ImageBitmap, val bytes: Long)
 
     /** key → picture, least recently used first. */
     private val images = LinkedHashMap<String, Entry>(0, 0.75f, true)
-    private var totalBytes = 0
+    private var totalBytes = 0L
     /** key → its drawing in progress (one drawing per key, shared by every surface asking for it). */
     private val pending = HashMap<String, kotlinx.coroutines.Deferred<ImageBitmap?>>()
-    /** Bumped by [trim]: a drawing started before a trim never lands in the cache afterwards. */
+    /** Keys whose picture cannot fit in the cache: not drawn again until [trim] (a small bounded set). */
+    private val rejected = LinkedHashSet<String>()
+    /** Bumped by [trim]: queued or drawing work from before a trim never runs or lands in the cache afterwards. */
     private var generation = 0
+    private val renderSlots = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_RENDERS)
     /** Bumped whenever a picture is added or trimmed, as Compose state: what shows one draws again. */
     val version = androidx.compose.runtime.mutableIntStateOf(0)
     /** The app window's size, set by the chat ([themeWallpaper]): the size every user asks for. Zero until known. */
@@ -437,20 +442,35 @@ private object PageWallpaperCache {
     @Synchronized
     fun imageFor(key: String): ImageBitmap? = images[key]?.image
 
-    /** The picture for [key], drawn by [render] once however many pages ask at the same time; null when it failed. */
+    /**
+     * The picture for [key], drawn by [render] once however many pages ask at the same time; null when it failed or
+     * cannot fit. [size] is checked before drawing so an oversized picture is never allocated or retried in a loop.
+     */
     @Synchronized
-    fun request(key: String, render: () -> ImageBitmap): kotlinx.coroutines.Deferred<ImageBitmap?> {
+    fun request(key: String, size: IntSize, render: () -> ImageBitmap): kotlinx.coroutines.Deferred<ImageBitmap?> {
         images[key]?.let { return kotlinx.coroutines.CompletableDeferred(it.image) }
         pending[key]?.let { return it }
+        if (key in rejected) return kotlinx.coroutines.CompletableDeferred(null)
+        val estimated = size.width.toLong() * size.height.toLong() * 4L
+        if (estimated > MAX_BYTES) {
+            rejectLocked(key)
+            return kotlinx.coroutines.CompletableDeferred(null)
+        }
         val gen = generation
         val job = scope.async {
+            var acquired = false
             try {
+                renderSlots.acquire()
+                acquired = true
+                // a trim while this drawing waited in the queue: drop it without touching the renderer
+                if (synchronized(this@PageWallpaperCache) { generation != gen }) return@async null
                 val picture = render()
                 // kept only while this request was not trimmed while it was drawing
                 val kept = synchronized(this@PageWallpaperCache) {
                     if (generation != gen) false else {
-                        putLocked(key, picture)
-                        true
+                        val stored = putLocked(key, picture)
+                        if (!stored) rejectLocked(key)
+                        stored
                     }
                 }
                 if (kept) {
@@ -461,9 +481,13 @@ private object PageWallpaperCache {
                     }
                 }
                 picture.takeIf { kept }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 // OutOfMemoryError included: the pages keep their plain background; the next page shown tries again
                 null
+            } finally {
+                if (acquired) renderSlots.release()
             }
         }
         pending[key] = job
@@ -475,25 +499,39 @@ private object PageWallpaperCache {
         return job
     }
 
-    private fun putLocked(key: String, picture: ImageBitmap) {
-        val bytes = picture.width * picture.height * 4
+    private fun rejectLocked(key: String) {
+        rejected += key
+        while (rejected.size > 16) rejected.remove(rejected.first())
+    }
+
+    /** Adds [picture] if it fits; false (nothing kept) when it alone exceeds the retained cap. */
+    private fun putLocked(key: String, picture: ImageBitmap): Boolean {
+        val bytes = picture.width.toLong() * picture.height.toLong() * 4L
+        if (bytes > MAX_BYTES) return false
         images.remove(key)?.let { totalBytes -= it.bytes }
         images[key] = Entry(picture, bytes)
         totalBytes += bytes
         val iterator = images.entries.iterator()
-        while (iterator.hasNext() && images.size > 1 && (images.size > MAX_ENTRIES || totalBytes > MAX_BYTES)) {
+        while (iterator.hasNext() && (images.size > MAX_ENTRIES || totalBytes > MAX_BYTES)) {
             val oldest = iterator.next()
             totalBytes -= oldest.value.bytes
             iterator.remove()
         }
+        return true
     }
 
-    @Synchronized
     fun trim() {
-        generation++
-        pending.clear()
-        images.clear()
-        totalBytes = 0
+        val jobs: List<kotlinx.coroutines.Deferred<ImageBitmap?>>
+        synchronized(this) {
+            generation++
+            jobs = pending.values.toList()
+            pending.clear()
+            images.clear()
+            rejected.clear()
+            totalBytes = 0L
+        }
+        // drop queued/drawing work from before the trim; any completion that still happens is ignored by generation
+        jobs.forEach { it.cancel() }
         // the pages go back to their plain background until the picture is drawn again (off the main thread)
         version.intValue++
     }
@@ -584,7 +622,7 @@ internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
     androidx.compose.runtime.LaunchedEffect(key) {
         if (key == null || PageWallpaperCache.imageFor(key) != null) return@LaunchedEffect
         try {
-            PageWallpaperCache.request(key) { renderPageWallpaper(area, density, base, art, image, fade, framing) }.await()
+            PageWallpaperCache.request(key, area) { renderPageWallpaper(area, density, base, art, image, fade, framing) }.await()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Throwable) {

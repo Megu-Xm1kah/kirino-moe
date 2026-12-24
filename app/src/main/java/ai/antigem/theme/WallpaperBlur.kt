@@ -55,7 +55,7 @@ fun Modifier.wallpaperBackdropMaterial(
     borderColor: Color,
     blurDp: Dp?
 ): Modifier {
-    val blur = blurDp?.coerceIn(0f, 32f)
+    val blur = blurDp?.coerceIn(0.dp, 32.dp)
     if (blur == null || blur <= 0.dp) {
         return this.paintMaterialFill(shape, SurfaceMaterial.withOpacity(fill, opacity), borderWidth, borderColor)
     }
