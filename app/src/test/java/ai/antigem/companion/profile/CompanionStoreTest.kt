@@ -16,6 +16,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDate
 
 class CompanionStoreTest {
     private lateinit var home: File
@@ -310,5 +311,192 @@ class CompanionStoreTest {
         }
         job.join()
         assertFalse(path(".antigem/companions/gemini-chan").exists())
+    }
+
+    @Test fun updateBrainSwapsHarnessAndModelPreservingPackAndPrivacy() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Persona",
+            config = CompanionConfig(
+                harness = "opencode",
+                model = "savant",
+                pack = "gemini-pack",
+                disabledMemoryCategories = setOf(
+                    CompanionMemoryCategory.PREFERENCES,
+                    CompanionMemoryCategory.EPISODES
+                )
+            )
+        )
+        assertTrue(store.createIfAbsent(initial))
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.ONGOING, "ACTIVE")
+
+        val updated = store.updateBrain("gemini-chan", "codex", "gpt-next")
+        assertEquals("codex", updated.harness)
+        assertEquals("gpt-next", updated.model)
+        assertEquals("gemini-pack", updated.pack)
+        assertEquals(initial.config.disabledMemoryCategories, updated.disabledMemoryCategories)
+        assertEquals(updated, store.readConfig("gemini-chan"))
+        assertEquals("Persona", store.readPersona("gemini-chan"))
+        assertEquals("ACTIVE", store.readMemory("gemini-chan").ongoing)
+    }
+
+    @Test fun updateBrainRejectsAbsentProfileAndInvalidStrings() = runBlocking {
+        val absent = expectFailure { store.updateBrain("gemini-chan", "opencode", "savant") }
+        assertTrue(absent is CompanionStorageException)
+        assertFalse(path(".antigem").exists())
+
+        val profile = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Persona",
+            config = CompanionConfig(harness = "opencode", model = "savant", pack = "pack-a")
+        )
+        assertTrue(store.createIfAbsent(profile))
+        val configFile = path(".antigem/companions/gemini-chan/config.json")
+        val before = configFile.readText()
+
+        val invalidPairs = listOf(
+            "" to "model",
+            "harness" to "",
+            "   " to "model",
+            "harness" to "   ",
+            " harness" to "model",
+            "harness " to "model",
+            "harness\nname" to "model",
+            "harness" to "model\u0000x",
+            "h".repeat(MAX_BRAIN_FIELD_LENGTH + 1) to "model",
+            "harness" to "m".repeat(MAX_BRAIN_FIELD_LENGTH + 1)
+        )
+        for ((harness, model) in invalidPairs) {
+            val failure = expectFailure { store.updateBrain("gemini-chan", harness, model) }
+            assertTrue(
+                "expected IllegalArgumentException for ($harness, $model), got $failure",
+                failure is IllegalArgumentException
+            )
+        }
+        assertEquals(before, configFile.readText())
+
+        val invalidId = expectFailure { store.updateBrain("../escape", "opencode", "savant") }
+        assertTrue(invalidId is InvalidCompanionIdException)
+    }
+
+    @Test fun listEpisodeDatesPagesNewestFirstWithoutReadingContent() = runBlocking {
+        assertTrue(store.listEpisodeDates("gemini-chan").isEmpty())
+        assertFalse(path(".antigem").exists())
+
+        store.writePersona("gemini-chan", "Persona")
+        val dates = (20..24).map { LocalDate.of(2026, 12, it) }
+        for (date in dates) store.writeEpisode("gemini-chan", date, "content-$date")
+        // Corrupt one listed episode: date listing must only stat names, never read contents.
+        path(".antigem/companions/gemini-chan/memory/episodes/2026-12-22.md")
+            .writeBytes(byteArrayOf(0xC3.toByte(), 0x28))
+
+        val expectedAll = dates.asReversed()
+        assertEquals(expectedAll, store.listEpisodeDates("gemini-chan"))
+        assertEquals(expectedAll, store.listEpisodeDates("gemini-chan", limit = Int.MAX_VALUE))
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 23)),
+            store.listEpisodeDates("gemini-chan", limit = 2)
+        )
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 22), LocalDate.of(2026, 12, 21)),
+            store.listEpisodeDates(
+                "gemini-chan",
+                beforeExclusive = LocalDate.of(2026, 12, 23),
+                limit = 2
+            )
+        )
+        assertTrue(
+            store.listEpisodeDates(
+                "gemini-chan",
+                beforeExclusive = LocalDate.of(2026, 12, 20)
+            ).isEmpty()
+        )
+        assertTrue(store.listEpisodeDates("gemini-chan", limit = 0).isEmpty())
+    }
+
+    @Test fun listEpisodeDatesSkipsUnsafeEntriesAndRejectsInvalidInputs() = runBlocking {
+        store.writePersona("gemini-chan", "Persona")
+        store.writeEpisode("gemini-chan", LocalDate.of(2026, 12, 23), "ok")
+        val episodesDir = path(".antigem/companions/gemini-chan/memory/episodes")
+        val outside = File(home, "outside.md").apply { writeText("outside") }
+        Files.createSymbolicLink(
+            File(episodesDir, "2026-12-24.md").toPath(),
+            outside.toPath()
+        )
+        File(episodesDir, "2026-12-25.md").mkdir()
+        File(episodesDir, "notes.txt").writeText("ignored")
+
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 23)),
+            store.listEpisodeDates("gemini-chan")
+        )
+        assertEquals("outside", outside.readText())
+
+        val badDate = expectFailure {
+            store.listEpisodeDates("gemini-chan", beforeExclusive = LocalDate.of(0, 1, 1))
+        }
+        assertTrue(badDate is IllegalArgumentException)
+        val badLimit = expectFailure { store.listEpisodeDates("gemini-chan", limit = -1) }
+        assertTrue(badLimit is IllegalArgumentException)
+        val badId = expectFailure { store.listEpisodeDates("../escape") }
+        assertTrue(badId is InvalidCompanionIdException)
+
+        val outsideDir = Files.createTempDirectory("companion-episodes-outside").toFile()
+        try {
+            val memoryDir = path(".antigem/companions/symlink-profile/memory").apply { mkdirs() }
+            Files.createSymbolicLink(
+                File(memoryDir, "episodes").toPath(),
+                outsideDir.toPath()
+            )
+            val symlinkDirFailure = expectFailure {
+                store.listEpisodeDates("symlink-profile")
+            }
+            assertTrue(symlinkDirFailure is CompanionStorageException)
+        } finally {
+            outsideDir.deleteRecursively()
+        }
+    }
+
+    @Test fun disabledCategoriesRemainExplicitlyManageable() = runBlocking {
+        val profile = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Persona",
+            config = CompanionConfig(
+                harness = "opencode",
+                model = "savant",
+                pack = "pack-a",
+                disabledMemoryCategories = setOf(
+                    CompanionMemoryCategory.PREFERENCES,
+                    CompanionMemoryCategory.EPISODES
+                )
+            )
+        )
+        assertTrue(store.createIfAbsent(profile))
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "PRIVATE_PREF")
+        store.writeEpisode("gemini-chan", LocalDate.of(2026, 12, 24), "PRIVATE_EPISODE")
+
+        assertEquals(
+            "PRIVATE_PREF",
+            store.readMemoryCategory("gemini-chan", CompanionMemoryCategory.PREFERENCES)
+        )
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 24)),
+            store.listEpisodeDates("gemini-chan")
+        )
+        val context = store.readContext("gemini-chan")!!
+        assertFalse(context.contains("PRIVATE_PREF"))
+        assertFalse(context.contains("PRIVATE_EPISODE"))
+
+        val updated = store.updateBrain("gemini-chan", "codex", "model-x")
+        assertEquals(profile.config.disabledMemoryCategories, updated.disabledMemoryCategories)
+        assertEquals("pack-a", updated.pack)
+
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "UPDATED_PREF")
+        assertEquals(
+            "UPDATED_PREF",
+            store.readMemoryCategory("gemini-chan", CompanionMemoryCategory.PREFERENCES)
+        )
+        assertTrue(store.forgetEpisode("gemini-chan", LocalDate.of(2026, 12, 24)))
+        assertTrue(store.listEpisodeDates("gemini-chan").isEmpty())
     }
 }

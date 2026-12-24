@@ -31,6 +31,9 @@ const val MAX_CONFIG_BYTES = 64 * 1024
 const val MAX_MEMORY_BYTES = 128 * 1024
 const val MAX_EPISODE_BYTES = 128 * 1024
 const val MAX_EPISODE_FILES = 4096
+const val DEFAULT_EPISODE_PAGE_SIZE = 30
+const val MAX_EPISODE_PAGE_SIZE = 200
+const val MAX_BRAIN_FIELD_LENGTH = 256
 
 private const val READ_BUFFER_BYTES = 8 * 1024
 private val COMPANION_ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -117,6 +120,37 @@ class CompanionStore(home: File) {
             writeTextLocked(ctx, file, encodeConfig(file, config), MAX_CONFIG_BYTES)
         }
     }
+
+    /**
+     * Swaps only the harness and model of an existing profile. The current pack, schema version
+     * and every privacy field (including disabled memory categories) are preserved. Runs under
+     * the same per-profile lock as context reads and other config writes.
+     *
+     * Rejects an absent profile with [CompanionStorageException] and blank, control-character,
+     * overlong or edge-whitespace [harness]/[model] values with [IllegalArgumentException].
+     */
+    suspend fun updateBrain(id: String, harness: String, model: String): CompanionConfig =
+        withContext(Dispatchers.IO) {
+            validateCompanionId(id)
+            validateBrainField("harness", harness)
+            validateBrainField("model", model)
+            withProfileLock(id) { ctx ->
+                val dir = companionDirectory(id)
+                guardPath(dir)
+                val dirPath = dir.toPath()
+                if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw CompanionStorageException("Companion profile does not exist: $id")
+                }
+                if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+                }
+                val file = configFile(id)
+                val current = readConfigLocked(ctx, id) ?: CompanionConfig()
+                val updated = current.copy(harness = harness, model = model)
+                writeTextLocked(ctx, file, encodeConfig(file, updated), MAX_CONFIG_BYTES)
+                updated
+            }
+        }
 
     /**
      * Explicitly provisions a companion profile only when nothing exists for its ID yet.
@@ -282,6 +316,38 @@ class CompanionStore(home: File) {
     suspend fun readEpisodes(id: String): List<CompanionEpisode> = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         withProfileLock(id) { ctx -> readEpisodesLocked(ctx, id) }
+    }
+
+    /**
+     * Lists dated episode files newest first without reading any episode content, writing or
+     * creating directories. Only pages strictly before [beforeExclusive] (when provided), up to
+     * [limit] clamped to [MAX_EPISODE_PAGE_SIZE]. Symlinks and non-regular dated entries are
+     * skipped. Missing profiles or episode directories yield an empty list.
+     */
+    suspend fun listEpisodeDates(
+        id: String,
+        beforeExclusive: LocalDate? = null,
+        limit: Int = DEFAULT_EPISODE_PAGE_SIZE
+    ): List<LocalDate> = withContext(Dispatchers.IO) {
+        validateCompanionId(id)
+        if (beforeExclusive != null) validateEpisodeDate(beforeExclusive)
+        require(limit >= 0) { "limit must not be negative" }
+        withProfileLock(id) { ctx ->
+            ctx.ensureActive()
+            val dated = listEpisodeFilesLocked(ctx, id)
+            val pageSize = limit.coerceAtMost(MAX_EPISODE_PAGE_SIZE)
+            if (pageSize == 0) {
+                emptyList()
+            } else {
+                dated.asReversed()
+                    .asSequence()
+                    .filter { (date, _) -> beforeExclusive?.let { date.isBefore(it) } ?: true }
+                    .filter { (_, file) -> isSafeEpisodeEntry(file) }
+                    .map { it.first }
+                    .take(pageSize)
+                    .toList()
+            }
+        }
     }
 
     /** Reads one dated episode, or null when it is missing. */
@@ -787,6 +853,27 @@ class CompanionStore(home: File) {
     private fun validateTextSizeForWrite(file: File, text: String, maxBytes: Int) {
         if (text.toByteArray(Charsets.UTF_8).size > maxBytes) {
             throw CompanionLimitException(file, maxBytes)
+        }
+    }
+
+    private fun validateBrainField(name: String, value: String) {
+        require(value.isNotBlank()) { "$name must not be blank" }
+        require(value.length <= MAX_BRAIN_FIELD_LENGTH) {
+            "$name must be at most $MAX_BRAIN_FIELD_LENGTH characters"
+        }
+        require(value == value.trim()) { "$name must not have leading or trailing whitespace" }
+        require(value.none { it.isISOControl() }) { "$name must not contain control characters" }
+    }
+
+    private fun isSafeEpisodeEntry(file: File): Boolean {
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) return false
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return false
+        return try {
+            guardPath(file)
+            true
+        } catch (e: CompanionStorageException) {
+            false
         }
     }
 
