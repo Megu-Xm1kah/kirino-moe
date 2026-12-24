@@ -2,10 +2,14 @@ package ai.antigem.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ComponentMaterialTest {
@@ -13,21 +17,39 @@ class ComponentMaterialTest {
     private val fallback = Color(0xFF336699)
 
     @Test
-    fun componentFillUsesTintColorAndTintOpacity() {
+    fun componentFillUsesTintColorAndRespectsTintAlpha() {
         val fill = resolveComponentFill(
             tintColor = "#112233",
             tintOpacity = 0.5f,
-            fallbackFill = fallback
+            fallbackFill = Color.Transparent
         )
-        assertEquals(Color(0xFF112233).copy(alpha = 0.5f), fill)
+        assertEquals(0x11 / 255f, fill.red, delta)
+        assertEquals(0x22 / 255f, fill.green, delta)
+        assertEquals(0x33 / 255f, fill.blue, delta)
         assertEquals(0.5f, fill.alpha, delta)
 
         val opaque = resolveComponentFill(
             tintColor = "#FF0000",
             tintOpacity = null,
-            fallbackFill = fallback
+            fallbackFill = Color.Transparent
         )
         assertEquals(Color(0xFFFF0000), opaque)
+    }
+
+    @Test
+    fun componentFillCompositesOverFallbackToRetainExistingStyle() {
+        val base = Color(0xFF0000FF)
+        val tint = Color(0xFFFF0000)
+        val expected = tint.copy(alpha = 0.5f).compositeOver(base)
+        val fill = resolveComponentFill(
+            tintColor = "#FF0000",
+            tintOpacity = 0.5f,
+            fallbackFill = base
+        )
+        assertEquals(expected, fill)
+        assertEquals(1f, fill.alpha, delta)
+        assertTrue(fill != base)
+        assertTrue(fill != tint)
     }
 
     @Test
@@ -40,24 +62,54 @@ class ComponentMaterialTest {
             fallback,
             resolveComponentFill(tintColor = "not-a-color", tintOpacity = 0.5f, fallbackFill = fallback)
         )
+        // Zero or negative tint opacity leaves the fallback (existing bubble style) intact.
         assertEquals(
-            0f,
+            fallback,
             resolveComponentFill(tintColor = "#112233", tintOpacity = 0f, fallbackFill = fallback)
-                .alpha,
-            delta
         )
         assertEquals(
-            0f,
+            fallback,
             resolveComponentFill(tintColor = "#112233", tintOpacity = -2f, fallbackFill = fallback)
-                .alpha,
-            delta
         )
         assertEquals(
             1f,
-            resolveComponentFill(tintColor = "#112233", tintOpacity = 4f, fallbackFill = fallback)
-                .alpha,
+            resolveComponentFill(
+                tintColor = "#112233",
+                tintOpacity = 4f,
+                fallbackFill = Color.Transparent
+            ).alpha,
             delta
         )
+    }
+
+    @Test
+    fun componentMaterialActivatesForRawOverrideOrChatTint() {
+        assertFalse(shouldApplyComponentMaterial(hasRawOverride = false, tintColor = null))
+        assertFalse(shouldApplyComponentMaterial(hasRawOverride = false, tintColor = "not-a-color"))
+        assertTrue(shouldApplyComponentMaterial(hasRawOverride = false, tintColor = "#112233"))
+        assertTrue(shouldApplyComponentMaterial(hasRawOverride = true, tintColor = null))
+        assertTrue(shouldApplyComponentMaterial(hasRawOverride = true, tintColor = "#112233"))
+    }
+
+    @Test
+    fun componentSurfaceFollowsKeyPrefix() {
+        assertEquals(SurfaceKind.CHAT, resolveComponentSurface("composer"))
+        assertEquals(SurfaceKind.CHAT, resolveComponentSurface("bubbles"))
+        assertEquals(SurfaceKind.CHAT, resolveComponentSurface("statusbar"))
+        assertEquals(SurfaceKind.SIDEBAR, resolveComponentSurface("sidebar"))
+        assertEquals(SurfaceKind.SIDEBAR, resolveComponentSurface("SidebarPanel"))
+        assertEquals(SurfaceKind.TERMINAL, resolveComponentSurface("terminal"))
+        assertEquals(SurfaceKind.TERMINAL, resolveComponentSurface("TerminalOutput"))
+    }
+
+    @Test
+    fun componentShapeUsesStyleCornerDpWhenProvided() {
+        val shapeFallback = RoundedCornerShape(24.dp)
+        assertSame(shapeFallback, resolveComponentShape(null, shapeFallback))
+        assertSame(shapeFallback, resolveComponentShape(Float.NaN, shapeFallback))
+        assertEquals(RoundedCornerShape(12.dp), resolveComponentShape(12f, shapeFallback))
+        assertEquals(RoundedCornerShape(0.dp), resolveComponentShape(-5f, shapeFallback))
+        assertEquals(RoundedCornerShape(48.dp), resolveComponentShape(99f, shapeFallback))
     }
 
     @Test
@@ -108,45 +160,59 @@ class ComponentMaterialTest {
     }
 
     @Test
-    fun componentBorderHonorsExplicitZeroNoneAndAdaptiveOneDpFallback() {
-        val fallback = Color(0xFF808080)
-        val zero = resolveAppearanceBorderSpec(
-            mode = null,
-            borderDp = 0f,
-            borderColor = "#FF0000",
-            borderEndColor = null,
-            borderOpacity = 1f,
-            edge = AppearanceEdge.COMPONENT,
-            fallbackColor = fallback,
-            fallbackWidthDp = 1f
+    fun componentBorderHonorsZeroNoneAndFallbackWidth() {
+        val borderFallback = Color(0xFF808080)
+        assertNull(
+            resolveAppearanceBorderSpec(
+                mode = null,
+                borderDp = 0f,
+                borderColor = "#FF0000",
+                borderEndColor = null,
+                borderOpacity = 1f,
+                edge = AppearanceEdge.COMPONENT,
+                fallbackColor = borderFallback,
+                fallbackWidthDp = 1f
+            )
         )
-        assertNull(zero)
-
-        val none = resolveAppearanceBorderSpec(
-            mode = "none",
-            borderDp = 2f,
-            borderColor = "#FF0000",
-            borderEndColor = null,
-            borderOpacity = 1f,
-            edge = AppearanceEdge.COMPONENT,
-            fallbackColor = fallback,
-            fallbackWidthDp = 1f
+        assertNull(
+            resolveAppearanceBorderSpec(
+                mode = "none",
+                borderDp = 2f,
+                borderColor = "#FF0000",
+                borderEndColor = null,
+                borderOpacity = 1f,
+                edge = AppearanceEdge.COMPONENT,
+                fallbackColor = borderFallback,
+                fallbackWidthDp = 1f
+            )
         )
-        assertNull(none)
-
-        val adaptiveFallback = resolveAppearanceBorderSpec(
+        // Default componentMaterial fallbackWidth is 0 dp: a tint-only override adds no border.
+        assertNull(
+            resolveAppearanceBorderSpec(
+                mode = null,
+                borderDp = null,
+                borderColor = null,
+                borderEndColor = null,
+                borderOpacity = null,
+                edge = AppearanceEdge.COMPONENT,
+                fallbackColor = borderFallback,
+                fallbackWidthDp = 0f
+            )
+        )
+        // Composer/outlined bubbles pass their original width explicitly.
+        val originalWidth = resolveAppearanceBorderSpec(
             mode = null,
             borderDp = null,
             borderColor = null,
             borderEndColor = null,
             borderOpacity = null,
             edge = AppearanceEdge.COMPONENT,
-            fallbackColor = fallback,
+            fallbackColor = borderFallback,
             fallbackWidthDp = 1f
         )
-        assertNotNull(adaptiveFallback)
-        assertEquals(1f, adaptiveFallback!!.widthDp, delta)
-        assertEquals(AppearanceBorderMode.OUTLINE, adaptiveFallback.renderMode)
-        assertEquals(fallback, adaptiveFallback.startColor)
+        assertNotNull(originalWidth)
+        assertEquals(1f, originalWidth!!.widthDp, delta)
+        assertEquals(AppearanceBorderMode.OUTLINE, originalWidth.renderMode)
+        assertEquals(borderFallback, originalWidth.startColor)
     }
 }

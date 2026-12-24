@@ -80,6 +80,8 @@ import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.componentOverride
 import ai.antigem.theme.componentStyle
 import ai.antigem.theme.rememberChatBubbleMaterial
+import ai.antigem.theme.resolveComponentShape
+import ai.antigem.theme.shouldApplyComponentMaterial
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.material.icons.rounded.HeadsetMic
 import kotlinx.coroutines.delay
@@ -88,23 +90,26 @@ import java.util.Locale
 import ai.antigem.i18n.L
 
 /**
- * A chat bubble's material: the existing bubble background when no component override exists,
- * otherwise the component-scoped material resolved for "bubbles" with the merged shape.
+ * A chat bubble's material: the existing bubble background when neither a raw component override
+ * nor a chat tint applies, otherwise the component-scoped material resolved for "bubbles" with the
+ * merged shape and fallback width.
  */
 @Composable
 private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modifier {
     val appearance = LocalWindowTheme.current.appearance
     val rawOverride = appearance?.componentOverride("bubbles")
-    if (rawOverride == null) return this.chatBubbleBackground(bubbleMaterial)
-    val style = appearance.componentStyle("bubbles")
-    val shape = style.cornerDp?.let { RoundedCornerShape(it.dp) }
-        ?: SurfaceMaterial.bubbleShape(bubbleMaterial)
+    val style = appearance?.componentStyle("bubbles")
+    if (!shouldApplyComponentMaterial(rawOverride != null, style?.tintColor)) {
+        return this.chatBubbleBackground(bubbleMaterial)
+    }
+    val shape = resolveComponentShape(style?.cornerDp, SurfaceMaterial.bubbleShape(bubbleMaterial))
     val base = MaterialTheme.colorScheme.surfaceVariant
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     return this.componentMaterial(
         key = "bubbles",
         shape = shape,
-        fallbackFill = chatBubbleFallbackFill(bubbleMaterial, base, primaryContainer)
+        fallbackFill = chatBubbleFallbackFill(bubbleMaterial, base, primaryContainer),
+        fallbackWidth = SurfaceMaterial.borderWidth(bubbleMaterial)
     )
 }
 

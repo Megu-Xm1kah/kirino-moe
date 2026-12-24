@@ -280,17 +280,22 @@ fun ChatInputBar(
     val composerOverride = appearance?.componentOverride("composer")
     val composerStyle = appearance?.componentStyle("composer")
     val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
-    val composerShape = composerStyle?.cornerDp?.let { RoundedCornerShape(it.dp) }
-        ?: chatMaterial.cornerDp?.let { RoundedCornerShape(it) }
+    val composerFallbackShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) }
         ?: RoundedCornerShape(24.dp)
+    val composerShape = resolveComponentShape(composerStyle?.cornerDp, composerFallbackShape)
     val composerBorderWidth = composerStyle?.borderDp?.let { it.dp }
         ?: chatMaterial.borderDp
         ?: 1.dp
+    val composerUsesComponentMaterial = shouldApplyComponentMaterial(
+        hasRawOverride = composerOverride != null,
+        tintColor = composerStyle?.tintColor
+    )
     val composerMaterial = when {
-        composerOverride != null -> Modifier.componentMaterial(
+        composerUsesComponentMaterial -> Modifier.componentMaterial(
             key = "composer",
             shape = composerShape,
-            fallbackFill = windowColors.card
+            fallbackFill = windowColors.card,
+            fallbackWidth = composerBorderWidth
         )
         chatMaterial.customized -> Modifier
             .wallpaperBackdropMaterial(
@@ -318,7 +323,7 @@ fun ChatInputBar(
         )
     }
     val composerSurfaceColor =
-        if (composerOverride != null || chatMaterial.customized) Color.Transparent
+        if (composerUsesComponentMaterial || chatMaterial.customized) Color.Transparent
         else windowColors.card
 
     // Audio recording & Speech-to-Text state
