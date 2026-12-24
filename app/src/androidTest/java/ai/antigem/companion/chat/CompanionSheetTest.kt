@@ -2,6 +2,7 @@ package ai.antigem.companion.chat
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertDoesNotExist
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
@@ -229,6 +231,60 @@ class CompanionSheetTest {
         compose.runOnIdle { session.setCanSend(true) }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(L.settings.companionSheet.send).assertIsEnabled()
+    }
+
+    @Test
+    fun activityCountsChangeWithoutResettingDraftAndWorkersStaySeparate() {
+        val session = FakeCompanionSession()
+        val holder = CompanionDraftHolder()
+        val snapshot = mutableStateOf(
+            CompanionActivitySnapshot(
+                running = 3,
+                approvals = 2,
+                questions = 1,
+                activeWorkers = 2,
+                hubOnline = true
+            )
+        )
+        compose.setContent {
+            GeminiTheme(darkTheme = false) {
+                CompanionSheet(
+                    session = session,
+                    draftHolder = holder,
+                    snapshot = snapshot.value,
+                    onDismiss = {}
+                )
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("${L.settings.companionSheet.approvals} 2").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("draft stays")
+        assertEquals("draft stays", compose.draftText())
+        compose.onNodeWithText("${L.settings.companionSheet.questions} 1").assertExists()
+        compose.onNodeWithText("${L.settings.companionSheet.running} 3").assertExists()
+        compose.onNodeWithText("${L.settings.companionSheet.workers} 2").assertExists()
+        compose.onNodeWithText("${L.settings.companionSheet.running} 5").assertDoesNotExist()
+
+        compose.runOnIdle {
+            snapshot.value = CompanionActivitySnapshot(
+                running = 1,
+                approvals = 0,
+                questions = 0,
+                activeWorkers = 1,
+                hubOnline = false
+            )
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.hubOffline).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("${L.settings.companionSheet.approvals} 2").assertDoesNotExist()
+        compose.onNodeWithText("${L.settings.companionSheet.questions} 1").assertDoesNotExist()
+        compose.onNodeWithText("${L.settings.companionSheet.running} 1").assertExists()
+        compose.onNodeWithText("${L.settings.companionSheet.workers} 1").assertExists()
+        assertEquals("draft stays", compose.draftText())
     }
 
     @Test

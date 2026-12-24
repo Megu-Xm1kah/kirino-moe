@@ -1,7 +1,10 @@
 package ai.antigem.companion.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,12 +48,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ai.antigem.companion.runtime.CompanionActivitySnapshot
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
@@ -82,7 +87,7 @@ class CompanionDraftHolder(initialText: String = "") {
  */
 @Composable
 fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
-    CompanionSheet(session, null, onDismiss)
+    CompanionSheet(session, null, null, onDismiss)
 }
 
 /**
@@ -90,10 +95,24 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
  */
 @Composable
 fun CompanionSheet(session: CompanionSession, draftHolder: CompanionDraftHolder?, onDismiss: () -> Unit) {
+    CompanionSheet(session, draftHolder, null, onDismiss)
+}
+
+/**
+ * Same as [CompanionSheet] with an optional runtime activity [snapshot] shown as compact,
+ * non-interactive status labels under the header.
+ */
+@Composable
+fun CompanionSheet(
+    session: CompanionSession,
+    draftHolder: CompanionDraftHolder?,
+    snapshot: CompanionActivitySnapshot?,
+    onDismiss: () -> Unit
+) {
     // Everything below is recreated per session, so error/draft/list state from a previous session never flashes.
     key(session) {
         val localDraft = remember { CompanionDraftHolder() }
-        CompanionSheetContent(session, draftHolder ?: localDraft, onDismiss)
+        CompanionSheetContent(session, draftHolder ?: localDraft, snapshot, onDismiss)
     }
 }
 
@@ -102,6 +121,7 @@ fun CompanionSheet(session: CompanionSession, draftHolder: CompanionDraftHolder?
 private fun CompanionSheetContent(
     session: CompanionSession,
     draftHolder: CompanionDraftHolder,
+    snapshot: CompanionActivitySnapshot?,
     onDismiss: () -> Unit
 ) {
     val windowColors = LocalWindowColors.current
@@ -165,6 +185,10 @@ private fun CompanionSheetContent(
                         tint = windowColors.onBackground.copy(alpha = 0.75f)
                     )
                 }
+            }
+
+            if (snapshot != null) {
+                CompanionActivityHeader(snapshot)
             }
 
             problem?.takeIf { it.isNotBlank() }?.let { message ->
@@ -285,6 +309,62 @@ private fun CompanionSheetContent(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact activity labels under the sheet header: pending approvals and questions first, then an offline hub
+ * notice, then running sessions and the worker subset. Nothing is shown when every field is idle and the hub is
+ * online; no label is clickable and no snapshot string is ever rendered.
+ */
+private data class CompanionActivityLabel(val text: String, val color: Color)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompanionActivityHeader(snapshot: CompanionActivitySnapshot) {
+    val windowColors = LocalWindowColors.current
+    val items = buildList {
+        if (snapshot.approvals > 0) {
+            add(CompanionActivityLabel("${L.settings.companionSheet.approvals} ${snapshot.approvals}", windowColors.warning))
+        }
+        if (snapshot.questions > 0) {
+            add(CompanionActivityLabel("${L.settings.companionSheet.questions} ${snapshot.questions}", windowColors.warning))
+        }
+        if (!snapshot.hubOnline) {
+            add(CompanionActivityLabel(L.settings.companionSheet.hubOffline, windowColors.danger))
+        }
+        if (snapshot.running > 0) {
+            add(CompanionActivityLabel("${L.settings.companionSheet.running} ${snapshot.running}", windowColors.primary))
+        }
+        // active workers are a subset of running work, never added to the running total
+        if (snapshot.activeWorkers > 0) {
+            add(CompanionActivityLabel("${L.settings.companionSheet.workers} ${snapshot.activeWorkers}", windowColors.textSecondary))
+        }
+    }
+    if (items.isEmpty()) return
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items.forEach { item ->
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = item.color.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, item.color.copy(alpha = 0.25f))
+            ) {
+                Text(
+                    text = item.text,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = item.color,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
             }
         }
     }
