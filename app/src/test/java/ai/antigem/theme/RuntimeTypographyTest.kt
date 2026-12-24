@@ -6,6 +6,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnitType
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -59,6 +60,21 @@ class RuntimeTypographyTest {
         assertTrue(tuned.fontSize.type == TextUnitType.Sp)
         assertEquals(-0.5f, tuned.letterSpacing.value, delta)
         assertEquals(31.5f, tuned.lineHeight.value, delta)
+    }
+
+    @Test
+    fun emUnitsStayEmWhenScalingFontSizeAndLineHeight() {
+        val emBase = TextStyle(
+            fontSize = 1.2.em,
+            lineHeight = 1.5.em
+        )
+        val tuned = emBase.withFontTuning(
+            FontTuning(scale = 1.5f, lineHeightScale = 1.2f)
+        )
+        assertEquals(TextUnitType.Em, tuned.fontSize.type)
+        assertEquals(1.8f, tuned.fontSize.value, delta)
+        assertEquals(TextUnitType.Em, tuned.lineHeight.type)
+        assertEquals(1.8f, tuned.lineHeight.value, delta)
     }
 
     @Test
