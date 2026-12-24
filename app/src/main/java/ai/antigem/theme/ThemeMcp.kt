@@ -17,7 +17,10 @@ object ThemeMcp {
         "duplicate one first. Colors are hex like #1E293B or #FF1E293B. " +
         "A theme can also have a wallpaper behind the chat, the sidebar and the terminal: one of the drawn ones (theme_wallpapers) or its own " +
         "picture (wallpaper_image: an absolute path on this phone, an https link or a data: URI). The app always fades a picture enough for the " +
-        "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture."
+        "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture. " +
+        "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
+        "theme_wallpapers, art:<id> or image), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers) " +
+        "and vignette 0 to 1. Omitted fields inherit the theme's normal look; pass null in theme_update to clear a field, a surface or the whole appearance."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -41,6 +44,31 @@ object ThemeMcp {
         "The theme's own wallpaper picture: an absolute path on this phone (e.g. a file you saved in the home folder), an https link to a picture, or a data:image/...;base64,... URI. At most 20 MB; kept small (1280 px).")
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
+    private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette}; null clears the whole surface"
+    ).apply {
+        put("properties", JSONObject().apply {
+            put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\"; null clears it and inherits the theme's wallpaper"))
+            put("fade", prop("number", "0 to 1: how much the theme's background covers this surface's wallpaper; null clears it"))
+            put("zoom", prop("number", "1 to 4: zoom of this surface's wallpaper (1 = fitted); null clears it"))
+            put("offsetX", prop("number", "-1 to 1: horizontal focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
+            put("offsetY", prop("number", "-1 to 1: vertical focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
+            put("vignette", prop("number", "0 to 1: extra darkening toward the edges; null clears it"))
+        })
+    }
+
+    private val appearanceProp = "appearance" to prop("object",
+        "Per-surface look overrides under appearance: {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette}. " +
+            "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
+            "null for appearance clears all of it."
+    ).apply {
+        put("properties", JSONObject().apply {
+            put("chat", surfaceStyleSchema("Chat surface"))
+            put("sidebar", surfaceStyleSchema("Sidebar surface"))
+            put("terminal", surfaceStyleSchema("Terminal surface"))
+        })
+    }
+
     fun tools(): JSONArray = JSONArray().apply {
         put(tool("theme_list", "Every theme (built-in and custom), light or dark, and which one is used for each side and on screen now."))
         put(tool("theme_get", "All colors of one theme (as hex), plus its readability check.", emptyList(), idProp))
@@ -58,13 +86,13 @@ object ThemeMcp {
             colorsProp,
             "base" to prop("string", "Theme to start from (default: the default theme of the same side)"),
             "about" to prop("string", "One line describing the look"),
-            wallpaperProp, wallpaperImageProp, wallpaperFadeProp,
+            wallpaperProp, wallpaperImageProp, wallpaperFadeProp, appearanceProp,
             "apply" to prop("boolean", "Use it right away (default true)")))
         put(tool("theme_update", "Change colors, name or description of a custom theme (only the given colors change; dependent ones are worked out again).",
             listOf("id"), idProp, colorsProp,
             "name" to prop("string", "New name"), "about" to prop("string", "New description"),
             "remove" to prop("array", "Tokens to reset to the base theme's value"),
-            wallpaperProp, wallpaperImageProp, wallpaperFadeProp,
+            wallpaperProp, wallpaperImageProp, wallpaperFadeProp, appearanceProp,
             "apply" to prop("boolean", "Also use it now")))
         put(tool("theme_duplicate", "Copy a theme (built-in or custom) into a new custom theme you can edit.", listOf("id"), idProp,
             "name" to prop("string", "Name of the copy")))
@@ -88,6 +116,7 @@ object ThemeMcp {
             t.builtIn && themeHasArt(t.id) -> put("wallpaper", t.id)
         }
         t.wallpaperFade?.let { put("wallpaper_fade", it.toDouble()) }
+        t.appearance?.takeUnless { it.isEmpty() }?.let { put("appearance", it.toJson()) }
         if (t.about.isNotBlank()) put("about", t.about)
         t.base?.let { put("base", it) }
         val uses = listOfNotNull(
@@ -110,6 +139,94 @@ object ThemeMcp {
             }
         }
         return out
+    }
+
+    /**
+     * Reads the "appearance" argument against [current]. Missing "appearance" keeps [current]; JSON null clears all of
+     * it. Inside it, omitted surfaces and fields keep their value and JSON null clears that surface or field. Bad
+     * values are reported in [problems] and not applied. Returns null when nothing is left set.
+     */
+    private fun appearanceOf(args: JSONObject, current: ThemeAppearance?, problems: MutableList<String>): ThemeAppearance? {
+        if (!args.has("appearance")) return current
+        if (args.isNull("appearance")) return null
+        val o = args.optJSONObject("appearance")
+        if (o == null) {
+            problems += "appearance must be an object (or null to clear it)"
+            return current
+        }
+        var chat = current?.chat
+        var sidebar = current?.sidebar
+        var terminal = current?.terminal
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (val surfaceKey = raw.trim().lowercase()) {
+                ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(surfaceKey, raw, o, chat, problems)
+                ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(surfaceKey, raw, o, sidebar, problems)
+                ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(surfaceKey, raw, o, terminal, problems)
+                else -> problems += "unknown appearance surface \"$raw\" (use chat, sidebar or terminal)"
+            }
+        }
+        return ThemeAppearance(chat = chat, sidebar = sidebar, terminal = terminal).bounded().takeUnless { it.isEmpty() }
+    }
+
+    /** Applies one surface object of "appearance" on top of [current]; JSON null clears the surface. */
+    private fun surfaceAfter(surfaceKey: String, rawKey: String, parent: JSONObject, current: SurfaceStyle?, problems: MutableList<String>): SurfaceStyle? {
+        if (parent.isNull(rawKey)) return null
+        val o = parent.optJSONObject(rawKey)
+        if (o == null) {
+            problems += "appearance.$surfaceKey must be an object (or null to clear it)"
+            return current
+        }
+        val label = "appearance.$surfaceKey"
+        var style = current ?: SurfaceStyle()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (raw.trim().lowercase()) {
+                "wallpaper" -> {
+                    if (o.isNull(raw)) {
+                        style = style.copy(wallpaper = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        if (given.isEmpty() || given.equals("none", ignoreCase = true)) {
+                            style = style.copy(wallpaper = null)
+                        } else {
+                            val normalized = SurfaceStyle.normalizeWallpaper(given)
+                            if (normalized != null) style = style.copy(wallpaper = normalized)
+                            else problems += "$label.wallpaper \"$given\" is not a drawn wallpaper id, art:<id> or image (see theme_wallpapers)"
+                        }
+                    }
+                }
+                "fade" -> style = style.copy(fade = boundedNumber(o, raw, "$label.fade", SurfaceStyle.FADE_MIN, SurfaceStyle.FADE_MAX, style.fade, problems))
+                "zoom" -> style = style.copy(zoom = boundedNumber(o, raw, "$label.zoom", SurfaceStyle.ZOOM_MIN, SurfaceStyle.ZOOM_MAX, style.zoom, problems))
+                "offsetx", "offset_x" -> style = style.copy(offsetX = boundedNumber(o, raw, "$label.offsetX", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetX, problems))
+                "offsety", "offset_y" -> style = style.copy(offsetY = boundedNumber(o, raw, "$label.offsetY", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetY, problems))
+                "vignette" -> style = style.copy(vignette = boundedNumber(o, raw, "$label.vignette", SurfaceStyle.VIGNETTE_MIN, SurfaceStyle.VIGNETTE_MAX, style.vignette, problems))
+                else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
+            }
+        }
+        return style.bounded().takeUnless { it.isEmpty() }
+    }
+
+    /**
+     * A number field of appearance: JSON null clears it, a number in [min]..[max] sets it, anything else is reported
+     * and leaves it as it was ([current]).
+     */
+    private fun boundedNumber(o: JSONObject, key: String, label: String, min: Float, max: Float, current: Float?, problems: MutableList<String>): Float? {
+        if (o.isNull(key)) return null
+        val raw = o.opt(key)
+        val d = (raw as? Number)?.toDouble() ?: Double.NaN
+        if (!d.isFinite()) {
+            problems += "$label must be a number from $min to $max"
+            return current
+        }
+        val f = d.toFloat()
+        if (f < min || f > max) {
+            problems += "$label must be from $min to $max (got $raw)"
+            return current
+        }
+        return f
     }
 
     /** The drawn wallpapers (built-in themes with art). */
@@ -214,10 +331,11 @@ object ThemeMcp {
                 val dark = args.optBoolean("dark")
                 val problems = ArrayList<String>()
                 val colors = colorsOf(args, problems)
+                val appearance = appearanceOf(args, null, problems)
                 val base = args.optString("base").trim().ifBlank { null }?.let { ThemeManager.find(it) ?: return error("No base theme \"$it\".") }
                     ?: BuiltInThemes.default(dark)
                 if (base.dark != dark) problems += "base ${base.name} is a ${if (base.dark) "dark" else "light"} theme; its colors were still used where you gave none"
-                val saved = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = dark, about = args.optString("about").take(200), base = base.id, colors = colors))
+                val saved = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = dark, about = args.optString("about").take(200), base = base.id, colors = colors, appearance = appearance))
                 val t = withWallpaper(saved, args, problems)
                 val apply = args.optBoolean("apply", true)
                 val mode = if (apply) ThemeManager.select(t) else null
@@ -228,11 +346,13 @@ object ThemeMcp {
                 if (t.builtIn) return error("${t.name} is built in and cannot be changed. Use theme_duplicate, then update the copy.")
                 val problems = ArrayList<String>()
                 val changes = colorsOf(args, problems)
+                val appearance = appearanceOf(args, t.appearance, problems)
                 val remove = args.optJSONArray("remove")?.let { a -> (0 until a.length()).map { a.optString(it).trim().lowercase() } }.orEmpty()
                 val updated = withWallpaper(ThemeManager.saveCustom(t.copy(
                     name = args.optString("name").trim().ifBlank { t.name }.take(40),
                     about = if (args.has("about")) args.optString("about").take(200) else t.about,
-                    colors = (t.colors - remove.toSet()) + changes
+                    colors = (t.colors - remove.toSet()) + changes,
+                    appearance = appearance
                 )), args, problems)
                 val apply = args.optBoolean("apply") || ThemeManager.current.id == updated.id
                 val mode = if (args.optBoolean("apply")) ThemeManager.select(updated) else null
@@ -250,7 +370,8 @@ object ThemeMcp {
                     else -> null
                 }
                 var copy = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = t.dark, about = t.about, base = t.id,
-                    colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }, wallpaper = wallpaper, wallpaperFade = t.wallpaperFade))
+                    colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }, wallpaper = wallpaper, wallpaperFade = t.wallpaperFade,
+                    appearance = t.appearance))
                 if (wallpaper == AppTheme.WALLPAPER_IMAGE && !ChatWallpaper.copyThemeImage(t.id, copy.id)) {
                     copy = ThemeManager.saveCustom(copy.copy(wallpaper = null))
                 }

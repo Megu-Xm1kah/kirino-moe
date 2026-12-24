@@ -1,0 +1,155 @@
+package ai.antigem.theme
+
+import org.json.JSONObject
+
+/**
+ * How one surface (chat, sidebar or terminal) looks on top of a theme.
+ *
+ * Every field is optional and null by default: null inherits what the app does today (the theme's shared wallpaper,
+ * flat fade, no zoom or offsets, no extra vignette), so a theme with no appearance looks exactly as before.
+ * Values are bounded: fade 0..1, zoom 1..4, offsetX/offsetY -1..1, vignette 0..1.
+ */
+data class SurfaceStyle(
+    /**
+     * The surface's wallpaper: "art:<id>" (a drawn built-in wallpaper, see [themeHasArt]) or
+     * [AppTheme.WALLPAPER_IMAGE] (the theme's own picture). Null inherits the theme's normal wallpaper.
+     */
+    val wallpaper: String? = null,
+    /** How much the theme's background covers the surface's wallpaper, 0..1. */
+    val fade: Float? = null,
+    /** Scale of the surface's wallpaper, 1..4 (1 = fitted). */
+    val zoom: Float? = null,
+    /**
+     * Horizontal focus across the crop left over after [zoom], -1 (left) .. 1 (right). Normalized across the
+     * available crop; 0 centers.
+     */
+    val offsetX: Float? = null,
+    /**
+     * Vertical focus across the crop left over after [zoom], -1 (top) .. 1 (bottom). Normalized across the
+     * available crop; 0 centers.
+     */
+    val offsetY: Float? = null,
+    /** Extra darkening toward the edges, 0..1. */
+    val vignette: Float? = null
+) {
+    /** Whether every field is null (inherits the theme's normal look). */
+    fun isEmpty(): Boolean =
+        wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null
+
+    /** This style with every numeric field inside its allowed range (and non-finite numbers dropped). */
+    fun bounded(): SurfaceStyle = copy(
+        fade = fade?.takeIf { it.isFinite() }?.coerceIn(FADE_MIN, FADE_MAX),
+        zoom = zoom?.takeIf { it.isFinite() }?.coerceIn(ZOOM_MIN, ZOOM_MAX),
+        offsetX = offsetX?.takeIf { it.isFinite() }?.coerceIn(OFFSET_MIN, OFFSET_MAX),
+        offsetY = offsetY?.takeIf { it.isFinite() }?.coerceIn(OFFSET_MIN, OFFSET_MAX),
+        vignette = vignette?.takeIf { it.isFinite() }?.coerceIn(VIGNETTE_MIN, VIGNETTE_MAX)
+    )
+
+    /** Only the fields that are set, under the same keys as this class's properties. */
+    fun toJson(): JSONObject = JSONObject().apply {
+        wallpaper?.let { put(KEY_WALLPAPER, it) }
+        fade?.let { put(KEY_FADE, it.toDouble()) }
+        zoom?.let { put(KEY_ZOOM, it.toDouble()) }
+        offsetX?.let { put(KEY_OFFSET_X, it.toDouble()) }
+        offsetY?.let { put(KEY_OFFSET_Y, it.toDouble()) }
+        vignette?.let { put(KEY_VIGNETTE, it.toDouble()) }
+    }
+
+    companion object {
+        const val KEY_WALLPAPER = "wallpaper"
+        const val KEY_FADE = "fade"
+        const val KEY_ZOOM = "zoom"
+        const val KEY_OFFSET_X = "offsetX"
+        const val KEY_OFFSET_Y = "offsetY"
+        const val KEY_VIGNETTE = "vignette"
+
+        const val FADE_MIN = 0f
+        const val FADE_MAX = 1f
+        const val ZOOM_MIN = 1f
+        const val ZOOM_MAX = 4f
+        const val OFFSET_MIN = -1f
+        const val OFFSET_MAX = 1f
+        const val VIGNETTE_MIN = 0f
+        const val VIGNETTE_MAX = 1f
+
+        /** Older / alternative snake_case JSON key accepted when reading offsets. */
+        private const val KEY_OFFSET_X_ALT = "offset_x"
+        private const val KEY_OFFSET_Y_ALT = "offset_y"
+
+        /**
+         * A wallpaper reference in its stored form: "art:<id>" for a drawn wallpaper, "image" for the theme's own
+         * picture, or null when it is not one of those.
+         */
+        fun normalizeWallpaper(value: String?): String? {
+            val v = value?.trim().orEmpty()
+            if (v.isEmpty()) return null
+            if (v.equals(AppTheme.WALLPAPER_IMAGE, ignoreCase = true)) return AppTheme.WALLPAPER_IMAGE
+            val artId = if (v.startsWith(AppTheme.WALLPAPER_ART)) v.removePrefix(AppTheme.WALLPAPER_ART) else v
+            return artId.takeIf { themeHasArt(it) }?.let { AppTheme.WALLPAPER_ART + it }
+        }
+
+        /** Reads a style from JSON, clamped to bounds; null when it has no field set. */
+        fun fromJson(o: JSONObject?): SurfaceStyle? {
+            if (o == null) return null
+            val style = SurfaceStyle(
+                wallpaper = if (o.has(KEY_WALLPAPER) && !o.isNull(KEY_WALLPAPER)) normalizeWallpaper(o.optString(KEY_WALLPAPER)) else null,
+                fade = number(o, KEY_FADE),
+                zoom = number(o, KEY_ZOOM),
+                offsetX = number(o, KEY_OFFSET_X) ?: number(o, KEY_OFFSET_X_ALT),
+                offsetY = number(o, KEY_OFFSET_Y) ?: number(o, KEY_OFFSET_Y_ALT),
+                vignette = number(o, KEY_VIGNETTE)
+            ).bounded()
+            return style.takeUnless { it.isEmpty() }
+        }
+
+        private fun number(o: JSONObject, key: String): Float? {
+            if (!o.has(key) || o.isNull(key)) return null
+            val d = o.optDouble(key, Double.NaN)
+            return if (d.isFinite()) d.toFloat() else null
+        }
+    }
+}
+
+/**
+ * Per-surface appearance of a theme: the chat, the sidebar and the terminal can each override their wallpaper,
+ * fade, zoom, offset and vignette. A null surface (and a null field inside it) inherits the theme's normal look.
+ */
+data class ThemeAppearance(
+    val chat: SurfaceStyle? = null,
+    val sidebar: SurfaceStyle? = null,
+    val terminal: SurfaceStyle? = null
+) {
+    /** Whether every surface is null (inherits the theme's normal look). */
+    fun isEmpty(): Boolean = chat == null && sidebar == null && terminal == null
+
+    /** This appearance with every surface bounded and empty surfaces turned into null. */
+    fun bounded(): ThemeAppearance = ThemeAppearance(
+        chat = chat?.bounded()?.takeUnless { it.isEmpty() },
+        sidebar = sidebar?.bounded()?.takeUnless { it.isEmpty() },
+        terminal = terminal?.bounded()?.takeUnless { it.isEmpty() }
+    )
+
+    /** Only the surfaces that are set, under the same keys as this class's properties ("chat", "sidebar", "terminal"). */
+    fun toJson(): JSONObject = JSONObject().apply {
+        chat?.takeUnless { it.isEmpty() }?.let { put(KEY_CHAT, it.toJson()) }
+        sidebar?.takeUnless { it.isEmpty() }?.let { put(KEY_SIDEBAR, it.toJson()) }
+        terminal?.takeUnless { it.isEmpty() }?.let { put(KEY_TERMINAL, it.toJson()) }
+    }
+
+    companion object {
+        const val KEY_CHAT = "chat"
+        const val KEY_SIDEBAR = "sidebar"
+        const val KEY_TERMINAL = "terminal"
+
+        /** Reads appearance from JSON, clamped to bounds; null when no surface has any field set. */
+        fun fromJson(o: JSONObject?): ThemeAppearance? {
+            if (o == null) return null
+            val appearance = ThemeAppearance(
+                chat = SurfaceStyle.fromJson(o.optJSONObject(KEY_CHAT)),
+                sidebar = SurfaceStyle.fromJson(o.optJSONObject(KEY_SIDEBAR)),
+                terminal = SurfaceStyle.fromJson(o.optJSONObject(KEY_TERMINAL))
+            ).bounded()
+            return appearance.takeUnless { it.isEmpty() }
+        }
+    }
+}

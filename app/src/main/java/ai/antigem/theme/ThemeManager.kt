@@ -238,6 +238,7 @@ object ThemeManager {
         put("colors", JSONObject().apply { t.colors.forEach { (k, v) -> put(k, ThemeTokens.hex(v)) } })
         t.wallpaper?.let { put("wallpaper", it) }
         t.wallpaperFade?.let { put("wallpaper_fade", it.toDouble()) }
+        t.appearance?.takeUnless { it.isEmpty() }?.let { put("appearance", it.toJson()) }
     }
 
     fun fromJson(o: JSONObject): AppTheme? {
@@ -249,10 +250,12 @@ object ThemeManager {
             it == AppTheme.WALLPAPER_IMAGE || (it.startsWith(AppTheme.WALLPAPER_ART) && themeHasArt(it.removePrefix(AppTheme.WALLPAPER_ART)))
         }
         val fade = if (o.has("wallpaper_fade")) o.optDouble("wallpaper_fade").toFloat().takeIf { !it.isNaN() }?.coerceIn(0f, 0.95f) else null
+        // per-surface appearance (chat, sidebar, terminal); a legacy payload without it stays as before
+        val appearance = ThemeAppearance.fromJson(o.optJSONObject("appearance"))
         return AppTheme(
             id = o.optString("id").trim(), name = name.take(40), dark = o.optBoolean("dark"),
             about = o.optString("about").take(200), builtIn = false, base = o.optString("base").ifBlank { null }, colors = colors,
-            wallpaper = wallpaper, wallpaperFade = fade
+            wallpaper = wallpaper, wallpaperFade = fade, appearance = appearance
         )
     }
 
