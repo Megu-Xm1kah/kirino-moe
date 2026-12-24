@@ -141,6 +141,9 @@ fun LocalTerminalContent(
     val context = LocalContext.current
     val windowColors = LocalWindowColors.current
     val scopedPalette = ThemeTerminal.rememberScopedPalette()
+    val terminalAppearance = LocalWindowTheme.current.appearance
+    val terminalOverride = terminalAppearance?.componentOverride("terminal")
+    val terminalCornerDp = terminalAppearance?.componentStyle("terminal")?.cornerDp
     val resolvedBackgroundColor = when {
         scopedPalette != null -> windowColors.terminalBg
         backgroundColor != Color.Unspecified -> backgroundColor
@@ -544,11 +547,16 @@ fun LocalTerminalContent(
                 val activeTitle by activeSession.title.collectAsState()
                 val currentOnDragDelta by rememberUpdatedState(onDragDelta)
                 Surface(
-                    color = resolvedBackgroundColor,
+                    color = if (terminalOverride != null) Color.Transparent else resolvedBackgroundColor,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .componentMaterial(
+                            key = "terminal",
+                            shape = RoundedCornerShape((terminalCornerDp ?: 0f).dp),
+                            fallbackFill = resolvedBackgroundColor
+                        )
                         .then(
                             if (onDragDelta != null) {
                                 Modifier.draggable(
@@ -915,7 +923,12 @@ fun LocalTerminalContent(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 3.dp)
                     // rows of 34dp (48dp under TalkBack) with 2dp between them
-                    .height(((if (talkBackOn) 48 else 34) * extraKeyRows.size + 2 * (extraKeyRows.size - 1)).coerceAtLeast(34).dp),
+                    .height(((if (talkBackOn) 48 else 34) * extraKeyRows.size + 2 * (extraKeyRows.size - 1)).coerceAtLeast(34).dp)
+                    .componentMaterial(
+                        key = "terminal",
+                        shape = RoundedCornerShape((terminalCornerDp ?: 8f).dp),
+                        fallbackFill = resolvedBackgroundColor
+                    ),
                 verticalAlignment = Alignment.Top
             ) { page ->
                 if (page == 1) {
@@ -989,6 +1002,9 @@ fun LocalTerminalContent(
 
         // DRAGGABLE FLOATING TAB PILL (Move anywhere on screen); can be turned off in Settings → Terminal
         if (showFloatingPill && sessionPillEnabled && customSession == null) {
+            val pillShape = if (terminalOverride != null) {
+                RoundedCornerShape((terminalCornerDp ?: 20f).dp)
+            } else RoundedCornerShape(20.dp)
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1001,10 +1017,15 @@ fun LocalTerminalContent(
                             dragOffsetX += dragAmount.x
                             dragOffsetY += dragAmount.y
                         }
-                    },
-                shape = RoundedCornerShape(20.dp),
-                color = windowColors.editorPanel.copy(alpha = 0.95f),
-                border = BorderStroke(1.dp, windowColors.editorText.copy(alpha = 0.22f)),
+                    }
+                    .componentMaterial(
+                        key = "terminal",
+                        shape = pillShape,
+                        fallbackFill = windowColors.editorPanel.copy(alpha = 0.95f)
+                    ),
+                shape = pillShape,
+                color = if (terminalOverride != null) Color.Transparent else windowColors.editorPanel.copy(alpha = 0.95f),
+                border = if (terminalOverride != null) null else BorderStroke(1.dp, windowColors.editorText.copy(alpha = 0.22f)),
                 shadowElevation = 8.dp
             ) {
             Row(
@@ -1443,13 +1464,27 @@ private fun TerminalTextInputBox(
     onSend: () -> Unit
 ) {
     val windowColors = LocalWindowColors.current
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
+    val appearance = LocalWindowTheme.current.appearance
+    val terminalOverride = appearance?.componentOverride("terminal")
+    val shape = if (terminalOverride != null) {
+        RoundedCornerShape((appearance?.componentStyle("terminal")?.cornerDp ?: 8f).dp)
+    } else RoundedCornerShape(8.dp)
+    val chromeModifier = if (terminalOverride != null) {
+        Modifier.componentMaterial(
+            key = "terminal",
+            shape = shape,
+            fallbackFill = windowColors.editorPanel
+        )
+    } else {
+        Modifier
             .clip(shape)
             .background(windowColors.editorPanel)
             .border(1.dp, windowColors.editorText.copy(alpha = 0.18f), shape)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(chromeModifier)
             .padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
