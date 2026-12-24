@@ -15,6 +15,8 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
@@ -113,6 +115,76 @@ class CompanionStore(home: File) {
         withProfileLock(id) { ctx ->
             val file = configFile(id)
             writeTextLocked(ctx, file, encodeConfig(file, config), MAX_CONFIG_BYTES)
+        }
+    }
+
+    /**
+     * Explicitly provisions a companion profile only when nothing exists for its ID yet.
+     *
+     * The ID, persona size and config are validated before any directory or file is touched.
+     * An existing profile directory is never overwritten, even if it only contains some of the
+     * expected files. Returns true only when this call created the profile; false when a profile
+     * already existed (including a partial one). On failure or cancellation, only files created
+     * by this call are rolled back.
+     */
+    suspend fun createIfAbsent(profile: CompanionProfile): Boolean = withContext(Dispatchers.IO) {
+        validateCompanionId(profile.id)
+        val personaFile = personaFile(profile.id)
+        val configFile = configFile(profile.id)
+        val configText = encodeConfig(configFile, profile.config)
+        validateTextSizeForWrite(personaFile, profile.persona, MAX_PERSONA_BYTES)
+        validateTextSizeForWrite(configFile, configText, MAX_CONFIG_BYTES)
+
+        withProfileLock(profile.id) { ctx ->
+            val dir = companionDirectory(profile.id)
+            guardPath(dir)
+            val dirPath = dir.toPath()
+            if (Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                return@withProfileLock false
+            }
+            val parent = dir.parentFile
+                ?: throw CompanionStorageException("Companion directory has no parent: ${dir.path}")
+            guardPath(parent)
+            if (!parent.exists()) {
+                if (!parent.mkdirs() && !parent.isDirectory) {
+                    throw CompanionStorageException("Unable to create directory: ${parent.path}")
+                }
+            } else if (!parent.isDirectory) {
+                throw CompanionStorageException("Expected a directory: ${parent.path}")
+            }
+            guardPath(dir)
+            try {
+                Files.createDirectory(dirPath)
+            } catch (e: FileAlreadyExistsException) {
+                return@withProfileLock false
+            } catch (e: IOException) {
+                throw CompanionStorageException("Unable to create companion directory: ${dir.path}", e)
+            }
+
+            var createdPersona = false
+            var createdConfig = false
+            try {
+                ctx.ensureActive()
+                writeTextLocked(ctx, personaFile, profile.persona, MAX_PERSONA_BYTES)
+                createdPersona = true
+                ctx.ensureActive()
+                writeTextLocked(ctx, configFile, configText, MAX_CONFIG_BYTES)
+                createdConfig = true
+                true
+            } catch (e: Throwable) {
+                val rollbackErrors = mutableListOf<Throwable>()
+                if (createdPersona) rollbackCreatedFile(personaFile)?.let { rollbackErrors += it }
+                if (createdConfig) rollbackCreatedFile(configFile)?.let { rollbackErrors += it }
+                try {
+                    Files.deleteIfExists(dirPath)
+                } catch (e2: DirectoryNotEmptyException) {
+                    // Another actor added files; leave the directory alone.
+                } catch (e2: IOException) {
+                    rollbackErrors += e2
+                }
+                rollbackErrors.forEach { e.addSuppressed(it) }
+                throw e
+            }
         }
     }
 
@@ -709,6 +781,24 @@ class CompanionStore(home: File) {
     private fun requireMarkdownCategory(category: CompanionMemoryCategory) {
         require(category.isMarkdownFile) {
             "Episodes are stored individually; use the episode methods for ${category.fileName}"
+        }
+    }
+
+    private fun validateTextSizeForWrite(file: File, text: String, maxBytes: Int) {
+        if (text.toByteArray(Charsets.UTF_8).size > maxBytes) {
+            throw CompanionLimitException(file, maxBytes)
+        }
+    }
+
+    private fun rollbackCreatedFile(file: File): Throwable? {
+        return try {
+            val path = file.toPath()
+            if (!Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(path)
+            }
+            null
+        } catch (e: IOException) {
+            e
         }
     }
 

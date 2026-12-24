@@ -1,6 +1,7 @@
 package ai.antigem.companion.profile
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -164,5 +165,150 @@ class CompanionStoreTest {
         }
         job.join()
         assertFalse(path(".antigem/companions/gemini-chan/persona.md").exists())
+    }
+
+    @Test fun createIfAbsentWritesExplicitProfileOnceAndNeverOverwrites() = runBlocking {
+        val profile = CompanionProfile(
+            id = "gemini-chan",
+            persona = "You are Gemini Chan.",
+            config = CompanionConfig(harness = "opencode", model = "savant", pack = "pack-a")
+        )
+        assertTrue(store.createIfAbsent(profile))
+        assertEquals("You are Gemini Chan.", store.readPersona("gemini-chan"))
+        assertEquals(profile.config, store.readConfig("gemini-chan"))
+
+        val replacement = profile.copy(
+            persona = "Replacement persona",
+            config = profile.config.copy(harness = "codex", model = "other")
+        )
+        assertFalse(store.createIfAbsent(replacement))
+        assertEquals("You are Gemini Chan.", store.readPersona("gemini-chan"))
+        assertEquals(profile.config, store.readConfig("gemini-chan"))
+    }
+
+    @Test fun createIfAbsentNeverOverwritesPartialProfiles() = runBlocking {
+        val cases = mapOf(
+            "empty" to emptyList(),
+            "persona-only" to listOf("persona.md"),
+            "config-only" to listOf("config.json"),
+            "memory-only" to listOf("memory/preferences.md")
+        )
+        for ((id, files) in cases) {
+            val root = path(".antigem/companions/$id").apply { mkdirs() }
+            for (relative in files) {
+                File(root, relative).apply {
+                    parentFile.mkdirs()
+                    writeText("existing-$relative")
+                }
+            }
+        }
+        for ((id, files) in cases) {
+            val root = path(".antigem/companions/$id")
+            val before = root.walkTopDown()
+                .filter { it.isFile }
+                .associate { it.relativeTo(root).path to it.readText() }
+
+            assertFalse(
+                "expected existing profile $id to be preserved",
+                store.createIfAbsent(
+                    CompanionProfile(id, "new persona", CompanionConfig(harness = "new"))
+                )
+            )
+
+            val after = root.walkTopDown()
+                .filter { it.isFile }
+                .associate { it.relativeTo(root).path to it.readText() }
+            assertEquals(before, after)
+            if ("persona.md" !in files) {
+                assertFalse(File(root, "persona.md").exists())
+            }
+            if ("config.json" !in files) {
+                assertFalse(File(root, "config.json").exists())
+            }
+        }
+    }
+
+    @Test fun competingCreateIfAbsentOnlyOneWins() = runBlocking {
+        val profiles = (0 until 8).map { index ->
+            CompanionProfile(
+                id = "gemini-chan",
+                persona = "persona-$index",
+                config = CompanionConfig(model = "model-$index")
+            )
+        }
+        val results = coroutineScope {
+            profiles.map { profile ->
+                async(Dispatchers.IO) {
+                    CompanionStore(home).createIfAbsent(profile)
+                }
+            }.map { it.await() }
+        }
+        assertEquals(1, results.count { it })
+        val winner = profiles[results.indexOf(true)]
+        val loaded = store.readProfile("gemini-chan")!!
+        assertEquals(winner.persona, loaded.persona)
+        assertEquals(winner.config, loaded.config)
+    }
+
+    @Test fun createIfAbsentValidatesBeforeTouchingStorage() = runBlocking {
+        val badId = expectFailure {
+            store.createIfAbsent(CompanionProfile("../escape", "persona", CompanionConfig()))
+        }
+        assertTrue(badId is InvalidCompanionIdException)
+        assertFalse(path(".antigem").exists())
+
+        val badSchema = expectFailure {
+            store.createIfAbsent(
+                CompanionProfile("gemini-chan", "persona", CompanionConfig(schemaVersion = 99))
+            )
+        }
+        assertTrue(badSchema is CompanionStorageException)
+        assertFalse(path(".antigem").exists())
+
+        val badPersona = expectFailure {
+            store.createIfAbsent(
+                CompanionProfile(
+                    "gemini-chan",
+                    "x".repeat(MAX_PERSONA_BYTES + 1),
+                    CompanionConfig()
+                )
+            )
+        }
+        assertTrue(badPersona is CompanionLimitException)
+        assertFalse(path(".antigem").exists())
+
+        val badConfig = expectFailure {
+            store.createIfAbsent(
+                CompanionProfile(
+                    "gemini-chan",
+                    "persona",
+                    CompanionConfig(harness = "h".repeat(MAX_CONFIG_BYTES + 1))
+                )
+            )
+        }
+        assertTrue(badConfig is CompanionLimitException)
+        assertFalse(path(".antigem").exists())
+    }
+
+    @Test fun createIfAbsentFailureAtDirectoryCreationPreservesExistingPath() = runBlocking {
+        val blocker = path(".antigem/companions").apply {
+            parentFile.mkdirs()
+            writeText("blocker")
+        }
+        val failure = expectFailure {
+            store.createIfAbsent(CompanionProfile("gemini-chan", "persona", CompanionConfig()))
+        }
+        assertTrue(failure is CompanionStorageException)
+        assertEquals("blocker", blocker.readText())
+        assertFalse(path(".antigem/companions/gemini-chan").exists())
+    }
+
+    @Test fun cancelledCreateIfAbsentLeavesNoProfileFiles() = runBlocking {
+        val job = launch(Dispatchers.IO) {
+            cancel()
+            store.createIfAbsent(CompanionProfile("gemini-chan", "persona", CompanionConfig()))
+        }
+        job.join()
+        assertFalse(path(".antigem/companions/gemini-chan").exists())
     }
 }
