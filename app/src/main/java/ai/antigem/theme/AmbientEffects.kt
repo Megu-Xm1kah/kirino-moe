@@ -38,7 +38,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** One procedural ambient particle in normalized surface coordinates (0..1 on both axes). */
-private data class AmbientMote(
+internal data class AmbientMote(
     val x: Float,
     val y: Float,
     val size: Float,
@@ -48,7 +48,7 @@ private data class AmbientMote(
 )
 
 /** The static description of one ambient effect: its name and its fixed particles (aurora has none). */
-private class AmbientScene(val effect: String, val motes: List<AmbientMote>)
+internal class AmbientScene(val effect: String, val motes: List<AmbientMote>)
 
 /**
  * Lightweight procedural ambient backgrounds for the chat, sidebar and terminal.
@@ -82,7 +82,7 @@ object AmbientEffects {
     fun hasAmbient(surface: SurfaceKind): Boolean = effectOf(LocalWindowTheme.current, surface) != null
 
     /** The fixed particle layout for [effect] (the same every time for a given effect). */
-    private fun sceneFor(effect: String): AmbientScene {
+    internal fun sceneFor(effect: String): AmbientScene {
         val seed = when (effect) {
             STARS -> 7919
             DUST -> 104729

@@ -64,6 +64,7 @@ fun ThemeDraftPreview(
         val card = token(tokens, "card", scheme.surface)
         val border = token(tokens, "border", scheme.outline)
         val shape = RoundedCornerShape(12.dp)
+        val sidebarShape: Shape = material.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
         Box(
             modifier = modifier
                 .fillMaxWidth()
@@ -111,7 +112,7 @@ fun ThemeDraftPreview(
                             )
                         }
                         if (surface == SurfaceKind.SIDEBAR) {
-                            drawSidebarMaterial(material, scheme, hasWallpaper)
+                            drawSidebarMaterial(sidebarShape, material, scheme, hasWallpaper)
                         }
                     }
                     if (ambient != null) {
@@ -182,11 +183,11 @@ private fun resolveDraftWallpaper(theme: AppTheme, surface: SurfaceKind, scheme:
 }
 
 private fun DrawScope.drawSidebarMaterial(
+    shape: Shape,
     material: SurfaceMaterialSpec,
     scheme: androidx.compose.material3.ColorScheme,
     hasWallpaper: Boolean
 ) {
-    val shape: Shape = material.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
     val fill: Color = when {
         material.opacity != null -> SurfaceMaterial.withOpacity(scheme.surface, material.opacity)
         material.blurDp != null && material.blurDp > 0.dp -> scheme.surface.copy(alpha = 0.88f)
