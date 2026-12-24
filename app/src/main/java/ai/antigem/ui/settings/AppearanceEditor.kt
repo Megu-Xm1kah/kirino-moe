@@ -1112,6 +1112,19 @@ internal fun BorderColorControl(
                 }
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppearanceColorWheel(
+                value = value,
+                label = label,
+                onChange = { chosen ->
+                    text = chosen
+                    onChange(chosen)
+                }
+            )
+        }
         if (value != null) {
             Text(
                 L.settings.themeAppearance.clearOverride,

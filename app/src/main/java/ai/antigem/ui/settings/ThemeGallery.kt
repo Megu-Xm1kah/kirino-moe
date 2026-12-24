@@ -138,6 +138,7 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // what shows behind the chat: the theme's wallpaper, none, or the user's picture
         ChatWallpaperCard(cardBg)
+        ThemePerformanceSettings()
         SearchableSetting(
             SettingsSection.THEMES, L.settings.themeGallery.lightTheme, hint = L.settings.themeGallery.usedInLightModeAndBy,
             keywords = "colors palette day"
