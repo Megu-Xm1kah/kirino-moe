@@ -188,6 +188,7 @@ private fun Message(text: String) {
     }
 }
 
+@Composable
 private fun levelColor(level: Char, colors: ThemeColors): Color = when (level) {
     'E', 'F', 'A' -> colors.danger
     'W' -> colors.warning
