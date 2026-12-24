@@ -15,7 +15,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 
 /**
  * The one place the app's look comes from. It holds the built-in and custom themes, which one is used in light mode
@@ -231,9 +230,11 @@ object ThemeManager {
 
     fun newId(name: String): String {
         val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "theme" }
-        var id = "custom_$slug"
-        if (all().any { it.id == id }) id = "${id}_${UUID.randomUUID().toString().take(4)}"
-        return id
+        val base = "custom_$slug"
+        if (all().none { it.id == base }) return base
+        var suffix = 2
+        while (all().any { it.id == "${base}_$suffix" }) suffix++
+        return "${base}_$suffix"
     }
 
     // ---------------------------------------------------------------- storage

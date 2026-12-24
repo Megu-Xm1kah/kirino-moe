@@ -10,9 +10,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Landscape
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,11 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.BuiltInThemes
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeManager
-import ai.antigem.theme.ThemeTokens
-import ai.antigem.theme.themeCardWallpaper
-import ai.antigem.theme.themeHasArt
 import ai.antigem.i18n.L
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +42,7 @@ import ai.antigem.ui.settings.search.searchTarget
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
+import kotlinx.coroutines.launch
 
 /**
  * Settings → Themes: pick the light theme and the dark theme from previews of every built-in and custom theme.
@@ -48,16 +51,20 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 @Composable
 fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lightId = ThemeManager.lightId
     val darkId = ThemeManager.darkId
     val custom = ThemeManager.customThemes
     val all = remember(custom) { ThemeManager.all() }
     var toDelete by remember { mutableStateOf<AppTheme?>(null) }
+    var renameTarget by remember { mutableStateOf<AppTheme?>(null) }
+    var favorites by remember { mutableStateOf(ThemeGalleryFavorites.load(context)) }
 
     // One draft for fonts and all other appearance controls so saving one never drops the other's unsaved choices.
+    // Keyed by the theme id (not object identity) so renaming the active theme preserves the unsaved draft.
     val activeTheme = ThemeManager.current
     val savedAppearance = activeTheme.appearance ?: ThemeAppearance()
-    var appearanceDraft by remember(activeTheme) { mutableStateOf(savedAppearance) }
+    var appearanceDraft by remember(activeTheme.id) { mutableStateOf(savedAppearance) }
     var showCopyDialog by remember { mutableStateOf(false) }
     val appearanceDirty = appearanceDraft != savedAppearance
     val fontsDirty = appearanceDraft.uiFont != savedAppearance.uiFont ||
@@ -83,34 +90,50 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
         Toast.makeText(context, L.settings.themeAppearance.saved, Toast.LENGTH_SHORT).show()
     }
 
+    fun toggleThemeFavorite(t: AppTheme) {
+        val next = toggleFavorite(favorites, t.id)
+        favorites = next
+        ThemeGalleryFavorites.save(context, next)
+    }
+
     fun createCustomCopy(name: String) {
         val t = activeTheme
-        // Keep every color and wallpaper of the built-in theme, plus every unrelated appearance field.
-        val wallpaper = when {
-            t.wallpaper == AppTheme.WALLPAPER_IMAGE -> AppTheme.WALLPAPER_IMAGE
-            t.wallpaper != null -> t.wallpaper
-            t.builtIn && themeHasArt(t.id) -> AppTheme.WALLPAPER_ART + t.id
-            else -> null
-        }
-        val colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }
-        val copy = ThemeManager.saveCustom(
-            AppTheme(
-                id = ThemeManager.newId(name),
-                name = name.take(40),
-                dark = t.dark,
-                about = t.about,
-                base = t.id,
-                colors = colors,
-                wallpaper = wallpaper,
-                wallpaperFade = t.wallpaperFade,
-                appearance = appearanceDraft.bounded().takeUnless { it.isEmpty() }
-            )
-        )
-        // Make the copy show for its side without changing the Light/Dark/Auto mode.
-        ThemeManager.select(copy, switchMode = false)
-        Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
+        val draft = appearanceDraft.bounded()
         showCopyDialog = false
+        scope.launch {
+            duplicateThemeApp(t, name, draft)
+                .onSuccess {
+                    // The copy is not selected silently; the active built-in theme keeps its own saved look.
+                    appearanceDraft = savedAppearance
+                    Toast.makeText(context, L.settings.themeFonts.copyCreated, Toast.LENGTH_SHORT).show()
+                }
+                .onFailure {
+                    Toast.makeText(context, L.settings.themeGallery.themeDuplicateFailed, Toast.LENGTH_LONG).show()
+                }
+        }
     }
+
+    fun duplicateTheme(t: AppTheme) {
+        scope.launch {
+            duplicateThemeApp(t, L.settings.themeFonts.copyDefaultName(t.name))
+                .onSuccess {
+                    Toast.makeText(context, L.settings.themeGallery.themeDuplicated, Toast.LENGTH_SHORT).show()
+                }
+                .onFailure {
+                    Toast.makeText(context, L.settings.themeGallery.themeDuplicateFailed, Toast.LENGTH_LONG).show()
+                }
+        }
+    }
+
+    fun renameTheme(t: AppTheme, newName: String) {
+        val updated = renameCustomTheme(t, newName) ?: return
+        runCatching { ThemeManager.saveCustom(updated) }
+            .onSuccess { Toast.makeText(context, L.settings.themeGallery.themeRenamed, Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(context, L.settings.themeGallery.themeRenameFailed, Toast.LENGTH_LONG).show() }
+    }
+
+    val lightThemes = remember(all, favorites) { favoritesFirst(all.filter { !it.dark }, favorites) }
+    val darkThemes = remember(all, favorites) { favoritesFirst(all.filter { it.dark }, favorites) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // what shows behind the chat: the theme's wallpaper, none, or the user's picture
@@ -121,14 +144,34 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
         ) {
             GalleryHeader(L.settings.themeGallery.lightTheme, L.settings.themeGallery.usedInLightModeAndBy)
         }
-        ThemeGrid(all.filter { !it.dark }, lightId, cardBg, ::pick) { toDelete = it }
+        ThemeGrid(
+            themes = lightThemes,
+            selectedId = lightId,
+            cardBg = cardBg,
+            favorites = favorites,
+            onPick = ::pick,
+            onFavorite = ::toggleThemeFavorite,
+            onRename = { renameTarget = it },
+            onDuplicate = ::duplicateTheme,
+            onDelete = { toDelete = it }
+        )
         SearchableSetting(
             SettingsSection.THEMES, L.settings.themeGallery.darkTheme, hint = L.settings.themeGallery.usedInDarkModeAndBy,
             keywords = "colors palette night"
         ) {
             GalleryHeader(L.settings.themeGallery.darkTheme, L.settings.themeGallery.usedInDarkModeAndBy)
         }
-        ThemeGrid(all.filter { it.dark }, darkId, cardBg, ::pick) { toDelete = it }
+        ThemeGrid(
+            themes = darkThemes,
+            selectedId = darkId,
+            cardBg = cardBg,
+            favorites = favorites,
+            onPick = ::pick,
+            onFavorite = ::toggleThemeFavorite,
+            onRename = { renameTarget = it },
+            onDuplicate = ::duplicateTheme,
+            onDelete = { toDelete = it }
+        )
         ThemeFontSettings(
             cardBg = cardBg,
             appearance = appearanceDraft,
@@ -163,10 +206,28 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     toDelete?.let { t ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
-            title = { Text("Delete “${t.name}”?") },
+            title = { Text(L.settings.themeGallery.deleteThemeTitle(t.name)) },
             text = { Text(L.settings.themeGallery.thisCustomThemeIsRemovedIf) },
-            confirmButton = { TextButton(onClick = { ThemeManager.deleteCustom(t.id); toDelete = null }) { Text(L.common.delete) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (t.id in favorites) {
+                        val next = favorites - t.id
+                        favorites = next
+                        ThemeGalleryFavorites.save(context, next)
+                    }
+                    ThemeManager.deleteCustom(t.id)
+                    toDelete = null
+                }) { Text(L.common.delete) }
+            },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text(L.common.cancel) } }
+        )
+    }
+
+    renameTarget?.let { target ->
+        ThemeRenameDialog(
+            theme = target,
+            onDismiss = { renameTarget = null },
+            onRename = { newName -> renameTheme(target, newName) }
         )
     }
 
@@ -188,12 +249,36 @@ private fun GalleryHeader(title: String, hint: String) {
 }
 
 @Composable
-private fun ThemeGrid(themes: List<AppTheme>, selectedId: String, cardBg: Color, onPick: (AppTheme) -> Unit, onDelete: (AppTheme) -> Unit) {
+private fun ThemeGrid(
+    themes: List<AppTheme>,
+    selectedId: String,
+    cardBg: Color,
+    favorites: Set<String>,
+    onPick: (AppTheme) -> Unit,
+    onFavorite: (AppTheme) -> Unit,
+    onRename: (AppTheme) -> Unit,
+    onDuplicate: (AppTheme) -> Unit,
+    onDelete: (AppTheme) -> Unit
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         themes.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 row.forEach { t ->
-                    ThemeCard(t, t.id == selectedId, cardBg, Modifier.weight(1f), { onPick(t) }, if (t.builtIn) null else ({ onDelete(t) }))
+                    val itemModifier = Modifier.weight(1f)
+                    key(t.id) {
+                        ThemeCard(
+                            t = t,
+                            selected = t.id == selectedId,
+                            cardBg = cardBg,
+                            modifier = itemModifier,
+                            onClick = { onPick(t) },
+                            onDelete = if (t.builtIn) null else ({ onDelete(t) }),
+                            favorite = t.id in favorites,
+                            onFavorite = { onFavorite(t) },
+                            onRename = if (t.builtIn) null else ({ onRename(t) }),
+                            onDuplicate = { onDuplicate(t) }
+                        )
+                    }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
@@ -206,11 +291,27 @@ private fun ThemeGrid(themes: List<AppTheme>, selectedId: String, cardBg: Color,
  * Also used by the floating [ThemeQuickPanel].
  */
 @Composable
-internal fun ThemeCard(t: AppTheme, selected: Boolean, cardBg: Color, modifier: Modifier, onClick: () -> Unit, onDelete: (() -> Unit)?) {
+internal fun ThemeCard(
+    t: AppTheme,
+    selected: Boolean,
+    cardBg: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)?,
+    favorite: Boolean = false,
+    onFavorite: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onDuplicate: (() -> Unit)? = null
+) {
     val c = remember(t) { ThemeManager.resolvedColors(t).mapValues { Color(it.value.toInt()) } }
     fun col(k: String, d: Color = Color.Gray) = c[k] ?: d
     val accent = MaterialTheme.colorScheme.primary
+    val windowColors = LocalWindowColors.current
     val shape = RoundedCornerShape(14.dp)
+    val warnings = remember(t) { themeContrastWarnings(t) }
+    var showWarnings by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val hasMenu = onRename != null || onDuplicate != null || onDelete != null
     Column(
         modifier
             // a theme opened from Settings search
@@ -220,88 +321,195 @@ internal fun ThemeCard(t: AppTheme, selected: Boolean, cardBg: Color, modifier: 
             .border(if (selected) 2.dp else 1.dp, if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), shape)
             .clickable { onClick() }
     ) {
-        // the theme's background, and its wallpaper when it has one
-        Box(Modifier.fillMaxWidth().height(84.dp).background(col("background")).themeCardWallpaper(t).padding(8.dp)) {
-            // a card with two text lines and a button
-            Column(
-                Modifier.fillMaxWidth(0.72f).clip(RoundedCornerShape(8.dp)).background(col("card", col("surface"))).padding(7.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(Modifier.fillMaxWidth(0.8f).height(5.dp).clip(RoundedCornerShape(50)).background(col("on_background")))
-                Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(RoundedCornerShape(50)).background(col("text_secondary", col("on_surface_variant"))))
-                Box(Modifier.width(30.dp).height(10.dp).clip(RoundedCornerShape(50)).background(col("primary")))
-            }
-            // your message bubble
-            Box(
-                Modifier.align(Alignment.TopEnd).width(34.dp).height(14.dp)
-                    .clip(RoundedCornerShape(7.dp)).background(col("user_bubble", col("surface_variant")))
+        // the theme's background and wallpaper thumbnail, then the sample UI on top
+        Box(Modifier.fillMaxWidth().height(84.dp).background(col("background"))) {
+            ThemeCardThumbnail(
+                theme = t,
+                baseColor = col("background"),
+                modifier = Modifier.matchParentSize()
             )
-            // a code strip and the status colors
-            Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(4.dp)).background(col("code_bg")).padding(horizontal = 4.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Box(Modifier.fillMaxSize().padding(8.dp)) {
+                // a card with two text lines and a button
+                Column(
+                    Modifier.fillMaxWidth(0.72f).clip(RoundedCornerShape(8.dp)).background(col("card", col("surface"))).padding(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("syntax_keyword", "syntax_string", "syntax_function").forEach { k ->
-                        Box(Modifier.width(9.dp).height(3.dp).clip(RoundedCornerShape(50)).background(col(k)))
+                    Box(Modifier.fillMaxWidth(0.8f).height(5.dp).clip(RoundedCornerShape(50)).background(col("on_background")))
+                    Box(Modifier.fillMaxWidth(0.55f).height(4.dp).clip(RoundedCornerShape(50)).background(col("text_secondary", col("on_surface_variant"))))
+                    Box(Modifier.width(30.dp).height(10.dp).clip(RoundedCornerShape(50)).background(col("primary")))
+                }
+                // your message bubble
+                Box(
+                    Modifier.align(Alignment.TopEnd).width(34.dp).height(14.dp)
+                        .clip(RoundedCornerShape(7.dp)).background(col("user_bubble", col("surface_variant")))
+                )
+                // a code strip and the status colors
+                Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(4.dp)).background(col("code_bg")).padding(horizontal = 4.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf("syntax_keyword", "syntax_string", "syntax_function").forEach { k ->
+                            Box(Modifier.width(9.dp).height(3.dp).clip(RoundedCornerShape(50)).background(col(k)))
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    listOf("success", "warning", "danger", "info").forEach { k ->
+                        Box(Modifier.padding(end = 3.dp).size(7.dp).clip(CircleShape).background(col(k)))
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                listOf("success", "warning", "danger", "info").forEach { k ->
-                    Box(Modifier.padding(end = 3.dp).size(7.dp).clip(CircleShape).background(col(k)))
+                // the default theme of its side: a small star in the preview's corner (no text badge, so every card
+                // keeps the same height)
+                if (BuiltInThemes.recommendedRank(t) == 0) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
+                            .clip(CircleShape).background(accent)
+                            .border(1.5.dp, col("background"), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Star, L.settings.themeGallery.defaultTheme, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
+                    }
                 }
-            }
-            // the default theme of its side: a small star in the preview's corner (no text badge, so every card
-            // keeps the same height)
-            if (BuiltInThemes.recommendedRank(t) == 0) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
-                        .clip(CircleShape).background(accent)
-                        .border(1.5.dp, col("background"), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Star, L.settings.themeGallery.defaultTheme, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
+                // a theme with a wallpaper (a "world"): a small landscape in the same corner (never the default and never
+                // custom, so it meets neither badge)
+                if (ai.antigem.theme.themeHasWallpaper(t)) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
+                            .clip(CircleShape).background(accent)
+                            .border(1.5.dp, col("background"), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Landscape, L.settings.chatWallpaper.withAWallpaper, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
+                    }
                 }
-            }
-            // a theme with a wallpaper (a "world"): a small landscape in the same corner (never the default and never
-            // custom, so it meets neither badge)
-            if (ai.antigem.theme.themeHasWallpaper(t)) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
-                        .clip(CircleShape).background(accent)
-                        .border(1.5.dp, col("background"), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Landscape, L.settings.chatWallpaper.withAWallpaper, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(11.dp))
-                }
-            }
-            // a custom theme: a small brush in the same corner (a custom theme is never the default, so the two never
-            // meet), instead of a "Custom" text line that made its card taller than the others
-            if (!t.builtIn) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
-                        .clip(CircleShape).background(MaterialTheme.colorScheme.tertiary)
-                        .border(1.5.dp, col("background"), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Brush, L.settings.themeGallery.customTheme, tint = MaterialTheme.colorScheme.onTertiary, modifier = Modifier.size(11.dp))
+                // a custom theme: a small brush in the same corner (a custom theme is never the default, so the two never
+                // meet), instead of a "Custom" text line that made its card taller than the others
+                if (!t.builtIn) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp).size(18.dp)
+                            .clip(CircleShape).background(MaterialTheme.colorScheme.tertiary)
+                            .border(1.5.dp, col("background"), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.Brush, L.settings.themeGallery.customTheme, tint = MaterialTheme.colorScheme.onTertiary, modifier = Modifier.size(11.dp))
+                    }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t.name, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                t.name,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (warnings.isNotEmpty()) {
+                ThemeCardIconButton(
+                    icon = Icons.Outlined.WarningAmber,
+                    description = L.settings.themeGallery.contrastWarningCount(warnings.size),
+                    tint = windowColors.warning
+                ) { showWarnings = true }
             }
-            if (onDelete != null) {
-                // TalkBack on: a 48dp target around the same 18dp icon
-                Box(Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(18.dp).clip(CircleShape).clickable { onDelete() }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Delete, L.common.delete, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        modifier = Modifier.size(18.dp))
+            if (onFavorite != null) {
+                ThemeCardIconButton(
+                    icon = if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    description = if (favorite) L.settings.themeGallery.removeFavorite else L.settings.themeGallery.addFavorite,
+                    tint = if (favorite) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                ) { onFavorite() }
+            }
+            if (hasMenu) {
+                Box {
+                    ThemeCardIconButton(
+                        icon = Icons.Filled.MoreVert,
+                        description = L.common.more,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    ) { menuOpen = true }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (onRename != null) {
+                            DropdownMenuItem(
+                                text = { Text(L.common.rename) },
+                                onClick = {
+                                    menuOpen = false
+                                    onRename()
+                                }
+                            )
+                        }
+                        if (onDuplicate != null) {
+                            DropdownMenuItem(
+                                text = { Text(L.settings.themeGallery.duplicateTheme) },
+                                onClick = {
+                                    menuOpen = false
+                                    onDuplicate()
+                                }
+                            )
+                        }
+                        if (onDelete != null) {
+                            DropdownMenuItem(
+                                text = { Text(L.common.delete) },
+                                onClick = {
+                                    menuOpen = false
+                                    onDelete()
+                                }
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(4.dp))
             }
             if (selected) Icon(Icons.Filled.CheckCircle, L.common.inUse, tint = accent, modifier = Modifier.size(18.dp))
         }
+    }
+
+    if (showWarnings) {
+        AlertDialog(
+            onDismissRequest = { showWarnings = false },
+            title = {
+                Text(
+                    L.settings.themeGallery.contrastWarningsTitle,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        L.settings.themeGallery.contrastWarningsHint,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                    warnings.forEach { warning ->
+                        Text("• $warning", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWarnings = false }) { Text(L.common.close) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ThemeCardIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .a11yMinTouchTarget(LocalTalkBackOn.current)
+            .size(20.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
