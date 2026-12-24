@@ -7,12 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
@@ -22,8 +17,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
@@ -37,34 +30,10 @@ import ai.antigem.ui.ide.IdeScreen
 import ai.antigem.ui.components.pageSnapshotSource
 import ai.antigem.ui.components.hiddenWhileOffscreen
 import ai.antigem.i18n.L
-
-/**
- * The single main-window mascot mount. [chatBottomAreaTop] is the chat's input-area top in root px (already above
- * the IME); W3's overlay adds its IME inset itself, so we pass only the obstruction above the IME/system bars as the
- * extra composer inset. This composable isolates the state read so composer layout changes don't recompose the app.
- */
-@Composable
-private fun MascotWindowHost(
-    chatBottomAreaTop: State<Float?>,
-    currentViewMode: AppViewMode
-) {
-    val density = LocalDensity.current
-    val containerHeight = LocalWindowInfo.current.containerSize.height
-    val composerTopPx = if (currentViewMode == AppViewMode.CHAT) chatBottomAreaTop.value else null
-    val composerInset = if (composerTopPx != null && containerHeight > 0) {
-        val baseBottomPx = maxOf(
-            WindowInsets.systemBars.getBottom(density),
-            WindowInsets.displayCutout.getBottom(density),
-            WindowInsets.imeAnimationTarget.getBottom(density)
-        )
-        with(density) {
-            (containerHeight - baseBottomPx - composerTopPx).coerceAtLeast(0f).toDp()
-        }
-    } else {
-        0.dp
-    }
-    ai.antigem.companion.mascot.MascotHost(composerInset = composerInset)
-}
+import ai.antigem.companion.chat.CompanionWindowHost
+import ai.antigem.companion.chat.LocalOpenCompanion
+import ai.antigem.companion.chat.rememberCompanionWindowController
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 enum class AppViewMode {
     CHAT,
@@ -506,10 +475,14 @@ class MainActivity : ComponentActivity() {
             // TalkBack on: small buttons get a 48dp touch target (LocalTalkBackOn; nothing changes while it's off)
             val talkBackOnRoot = ai.antigem.ui.components.rememberTalkBackOn()
             val windowThemeScope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
+            val companionLifecycleOwner = LocalLifecycleOwner.current
+            val companionHostController = rememberCompanionWindowController(companionLifecycleOwner)
+            val openCompanion: () -> Unit = remember(companionHostController) { { companionHostController.open() } }
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
             androidx.compose.runtime.CompositionLocalProvider(
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
-                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot
+                ai.antigem.ui.components.LocalTalkBackOn provides talkBackOnRoot,
+                LocalOpenCompanion provides openCompanion
             ) {
             GeminiTheme(
                 darkTheme = useDarkTheme,
@@ -1015,9 +988,15 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                // Mascot over the normal screens (W3's MascotHost reads MascotPreferences itself). It sits
-                                // outside every page's visibility gate, under the overview, switcher and dialogs.
-                                MascotWindowHost(chatBottomAreaTop, currentViewMode)
+                                // Mascot and Gemini Chan companion host over the normal screens. The mascot reads
+                                // MascotPreferences itself; the sheet is opened only explicitly (tap or LocalOpenCompanion).
+                                // It sits outside every page's visibility gate, under the overview, switcher and dialogs.
+                                CompanionWindowHost(
+                                    controller = companionHostController,
+                                    chatViewModel = chatViewModel,
+                                    chatBottomAreaTop = chatBottomAreaTop,
+                                    currentViewMode = currentViewMode
+                                )
 
                                 // Floating App Switcher Across Whole App (always on; renders on top of Chat, IDE, Terminal, Browser)
                                 // Its Terminal needs a shell: SSH, server mode, or the local Linux tools (turned on here when
