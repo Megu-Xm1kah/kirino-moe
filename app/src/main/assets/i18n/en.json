@@ -7832,6 +7832,7 @@
     "settings.companionSheet.approvalNeeded": "Approval needed",
     "settings.companionSheet.questionNeeded": "Question from Gemini Chan",
     "settings.companionSheet.approveOnce": "Allow once",
+    "settings.companionSheet.approveTurn": "Allow for this turn",
     "settings.companionSheet.deny": "Deny",
     "settings.companionSheet.runCommand": "Run a command",
     "settings.companionSheet.networkAccess": "Network access",
