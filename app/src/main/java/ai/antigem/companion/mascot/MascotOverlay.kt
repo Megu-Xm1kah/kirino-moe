@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -22,11 +26,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -62,8 +71,10 @@ private val MascotSettleSpring = spring<Offset>(
  *
  * Reactions:
  * - tap -> [onOpen]
- * - double tap -> [onPet]
+ * - double tap -> [onPet] plus a brief floating heart burst above the sprite (skipped when
+ *   [reducedMotion] is true)
  * - long press -> [onMenu]
+ * - when [petActionLabel] is non-null, accessibility services also get a custom pet action
  * - drag past touch slop -> `drag` pose while dragging and while the bounded fling settles;
  *   release projects a bounded fling target (from pointer velocity), springs to it, reports the
  *   settled normalized position through [onSettled], plays `landing` (non-looping) and returns to
@@ -100,6 +111,7 @@ fun MascotOverlay(
     onOpen: () -> Unit = {},
     onPet: () -> Unit = {},
     onMenu: () -> Unit = {},
+    petActionLabel: String? = null,
 ) {
     val loaded = sprite ?: return
 
@@ -153,7 +165,19 @@ fun MascotOverlay(
     var dragStartPx by remember { mutableStateOf(MascotPoint.Zero) }
     var requestedState by remember { mutableStateOf(MascotManifest.IDLE_STATE) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    var petPulse by remember { mutableIntStateOf(0) }
+    var petProgress by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+
+    // Brief floating heart burst on pet; skipped entirely under reduced motion / quiet mode.
+    LaunchedEffect(petPulse, reducedMotion) {
+        petProgress = 0f
+        if (petPulse == 0 || reducedMotion) return@LaunchedEffect
+        Animatable(0f).animateTo(1f, animationSpec = tween(durationMillis = 700)) {
+            petProgress = value
+        }
+        petProgress = 0f
+    }
 
     val restingPx = MascotPosition.fromNormalized(
         normalized = restingNormalized,
@@ -216,11 +240,22 @@ fun MascotOverlay(
                 onOpen()
                 true
             }
+            if (petActionLabel != null) {
+                customActions = listOf(
+                    CustomAccessibilityAction(label = petActionLabel) {
+                        onPet()
+                        true
+                    },
+                )
+            }
         }
         .mascotGestures(
             enabled = resumed,
             onTap = onOpen,
-            onDoubleTap = onPet,
+            onDoubleTap = {
+                onPet()
+                if (!reducedMotion) petPulse += 1
+            },
             onLongPress = onMenu,
             onDragStart = {
                 settleJob?.cancel()
@@ -320,8 +355,34 @@ fun MascotOverlay(
                 reducedMotion = reducedMotion,
                 onStateFinished = { requestedState = MascotManifest.IDLE_STATE },
             )
+            if (petProgress > 0f && !reducedMotion) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawMascotPetHearts(petProgress)
+                }
+            }
         }
     }
 }
 
 private fun MascotPoint.toOffset(): Offset = Offset(x, y)
+
+private fun DrawScope.drawMascotPetHearts(progress: Float) {
+    val alpha = (1f - progress).coerceIn(0f, 1f)
+    val rise = size.height * (0.1f + 0.55f * progress)
+    val heartSize = size.minDimension * 0.11f
+    val color = Color(0xFFFF6F91).copy(alpha = alpha)
+    val centerX = size.width / 2f
+    val baseY = size.height * 0.42f - rise
+    drawMascotHeart(centerX - heartSize * 0.9f, baseY + heartSize * 0.45f, heartSize * 0.85f, color)
+    drawMascotHeart(centerX + heartSize * 0.9f, baseY, heartSize, color)
+}
+
+private fun DrawScope.drawMascotHeart(x: Float, y: Float, s: Float, color: Color) {
+    val path = Path().apply {
+        moveTo(x, y + s * 0.9f)
+        cubicTo(x - s * 1.3f, y, x - s * 0.7f, y - s, x, y - s * 0.35f)
+        cubicTo(x + s * 0.7f, y - s, x + s * 1.3f, y, x, y + s * 0.9f)
+        close()
+    }
+    drawPath(path, color)
+}
