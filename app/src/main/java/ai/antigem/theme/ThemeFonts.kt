@@ -47,6 +47,12 @@ object ThemeFonts {
         else -> null
     }
 
+    /** Whether [id] is a safe local font asset id (same rule as [ThemeAppearance.normalizeFont]). */
+    fun isSafeId(id: String): Boolean = SAFE_FONT_ID.matches(id)
+
+    /** The stored theme font value for a safe local font asset id. */
+    fun valueForId(id: String): String = FONT_PREFIX + id
+
     /**
      * The safe local asset id of a "font:<safe local asset id>" value, or null when [value] is not one of those.
      * Raw paths and anything outside the safe id are rejected.
@@ -75,25 +81,56 @@ object ThemeFonts {
         return null
     }
 
-    private fun isValidFontFile(file: File): Boolean {
-        if (!file.isFile || !file.canRead()) return false
+    /** The sfnt tag at the start of [file] (4 bytes, big-endian), or null if unreadable/out of bounds. */
+    internal fun fontTag(file: File): Int? {
+        if (!file.isFile || !file.canRead()) return null
         val size = file.length()
-        if (size <= 4L || size > MAX_FONT_BYTES) return false
+        if (size <= 4L || size > MAX_FONT_BYTES) return null
         return try {
             val header = ByteArray(4)
             DataInputStream(BufferedInputStream(file.inputStream())).use { it.readFully(header) }
-            val tag = ((header[0].toInt() and 0xFF) shl 24) or
+            ((header[0].toInt() and 0xFF) shl 24) or
                 ((header[1].toInt() and 0xFF) shl 16) or
                 ((header[2].toInt() and 0xFF) shl 8) or
                 (header[3].toInt() and 0xFF)
-            tag == 0x00010000 || // TrueType
-                tag == 0x4F54544F || // "OTTO" (OpenType CFF)
-                tag == 0x74727565 || // "true" (Apple TrueType)
-                tag == 0x74797031 || // "typ1"
-                tag == 0x74746366 // "ttcf" (TrueType collection)
         } catch (_: Exception) {
-            false
+            null
         }
+    }
+
+    /** Whether [file] is a readable font within [MAX_FONT_BYTES] with a known TrueType/OpenType header. */
+    fun isValidFontFile(file: File): Boolean {
+        val tag = fontTag(file) ?: return false
+        return tag == 0x00010000 || // TrueType
+            tag == 0x4F54544F || // "OTTO" (OpenType CFF)
+            tag == 0x74727565 || // "true" (Apple TrueType)
+            tag == 0x74797031 || // "typ1"
+            tag == 0x74746366 // "ttcf" (TrueType collection)
+    }
+
+    /**
+     * Every valid locally imported font id in `filesDir/theme-fonts` (sorted, safe ids only, canonical direct children
+     * with a known header). Reading only, does no loading or writes; call off the main thread.
+     */
+    fun localFontIds(context: Context): List<String> {
+        val dir = runCatching { File(context.filesDir, FONT_DIR).canonicalFile }.getOrNull() ?: return emptyList()
+        if (!dir.isDirectory) return emptyList()
+        val files = dir.listFiles() ?: return emptyList()
+        val ids = LinkedHashSet<String>()
+        for (file in files) {
+            val name = file.name
+            val extension = when {
+                name.endsWith(".ttf") -> "ttf"
+                name.endsWith(".otf") -> "otf"
+                else -> continue
+            }
+            val id = name.removeSuffix(".$extension")
+            if (!SAFE_FONT_ID.matches(id)) continue
+            val canonical = runCatching { file.canonicalFile }.getOrNull() ?: continue
+            if (canonical.parentFile != dir || canonical.name != name) continue
+            if (isValidFontFile(canonical)) ids += id
+        }
+        return ids.sorted()
     }
 
     /**

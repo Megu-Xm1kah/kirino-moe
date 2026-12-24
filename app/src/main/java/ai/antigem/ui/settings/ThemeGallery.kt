@@ -72,6 +72,7 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             GalleryHeader(L.settings.themeGallery.darkTheme, L.settings.themeGallery.usedInDarkModeAndBy)
         }
         ThemeGrid(all.filter { it.dark }, darkId, cardBg, ::pick) { toDelete = it }
+        ThemeFontSettings(cardBg)
         Text(
             L.settings.themeGallery.makeYourOwnAddTheTheme,
             fontSize = 11.5.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
