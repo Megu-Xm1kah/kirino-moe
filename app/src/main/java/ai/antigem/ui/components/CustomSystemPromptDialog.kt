@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import ai.antigem.data.preferences.AuthPreferences
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 
 @Composable
 fun CustomSystemPromptDialog(
@@ -39,6 +39,7 @@ fun CustomSystemPromptDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var selectedTab by remember { mutableStateOf(0) }
     var promptText by remember { mutableStateOf(initialPrompt ?: "") }
     var dynamicServerPrompt by remember { mutableStateOf<String?>(activeSystemPrompt) }
@@ -164,7 +165,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                         Icon(
                             imageVector = Icons.Outlined.Psychology,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -198,7 +199,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    contentColor = ClaudeTerracotta,
+                    contentColor = windowColors.primary,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
                 ) {
                     Tab(
@@ -276,7 +277,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                             fontFamily = FontFamily.Monospace
                         ),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ClaudeTerracotta,
+                            focusedBorderColor = windowColors.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
                         )
                     )
@@ -315,7 +316,7 @@ Available slash commands: /goal, /schedule, /browser, /plan, /grill-me, /teamwor
                                     onSavePrompt(promptText.ifBlank { null })
                                     onDismiss()
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Save Prompt", fontSize = 13.sp, color = Color.White)

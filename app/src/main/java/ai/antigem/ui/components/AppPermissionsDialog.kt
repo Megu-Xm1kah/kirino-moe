@@ -201,16 +201,17 @@ fun rememberAppPermissionsState(): AppPermissionsState {
 @Composable
 fun AppPermissionsCard(state: AppPermissionsState, modifier: Modifier = Modifier) {
     val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
+    val windowColors = LocalWindowColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = AppColors.card,
-        border = BorderStroke(1.dp, AppColors.border.copy(alpha = if (isDark) 0.35f else 0.8f))
+        color = windowColors.card,
+        border = BorderStroke(1.dp, windowColors.border.copy(alpha = if (isDark) 0.35f else 0.8f))
     ) {
         Column {
             PermissionRow(
                 icon = Icons.Outlined.NotificationsActive,
-                accent = ClaudeTerracotta,
+                accent = windowColors.primary,
                 title = L.components.appPermissions.notifications,
                 subtitle = L.components.appPermissions.keepsTheBackgroundServiceRunningAnd,
                 required = true,
@@ -219,11 +220,11 @@ fun AppPermissionsCard(state: AppPermissionsState, modifier: Modifier = Modifier
             )
             HorizontalDivider(
                 modifier = Modifier.padding(start = 68.dp),
-                color = AppColors.border.copy(alpha = if (isDark) 0.25f else 0.6f)
+                color = windowColors.border.copy(alpha = if (isDark) 0.25f else 0.6f)
             )
             PermissionRow(
                 icon = Icons.Outlined.Folder,
-                accent = GeminiBlue,
+                accent = windowColors.info,
                 title = L.common.files,
                 subtitle = L.components.appPermissions.openProjectsAndFilesOnYour,
                 required = false,
@@ -232,11 +233,11 @@ fun AppPermissionsCard(state: AppPermissionsState, modifier: Modifier = Modifier
             )
             HorizontalDivider(
                 modifier = Modifier.padding(start = 68.dp),
-                color = AppColors.border.copy(alpha = if (isDark) 0.25f else 0.6f)
+                color = windowColors.border.copy(alpha = if (isDark) 0.25f else 0.6f)
             )
             PermissionRow(
                 icon = Icons.Outlined.Mic,
-                accent = GeminiPurple,
+                accent = windowColors.accentAlt,
                 title = L.components.appPermissions.microphone,
                 subtitle = L.components.appPermissions.dictateMessagesAndVoiceNotes,
                 required = false,
@@ -255,7 +256,7 @@ fun AppPermissionsCard(state: AppPermissionsState, modifier: Modifier = Modifier
 fun AppPermissionsDialog(
     onDismissOrCompleted: () -> Unit
 ) {
-    val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
+    val windowColors = LocalWindowColors.current
     val state = rememberAppPermissionsState()
     val hasNotification = state.notification
 
@@ -263,14 +264,14 @@ fun AppPermissionsDialog(
         onDismissOrCompleted()
     }
 
-    val textPrimary = if (isDark) TextPrimaryDark else TextPrimaryLight
-    val textSecondary = if (isDark) TextSecondaryDark else TextSecondaryLight
+    val textPrimary = windowColors.onBackground
+    val textSecondary = windowColors.textSecondary
     val allowedCount = state.allowedCount
     val progress by animateFloatAsState(allowedCount / 3f, label = "permProgress")
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = AppColors.background
+        color = windowColors.background
     ) {
         Column(
             modifier = Modifier
@@ -294,7 +295,7 @@ fun AppPermissionsDialog(
                         .clip(RoundedCornerShape(22.dp))
                         .background(
                             Brush.linearGradient(
-                                listOf(ClaudeTerracotta, ClaudeTerracotta.copy(alpha = 0.65f))
+                                listOf(windowColors.primary, windowColors.primary.copy(alpha = 0.65f))
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -353,8 +354,8 @@ fun AppPermissionsDialog(
                         .fillMaxWidth()
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = AppColors.success,
-                    trackColor = AppColors.fill,
+                    color = windowColors.success,
+                    trackColor = windowColors.fill,
                     drawStopIndicator = {}
                 )
 
@@ -395,10 +396,10 @@ fun AppPermissionsDialog(
                         .height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ClaudeTerracotta,
+                        containerColor = windowColors.primary,
                         contentColor = Color.White,
-                        disabledContainerColor = AppColors.fill,
-                        disabledContentColor = AppColors.textSecondary
+                        disabledContainerColor = windowColors.fill,
+                        disabledContentColor = windowColors.textSecondary
                     )
                 ) {
                     Text(text = L.common.continueText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -419,13 +420,14 @@ private fun PermissionRow(
     isGranted: Boolean,
     onAllow: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val tint by animateColorAsState(if (isGranted) AppColors.success else accent, label = "permTint")
+        val tint by animateColorAsState(if (isGranted) windowColors.success else accent, label = "permTint")
         Box(
             modifier = Modifier
                 .size(38.dp)
@@ -442,7 +444,7 @@ private fun PermissionRow(
                     text = title,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = AppColors.onBackground
+                    color = windowColors.onBackground
                 )
                 if (required && !isGranted) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -450,7 +452,7 @@ private fun PermissionRow(
                         text = L.common.required,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ClaudeTerracotta
+                        color = windowColors.primary
                     )
                 }
             }
@@ -459,7 +461,7 @@ private fun PermissionRow(
                 text = subtitle,
                 fontSize = 12.5.sp,
                 lineHeight = 17.sp,
-                color = AppColors.textSecondary
+                color = windowColors.textSecondary
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
@@ -469,13 +471,13 @@ private fun PermissionRow(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(AppColors.success.copy(alpha = 0.14f)),
+                        .background(windowColors.success.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = L.common.allowed,
-                        tint = AppColors.success,
+                        tint = windowColors.success,
                         modifier = Modifier.size(18.dp)
                     )
                 }

@@ -23,7 +23,7 @@ import androidx.compose.ui.window.Dialog
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.MessageRole
-import ai.antigem.theme.*
+import ai.antigem.theme.LocalWindowColors
 import java.text.NumberFormat
 import java.util.Locale
 import ai.antigem.i18n.L
@@ -35,6 +35,7 @@ fun ChatTelemetryDialog(
     onOpenSystemPrompt: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val numberFormat = NumberFormat.getNumberInstance(Locale.US)
 
     // Aggregate token statistics across all turns
@@ -73,7 +74,7 @@ fun ChatTelemetryDialog(
                     Icon(
                         imageVector = Icons.Outlined.Analytics,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -102,9 +103,9 @@ fun ChatTelemetryDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-                    val inputColor = if (isDark) ai.antigem.theme.AppColors.info else ai.antigem.theme.AppColors.info
-                    val outputColor = if (isDark) ai.antigem.theme.AppColors.success else ai.antigem.theme.AppColors.success
-                    val cacheColor = ai.antigem.theme.AppColors.warning
+                    val inputColor = if (isDark) windowColors.info else windowColors.info
+                    val outputColor = if (isDark) windowColors.success else windowColors.success
+                    val cacheColor = windowColors.warning
 
                     // Total Token Metric Grid
                     Row(
@@ -142,7 +143,7 @@ fun ChatTelemetryDialog(
                             title = L.components.chatTelemetry.totalConsumption,
                             value = numberFormat.format(totalCombinedTokens),
                             icon = Icons.Outlined.Functions,
-                            iconColor = ClaudeTerracotta,
+                            iconColor = windowColors.primary,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -179,7 +180,7 @@ fun ChatTelemetryDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp)),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.3f))
+                        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.3f))
                     ) {
                         Row(
                             modifier = Modifier
@@ -190,7 +191,7 @@ fun ChatTelemetryDialog(
                             Icon(
                                 imageVector = Icons.Outlined.Psychology,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -214,7 +215,7 @@ fun ChatTelemetryDialog(
                                         onOpenSystemPrompt()
                                     }
                                 ) {
-                                    Text(L.common.edit, fontSize = 12.5.sp, color = ClaudeTerracotta, fontWeight = FontWeight.SemiBold)
+                                    Text(L.common.edit, fontSize = 12.5.sp, color = windowColors.primary, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -226,7 +227,7 @@ fun ChatTelemetryDialog(
                 Button(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(L.common.close, color = Color.White, fontSize = 13.sp)
