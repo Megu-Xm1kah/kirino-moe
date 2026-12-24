@@ -23,13 +23,13 @@ import java.util.zip.ZipOutputStream
  * Archive v1 layout:
  * - `manifest.json`: `{"format":"kirino-theme-bundle","version":1,"theme":"theme.json",
  *   "resolved_colors":"resolved-colors.json","wallpaper":"assets/wallpaper.jpg"?,
- *   "fonts":{"<safe-id>":"assets/fonts/<safe-id>.ttf|.otf"}}`
+ *   "fonts":{"<safe-id>":"assets/fonts/<safe-id>.ttf|.otf|.ttc"}}`
  * - `theme.json`: the app's existing theme JSON (see [ThemeManager.toJson]) with resolved colors, no base,
  *   and the original wallpaper reference (`"image"` or `"art:<id>"`)
  * - `resolved-colors.json`: every resolved token name → ARGB hex for portability
  * - `assets/wallpaper.jpg`: the theme's own picture, when the theme uses `"image"` (optional)
- * - `assets/fonts/<safe-id>.ttf|.otf`: only the local fonts referenced by `appearance.uiFont` / `appearance.monoFont`
- *   (optional; never unreferenced fonts)
+ * - `assets/fonts/<safe-id>.ttf|.otf|.ttc`: only the local fonts referenced by `appearance.uiFont`, `appearance.chatFont`
+ *   / `appearance.monoFont` (optional; never unreferenced fonts). A legacy `.ttf` whose header is `ttcf` stays `.ttf`.
  *
  * Import validates every entry, reference and asset, stages everything in private cache storage off the main thread,
  * remaps the theme id and any local font ids, and saves a new custom theme. It never overwrites an existing theme or
@@ -255,7 +255,7 @@ object ThemeBundle {
     private fun referencedLocalFonts(theme: AppTheme): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         val appearance = theme.appearance ?: return out
-        listOfNotNull(appearance.uiFont, appearance.monoFont).forEach { value ->
+        listOfNotNull(appearance.uiFont, appearance.chatFont, appearance.monoFont).forEach { value ->
             val v = value.trim()
             if (v.startsWith(ThemeFonts.FONT_PREFIX, ignoreCase = true)) {
                 val id = ThemeFonts.localFontId(v)
@@ -340,9 +340,10 @@ object ThemeBundle {
                 val id = fontKeys.next()
                 if (!ThemeFonts.isSafeId(id)) throw ThemeBundleException("Unsafe font id \"$id\" in manifest.json")
                 val entry = fontsObj.optString(id)
-                val ttf = ThemeBundleAssets.fontEntry(id, "ttf")
-                val otf = ThemeBundleAssets.fontEntry(id, "otf")
-                if (entry != ttf && entry != otf) {
+                val allowed = ThemeFontFiles.EXTENSIONS.any { extension ->
+                    entry == ThemeBundleAssets.fontEntry(id, extension)
+                }
+                if (!allowed) {
                     throw ThemeBundleException("Invalid font entry for \"$id\" in manifest.json")
                 }
                 manifestFonts[id] = entry
@@ -400,7 +401,9 @@ object ThemeBundle {
 
         val fonts = LinkedHashMap<String, ParsedFont>()
         for ((id, entry) in manifestFonts) {
-            val extension = if (entry.endsWith(".otf")) "otf" else "ttf"
+            // keep the manifest's extension (a legacy ttcf collection in .ttf stays .ttf; new collections use .ttc)
+            val extension = ThemeFontFiles.EXTENSIONS.firstOrNull { entry.endsWith(".$it") }
+                ?: throw ThemeBundleException("Invalid font entry for \"$id\" in manifest.json")
             val file = entries.getValue(entry)
             ThemeBundleAssets.validateFont(file, "Font \"$id\"")
             fonts[id] = ParsedFont(file, extension)
@@ -416,7 +419,7 @@ object ThemeBundle {
 
     /**
      * Validates raw references in theme.json (top-level wallpaper, appearance font/density/bubble/wallpaper/ambient
-     * values) and returns the local font ids referenced by uiFont/monoFont.
+     * values) and returns the local font ids referenced by uiFont/chatFont/monoFont (and their aliases).
      */
     private fun validateThemeJson(themeJson: JSONObject): Set<String> {
         if (themeJson.has("wallpaper") && !themeJson.isNull("wallpaper")) {
@@ -427,7 +430,7 @@ object ThemeBundle {
         }
         val ids = LinkedHashSet<String>()
         val appearance = themeJson.optJSONObject("appearance") ?: return ids
-        for (key in listOf("uiFont", "ui_font", "monoFont", "mono_font")) {
+        for (key in listOf("uiFont", "ui_font", "chatFont", "chat_font", "monoFont", "mono_font")) {
             if (!appearance.has(key) || appearance.isNull(key)) continue
             val raw = appearance.optString(key).trim()
             val normalized = ThemeAppearance.normalizeFont(raw)
@@ -491,7 +494,12 @@ object ThemeBundle {
             val newId = fontMap[id] ?: return value
             return ThemeFonts.valueForId(newId)
         }
-        return appearance.copy(uiFont = remap(appearance.uiFont), monoFont = remap(appearance.monoFont))
+        // copy keeps density, bubbleStyle, components and typography tuning untouched
+        return appearance.copy(
+            uiFont = remap(appearance.uiFont),
+            chatFont = remap(appearance.chatFont),
+            monoFont = remap(appearance.monoFont)
+        )
             .bounded()
             .takeUnless { it.isEmpty() }
     }
