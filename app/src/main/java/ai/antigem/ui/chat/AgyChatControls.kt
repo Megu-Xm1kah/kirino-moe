@@ -213,7 +213,7 @@ fun AgyControlsStrip(
             text = fraction?.let { L.chat.agyChatControls.contextPercent((it * 100).toInt()) }
                 ?: L.common.context,
             icon = Icons.Outlined.DataUsage,
-            color = fraction?.let(::usageColor) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+            color = fraction?.let { usageColor(it, windowColors) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
             onClick = { compactFromMenu = false; contextDialog = true }
         )
         PromptsChip()
