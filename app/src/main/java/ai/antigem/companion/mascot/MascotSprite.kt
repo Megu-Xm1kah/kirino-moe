@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
@@ -96,6 +97,7 @@ fun MascotSprite(
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     val clockRunning = playing && resumed && !reducedMotion
+    val currentOnStateFinished by rememberUpdatedState(onStateFinished)
 
     // Resets to the requested state when the caller changes it; a finished non-looping state
     // switches to idle internally without fighting the caller's requestedState.
@@ -109,9 +111,9 @@ fun MascotSprite(
         while (isActive) {
             val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L)
             elapsedMillis = elapsed
-            if (!state.loop && MascotPlayback.isComplete(elapsed, state.frames, state.fps)) {
+            if (!state.loop && MascotPlayback.isComplete(elapsed, state.frames, state.fps, state.loop)) {
                 elapsedMillis = MascotPlayback.durationMillis(state)
-                onStateFinished?.invoke(loaded.manifest.effectiveStateName(currentState))
+                currentOnStateFinished?.invoke(loaded.manifest.effectiveStateName(currentState))
                 currentState = MascotPlayback.nextStateAfterFinish(loaded.manifest, currentState)
                 break
             }
