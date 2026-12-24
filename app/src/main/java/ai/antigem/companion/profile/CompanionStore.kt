@@ -76,6 +76,7 @@ class CompanionStore internal constructor(
     private val homeRoot: File = home.absoluteFile.normalize()
     private val companionsRoot: File = File(File(homeRoot, COMPANION_STORAGE_DIR), COMPANIONS_DIR)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
+    private val sessionJson = Json { encodeDefaults = true; prettyPrint = true }
 
     // ---- Profile ----
 
@@ -293,6 +294,87 @@ class CompanionStore internal constructor(
             )
             writeTextLocked(ctx, file, encodeConfig(file, next), MAX_CONFIG_BYTES)
             next
+        }
+    }
+
+    // ---- Session binding ----
+
+    /**
+     * Reads the persisted session binding for [id], or null when no binding exists or the stored
+     * binding is stale for the profile's current harness/model.
+     *
+     * A stale binding (stored harness/model no longer matching `config.json`) is never returned
+     * and is never auto-reused after a profile harness/model switch. It is left untouched on disk;
+     * [compareAndSetSessionBinding] with `expected == null` may replace or clear it explicitly.
+     * Missing profiles/bindings return null without creating storage. Malformed metadata fails
+     * closed with [CompanionStorageException].
+     */
+    suspend fun readSessionBinding(id: String): CompanionSessionBinding? =
+        withContext(Dispatchers.IO) {
+            validateCompanionId(id)
+            withProfileLock(id) { ctx ->
+                val stored = readStoredSessionBindingLocked(ctx, id) ?: return@withProfileLock null
+                val config = readCurrentProfileConfigLocked(ctx, id) ?: return@withProfileLock null
+                if (isCurrentSessionBinding(stored, config)) stored else null
+            }
+        }
+
+    /**
+     * Compare-and-sets the metadata-only `sessions/active.json` binding for an existing profile
+     * under the shared per-profile lock.
+     *
+     * - `expected` is compared exactly against the current effective binding, including
+     *   [CompanionSessionBinding.hostKey]. A stale stored binding is treated as `null` (no active
+     *   binding) so it can be explicitly replaced or cleared with `expected == null`.
+     * - A mismatched expected value returns false without writing.
+     * - `desired == null` clears only this metadata file; it never deletes backend sessions or
+     *   any other file.
+     * - A non-null `desired` must match the current profile's `harness` and `model`; otherwise
+     *   [IllegalStateException] is thrown. An absent profile is rejected with
+     *   [CompanionStorageException]. Invalid/blank/overlong/control-character fields throw
+     *   [IllegalArgumentException].
+     * - Writes are atomic, bounded and strictly UTF-8 encoded; malformed existing metadata fails
+     *   closed and is never overwritten.
+     */
+    suspend fun compareAndSetSessionBinding(
+        id: String,
+        expected: CompanionSessionBinding?,
+        desired: CompanionSessionBinding?
+    ): Boolean = withContext(Dispatchers.IO) {
+        validateCompanionId(id)
+        if (desired != null) validateSessionBindingFields(desired)
+        withProfileLock(id) { ctx ->
+            val stored = readStoredSessionBindingLocked(ctx, id)
+            val config = readCurrentProfileConfigLocked(ctx, id)
+            val effectiveCurrent = if (
+                stored != null && config != null && isCurrentSessionBinding(stored, config)
+            ) {
+                stored
+            } else {
+                null
+            }
+            if (effectiveCurrent != expected) return@withProfileLock false
+            val file = sessionBindingFile(id)
+            if (desired == null) {
+                if (stored != null) deleteFileLocked(ctx, file)
+                true
+            } else {
+                if (config == null) {
+                    throw CompanionStorageException("Companion profile does not exist: $id")
+                }
+                if (desired.harness != config.harness || desired.model != config.model) {
+                    throw IllegalStateException(
+                        "Companion session binding harness/model does not match the current profile: $id"
+                    )
+                }
+                val text = try {
+                    sessionJson.encodeToString(CompanionSessionBinding.serializer(), desired)
+                } catch (e: SerializationException) {
+                    throw CompanionStorageException("Unable to encode companion session binding: ${file.path}", e)
+                }
+                writeTextLocked(ctx, file, text + "\n", MAX_SESSION_BINDING_BYTES)
+                true
+            }
         }
     }
 
@@ -1144,6 +1226,10 @@ class CompanionStore internal constructor(
     private fun episodesDirectory(id: String): File = File(memoryDirectory(id), COMPANION_EPISODES_DIR)
     private fun episodeFile(id: String, date: LocalDate): File =
         File(episodesDirectory(id), "${date}.md")
+    private fun sessionsDirectory(id: String): File =
+        File(companionDirectory(id), COMPANION_SESSIONS_DIR)
+    private fun sessionBindingFile(id: String): File =
+        File(sessionsDirectory(id), COMPANION_SESSION_BINDING_FILE)
 
     // ---- Validation and locking helpers ----
 
@@ -1177,6 +1263,62 @@ class CompanionStore internal constructor(
         require(category.isMarkdownFile) {
             "Episodes are stored individually; use the episode methods for ${category.fileName}"
         }
+    }
+
+    private fun readStoredSessionBindingLocked(
+        ctx: CoroutineContext,
+        id: String
+    ): CompanionSessionBinding? {
+        val file = sessionBindingFile(id)
+        val text = readTextLocked(ctx, file, MAX_SESSION_BINDING_BYTES) ?: return null
+        val binding = try {
+            sessionJson.decodeFromString(CompanionSessionBinding.serializer(), text)
+        } catch (e: SerializationException) {
+            throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
+        } catch (e: IllegalArgumentException) {
+            throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
+        }
+        try {
+            validateSessionBindingFields(binding)
+        } catch (e: IllegalArgumentException) {
+            throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
+        }
+        return binding
+    }
+
+    private fun readCurrentProfileConfigLocked(
+        ctx: CoroutineContext,
+        id: String
+    ): CompanionConfig? {
+        val dir = companionDirectory(id)
+        guardPath(dir)
+        val dirPath = dir.toPath()
+        if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+        }
+        return readConfigLocked(ctx, id) ?: CompanionConfig()
+    }
+
+    private fun isCurrentSessionBinding(
+        binding: CompanionSessionBinding,
+        config: CompanionConfig
+    ): Boolean = binding.harness == config.harness && binding.model == config.model
+
+    private fun validateSessionBindingFields(binding: CompanionSessionBinding) {
+        validateSessionBindingField("harness", binding.harness)
+        validateSessionBindingField("model", binding.model)
+        validateSessionBindingField("hostKey", binding.hostKey)
+        validateSessionBindingField("conversationId", binding.conversationId)
+    }
+
+    private fun validateSessionBindingField(name: String, value: String) {
+        require(value.isNotBlank()) { "$name must not be blank" }
+        require(value.length <= MAX_SESSION_BINDING_FIELD_LENGTH) {
+            "$name must be at most $MAX_SESSION_BINDING_FIELD_LENGTH characters"
+        }
+        require(value == value.trim()) { "$name must not have leading or trailing whitespace" }
+        require(value.none { it.isISOControl() }) { "$name must not contain control characters" }
     }
 
     private fun validateTextSizeForWrite(file: File, text: String, maxBytes: Int) {
