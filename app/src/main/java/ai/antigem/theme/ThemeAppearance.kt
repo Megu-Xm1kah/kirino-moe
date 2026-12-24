@@ -292,7 +292,7 @@ data class SurfaceStyle(
  * Appearance of a theme: the chat, the sidebar and the terminal can each override their wallpaper, fade, zoom,
  * offset, vignette, material (opacity, blur, border, corner radius) and ambient effect; the root also holds
  * typography (uiFont, monoFont), density and bubbleStyle. A null surface or null field inherits the theme's normal
- * look.
+ * look; per-role typography tuning is stored under [typography].
  */
 data class ThemeAppearance(
     val chat: SurfaceStyle? = null,
@@ -308,6 +308,11 @@ data class ThemeAppearance(
      * characters; never a raw path). Null inherits the theme's default.
      */
     val monoFont: String? = null,
+    /**
+     * Chat message font: one of [FONT_PRESETS] or "font:<safe local asset id>" (letters, digits, '_' and '-', at most
+     * 64 characters; never a raw path). Null inherits the theme's default.
+     */
+    val chatFont: String? = null,
     /** Spacing density: one of [DENSITIES] ("compact", "normal", "cozy"). Null inherits the theme's default. */
     val density: String? = null,
     /** Chat bubble style: one of [BUBBLE_STYLES] ("solid", "glass", "outlined", "gradient"). Null inherits the theme's default. */
@@ -316,12 +321,17 @@ data class ThemeAppearance(
      * Per-component material/tint overrides keyed by an allowlisted key in [ComponentStyles.KEYS]. Empty inherits
      * every component from its surface; see [componentStyle] and [componentOverride].
      */
-    val components: Map<String, SurfaceStyle> = emptyMap()
+    val components: Map<String, SurfaceStyle> = emptyMap(),
+    /**
+     * Per-role typography tuning keyed by [ThemeTypography.ROLES] ("ui", "chat", "code"). Each [FontTuning] field
+     * is nullable; empty inherits the theme's normal look.
+     */
+    val typography: Map<String, FontTuning> = emptyMap()
 ) {
     /** Whether every surface, component and root field is unset (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
         chat == null && sidebar == null && terminal == null && uiFont == null && monoFont == null &&
-            density == null && bubbleStyle == null && components.isEmpty()
+            chatFont == null && density == null && bubbleStyle == null && components.isEmpty() && typography.isEmpty()
 
     /** This appearance with every field validated/bounded and empty surfaces turned into null. */
     fun bounded(): ThemeAppearance = ThemeAppearance(
@@ -330,9 +340,11 @@ data class ThemeAppearance(
         terminal = terminal?.bounded()?.takeUnless { it.isEmpty() },
         uiFont = uiFont?.let { normalizeFont(it) },
         monoFont = monoFont?.let { normalizeFont(it) },
+        chatFont = chatFont?.let { normalizeFont(it) },
         density = density?.let { normalizeDensity(it) },
         bubbleStyle = bubbleStyle?.let { normalizeBubbleStyle(it) },
-        components = ComponentStyles.normalizeOverrides(components)
+        components = ComponentStyles.normalizeOverrides(components),
+        typography = ThemeTypography.normalize(typography)
     )
 
     /** Only the fields that are set, under the same keys as this class's properties. */
@@ -342,12 +354,19 @@ data class ThemeAppearance(
         terminal?.takeUnless { it.isEmpty() }?.let { put(KEY_TERMINAL, it.toJson()) }
         uiFont?.let { put(KEY_UI_FONT, it) }
         monoFont?.let { put(KEY_MONO_FONT, it) }
+        chatFont?.let { put(KEY_CHAT_FONT, it) }
         density?.let { put(KEY_DENSITY, it) }
         bubbleStyle?.let { put(KEY_BUBBLE_STYLE, it) }
         val normalizedComponents = ComponentStyles.normalizeOverrides(components)
         if (normalizedComponents.isNotEmpty()) {
             put(KEY_COMPONENTS, JSONObject().apply {
                 normalizedComponents.forEach { (key, style) -> put(key, style.toJson()) }
+            })
+        }
+        val normalizedTypography = ThemeTypography.normalize(typography)
+        if (normalizedTypography.isNotEmpty()) {
+            put(KEY_TYPOGRAPHY, JSONObject().apply {
+                normalizedTypography.forEach { (role, tuning) -> put(role, tuning.toJson()) }
             })
         }
     }
@@ -359,6 +378,8 @@ data class ThemeAppearance(
         const val KEY_COMPONENTS = "components"
         const val KEY_UI_FONT = "uiFont"
         const val KEY_MONO_FONT = "monoFont"
+        const val KEY_CHAT_FONT = "chatFont"
+        const val KEY_TYPOGRAPHY = "typography"
         const val KEY_DENSITY = "density"
         const val KEY_BUBBLE_STYLE = "bubbleStyle"
 
@@ -407,9 +428,11 @@ data class ThemeAppearance(
                 terminal = SurfaceStyle.fromJson(o.optJSONObject(KEY_TERMINAL)),
                 uiFont = string(o, listOf(KEY_UI_FONT, "ui_font")) { normalizeFont(it) },
                 monoFont = string(o, listOf(KEY_MONO_FONT, "mono_font")) { normalizeFont(it) },
+                chatFont = string(o, listOf(KEY_CHAT_FONT, "chat_font")) { normalizeFont(it) },
                 density = string(o, listOf(KEY_DENSITY)) { normalizeDensity(it) },
                 bubbleStyle = string(o, listOf(KEY_BUBBLE_STYLE, "bubble_style")) { normalizeBubbleStyle(it) },
-                components = parseComponents(o.optJSONObject(KEY_COMPONENTS))
+                components = parseComponents(o.optJSONObject(KEY_COMPONENTS)),
+                typography = ThemeTypography.fromJson(o.optJSONObject(KEY_TYPOGRAPHY))
             ).bounded()
             return appearance.takeUnless { it.isEmpty() }
         }

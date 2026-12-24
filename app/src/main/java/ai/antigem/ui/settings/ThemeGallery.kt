@@ -60,17 +60,16 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
     var appearanceDraft by remember(activeTheme) { mutableStateOf(savedAppearance) }
     var showCopyDialog by remember { mutableStateOf(false) }
     val appearanceDirty = appearanceDraft != savedAppearance
-    val fontsDirty = appearanceDraft.uiFont != savedAppearance.uiFont || appearanceDraft.monoFont != savedAppearance.monoFont
+    val fontsDirty = appearanceDraft.uiFont != savedAppearance.uiFont ||
+        appearanceDraft.chatFont != savedAppearance.chatFont ||
+        appearanceDraft.monoFont != savedAppearance.monoFont ||
+        appearanceDraft.typography != savedAppearance.typography
 
     fun pick(t: AppTheme) {
         // a fixed mode switches to the picked theme's side so it shows at once; Auto keeps following the system
         ThemeManager.select(t, switchMode = false)
         val wantMode = if (t.dark) "DARK" else "LIGHT"
         if (themeMode != "SYSTEM" && themeMode != wantMode) onSetThemeMode(wantMode)
-    }
-
-    fun updateDraft(transform: (ThemeAppearance) -> ThemeAppearance) {
-        appearanceDraft = transform(appearanceDraft).bounded()
     }
 
     fun saveDraft(draft: ThemeAppearance = appearanceDraft) {
@@ -133,9 +132,12 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
         ThemeFontSettings(
             cardBg = cardBg,
             appearance = appearanceDraft,
-            onUpdate = { transform -> updateDraft(transform) },
             dirty = fontsDirty,
-            onSave = { saveDraft() }
+            onSave = { updated ->
+                val bounded = updated.bounded()
+                appearanceDraft = bounded
+                saveDraft(bounded)
+            }
         )
         ThemeAppearanceSettings(
             cardBg = cardBg,

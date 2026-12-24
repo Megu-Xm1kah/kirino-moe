@@ -23,8 +23,11 @@ object ThemeMcp {
         "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4 (0 disables the border), cornerDp 0 to 48, and ambient " +
         "(none, stars, dust, sparkles or aurora); border style takes borderMode (none, separator, outline, inner_glow, gradient or adaptive; null means adaptive), " +
         "borderColor and borderEndColor (#RRGGBB) and borderOpacity 0 to 1; wallpaper controls wallpaperBlurDp 0 to 32, brightness 0 to 2 (1 unchanged), " +
-        "saturation 0 to 2 (1 unchanged) and dim 0 to 1. Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
+        "saturation 0 to 2 (1 unchanged) and dim 0 to 1. Alongside chat/sidebar/terminal, appearance takes uiFont, chatFont and monoFont (default, sans, serif, " +
         "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
+        "Per-role typography tuning lives under appearance.typography keyed by ui, chat or code; each role takes weight (100 to 900), italic (boolean), scale (0.8 to 1.5), " +
+        "letterSpacingSp (-1 to 3) and lineHeightScale (0.9 to 2). Explicit false, 0 and other set values are kept; omitted fields keep their value on update, null clears a field or role, " +
+        "and unknown roles or fields are rejected. " +
         "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
         "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
         "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it). " +
@@ -127,7 +130,26 @@ object ThemeMcp {
                 })
             })
             put("uiFont", prop("string", "UI font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("chatFont", prop("string", "Chat message font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
             put("monoFont", prop("string", "Monospace font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("typography", prop("object",
+                "Per-role typography tuning keyed by ui, chat or code. Each role takes only {weight, italic, scale, letterSpacingSp, lineHeightScale}; " +
+                    "omitted fields keep their value on update, null clears a field (or the role when the role itself is null), explicit false and 0 are kept, and unknown roles or fields are rejected."
+            ).apply {
+                put("properties", JSONObject().apply {
+                    ThemeTypography.ROLES.forEach { role ->
+                        put(role, prop("object", "$role typography tuning").apply {
+                            put("properties", JSONObject().apply {
+                                put("weight", prop("integer", "100 to 900: font weight; null clears the override and inherits the default"))
+                                put("italic", prop("boolean", "true for italic, false explicitly upright; null clears the override and inherits the default"))
+                                put("scale", prop("number", "0.8 to 1.5: text size multiplier; null clears the override and inherits the default"))
+                                put("letterSpacingSp", prop("number", "-1 to 3: extra letter spacing in sp; null clears the override and inherits the default"))
+                                put("lineHeightScale", prop("number", "0.9 to 2: line height multiplier; null clears the override and inherits the default"))
+                            })
+                        })
+                    }
+                })
+            })
             put("density", prop("string", "Spacing density: compact, normal or cozy. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.DENSITIES))
             put("bubbleStyle", prop("string", "Chat bubble style: solid, glass, outlined or gradient. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.BUBBLE_STYLES))
         })
@@ -230,9 +252,11 @@ object ThemeMcp {
         var terminal = current?.terminal
         var uiFont = current?.uiFont
         var monoFont = current?.monoFont
+        var chatFont = current?.chatFont
         var density = current?.density
         var bubbleStyle = current?.bubbleStyle
         var components = current?.components ?: emptyMap()
+        var typography = current?.typography ?: emptyMap()
         val keys = o.keys()
         while (keys.hasNext()) {
             val raw = keys.next()
@@ -245,17 +269,21 @@ object ThemeMcp {
                     "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
                 "monofont", "mono_font" -> monoFont = stringAfter(raw, o, "appearance.monoFont", monoFont,
                     "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "chatfont", "chat_font" -> chatFont = stringAfter(raw, o, "appearance.chatFont", chatFont,
+                    "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "typography" -> typography = typographyAfter(raw, o, typography, problems)
                 "density" -> density = stringAfter(raw, o, "appearance.density", density,
                     ThemeAppearance.DENSITIES.joinToString(", "), { ThemeAppearance.normalizeDensity(it) }, problems)
                 "bubblestyle", "bubble_style" -> bubbleStyle = stringAfter(raw, o, "appearance.bubbleStyle", bubbleStyle,
                     ThemeAppearance.BUBBLE_STYLES.joinToString(", "), { ThemeAppearance.normalizeBubbleStyle(it) }, problems)
-                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, components, uiFont, monoFont, density or bubbleStyle)"
+                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, components, uiFont, chatFont, monoFont, typography, density or bubbleStyle)"
             }
         }
         return ThemeAppearance(
             chat = chat, sidebar = sidebar, terminal = terminal,
-            uiFont = uiFont, monoFont = monoFont, density = density, bubbleStyle = bubbleStyle,
-            components = components
+            uiFont = uiFont, monoFont = monoFont, chatFont = chatFont,
+            density = density, bubbleStyle = bubbleStyle,
+            components = components, typography = typography
         ).bounded().takeUnless { it.isEmpty() }
     }
 
@@ -273,6 +301,90 @@ object ThemeMcp {
         if (normalized != null) return normalized
         problems += "$label \"$given\" is not one of $allowed"
         return current
+    }
+
+    /**
+     * Patches appearance.typography: omitted roles keep their tuning, JSON null clears one role (or all when
+     * typography itself is null), unknown roles and fields are reported and rejected.
+     */
+    private fun typographyAfter(
+        rawKey: String,
+        parent: JSONObject,
+        current: Map<String, FontTuning>,
+        problems: MutableList<String>
+    ): Map<String, FontTuning> {
+        if (parent.isNull(rawKey)) return emptyMap()
+        val o = parent.optJSONObject(rawKey)
+        if (o == null) {
+            problems += "appearance.typography must be an object (or null to clear it)"
+            return current
+        }
+        val out = LinkedHashMap(current)
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            val role = ThemeTypography.normalizeRoleKey(raw)
+            if (role == null) {
+                problems += "unknown typography role \"$raw\" (use ${ThemeTypography.ROLES.joinToString(", ")})"
+                continue
+            }
+            if (o.isNull(raw)) {
+                out.remove(role)
+                continue
+            }
+            val tuningObj = o.optJSONObject(raw)
+            if (tuningObj == null) {
+                problems += "appearance.typography.$role must be an object (or null to clear it)"
+                continue
+            }
+            val updated = tuningAfter(role, tuningObj, out[role], problems)
+            if (updated == null) out.remove(role) else out[role] = updated
+        }
+        return out
+    }
+
+    /** Applies one role tuning object on top of [current]; unknown fields are rejected. */
+    private fun tuningAfter(
+        role: String,
+        o: JSONObject,
+        current: FontTuning?,
+        problems: MutableList<String>
+    ): FontTuning? {
+        val label = "appearance.typography.$role"
+        var tuning = current ?: FontTuning()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (raw.trim().lowercase()) {
+                "weight", "fontweight", "font_weight" -> {
+                    if (o.isNull(raw)) {
+                        tuning = tuning.copy(weight = null)
+                    } else {
+                        val rawValue = o.opt(raw)
+                        val d = (rawValue as? Number)?.toDouble() ?: Double.NaN
+                        if (!d.isFinite() || d != d.toLong().toDouble() || d.toInt() < FontTuning.WEIGHT_MIN || d.toInt() > FontTuning.WEIGHT_MAX) {
+                            problems += "$label.weight must be an integer from ${FontTuning.WEIGHT_MIN} to ${FontTuning.WEIGHT_MAX}"
+                        } else {
+                            tuning = tuning.copy(weight = d.toInt())
+                        }
+                    }
+                }
+                "italic" -> {
+                    if (o.isNull(raw)) {
+                        tuning = tuning.copy(italic = null)
+                    } else {
+                        val value = o.opt(raw) as? Boolean
+                        if (value != null) tuning = tuning.copy(italic = value)
+                        else problems += "$label.italic must be true, false or null"
+                    }
+                }
+                "scale" -> tuning = tuning.copy(scale = boundedNumber(o, raw, "$label.scale", FontTuning.SCALE_MIN, FontTuning.SCALE_MAX, tuning.scale, problems))
+                "letterspacingsp", "letter_spacing_sp", "letterspacing" -> tuning = tuning.copy(letterSpacingSp = boundedNumber(o, raw, "$label.letterSpacingSp", FontTuning.LETTER_SPACING_MIN, FontTuning.LETTER_SPACING_MAX, tuning.letterSpacingSp, problems))
+                "lineheightscale", "line_height_scale" -> tuning = tuning.copy(lineHeightScale = boundedNumber(o, raw, "$label.lineHeightScale", FontTuning.LINE_HEIGHT_MIN, FontTuning.LINE_HEIGHT_MAX, tuning.lineHeightScale, problems))
+                else -> problems += "unknown typography field \"$raw\" for $role (use weight, italic, scale, letterSpacingSp or lineHeightScale)"
+            }
+        }
+        return tuning.bounded().takeUnless { it.isEmpty() }
     }
 
     /**
