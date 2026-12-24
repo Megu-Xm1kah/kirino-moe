@@ -2,9 +2,12 @@ package ai.antigem.ui.settings
 
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.search.searchableSetting
+import ai.antigem.theme.AmbientEffects
 import ai.antigem.theme.ChatWallpaper
 import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.ThemeManager
+import ai.antigem.theme.surfaceAmbient
 import ai.antigem.theme.themeHasWallpaper
 import ai.antigem.theme.themeWallpaperPreview
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,6 +65,7 @@ fun ChatWallpaperCard(cardBg: Color) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val mode = ChatWallpaper.mode
+    val chatAmbient = AmbientEffects.hasAmbient(SurfaceKind.CHAT)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             if (!ChatWallpaper.setPicture(context, uri)) {
@@ -115,30 +119,19 @@ fun ChatWallpaperCard(cardBg: Color) {
                 Text(L.settings.chatWallpaper.themeHasNone, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
 
+            // ambient shown over a solid background too, once, when there is no picture preview below
+            if (mode != ChatWallpaper.Mode.PICTURE && chatAmbient) {
+                Spacer(Modifier.height(12.dp))
+                ChatWallpaperPreview()
+            }
+
             if (mode == ChatWallpaper.Mode.PICTURE) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // the look as the chat shows it: the picture under its fade, with two lines of "text" on it
-                    Box(
-                        Modifier
-                            .size(width = 64.dp, height = 104.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                            .themeWallpaperPreview()
-                            .clickable(onClickLabel = L.settings.chatWallpaper.changePicture) { choosePicture() }
-                    ) {
-                        Column(Modifier.align(Alignment.Center).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            repeat(3) { i ->
-                                Box(
-                                    Modifier
-                                        .height(4.dp)
-                                        .width(if (i == 2) 26.dp else 44.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
-                                )
-                            }
-                        }
-                    }
+                    // the look as the chat shows it: the picture under its fade, with the chat ambient, and "text" on it
+                    ChatWallpaperPreview(
+                        modifier = Modifier.clickable(onClickLabel = L.settings.chatWallpaper.changePicture) { choosePicture() }
+                    )
                     Spacer(Modifier.width(14.dp))
                     OutlinedButton(onClick = { choosePicture() }, shape = RoundedCornerShape(10.dp)) {
                         Text(L.settings.chatWallpaper.changePicture, fontSize = 13.sp)
@@ -193,6 +186,36 @@ fun ChatWallpaperCard(cardBg: Color) {
                         modifier = Modifier.mergedIntoRow()
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The chat's look in miniature: the theme/picture wallpaper (or the solid theme background) plus the chat ambient
+ * effect drawn once, with three placeholder text lines on top.
+ */
+@Composable
+private fun ChatWallpaperPreview(modifier: Modifier = Modifier) {
+    val background = MaterialTheme.colorScheme.background
+    Box(
+        modifier
+            .size(width = 64.dp, height = 104.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .background(background)
+            .themeWallpaperPreview()
+            .surfaceAmbient(SurfaceKind.CHAT, background)
+    ) {
+        Column(Modifier.align(Alignment.Center).padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(3) { i ->
+                Box(
+                    Modifier
+                        .height(4.dp)
+                        .width(if (i == 2) 26.dp else 44.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f))
+                )
             }
         }
     }
