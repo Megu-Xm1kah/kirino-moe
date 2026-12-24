@@ -22,11 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.unit.dp
 
 /**
@@ -48,6 +51,9 @@ fun ThemeDraftPreview(
     val tokens = runCatching { ThemeManager.resolvedColors(draftTheme) }.getOrDefault(emptyMap())
     MaterialTheme(colorScheme = scheme) {
         val wallpaper = resolveDraftWallpaper(draftTheme, surface, scheme)
+        val chatWallpaper = if (surface == SurfaceKind.TERMINAL) {
+            resolveDraftWallpaper(draftTheme, SurfaceKind.CHAT, scheme)
+        } else null
         val style = SurfaceWallpaper.styleOf(draftTheme, surface)
         val material = SurfaceMaterial.materialOf(draftTheme, surface)
         val bubbleMaterial = SurfaceMaterial.chatOf(draftTheme)
@@ -65,20 +71,48 @@ fun ThemeDraftPreview(
                 .clip(shape)
                 .border(1.dp, scheme.outline.copy(alpha = 0.25f), shape)
                 .drawBehind {
-                    val base = if (surface == SurfaceKind.TERMINAL) terminalBg else background
-                    drawRect(base)
                     val hasWallpaper = wallpaper.image != null || wallpaper.art != null
-                    if (hasWallpaper) {
-                        drawSurface(
-                            image = wallpaper.image,
-                            art = wallpaper.art,
-                            base = scheme.background,
-                            fade = wallpaper.fade,
-                            framing = wallpaper.framing
-                        )
-                    }
-                    if (surface == SurfaceKind.SIDEBAR) {
-                        drawSidebarMaterial(material, scheme, hasWallpaper)
+                    if (surface == SurfaceKind.TERMINAL) {
+                        drawRect(terminalBg)
+                        // matches terminalWallpaper(): the shared chat framing when the terminal style is uncustomized,
+                        // else the terminal override; the old 55 % layer stays unless a terminal fade is set
+                        if (ChatWallpaper.inTerminal) {
+                            if (!wallpaper.framing.customized) {
+                                if (chatWallpaper != null && (chatWallpaper.image != null || chatWallpaper.art != null)) {
+                                    drawPreviewWallpaperLayer(
+                                        base = scheme.background,
+                                        alpha = 0.55f,
+                                        image = chatWallpaper.image,
+                                        art = chatWallpaper.art,
+                                        fade = chatWallpaper.fade,
+                                        framing = chatWallpaper.framing
+                                    )
+                                }
+                            } else if (hasWallpaper) {
+                                drawPreviewWallpaperLayer(
+                                    base = scheme.background,
+                                    alpha = if (wallpaper.framing.fade == null) 0.55f else 1f,
+                                    image = wallpaper.image,
+                                    art = wallpaper.art,
+                                    fade = wallpaper.fade,
+                                    framing = wallpaper.framing
+                                )
+                            }
+                        }
+                    } else {
+                        drawRect(background)
+                        if (hasWallpaper) {
+                            drawSurface(
+                                image = wallpaper.image,
+                                art = wallpaper.art,
+                                base = scheme.background,
+                                fade = wallpaper.fade,
+                                framing = wallpaper.framing
+                            )
+                        }
+                        if (surface == SurfaceKind.SIDEBAR) {
+                            drawSidebarMaterial(material, scheme, hasWallpaper)
+                        }
                     }
                     if (ambient != null) {
                         drawAmbientStatic(
@@ -167,6 +201,35 @@ private fun DrawScope.drawSidebarMaterial(
             borderWidth = borderWidth,
             borderColor = scheme.outline.copy(alpha = 0.7f)
         )
+    }
+}
+
+/**
+ * Draws one wallpaper picture ([base] plus the framed picture/art) at [alpha] over the already painted surface.
+ * Below 1 the whole picture is composited through a bounded saveLayer, matching drawSharedWallpaper's alpha.
+ */
+private fun DrawScope.drawPreviewWallpaperLayer(
+    base: Color,
+    alpha: Float,
+    image: ImageBitmap?,
+    art: (DrawScope.() -> Unit)?,
+    fade: Float,
+    framing: SurfaceFraming
+) {
+    if (image == null && art == null) return
+    val a = alpha.coerceIn(0f, 1f)
+    if (a >= 1f) {
+        drawRect(base)
+        drawSurface(image, art, base, fade, framing)
+        return
+    }
+    if (a <= 0f) return
+    drawIntoCanvas { canvas ->
+        val paint = Paint().apply { this.alpha = a }
+        canvas.saveLayer(Rect(0f, 0f, size.width, size.height), paint)
+        drawRect(base)
+        drawSurface(image, art, base, fade, framing)
+        canvas.restore()
     }
 }
 
