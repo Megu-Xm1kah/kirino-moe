@@ -25,7 +25,12 @@ object ThemeMcp {
         "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
         "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
         "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
-        "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it)."
+        "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it). " +
+        "To pick colors from an existing theme or a picture: theme_palette returns a deterministic suggested seed palette as token names and hex values, " +
+        "contrast ratios and warnings, without creating or applying anything. source=theme reads an existing loaded theme (id/name, default the theme " +
+        "on screen); source=user_wallpaper samples the user's own wallpaper already chosen in Settings → Themes → Chat wallpaper. For user_wallpaper, " +
+        "contrast ratios are estimates from sampled colors, not actual rendered contrast; the returned suggested_theme.colors and suggested_theme.dark " +
+        "can be passed to theme_create."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -88,6 +93,13 @@ object ThemeMcp {
         put(tool("theme_list", "Every theme (built-in and custom), light or dark, and which one is used for each side and on screen now."))
         put(tool("theme_get", "All colors of one theme (as hex), plus its readability check.", emptyList(), idProp))
         put(tool("theme_tokens", "Every color token a theme can set, what it is used for, and which ones are the seeds to give when creating a theme."))
+        put(tool("theme_palette",
+            "Suggest a deterministic seed palette (token names and hex colors) from an existing loaded theme or the user's own chosen wallpaper, " +
+                "without creating or applying a theme. Returns suggested_theme.colors and suggested_theme.dark for theme_create, contrast ratios " +
+                "for text pairs and warnings. Sampled wallpaper contrast is an estimate from sampled colors, not actual rendered contrast.",
+            emptyList(),
+            "source" to prop("string", "Where to extract from: theme (an existing loaded theme; see id) or user_wallpaper (the user's own Chat wallpaper chosen in Settings → Themes → Chat wallpaper). Default: theme", listOf(ThemePalette.SOURCE_THEME, ThemePalette.SOURCE_USER_WALLPAPER)),
+            idProp))
         put(tool("theme_wallpapers", "The drawn wallpapers a theme can use (by id, with whether they suit a dark or a light theme), and the app's wallpaper setting."))
         put(tool("theme_apply", "Use a theme (for its side: light or dark). If the app's mode would not show that side, the mode switches to it.",
             listOf("id"), idProp))
@@ -373,6 +385,22 @@ object ThemeMcp {
                 })
                 put("note", "Give the seeds when creating; the rest (containers, on_* text colors, outlines, surface levels) is worked out unless you set them.")
             })
+            "theme_palette" -> {
+                val source = args.optString("source").trim().lowercase().ifBlank { ThemePalette.SOURCE_THEME }
+                when (source) {
+                    ThemePalette.SOURCE_THEME, "existing_theme", "existing" -> {
+                        val t = target(args) ?: return error("No theme \"${args.optString("id")}\". Use theme_list.")
+                        json(ThemePalette.fromTheme(t))
+                    }
+                    ThemePalette.SOURCE_USER_WALLPAPER, "wallpaper", "picture", "user" -> {
+                        when (val result = ThemePalette.fromUserWallpaper()) {
+                            is ThemePalette.WallpaperResult.Ok -> json(result.palette)
+                            is ThemePalette.WallpaperResult.Unavailable -> error(result.reason)
+                        }
+                    }
+                    else -> error("source must be \"theme\" or \"user_wallpaper\"")
+                }
+            }
             "theme_apply" -> {
                 val t = target(args) ?: return error("No theme \"${args.optString("id")}\". Use theme_list.")
                 val mode = ThemeManager.select(t)
