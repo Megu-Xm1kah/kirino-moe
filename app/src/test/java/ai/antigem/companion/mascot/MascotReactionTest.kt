@@ -354,7 +354,7 @@ class MascotReactionTest {
 
     companion object {
         /** gemini/art commit 0f2ab3f2: app/src/main/assets/companions/gemini-chan/manifest.json */
-        const val APPROVED_MANIFEST = """
+        val APPROVED_MANIFEST = """
             {
               "version": 1,
               "id": "gemini-chan",

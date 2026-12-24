@@ -149,7 +149,7 @@ class MascotPlaybackTest {
     }
 
     companion object {
-        const val GEMINI_CHAN_MANIFEST = """
+        val GEMINI_CHAN_MANIFEST = """
             {
               "version": 1,
               "id": "gemini-chan",
