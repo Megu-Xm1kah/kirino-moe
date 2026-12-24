@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -98,8 +96,6 @@ object ThemeOverrides {
      */
     @Composable
     fun resolve(scope: ThemeScope, dark: Boolean, fallback: AppTheme): AppTheme {
-        val context = LocalContext.current
-        remember(context) { init(context) }
         val chatOverrides by _chatOverrides.collectAsStateWithLifecycle()
         val projectOverrides by _projectOverrides.collectAsStateWithLifecycle()
         val chatId = scope.chatId?.trim()?.takeIf { it.isNotEmpty() }

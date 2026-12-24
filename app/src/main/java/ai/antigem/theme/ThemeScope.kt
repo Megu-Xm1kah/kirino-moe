@@ -29,7 +29,6 @@ private const val CLOUD_PROJECT_PREFIX = "cloud:"
 @Composable
 fun rememberWindowThemeScope(viewModel: ChatViewModel): ThemeScope {
     val context = LocalContext.current
-    remember(context) { ThemeOverrides.init(context) }
 
     val conversation by viewModel.currentConversation.collectAsStateWithLifecycle()
     val selectedCloudWorkspace by viewModel.selectedCloudWorkspace.collectAsStateWithLifecycle()
