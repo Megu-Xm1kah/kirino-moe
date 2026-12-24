@@ -48,8 +48,10 @@ import ai.antigem.i18n.L
 import ai.antigem.theme.AppTheme
 import ai.antigem.theme.BuiltInThemes
 import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.ThemeAppearance
+import ai.antigem.theme.ThemeDraftPreview
 import ai.antigem.theme.themeHasArt
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
@@ -153,6 +155,21 @@ fun ThemeAppearanceSettings(
                         }
                     }
                 }
+
+                // Live preview of the unsaved draft for the selected surface; read-only, never touches the active theme.
+                val surfaceKind = when (surface) {
+                    AppearanceSurface.CHAT -> SurfaceKind.CHAT
+                    AppearanceSurface.SIDEBAR -> SurfaceKind.SIDEBAR
+                    AppearanceSurface.TERMINAL -> SurfaceKind.TERMINAL
+                }
+                ThemeDraftPreview(
+                    theme = theme,
+                    appearance = appearance,
+                    surface = surfaceKind,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                )
 
                 SearchableSetting(
                     SettingsSection.THEMES,
