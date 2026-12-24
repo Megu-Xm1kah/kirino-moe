@@ -114,7 +114,7 @@ fun hasSurfaceWallpaper(surface: SurfaceKind): Boolean {
     if (ChatWallpaper.mode == ChatWallpaper.Mode.NONE) return false
     val theme = ThemeManager.current
     val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, surface))
-    val override = framing.wallpaper
+    val override = framing.wallpaper?.trim()?.takeIf { it.isNotEmpty() }
     if (override == null) {
         return when (ChatWallpaper.mode) {
             ChatWallpaper.Mode.NONE -> false
@@ -123,8 +123,9 @@ fun hasSurfaceWallpaper(surface: SurfaceKind): Boolean {
         }
     }
     return when {
-        override == "none" -> false
-        override == AppTheme.WALLPAPER_IMAGE -> ChatWallpaper.pictureReady || themeHasWallpaper(theme)
+        override.equals("none", ignoreCase = true) -> false
+        override == AppTheme.WALLPAPER_IMAGE ->
+            ChatWallpaper.themeImageOf(theme, AppTheme.WALLPAPER_IMAGE) != null || theme.wallpaper == AppTheme.WALLPAPER_IMAGE
         override.startsWith(AppTheme.WALLPAPER_ART) -> artOf(override.removePrefix(AppTheme.WALLPAPER_ART)) != null
         else -> themeHasWallpaper(theme)
     }
@@ -217,23 +218,23 @@ private class SurfaceSource(
 
 private fun resolveSurface(theme: AppTheme, surface: SurfaceKind, user: WallpaperImage?): SurfaceSource {
     val framing = SurfaceWallpaper.framingOf(SurfaceWallpaper.styleOf(theme, surface))
-    val override = framing.wallpaper
-    val own = if (override != null && override.startsWith(AppTheme.WALLPAPER_ART)) null else {
-        val wanted = if (override == AppTheme.WALLPAPER_IMAGE) AppTheme.WALLPAPER_IMAGE else theme.wallpaper
-        ChatWallpaper.themeImageOf(theme, wanted)
+    val override = framing.wallpaper?.trim()?.takeIf { it.isNotEmpty() }
+    val isNone = override != null && override.equals("none", ignoreCase = true)
+    val isImage = override == AppTheme.WALLPAPER_IMAGE
+    val artId = override?.takeIf { it.startsWith(AppTheme.WALLPAPER_ART) }?.removePrefix(AppTheme.WALLPAPER_ART)
+    val own = if (isNone || artId != null) null else {
+        ChatWallpaper.themeImageOf(theme, if (isImage) AppTheme.WALLPAPER_IMAGE else theme.wallpaper)
     }
     val defaultPicture = if (ChatWallpaper.mode == ChatWallpaper.Mode.PICTURE && user != null) user else own
     val picture: WallpaperImage? = when {
-        override == null -> defaultPicture
-        override == AppTheme.WALLPAPER_IMAGE -> defaultPicture
-        override == "none" || override.startsWith(AppTheme.WALLPAPER_ART) -> null
+        isNone || artId != null -> null
+        // "image" means the theme's own picture, not the user's picture
+        isImage -> own
         else -> defaultPicture
     }
     val art: (DrawScope.() -> Unit)? = when {
-        override == null -> if (picture == null) artFor(theme) else null
-        override.startsWith(AppTheme.WALLPAPER_ART) ->
-            artOf(override.removePrefix(AppTheme.WALLPAPER_ART))
-        override == "none" -> null
+        isNone || isImage -> null
+        artId != null -> artOf(artId)
         else -> if (picture == null) artFor(theme) else null
     }
     val image = picture?.let { if (ChatWallpaper.soften || it.sharp == null) it.soft else it.sharp }
