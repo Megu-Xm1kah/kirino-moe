@@ -41,8 +41,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.render.RenderBundle
 import ai.antigem.data.render.RenderComponent
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.isAppInDarkTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +82,7 @@ enum class StemKind(val component: RenderComponent, val label: String, val lang:
 @Composable
 fun StemBlockView(kind: StemKind, code: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     remember { RenderBundle.init(context) }
     val active by RenderBundle.active.collectAsState()
     if (kind.component !in active) {
@@ -123,16 +123,16 @@ fun StemBlockView(kind: StemKind, code: String, modifier: Modifier = Modifier) {
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Science, null, tint = ClaudeTerracotta, modifier = Modifier.size(15.dp))
+                Icon(Icons.Outlined.Science, null, tint = windowColors.primary, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(kind.label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ClaudeTerracotta, letterSpacing = 0.5.sp)
+                Text(kind.label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = windowColors.primary, letterSpacing = 0.5.sp)
                 Spacer(Modifier.weight(1f))
                 StemTabs(selectedTab) { selectedTab = it }
                 Spacer(Modifier.width(4.dp))
                 if (kind == StemKind.MATTER && selectedTab == 0) {
                     StemIconButton(Icons.Outlined.RestartAlt, L.common.restart) { restartKey++ }
                 }
-                StemIconButton(if (isCopied) Icons.Default.Check else Icons.Outlined.ContentCopy, L.common.copy, if (isCopied) QuotaGreen else null) { copy() }
+                StemIconButton(if (isCopied) Icons.Default.Check else Icons.Outlined.ContentCopy, L.common.copy, if (isCopied) windowColors.success else null) { copy() }
                 StemIconButton(Icons.Outlined.OpenInFull, L.components.codeBlock.fullscreen) { isFullscreen = true }
             }
             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
@@ -160,6 +160,7 @@ fun StemBlockView(kind: StemKind, code: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun StemTabs(selected: Int, onSelect: (Int) -> Unit) {
+    val windowColors = LocalWindowColors.current
     Row(
         Modifier
             .clip(RoundedCornerShape(16.dp))
@@ -171,7 +172,7 @@ private fun StemTabs(selected: Int, onSelect: (Int) -> Unit) {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (selected == i) ClaudeTerracotta else Color.Transparent)
+                    .background(if (selected == i) windowColors.primary else Color.Transparent)
                     // selectable: TalkBack says which tab is on (same tap and ripple as clickable)
                     .selectable(selected = selected == i, role = Role.Tab) { onSelect(i) }
                     .padding(horizontal = 8.dp, vertical = 3.dp)
@@ -373,8 +374,9 @@ private fun TikzBody(code: String, isDark: Boolean, onSvg: (String) -> Unit) {
 
 @Composable
 private fun StemStatus(text: String, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     Row(modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = windowColors.primary)
         Spacer(Modifier.width(8.dp))
         Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

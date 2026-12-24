@@ -113,9 +113,10 @@ import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import ai.antigem.data.remote.HubMediaResolver
 import ai.antigem.data.nativecore.NativeMarkdown
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.BuiltInThemes
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
+import ai.antigem.theme.ThemeManager
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
@@ -125,6 +126,27 @@ import ai.antigem.i18n.L
 enum class TableAlignment { LEFT, CENTER, RIGHT }
 
 enum class AlertType { NOTE, TIP, IMPORTANT, WARNING, CAUTION, SUCCESS }
+
+/** Window theme colors used by rich inline Markdown (links, inline code and kbd). */
+internal data class MarkdownPalette(
+    val primary: Color,
+    val info: Color,
+    val accentAlt: Color,
+    val onBackground: Color,
+    val fill: Color
+) {
+    companion object {
+        fun of(c: ThemeColors): MarkdownPalette = MarkdownPalette(
+            primary = c.primary,
+            info = c.info,
+            accentAlt = c.accentAlt,
+            onBackground = c.onBackground,
+            fill = c.fill
+        )
+
+        fun default(dark: Boolean): MarkdownPalette = of(ThemeManager.colorsOf(BuiltInThemes.default(dark)))
+    }
+}
 
 @androidx.compose.runtime.Immutable
 sealed class MarkdownBlock {
@@ -262,6 +284,7 @@ fun MarkdownBlockView(
     onSubmitChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>, String) -> Unit)? = null,
     onSkipChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>) -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     when (block) {
         is MarkdownBlock.AgentThought -> {
             ThinkingAccordion(
@@ -359,7 +382,7 @@ fun MarkdownBlockView(
                 Text(
                     text = if (block.indent == 0) "• " else "◦ ",
                     fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     fontSize = 14.sp,
                     lineHeight = 21.sp,
                     style = TextStyle(
@@ -398,7 +421,7 @@ fun MarkdownBlockView(
                 Text(
                     text = "${block.number} ",
                     fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     fontSize = 13.5.sp,
                     lineHeight = 21.sp,
                     style = TextStyle(
@@ -429,7 +452,7 @@ fun MarkdownBlockView(
                 Icon(
                     imageVector = if (block.isChecked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                     contentDescription = null,
-                    tint = if (block.isChecked) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    tint = if (block.isChecked) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                     // the box is no stop of its own for TalkBack: the item's text says done / not done
                     modifier = Modifier
                         .padding(top = 1.5.dp, end = 6.dp)
@@ -509,8 +532,10 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
     val isDark = isAppInDarkTheme()
     val density = LocalDensity.current
     val fileLinkHandler = LocalFileLinkHandler.current
-    val body = remember(block.text, isDark, density, fileLinkHandler) {
-        MarkdownTextCache.getOrCompute(block.text, false, isDark, density, fileLinkHandler)
+    val windowColors = LocalWindowColors.current
+    val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
+    val body = remember(block.text, isDark, density, fileLinkHandler, palette) {
+        MarkdownTextCache.getOrCompute(block.text, false, isDark, density, fileLinkHandler, palette)
     }
     // FormattedInlineText's default style; the number as in the Row: bold terracotta 13.5sp
     val style = TextStyle(
@@ -533,14 +558,14 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
         ).size.width
         with(density) { width.toSp() }
     }
-    val text = remember(body.annotatedString, prefix, indent) {
+    val text = remember(body.annotatedString, prefix, indent, windowColors.primary) {
         val all = body.annotatedString
         // a <br> starts a new paragraph, whose first line would start under the number: the text after the first one
         // is its own paragraph indented throughout (the first line break becomes that paragraph boundary)
         val br = all.text.indexOf('\n')
         buildAnnotatedString {
             withStyle(ParagraphStyle(textIndent = TextIndent(firstLine = 0.sp, restLine = indent))) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = ClaudeTerracotta, fontSize = 13.5.sp)) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = windowColors.primary, fontSize = 13.5.sp)) {
                     append(prefix)
                 }
                 append(if (br < 0) all else all.subSequence(0, br))
@@ -579,46 +604,47 @@ fun MarkdownAlertView(
     modifier: Modifier = Modifier
 ) {
     val isDark = isAppInDarkTheme()
+    val windowColors = LocalWindowColors.current
     val style = when (alert.type) {
         AlertType.NOTE -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.info,
-            lightBg = ai.antigem.theme.AppColors.infoContainer,
-            darkBg = ai.antigem.theme.AppColors.info.copy(alpha = 0.13f),
+            accentColor = windowColors.info,
+            lightBg = windowColors.infoContainer,
+            darkBg = windowColors.info.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.note,
             icon = Icons.Outlined.Info
         )
         AlertType.TIP -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.accentTeal,
-            lightBg = ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.10f),
-            darkBg = ai.antigem.theme.AppColors.accentTeal.copy(alpha = 0.13f),
+            accentColor = windowColors.accentTeal,
+            lightBg = windowColors.accentTeal.copy(alpha = 0.10f),
+            darkBg = windowColors.accentTeal.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.tip,
             icon = Icons.Outlined.Lightbulb
         )
         AlertType.IMPORTANT -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.accentAlt,
-            lightBg = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.09f),
-            darkBg = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.13f),
+            accentColor = windowColors.accentAlt,
+            lightBg = windowColors.accentAlt.copy(alpha = 0.09f),
+            darkBg = windowColors.accentAlt.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.important,
             icon = Icons.Outlined.PriorityHigh
         )
         AlertType.WARNING -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.warning,
-            lightBg = ai.antigem.theme.AppColors.warningContainer,
-            darkBg = ai.antigem.theme.AppColors.warning.copy(alpha = 0.13f),
+            accentColor = windowColors.warning,
+            lightBg = windowColors.warningContainer,
+            darkBg = windowColors.warning.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.warning,
             icon = Icons.Outlined.Warning
         )
         AlertType.CAUTION -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.danger,
-            lightBg = ai.antigem.theme.AppColors.dangerContainer,
-            darkBg = ai.antigem.theme.AppColors.danger.copy(alpha = 0.13f),
+            accentColor = windowColors.danger,
+            lightBg = windowColors.dangerContainer,
+            darkBg = windowColors.danger.copy(alpha = 0.13f),
             defaultTitle = L.components.markdown.caution,
             icon = Icons.Outlined.Report
         )
         AlertType.SUCCESS -> AlertStyle(
-            accentColor = ai.antigem.theme.AppColors.success,
-            lightBg = ai.antigem.theme.AppColors.successContainer,
-            darkBg = ai.antigem.theme.AppColors.success.copy(alpha = 0.13f),
+            accentColor = windowColors.success,
+            lightBg = windowColors.successContainer,
+            darkBg = windowColors.success.copy(alpha = 0.13f),
             defaultTitle = "Success",
             icon = Icons.Default.Check
         )
@@ -1061,6 +1087,7 @@ fun MermaidDiagramView(
 ) {
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
+    val windowColors = LocalWindowColors.current
     var selectedTab by remember { mutableStateOf(0) } // 0 = Diagram, 1 = Code
     var isCopied by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
@@ -1168,7 +1195,7 @@ fun MermaidDiagramView(
                 Icon(
                     imageVector = Icons.Outlined.AutoAwesome,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1176,7 +1203,7 @@ fun MermaidDiagramView(
                     text = "MERMAID DIAGRAM",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     letterSpacing = 0.5.sp
                 )
 
@@ -1193,7 +1220,7 @@ fun MermaidDiagramView(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selectedTab == 0) ClaudeTerracotta else Color.Transparent)
+                            .background(if (selectedTab == 0) windowColors.primary else Color.Transparent)
                             .selectable(selected = selectedTab == 0, role = Role.Tab) { selectedTab = 0 }
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
@@ -1208,7 +1235,7 @@ fun MermaidDiagramView(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selectedTab == 1) ClaudeTerracotta else Color.Transparent)
+                            .background(if (selectedTab == 1) windowColors.primary else Color.Transparent)
                             .selectable(selected = selectedTab == 1, role = Role.Tab) { selectedTab = 1 }
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
@@ -1236,7 +1263,7 @@ fun MermaidDiagramView(
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = L.common.copied,
-                            tint = QuotaGreen,
+                            tint = windowColors.success,
                             modifier = Modifier.size(15.dp)
                         )
                     } else {
@@ -1331,6 +1358,7 @@ fun MermaidFullscreenDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var selectedTab by remember { mutableStateOf(0) }
     var isCopied by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
@@ -1399,7 +1427,7 @@ fun MermaidFullscreenDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (selectedTab == 0) ClaudeTerracotta else Color.Transparent)
+                                .background(if (selectedTab == 0) windowColors.primary else Color.Transparent)
                                 .selectable(selected = selectedTab == 0, role = Role.Tab) { selectedTab = 0 }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
@@ -1414,7 +1442,7 @@ fun MermaidFullscreenDialog(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (selectedTab == 1) ClaudeTerracotta else Color.Transparent)
+                                .background(if (selectedTab == 1) windowColors.primary else Color.Transparent)
                                 .selectable(selected = selectedTab == 1, role = Role.Tab) { selectedTab = 1 }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
@@ -1486,7 +1514,7 @@ fun MermaidFullscreenDialog(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = L.common.copied,
-                                tint = QuotaGreen,
+                                tint = windowColors.success,
                                 modifier = Modifier.size(18.dp)
                             )
                         } else {
@@ -1727,6 +1755,7 @@ fun MarkdownDetailsView(
 ) {
     var isExpanded by remember { mutableStateOf(details.defaultOpen) }
     val rotationAngle by animateFloatAsState(targetValue = if (isExpanded) 180f else 0f, label = "details_arrow")
+    val windowColors = LocalWindowColors.current
 
     Surface(
         modifier = modifier
@@ -1750,7 +1779,7 @@ fun MarkdownDetailsView(
                     imageVector = Icons.Default.ExpandMore,
                     // the row says Expanded / Collapsed
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier
                         .size(20.dp)
                         .rotate(rotationAngle)
@@ -1815,11 +1844,11 @@ fun AgentErrorCard(
 ) {
     val context = LocalContext.current
     var isExpanded by remember { mutableStateOf(false) }
-    val isDark = isAppInDarkTheme()
+    val windowColors = LocalWindowColors.current
 
-    val cardBg = ai.antigem.theme.AppColors.dangerContainer
-    val cardBorder = ai.antigem.theme.AppColors.dangerContainer
-    val errorColor = if (isDark) ai.antigem.theme.AppColors.danger else ai.antigem.theme.AppColors.danger
+    val cardBg = windowColors.dangerContainer
+    val cardBorder = windowColors.dangerContainer
+    val errorColor = windowColors.danger
 
     Surface(
         modifier = modifier
@@ -1967,7 +1996,7 @@ fun AgentErrorCard(
                             .fillMaxWidth()
                             .padding(top = 6.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(ai.antigem.theme.AppColors.dangerContainer)
+                            .background(windowColors.dangerContainer)
                             .padding(8.dp)
                     ) {
                         if (error.errorId.isNotBlank()) {
@@ -2444,6 +2473,8 @@ fun MarkdownTableView(
     val t0 = System.nanoTime()
     val isDark = isAppInDarkTheme()
     val density = LocalDensity.current
+    val windowColors = LocalWindowColors.current
+    val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
     // table semantics (row / column for each cell) only while TalkBack is on: no extra nodes per cell otherwise
     val talkBackOn = rememberTalkBackOn()
 
@@ -2472,15 +2503,15 @@ fun MarkdownTableView(
     }
 
     // Memoize cell AnnotatedStrings so table layout & scrolling takes 0.00ms
-    val cachedHeaders = remember(normalizedHeaders, isDark, density) {
+    val cachedHeaders = remember(normalizedHeaders, isDark, density, palette) {
         normalizedHeaders.map { header ->
-            buildRichAnnotatedString(header, false, isDark, density)
+            buildRichAnnotatedString(header, false, isDark, density, palette = palette)
         }
     }
-    val cachedRows = remember(normalizedRows, isDark, density) {
+    val cachedRows = remember(normalizedRows, isDark, density, palette) {
         normalizedRows.map { row ->
             row.map { cell ->
-                buildRichAnnotatedString(cell, false, isDark, density)
+                buildRichAnnotatedString(cell, false, isDark, density, palette = palette)
             }
         }
     }
@@ -2507,7 +2538,7 @@ fun MarkdownTableView(
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(10.dp))
             .border(
-                BorderStroke(1.dp, ai.antigem.theme.AppColors.border.copy(alpha = 0.55f)),
+                BorderStroke(1.dp, windowColors.border.copy(alpha = 0.55f)),
                 RoundedCornerShape(10.dp)
             )
     ) {
@@ -2605,7 +2636,7 @@ fun MarkdownTableView(
                             .height(IntrinsicSize.Min)
                             .background(
                                 if (rowIdx % 2 == 0) Color.Transparent
-                                else ai.antigem.theme.AppColors.fill.copy(alpha = 0.35f)
+                                else windowColors.fill.copy(alpha = 0.35f)
                             )
                     ) {
                         rowCells.forEachIndexed { colIdx, cellResult ->
@@ -2740,8 +2771,8 @@ object MarkdownTextCache {
     /** Texts still changing kept at once (one streaming reply, maybe a summary and a details body). */
     private const val MAX_PENDING = 4
 
-    /** The exact text and style flags (not a hash: two texts whose hashes collide never share a result). */
-    private data class Key(val text: String, val isDark: Boolean, val isStrikethrough: Boolean)
+    /** The exact text, style flags and palette (not a hash: equal keys never collide by chance). */
+    private data class Key(val text: String, val isDark: Boolean, val isStrikethrough: Boolean, val palette: MarkdownPalette)
 
     private val cache = object : android.util.LruCache<Key, FormattedInlineResult>(MAX_BYTES) {
         override fun sizeOf(key: Key, value: FormattedInlineResult): Int {
@@ -2775,7 +2806,8 @@ object MarkdownTextCache {
     }
 
     fun prewarm(text: String, isDark: Boolean = true) {
-        getOrCompute(text, isStrikethrough = false, isDark = isDark, density = null, fileLinkHandler = null)
+        getOrCompute(text, isStrikethrough = false, isDark = isDark, density = null, fileLinkHandler = null,
+            palette = MarkdownPalette.default(isDark))
     }
 
     fun getOrCompute(
@@ -2784,6 +2816,16 @@ object MarkdownTextCache {
         isDark: Boolean = false,
         density: Density? = null,
         fileLinkHandler: FileLinkHandler? = null
+    ): FormattedInlineResult =
+        getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler, MarkdownPalette.default(isDark))
+
+    internal fun getOrCompute(
+        text: String,
+        isStrikethrough: Boolean,
+        isDark: Boolean,
+        density: Density?,
+        fileLinkHandler: FileLinkHandler?,
+        palette: MarkdownPalette
     ): FormattedInlineResult {
         // Fast path for plain text without markdown tokens
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
@@ -2799,7 +2841,7 @@ object MarkdownTextCache {
             return FormattedInlineResult(str, emptyMap())
         }
 
-        val key = Key(text, isDark, isStrikethrough)
+        val key = Key(text, isDark, isStrikethrough, palette)
         cache.get(key)?.let { return it }
 
         val base = synchronized(pending) {
@@ -2812,13 +2854,13 @@ object MarkdownTextCache {
             }
             // still growing: the newest version this text extends
             pending.lastOrNull {
-                it.key.isDark == isDark && it.key.isStrikethrough == isStrikethrough &&
+                it.key.isDark == isDark && it.key.isStrikethrough == isStrikethrough && it.key.palette == palette &&
                     text.length > it.text.length && text.startsWith(it.text)
             }
         }
 
         if (base != null) {
-            grow(base, text, key, isStrikethrough, isDark, density, fileLinkHandler)?.let { grown ->
+            grow(base, text, key, isStrikethrough, isDark, density, fileLinkHandler, palette)?.let { grown ->
                 synchronized(pending) {
                     if (pending.size >= MAX_PENDING) pending.removeFirst()
                     pending.addLast(grown)
@@ -2827,14 +2869,14 @@ object MarkdownTextCache {
             }
         }
 
-        val result = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler)
+        val result = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler, palette)
         // nothing it extends: not a text still growing, so the usual cache keeps it
         if (base == null) cache.put(key, result)
         val end = stableBoundary(text)
         val stable = when {
             // nothing completed yet: the prefix is empty, never the whole text (grow() would append to it)
             end == 0 -> FormattedInlineResult(AnnotatedString(""), emptyMap())
-            end < text.length -> buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler)
+            end < text.length -> buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler, palette)
             else -> result
         }
         synchronized(pending) {
@@ -2859,17 +2901,18 @@ object MarkdownTextCache {
         isStrikethrough: Boolean,
         isDark: Boolean,
         density: Density?,
-        fileLinkHandler: FileLinkHandler?
+        fileLinkHandler: FileLinkHandler?,
+        palette: MarkdownPalette
     ): Pending? {
         if (base.stable.inlineContent.isNotEmpty()) return null
-        val tail = buildRichAnnotatedString(text.substring(base.stableEnd), isStrikethrough, isDark, density, fileLinkHandler)
+        val tail = buildRichAnnotatedString(text.substring(base.stableEnd), isStrikethrough, isDark, density, fileLinkHandler, palette)
         val result = append(base.stable, tail) ?: return null
         val end = stableBoundary(text)
         // no new completed part, or it may still hold an open inline span: the prefix stays where it was
         if (end <= base.stableEnd) return Pending(key, text, result, base.stableEnd, base.stable)
         val segmentText = text.substring(base.stableEnd, end)
         if (!balancedInline(segmentText)) return Pending(key, text, result, base.stableEnd, base.stable)
-        val segment = buildRichAnnotatedString(segmentText, isStrikethrough, isDark, density, fileLinkHandler)
+        val segment = buildRichAnnotatedString(segmentText, isStrikethrough, isDark, density, fileLinkHandler, palette)
         val stable = append(base.stable, segment) ?: return Pending(key, text, result, base.stableEnd, base.stable)
         return Pending(key, text, result, end, stable)
     }
@@ -3016,10 +3059,12 @@ fun FormattedInlineText(
     val isDark = isAppInDarkTheme()
     val density = LocalDensity.current
     val fileLinkHandler = LocalFileLinkHandler.current
+    val windowColors = LocalWindowColors.current
+    val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
     val feedText = if (feedPart >= 0L) rememberFeedText(feedPart, feedJoin) else null
 
-    val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler) {
-        MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler)
+    val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler, palette) {
+        MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler, palette)
     }
     val mentionColors = LocalMentionColors.current
     val onMentionClick = LocalOnMentionClick.current
@@ -3044,6 +3089,7 @@ private fun appendFormattedContent(
     density: Density?,
     fileLinkHandler: FileLinkHandler?,
     inlineContentMap: MutableMap<String, InlineTextContent>,
+    palette: MarkdownPalette,
     depth: Int
 ) {
     if (depth >= 3 || (!content.contains('[') && !content.contains('<') && !content.contains('`') &&
@@ -3059,6 +3105,7 @@ private fun appendFormattedContent(
         isDark = isDark,
         density = density,
         fileLinkHandler = fileLinkHandler,
+        palette = palette,
         depth = depth + 1
     )
     builder.append(nested.annotatedString)
@@ -3071,6 +3118,7 @@ private fun buildRichAnnotatedString(
     isDark: Boolean = false,
     density: Density? = null,
     fileLinkHandler: FileLinkHandler? = null,
+    palette: MarkdownPalette = MarkdownPalette.default(isDark),
     depth: Int = 0
 ): FormattedInlineResult {
     val t0 = System.nanoTime()
@@ -3146,9 +3194,9 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ai.antigem.theme.AppColors.accentAlt,
+                        color = palette.accentAlt,
                         fontWeight = FontWeight.SemiBold,
-                        background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
+                        background = palette.accentAlt.copy(alpha = 0.12f)
                     )
                 )
                 builder.append(" 💬 $displayLabel ")
@@ -3179,10 +3227,10 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ClaudeTerracotta,
+                        color = palette.primary,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.09f)
+                        background = palette.primary.copy(alpha = 0.09f)
                     )
                 )
                 builder.append(" $displayLabel ")
@@ -3192,7 +3240,7 @@ private fun buildRichAnnotatedString(
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
-                        color = GeminiBlue,
+                        color = palette.info,
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = TextDecoration.Underline
                     )
@@ -3227,9 +3275,9 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ai.antigem.theme.AppColors.accentAlt,
+                        color = palette.accentAlt,
                         fontWeight = FontWeight.SemiBold,
-                        background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
+                        background = palette.accentAlt.copy(alpha = 0.12f)
                     )
                 )
                 builder.append(" 💬 $displayLabel ")
@@ -3250,10 +3298,10 @@ private fun buildRichAnnotatedString(
                 )
                 builder.pushStyle(
                     SpanStyle(
-                        color = ClaudeTerracotta,
+                        color = palette.primary,
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.Monospace,
-                        background = ClaudeTerracotta.copy(alpha = 0.09f)
+                        background = palette.primary.copy(alpha = 0.09f)
                     )
                 )
                 builder.append(" $displayLabel ")
@@ -3263,7 +3311,7 @@ private fun buildRichAnnotatedString(
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
-                        color = GeminiBlue,
+                        color = palette.info,
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = TextDecoration.Underline
                     )
@@ -3287,9 +3335,9 @@ private fun buildRichAnnotatedString(
             )
             builder.pushStyle(
                 SpanStyle(
-                    color = ai.antigem.theme.AppColors.accentAlt,
+                    color = palette.accentAlt,
                     fontWeight = FontWeight.SemiBold,
-                    background = ai.antigem.theme.AppColors.accentAlt.copy(alpha = 0.12f)
+                    background = palette.accentAlt.copy(alpha = 0.12f)
                 )
             )
             builder.append(" 💬 $displayLabel ")
@@ -3310,10 +3358,10 @@ private fun buildRichAnnotatedString(
             )
             builder.pushStyle(
                 SpanStyle(
-                    color = ClaudeTerracotta,
+                    color = palette.primary,
                     fontWeight = FontWeight.Medium,
                     fontFamily = FontFamily.Monospace,
-                    background = ClaudeTerracotta.copy(alpha = 0.09f)
+                    background = palette.primary.copy(alpha = 0.09f)
                 )
             )
             builder.append(" $fileName ")
@@ -3346,7 +3394,7 @@ private fun buildRichAnnotatedString(
                         fontFamily = FontFamily.Monospace,
                         background = parsedColor.copy(alpha = if (isDark) 0.22f else 0.14f),
                         fontWeight = FontWeight.Bold,
-                        color = ai.antigem.theme.AppColors.onBackground,
+                        color = palette.onBackground,
                         fontSize = 12.5.sp
                     )
                 )
@@ -3360,10 +3408,10 @@ private fun buildRichAnnotatedString(
                         fontFamily = FontFamily.Monospace,
                         // a whisper of the theme's fill: readable in both themes without a dark sticker.
                         // Dark mode gets a touch more tint (0.38 vs 0.32) so code reads as code on OLED.
-                        background = ai.antigem.theme.AppColors.fill.copy(alpha = if (isDark) 0.38f else 0.48f),
+                        background = palette.fill.copy(alpha = if (isDark) 0.38f else 0.48f),
                         fontWeight = FontWeight.Normal,
                         // dark: a lavender-white that stays brighter than the body text; light keeps the themed ink
-                        color = if (isDark) Color(0xFFEDE9F7) else ai.antigem.theme.AppColors.onBackground.copy(alpha = 0.90f),
+                        color = if (isDark) Color(0xFFEDE9F7) else palette.onBackground.copy(alpha = 0.90f),
                         fontSize = 13.sp
                     )
                 )
@@ -3427,7 +3475,7 @@ private fun buildRichAnnotatedString(
                     SpanStyle(
                         fontFamily = FontFamily.Serif,
                         fontStyle = FontStyle.Italic,
-                        color = ClaudeTerracotta,
+                        color = palette.primary,
                         fontWeight = FontWeight.Medium
                     )
                 )
@@ -3438,67 +3486,67 @@ private fun buildRichAnnotatedString(
             // Bold Italic ***...***
             val content = fullMatch.removeSurrounding("***")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("___") && fullMatch.endsWith("___") && fullMatch.length >= 6) {
             // Bold Italic ___...___
             val content = fullMatch.removeSurrounding("___")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("**") && fullMatch.endsWith("**") && fullMatch.length >= 4) {
             // Bold **...**
             val content = fullMatch.removeSurrounding("**")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("__") && fullMatch.endsWith("__") && fullMatch.length >= 4) {
             // Bold __...__
             val content = fullMatch.removeSurrounding("__")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("<b", ignoreCase = true) || fullMatch.startsWith("<strong", ignoreCase = true)) {
             // HTML Bold <b>...</b> or <strong>...</strong>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("~~") && fullMatch.endsWith("~~") && fullMatch.length >= 4) {
             // Strikethrough ~~...~~
             val content = fullMatch.removeSurrounding("~~")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("<u", ignoreCase = true)) {
             // HTML Underline <u>...</u>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.Underline))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("*") && fullMatch.endsWith("*") && fullMatch.length >= 2) {
             // Italic *...*
             val content = fullMatch.removeSurrounding("*")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("_") && fullMatch.endsWith("_") && fullMatch.length >= 2) {
             // Italic _..._
             val content = fullMatch.removeSurrounding("_")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("<i", ignoreCase = true) || fullMatch.startsWith("<em", ignoreCase = true)) {
             // HTML Italic <i>...</i> or <em>...</em>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("<s", ignoreCase = true) || fullMatch.startsWith("<del", ignoreCase = true) || fullMatch.startsWith("<strike", ignoreCase = true)) {
             // HTML Strikethrough <s>, <del>, <strike>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
             builder.pop()
         } else if (fullMatch.startsWith("<kbd", ignoreCase = true)) {
             // HTML Keyboard Key <kbd>key</kbd>
@@ -3508,8 +3556,8 @@ private fun buildRichAnnotatedString(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    background = ai.antigem.theme.AppColors.fill,
-                    color = ai.antigem.theme.AppColors.onBackground
+                    background = palette.fill,
+                    color = palette.onBackground
                 )
             )
             builder.append(" $content ")

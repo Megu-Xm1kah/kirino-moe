@@ -61,7 +61,7 @@ import ai.antigem.data.agent.providers.UnifiedRegistryClient
 import ai.antigem.data.agent.providers.unifiedProviderError
 import ai.antigem.data.agent.providers.unifiedSameEndpoint
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.settings.search.searchableSetting
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val client = remember(prefs) { UnifiedRegistryClient(prefs) }
     val scope = rememberCoroutineScope()
     var providers by remember { mutableStateOf<List<UnifiedProvider>>(emptyList()) }
@@ -139,7 +140,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
             }
         }
         notice?.let { message ->
-            Text(message, fontSize = 12.sp, color = AppColors.success)
+            Text(message, fontSize = 12.sp, color = windowColors.success)
             LaunchedEffect(message) {
                 kotlinx.coroutines.delay(2500)
                 if (notice == message) notice = null
@@ -200,7 +201,7 @@ fun UnifiedRegistryScreen(prefs: FxPreferences, modifier: Modifier = Modifier) {
                     }
                     RegistryBadge(
                         if (harness.installed) L.common.installed else L.common.notInstalled,
-                        if (harness.installed) AppColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        if (harness.installed) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     )
                 }
             }
@@ -298,6 +299,7 @@ private fun RegistryBadge(text: String, color: androidx.compose.ui.graphics.Colo
 
 @Composable
 private fun ProviderCard(provider: UnifiedProvider, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val onSurface = MaterialTheme.colorScheme.onSurface
     RegistryCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -307,7 +309,7 @@ private fun ProviderCard(provider: UnifiedProvider, onEdit: () -> Unit, onDelete
             }
             RegistryBadge(
                 if (provider.hasKey) L.settings.unifiedRegistry.hasKey else L.settings.unifiedRegistry.noKey,
-                if (provider.hasKey) AppColors.success else AppColors.warning
+                if (provider.hasKey) windowColors.success else windowColors.warning
             )
             IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Outlined.Edit, L.settings.unifiedRegistry.editProvider, Modifier.size(17.dp), tint = onSurface.copy(alpha = 0.6f))
@@ -339,6 +341,7 @@ private fun ProviderEditorSheet(
     onDismiss: () -> Unit,
     onSaved: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var id by remember(provider) { mutableStateOf(provider?.id.orEmpty()) }
     var label by remember(provider) { mutableStateOf(provider?.label.orEmpty()) }
@@ -368,7 +371,7 @@ private fun ProviderEditorSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Hub, null, Modifier.size(20.dp), tint = AppColors.accentTeal)
+                Icon(Icons.Outlined.Hub, null, Modifier.size(20.dp), tint = windowColors.accentTeal)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (provider == null) L.settings.unifiedRegistry.addProvider else L.settings.unifiedRegistry.editProvider,

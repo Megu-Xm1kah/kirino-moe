@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.ide.IdeExecutionRequest
 import ai.antigem.ui.ide.IdeExecutionRunnerSheet
 import ai.antigem.i18n.L
@@ -45,6 +45,7 @@ import ai.antigem.i18n.L
  */
 @Composable
 fun ChatCommandRunDialog(command: String, onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     var request by remember { mutableStateOf<IdeExecutionRequest?>(null) }
     val running = request
 
@@ -59,8 +60,8 @@ fun ChatCommandRunDialog(command: String, onDismiss: () -> Unit) {
         if (running != null) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = ai.antigem.theme.AppColors.editorBg,
-                border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
+                color = windowColors.editorBg,
+                border = BorderStroke(1.dp, windowColors.editorBorder),
                 modifier = Modifier
                     .fillMaxWidth(0.97f)
                     .fillMaxHeight(0.92f)
@@ -81,6 +82,7 @@ fun ChatCommandRunDialog(command: String, onDismiss: () -> Unit) {
 
 @Composable
 private fun CommandConfirmCard(initial: String, onCancel: () -> Unit, onRun: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     var value by remember { mutableStateOf(TextFieldValue(initial, selection = TextRange(initial.length))) }
     val focusRequester = remember { FocusRequester() }
     val canRun = value.text.isNotBlank()
@@ -92,41 +94,41 @@ private fun CommandConfirmCard(initial: String, onCancel: () -> Unit, onRun: (St
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = ai.antigem.theme.AppColors.editorBg,
-        border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
+        color = windowColors.editorBg,
+        border = BorderStroke(1.dp, windowColors.editorBorder),
         shadowElevation = 16.dp,
         modifier = Modifier.fillMaxWidth(0.94f).imePadding()
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(ClaudeTerracotta.copy(alpha = 0.15f)),
+                    Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(windowColors.primary.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Terminal, null, tint = ClaudeTerracotta, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Filled.Terminal, null, tint = windowColors.primary, modifier = Modifier.size(19.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(L.components.chatCommandRun.runInTerminal, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(L.components.chatCommandRun.opensANewTerminalSessionEdit, fontSize = 12.sp, color = ai.antigem.theme.AppColors.editorMuted)
+                    Text(L.components.chatCommandRun.opensANewTerminalSessionEdit, fontSize = 12.sp, color = windowColors.editorMuted)
                 }
             }
 
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = ai.antigem.theme.AppColors.terminalBg,
-                border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.35f)),
+                color = windowColors.terminalBg,
+                border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Text("$ ", fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                    Text("$ ", fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = windowColors.primary)
                     androidx.compose.foundation.text.BasicTextField(
                         value = value,
                         onValueChange = { value = it },
                         singleLine = singleLine,
                         maxLines = if (singleLine) 1 else 12,
-                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(ClaudeTerracotta),
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = windowColors.onTerminal(windowColors.editorText)),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(windowColors.primary),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.None,
                             autoCorrectEnabled = false,
@@ -148,16 +150,16 @@ private fun CommandConfirmCard(initial: String, onCancel: () -> Unit, onRun: (St
                 if (singleLine) L.components.chatCommandRun.pressEnterToRunClosingThe
                 else L.components.chatCommandRun.shiftEnterOrRunToStart,
                 fontSize = 11.sp,
-                color = ai.antigem.theme.AppColors.editorMuted
+                color = windowColors.editorMuted
             )
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onCancel) { Text(L.common.cancel, color = ai.antigem.theme.AppColors.editorMuted) }
+                TextButton(onClick = onCancel) { Text(L.common.cancel, color = windowColors.editorMuted) }
                 Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = run,
                     enabled = canRun,
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White),
                     contentPadding = PaddingValues(horizontal = 16.dp)
                 ) {
                     Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(18.dp))

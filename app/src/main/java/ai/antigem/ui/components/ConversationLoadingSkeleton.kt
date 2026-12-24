@@ -27,13 +27,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
 fun EngineWarmingUpView(
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -45,13 +46,13 @@ fun EngineWarmingUpView(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(windowColors.primary.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -82,6 +83,7 @@ fun EngineWarmingUpView(
 fun DrawerEngineWarmingUpView(
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -93,13 +95,13 @@ fun DrawerEngineWarmingUpView(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(windowColors.primary.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -378,6 +380,7 @@ fun NewChatSignInPromptCard(
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -389,13 +392,13 @@ fun NewChatSignInPromptCard(
             modifier = Modifier
                 .size(60.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(windowColors.primary.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.Person,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(30.dp)
             )
         }
@@ -426,7 +429,7 @@ fun NewChatSignInPromptCard(
             onClick = onSignInClick,
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = ClaudeTerracotta,
+                containerColor = windowColors.primary,
                 contentColor = Color.White
             ),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp)
@@ -453,6 +456,7 @@ fun NewChatSignInPromptCard(
 fun NewChatOfflinePromptCard(
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -469,13 +473,13 @@ fun NewChatOfflinePromptCard(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(ai.antigem.theme.AppColors.danger.copy(alpha = 0.12f)),
+                    .background(windowColors.danger.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.CloudOff,
                     contentDescription = null,
-                    tint = ai.antigem.theme.AppColors.danger,
+                    tint = windowColors.danger,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -507,6 +511,7 @@ fun NewChatOfflinePromptCard(
 fun NewChatCheckingAuthPromptCard(
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -518,13 +523,13 @@ fun NewChatCheckingAuthPromptCard(
             modifier = Modifier
                 .size(60.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(windowColors.primary.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = windowColors.primary,
                 modifier = Modifier.size(30.dp)
             )
         }

@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /**
@@ -42,10 +42,11 @@ fun ToolOutputDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var wrapLines by remember { mutableStateOf(true) }
     val rows = remember(output) { toolOutputRows(output) }
     val lineCount = remember(output) { countLines(output) }
-    val textColor = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+    val textColor = windowColors.onTerminal(windowColors.editorText)
     val style = remember(textColor) {
         TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp, color = textColor)
     }
@@ -59,7 +60,7 @@ fun ToolOutputDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = ai.antigem.theme.AppColors.editorBg,
+            color = windowColors.editorBg,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
             modifier = Modifier
                 .fillMaxWidth(0.98f)
@@ -81,7 +82,7 @@ fun ToolOutputDialog(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            color = ClaudeTerracotta,
+                            color = windowColors.primary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -104,13 +105,13 @@ fun ToolOutputDialog(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ClaudeTerracotta.copy(alpha = 0.25f),
+                            selectedContainerColor = windowColors.primary.copy(alpha = 0.25f),
                             selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = ClaudeTerracotta,
-                            containerColor = ai.antigem.theme.AppColors.editorPanel,
+                            selectedLeadingIconColor = windowColors.primary,
+                            containerColor = windowColors.editorPanel,
                             labelColor = Color.White.copy(alpha = 0.7f)
                         ),
-                        border = BorderStroke(1.dp, if (wrapLines) ClaudeTerracotta.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.1f))
+                        border = BorderStroke(1.dp, if (wrapLines) windowColors.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.1f))
                     )
                 }
 
@@ -118,7 +119,7 @@ fun ToolOutputDialog(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
+                    color = windowColors.terminalBg,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -161,7 +162,7 @@ fun ToolOutputDialog(
                         onClick = {
                             if (SafeClipboard.copy(context, "Tool Output", output)) Toast.makeText(context, L.components.agentToolCallCard.outputCopied, Toast.LENGTH_SHORT).show()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.editorPanel),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.editorPanel),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
@@ -176,7 +177,7 @@ fun ToolOutputDialog(
 
                     Button(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(L.common.close, fontSize = 13.sp, color = Color.White)

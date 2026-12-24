@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import ai.antigem.i18n.L
 
@@ -84,6 +84,7 @@ fun InteractiveUiView(
     modifier: Modifier = Modifier
 ) {
     val isDark = isAppInDarkTheme()
+    val windowColors = LocalWindowColors.current
     var isFullscreen by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) } // 0 = App, 1 = Code
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -152,7 +153,7 @@ fun InteractiveUiView(
                     Icon(
                         imageVector = Icons.Default.SmartButton,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -186,7 +187,7 @@ fun InteractiveUiView(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(if (selectedTab == 0) ClaudeTerracotta else Color.Transparent)
+                                .background(if (selectedTab == 0) windowColors.primary else Color.Transparent)
                                 .selectable(selected = selectedTab == 0, role = Role.Tab) { selectedTab = 0 }
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
@@ -200,7 +201,7 @@ fun InteractiveUiView(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(if (selectedTab == 1) ClaudeTerracotta else Color.Transparent)
+                                .background(if (selectedTab == 1) windowColors.primary else Color.Transparent)
                                 .selectable(selected = selectedTab == 1, role = Role.Tab) { selectedTab = 1 }
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
@@ -239,7 +240,7 @@ fun InteractiveUiView(
                         Icon(
                             imageVector = Icons.Default.Fullscreen,
                             contentDescription = L.components.interactiveUiView.openFullscreen,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -259,7 +260,7 @@ fun InteractiveUiView(
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
-                            color = ClaudeTerracotta
+                            color = windowColors.primary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -279,7 +280,7 @@ fun InteractiveUiView(
                         )
                     }
                     TextButton(onClick = { runAnyway = true }) {
-                        Text(L.components.interactiveUiView.runNow, color = ClaudeTerracotta, fontSize = 12.sp)
+                        Text(L.components.interactiveUiView.runNow, color = windowColors.primary, fontSize = 12.sp)
                     }
                 }
             } else if (selectedTab == 0) {
@@ -315,7 +316,7 @@ fun InteractiveUiView(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(if (on) ClaudeTerracotta else MaterialTheme.colorScheme.surface)
+                                            .background(if (on) windowColors.primary else MaterialTheme.colorScheme.surface)
                                             .clickable { shown = name }
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
@@ -363,7 +364,7 @@ fun InteractiveUiView(
                             Icon(
                                 imageVector = Icons.Default.SmartButton,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -389,7 +390,7 @@ fun InteractiveUiView(
                                 Icon(
                                     imageVector = Icons.Default.FullscreenExit,
                                     contentDescription = L.components.interactiveUiView.exitFullscreen,
-                                    tint = ClaudeTerracotta
+                                    tint = windowColors.primary
                                 )
                             }
                         }

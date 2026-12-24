@@ -54,6 +54,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
  */
 @Composable
 internal fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val env = ai.antigem.data.local.LocalEnvironmentManager
     val scope = rememberCoroutineScope()
@@ -135,7 +136,7 @@ internal fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
                     Text(
                         text = L.settings.dialog.theAppIsntInstalledTermuxCommands,
                         fontSize = 11.5.sp,
-                        color = ai.antigem.theme.AppColors.warning
+                        color = windowColors.warning
                     )
                 }
             }
@@ -166,7 +167,7 @@ internal fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
                             fontSize = 11.5.sp,
                             lineHeight = 15.sp,
                             textAlign = TextAlign.End,
-                            color = ai.antigem.theme.AppColors.warning
+                            color = windowColors.warning
                         )
                     }
                 }
@@ -212,6 +213,7 @@ private fun TermuxApiModeOption(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -219,18 +221,18 @@ private fun TermuxApiModeOption(
             .alpha(if (enabled) 1f else 0.55f)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        color = if (selected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = selected, onClick = onClick, enabled = enabled, colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta), modifier = Modifier.mergedIntoRow())
+            RadioButton(selected = selected, onClick = onClick, enabled = enabled, colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary), modifier = Modifier.mergedIntoRow())
             Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurface)
                     if (tag != null) {
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(tag, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta)
+                        Text(tag, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.primary)
                     }
                 }
                 Text(description, fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -242,6 +244,7 @@ private fun TermuxApiModeOption(
 /** Installed or not, with an action ([action]) shown only when it isn't. */
 @Composable
 private fun TermuxApiStatusRow(title: String, detail: String, installed: Boolean, action: @Composable () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
@@ -250,7 +253,7 @@ private fun TermuxApiStatusRow(title: String, detail: String, installed: Boolean
                 if (installed) L.common.installed else L.common.notInstalled,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (installed) QuotaGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (installed) windowColors.success else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         if (!installed) {
@@ -266,6 +269,7 @@ private fun CommandExecutionDialog(
     command: String,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logs = remember { mutableStateListOf<String>() }
@@ -356,11 +360,11 @@ private fun CommandExecutionDialog(
                             Icon(
                                 imageVector = Icons.Default.Terminal,
                                 contentDescription = null,
-                                tint = GeminiBlue,
+                                tint = windowColors.info,
                                 modifier = Modifier.size(22.dp)
                             )
                         } else if (exitCode == 0) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(22.dp))
                         } else {
                             Icon(Icons.Default.Error, contentDescription = null, tint = Color.Red, modifier = Modifier.size(22.dp))
                         }
@@ -375,7 +379,7 @@ private fun CommandExecutionDialog(
                             Text(
                                 text = if (isRunning) L.settings.dialog.executingInTerminalEnvironment else if (exitCode == 0) L.settings.dialog.completedSuccessfullyInValueS((durationMs / 1000.0)) else L.settings.dialog.finishedWithExitCodeExitcode(exitCode),
                                 fontSize = 11.5.sp,
-                                color = if (isRunning) GeminiBlue else if (exitCode == 0) QuotaGreen else Color.Red
+                                color = if (isRunning) windowColors.info else if (exitCode == 0) windowColors.success else Color.Red
                             )
                         }
                     }
@@ -392,8 +396,8 @@ private fun CommandExecutionDialog(
                 // Terminal output container
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
-                    border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
+                    color = windowColors.terminalBg,
+                    border = BorderStroke(1.dp, windowColors.editorBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -407,10 +411,10 @@ private fun CommandExecutionDialog(
                         items(logs) { line ->
                             val cleanLine = line.replace(Regex("\u001B\\[[;?0-9]*[a-zA-Z]"), "")
                             val lineColor = when {
-                                cleanLine.contains("ERROR", ignoreCase = true) || cleanLine.contains("FAILED", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
-                                cleanLine.contains("SUCCESS", ignoreCase = true) || cleanLine.contains("✓") || cleanLine.contains("Setting up termux-api") -> ai.antigem.theme.AppColors.success
-                                cleanLine.startsWith("⚡") -> ai.antigem.theme.AppColors.accentTeal
-                                else -> ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+                                cleanLine.contains("ERROR", ignoreCase = true) || cleanLine.contains("FAILED", ignoreCase = true) -> windowColors.danger
+                                cleanLine.contains("SUCCESS", ignoreCase = true) || cleanLine.contains("✓") || cleanLine.contains("Setting up termux-api") -> windowColors.success
+                                cleanLine.startsWith("⚡") -> windowColors.accentTeal
+                                else -> windowColors.onTerminal(windowColors.editorText)
                             }
                             Text(
                                 text = cleanLine,
@@ -439,7 +443,7 @@ private fun CommandExecutionDialog(
                                 logs.add(L.settings.dialog.executionCancelledByUser)
                             },
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -450,7 +454,7 @@ private fun CommandExecutionDialog(
                             onClick = onDismiss,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (exitCode == 0) QuotaGreen else MaterialTheme.colorScheme.primary
+                                containerColor = if (exitCode == 0) windowColors.success else MaterialTheme.colorScheme.primary
                             )
                         ) {
                             Text(L.common.done, fontWeight = FontWeight.Bold, fontSize = 13.sp)

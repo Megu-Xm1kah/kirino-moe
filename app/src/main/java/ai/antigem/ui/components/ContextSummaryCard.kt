@@ -27,10 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.ClaudeThinkingDark
-import ai.antigem.theme.ClaudeThinkingLight
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import ai.antigem.data.clipboard.SafeClipboard
 import android.widget.Toast
@@ -62,16 +59,16 @@ fun ActiveContextSummaryCard(
         }
     }
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
 
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
-    val bgColor = if (isDark) ClaudeThinkingDark else ClaudeThinkingLight
+    val bgColor = windowColors.thinkingBg
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.25f)),
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.25f)),
         colors = CardDefaults.cardColors(containerColor = bgColor)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -88,13 +85,13 @@ fun ActiveContextSummaryCard(
                     modifier = Modifier
                         .size(24.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta.copy(alpha = 0.15f)),
+                        .background(windowColors.primary.copy(alpha = 0.15f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PsychologyAlt,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -113,14 +110,14 @@ fun ActiveContextSummaryCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(QuotaGreen.copy(alpha = 0.15f))
+                                .background(windowColors.success.copy(alpha = 0.15f))
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         ) {
                             Text(
                                 text = L.components.contextSummaryCard.activeSummary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = QuotaGreen
+                                color = windowColors.success
                             )
                         }
                     }
@@ -145,7 +142,7 @@ fun ActiveContextSummaryCard(
                     Icon(
                         imageVector = if (copied) Icons.Default.Check else Icons.Outlined.ContentCopy,
                         contentDescription = L.common.copy,
-                        tint = if (copied) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        tint = if (copied) windowColors.success else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -238,6 +235,7 @@ fun ContextSummarizeAlertBanner(
     modifier: Modifier = Modifier
 ) {
     var showPostponeMenu by remember { mutableStateOf(false) }
+    val windowColors = LocalWindowColors.current
 
     Surface(
         modifier = modifier
@@ -245,14 +243,14 @@ fun ContextSummarizeAlertBanner(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.4f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Outlined.Compress,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -326,7 +324,7 @@ fun ContextSummarizeAlertBanner(
 
                 Button(
                     onClick = onSummarizeNow,
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(32.dp)
@@ -353,13 +351,14 @@ fun LiveSummarizingCard(
     pendingQueuedMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f))
+        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -367,21 +366,21 @@ fun LiveSummarizingCard(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta)
+                        .background(windowColors.primary)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta.copy(alpha = 0.8f))
+                        .background(windowColors.primary.copy(alpha = 0.8f))
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(ClaudeTerracotta.copy(alpha = 0.6f))
+                        .background(windowColors.primary.copy(alpha = 0.6f))
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -415,6 +414,7 @@ fun EditSummaryDialog(
     onDismiss: () -> Unit
 ) {
     var editedText by remember { mutableStateOf(initialText) }
+    val windowColors = LocalWindowColors.current
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -434,7 +434,7 @@ fun EditSummaryDialog(
                     Icon(
                         imageVector = Icons.Outlined.EditNote,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -464,7 +464,7 @@ fun EditSummaryDialog(
                     shape = RoundedCornerShape(10.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ClaudeTerracotta,
+                        focusedBorderColor = windowColors.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
                     )
                 )
@@ -481,7 +481,7 @@ fun EditSummaryDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = { onSave(editedText.trim()) },
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(L.components.contextSummaryCard.saveSummary)

@@ -71,6 +71,7 @@ internal fun CommandsSubScreen(
     onRemovePermissionRule: (rawRule: String) -> Unit,
     onChangePermissionRuleDecision: (rawRule: String, newDecision: String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     if (globalSecuritySettings == null) {
         Column(
             modifier = Modifier
@@ -105,13 +106,13 @@ internal fun CommandsSubScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = ClaudeTerracotta
+                            color = windowColors.primary
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = L.common.refresh,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -132,7 +133,7 @@ internal fun CommandsSubScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(32.dp),
                             strokeWidth = 2.5.dp,
-                            color = ClaudeTerracotta
+                            color = windowColors.primary
                         )
                         Text(
                             text = L.settings.dialog.connectingToAgyHubLoadingPermissions,
@@ -177,7 +178,7 @@ internal fun CommandsSubScreen(
                         Button(
                             onClick = onRefreshSecurityAndProjects,
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -235,13 +236,13 @@ internal fun CommandsSubScreen(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = ClaudeTerracotta
+                        color = windowColors.primary
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = L.common.refresh,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -286,11 +287,11 @@ internal fun CommandsSubScreen(
                     .selectable(selected = isAutoReview, role = Role.RadioButton) { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isAutoReview) ClaudeTerracotta.copy(alpha = 0.08f) else cardBg
+                    containerColor = if (isAutoReview) windowColors.primary.copy(alpha = 0.08f) else cardBg
                 ),
                 border = BorderStroke(
                     if (isAutoReview) 1.5.dp else 1.dp,
-                    if (isAutoReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    if (isAutoReview) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -303,12 +304,12 @@ internal fun CommandsSubScreen(
                             text = L.settings.dialog.autoTurbo,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isAutoReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            color = if (isAutoReview) windowColors.primary else MaterialTheme.colorScheme.onSurface
                         )
                         RadioButton(
                             selected = isAutoReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
-                            colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                            colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                             modifier = Modifier.size(18.dp).mergedIntoRow()
                         )
                     }
@@ -330,11 +331,11 @@ internal fun CommandsSubScreen(
                     .selectable(selected = isAlwaysReview, role = Role.RadioButton) { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isAlwaysReview) ClaudeTerracotta.copy(alpha = 0.08f) else cardBg
+                    containerColor = if (isAlwaysReview) windowColors.primary.copy(alpha = 0.08f) else cardBg
                 ),
                 border = BorderStroke(
                     if (isAlwaysReview) 1.5.dp else 1.dp,
-                    if (isAlwaysReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    if (isAlwaysReview) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -347,12 +348,12 @@ internal fun CommandsSubScreen(
                             text = L.settings.dialog.alwaysAsk,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isAlwaysReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            color = if (isAlwaysReview) windowColors.primary else MaterialTheme.colorScheme.onSurface
                         )
                         RadioButton(
                             selected = isAlwaysReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
-                            colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                            colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                             modifier = Modifier.size(18.dp).mergedIntoRow()
                         )
                     }
@@ -397,22 +398,22 @@ internal fun CommandsSubScreen(
                 "DEFAULT",
                 L.settings.dialog.defaultMode,
                 L.settings.dialog.terminalCommandsRequireConfirmationFiles
-            ) to (L.common.recommended to ai.antigem.theme.AppColors.accentTeal),
+            ) to (L.common.recommended to windowColors.accentTeal),
             Triple(
                 "FULL_MACHINE",
                 L.settings.dialog.fullMachineMode,
                 L.settings.dialog.terminalCommandsRequireConfirmationFull
-            ) to (L.settings.dialog.openFiles to ai.antigem.theme.AppColors.warning),
+            ) to (L.settings.dialog.openFiles to windowColors.warning),
             Triple(
                 "TURBO",
                 L.settings.dialog.turboMode,
                 L.settings.dialog.fullAutoRunTerminalCommandsExecute
-            ) to (L.settings.dialog.fullAuto to QuotaGreen),
+            ) to (L.settings.dialog.fullAuto to windowColors.success),
             Triple(
                 "CUSTOM",
                 L.settings.dialog.customGranularMode,
                 L.settings.dialog.configureTerminalCommandExecutionAnd
-            ) to (L.settings.dialog.custom to ai.antigem.theme.AppColors.accentAlt)
+            ) to (L.settings.dialog.custom to windowColors.accentAlt)
         )
 
         presets.forEach { (presetInfo, badgeInfo) ->
@@ -451,11 +452,11 @@ internal fun CommandsSubScreen(
                     },
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) ClaudeTerracotta.copy(alpha = 0.08f) else cardBg
+                    containerColor = if (isSelected) windowColors.primary.copy(alpha = 0.08f) else cardBg
                 ),
                 border = BorderStroke(
                     if (isSelected) 1.5.dp else 1.dp,
-                    if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -484,7 +485,7 @@ internal fun CommandsSubScreen(
                                     }
                                 }
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                            colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                             modifier = Modifier.size(20.dp).mergedIntoRow()
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -492,7 +493,7 @@ internal fun CommandsSubScreen(
                             text = title,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                            color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
@@ -641,7 +642,7 @@ internal fun CommandsSubScreen(
                         onCheckedChange = { onSetGlobalTerminalSandbox(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -677,7 +678,7 @@ internal fun CommandsSubScreen(
                         onCheckedChange = onSetRequireApprovalForFileEdits,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
+                            checkedTrackColor = windowColors.primary
                         )
                     )
                 }
@@ -733,7 +734,7 @@ internal fun CommandsSubScreen(
                 Button(
                     onClick = { showAddRuleDialog = true },
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -862,9 +863,9 @@ internal fun CommandsSubScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 val decisions = listOf(
-                                    Triple("ALLOW", "✅ Allow", QuotaGreen),
+                                    Triple("ALLOW", "✅ Allow", windowColors.success),
                                     Triple("DENY", "🚫 Deny", MaterialTheme.colorScheme.error),
-                                    Triple("ASK", "❓ Ask", ai.antigem.theme.AppColors.warning)
+                                    Triple("ASK", "❓ Ask", windowColors.warning)
                                 )
 
                                 decisions.forEach { (decKey, decLabel, decColor) ->
@@ -963,7 +964,7 @@ internal fun CommandsSubScreen(
                     .padding(20.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = ClaudeTerracotta, modifier = Modifier.size(24.dp))
+                CircularProgressIndicator(color = windowColors.primary, modifier = Modifier.size(24.dp))
             }
         } else if (projectsList.isEmpty()) {
             Surface(
@@ -1014,13 +1015,13 @@ internal fun CommandsSubScreen(
 
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = if (project.isInheritingGlobal) QuotaGreen.copy(alpha = 0.15f) else ai.antigem.theme.AppColors.warning.copy(alpha = 0.15f)
+                                    color = if (project.isInheritingGlobal) windowColors.success.copy(alpha = 0.15f) else windowColors.warning.copy(alpha = 0.15f)
                                 ) {
                                     Text(
                                         text = if (project.isInheritingGlobal) L.settings.dialog.inheritsGlobal else L.settings.dialog.customOverride,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (project.isInheritingGlobal) QuotaGreen else ai.antigem.theme.AppColors.warning,
+                                        color = if (project.isInheritingGlobal) windowColors.success else windowColors.warning,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
                                 }
@@ -1040,7 +1041,7 @@ internal fun CommandsSubScreen(
                                         },
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = QuotaGreen)
+                                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.success)
                                     ) {
                                         Text(L.settings.dialog.setToInheritGlobalSettings, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
@@ -1143,10 +1144,10 @@ internal fun CommandsSubScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onSetDefaultApprovalScope(scopeKey) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else cardBg,
+                    color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else cardBg,
                     border = BorderStroke(
                         1.5.dp,
-                        if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+                        if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
                     )
                 ) {
                     Column(
@@ -1157,7 +1158,7 @@ internal fun CommandsSubScreen(
                             text = title,
                             fontSize = 12.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            color = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -1172,8 +1173,8 @@ internal fun CommandsSubScreen(
 
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = QuotaGreen.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.25f)),
+            color = windowColors.success.copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.25f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -1183,7 +1184,7 @@ internal fun CommandsSubScreen(
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
-                    tint = QuotaGreen,
+                    tint = windowColors.success,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -1242,6 +1243,7 @@ private fun AddPermissionRuleDialog(
     onDismiss: () -> Unit,
     onAdd: (action: String, pattern: String, decision: String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var selectedAction by remember { mutableStateOf("command") }
     var patternText by remember { mutableStateOf("") }
     var selectedDecision by remember { mutableStateOf("ALLOW") }
@@ -1291,10 +1293,10 @@ private fun AddPermissionRuleDialog(
                                     }
                                 },
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSel) ClaudeTerracotta.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            color = if (isSel) windowColors.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                             border = BorderStroke(
                                 if (isSel) 1.5.dp else 1.dp,
-                                if (isSel) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                if (isSel) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                             )
                         ) {
                             Row(
@@ -1304,7 +1306,7 @@ private fun AddPermissionRuleDialog(
                                 RadioButton(
                                     selected = isSel,
                                     onClick = { selectedAction = key },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                                    colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                                     modifier = Modifier.size(18.dp).mergedIntoRow()
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -1362,9 +1364,9 @@ private fun AddPermissionRuleDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val decs = listOf(
-                        Triple("ALLOW", "✅ Allow", QuotaGreen),
+                        Triple("ALLOW", "✅ Allow", windowColors.success),
                         Triple("DENY", "🚫 Deny", MaterialTheme.colorScheme.error),
-                        Triple("ASK", "❓ Ask", ai.antigem.theme.AppColors.warning)
+                        Triple("ASK", "❓ Ask", windowColors.warning)
                     )
                     decs.forEach { (key, label, col) ->
                         val isSel = selectedDecision == key
@@ -1410,7 +1412,7 @@ private fun AddPermissionRuleDialog(
                 onClick = { onAdd(selectedAction, patternText.trim(), selectedDecision) },
                 enabled = patternText.isNotBlank(),
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
             ) {
                 Text(L.settings.dialog.saveRule, fontWeight = FontWeight.Bold)
             }

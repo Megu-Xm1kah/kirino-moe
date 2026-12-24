@@ -41,7 +41,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.preferences.WorkspacePins
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -70,6 +70,7 @@ fun ProjectPickerDialog(
     remoteWorkspaces: List<String> = emptyList(),
     isLoadingRemoteWorkspaces: Boolean = false
 ) {
+    val windowColors = LocalWindowColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val parentPath = WorkspacePins.parent(context).absolutePath
     val defaultPath = defaultProjectPath ?: parentPath
@@ -131,13 +132,13 @@ fun ProjectPickerDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (remoteBoxMode) Color(0xFF38BDF8).copy(alpha = 0.14f) else ClaudeTerracotta.copy(alpha = 0.14f)),
+                                .background(if (remoteBoxMode) Color(0xFF38BDF8).copy(alpha = 0.14f) else windowColors.primary.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (remoteBoxMode) Icons.Filled.Cloud else Icons.Outlined.FolderSpecial,
                                 contentDescription = null,
-                                tint = if (remoteBoxMode) Color(0xFF38BDF8) else ClaudeTerracotta,
+                                tint = if (remoteBoxMode) Color(0xFF38BDF8) else windowColors.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -209,10 +210,10 @@ fun ProjectPickerDialog(
                         val isSelected = !cloudSelected && (activeProject == null || activeProject.path.isBlank())
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                            color = if (isSelected) windowColors.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
                             border = BorderStroke(
                                 1.5.dp,
-                                if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent
+                                if (isSelected) windowColors.primary.copy(alpha = 0.7f) else Color.Transparent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -232,13 +233,13 @@ fun ProjectPickerDialog(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected) ClaudeTerracotta.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)),
+                                        .background(if (isSelected) windowColors.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Public,
                                         contentDescription = null,
-                                        tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -255,13 +256,13 @@ fun ProjectPickerDialog(
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = ClaudeTerracotta.copy(alpha = 0.2f)
+                                                color = windowColors.primary.copy(alpha = 0.2f)
                                             ) {
                                                 Text(
                                                     text = L.common.active,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = ClaudeTerracotta,
+                                                    color = windowColors.primary,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -278,7 +279,7 @@ fun ProjectPickerDialog(
                                         modifier = Modifier
                                             .size(24.dp)
                                             .clip(CircleShape)
-                                            .background(ClaudeTerracotta),
+                                            .background(windowColors.primary),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -303,8 +304,8 @@ fun ProjectPickerDialog(
                         Box(if (compact) Modifier else Modifier.fillMaxWidth()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent)
+                                color = if (isSelected) windowColors.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                border = BorderStroke(1.dp, if (isSelected) windowColors.primary.copy(alpha = 0.7f) else Color.Transparent)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -327,7 +328,7 @@ fun ProjectPickerDialog(
                                     Icon(
                                         imageVector = Icons.Default.Folder,
                                         contentDescription = null,
-                                        tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.primary,
+                                        tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -415,8 +416,8 @@ fun ProjectPickerDialog(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                                    border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta.copy(alpha = 0.7f) else Color.Transparent),
+                                    color = if (isSelected) windowColors.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                    border = BorderStroke(1.dp, if (isSelected) windowColors.primary.copy(alpha = 0.7f) else Color.Transparent),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
@@ -433,7 +434,7 @@ fun ProjectPickerDialog(
                                         Icon(
                                             imageVector = Icons.Default.Folder,
                                             contentDescription = null,
-                                            tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.primary,
+                                            tint = if (isSelected) windowColors.primary else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -485,7 +486,7 @@ fun ProjectPickerDialog(
                                         Icon(
                                             imageVector = Icons.Default.Add,
                                             contentDescription = L.components.projectPickerBottom.addFolder,
-                                            tint = ClaudeTerracotta,
+                                            tint = windowColors.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -511,12 +512,12 @@ fun ProjectPickerDialog(
                             .fillMaxWidth()
                             .height(46.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, windowColors.primary.copy(alpha = 0.6f))
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.CloudDownload,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -524,7 +525,7 @@ fun ProjectPickerDialog(
                             text = L.components.projectPickerBottom.useGitRepository,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ClaudeTerracotta
+                            color = windowColors.primary
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -541,7 +542,7 @@ fun ProjectPickerDialog(
                         .fillMaxWidth()
                         .height(46.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Icon(
                         imageVector = Icons.Default.FolderOpen,

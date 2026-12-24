@@ -53,6 +53,7 @@ fun LocalToolsInstallDialog(
     onOpenTerminal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val installerState by LocalEnvironmentManager.installerState.collectAsState()
@@ -139,9 +140,9 @@ fun LocalToolsInstallDialog(
                         .clip(CircleShape)
                         .background(
                             when (installerState) {
-                                is LocalInstallerState.Success -> QuotaGreen.copy(alpha = 0.15f)
+                                is LocalInstallerState.Success -> windowColors.success.copy(alpha = 0.15f)
                                 is LocalInstallerState.Error -> Color.Red.copy(alpha = 0.15f)
-                                else -> ClaudeTerracotta.copy(alpha = 0.15f)
+                                else -> windowColors.primary.copy(alpha = 0.15f)
                             }
                         ),
                     contentAlignment = Alignment.Center
@@ -154,9 +155,9 @@ fun LocalToolsInstallDialog(
                         },
                         contentDescription = null,
                         tint = when (installerState) {
-                            is LocalInstallerState.Success -> QuotaGreen
+                            is LocalInstallerState.Success -> windowColors.success
                             is LocalInstallerState.Error -> Color.Red
-                            else -> ClaudeTerracotta
+                            else -> windowColors.primary
                         },
                         modifier = Modifier.size(30.dp)
                     )
@@ -213,7 +214,7 @@ fun LocalToolsInstallDialog(
                                 imageVector = Icons.Outlined.Memory,
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp),
-                                tint = ClaudeTerracotta
+                                tint = windowColors.primary
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -246,7 +247,7 @@ fun LocalToolsInstallDialog(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace,
-                                        color = ClaudeTerracotta
+                                        color = windowColors.primary
                                     )
                                 }
                             }
@@ -258,8 +259,8 @@ fun LocalToolsInstallDialog(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when (hardwareInfo.vaBits) {
-                                            48 -> QuotaGreen.copy(alpha = 0.12f)
-                                            39 -> ai.antigem.theme.AppColors.warning.copy(alpha = 0.12f)
+                                            48 -> windowColors.success.copy(alpha = 0.12f)
+                                            39 -> windowColors.warning.copy(alpha = 0.12f)
                                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                                         }
                                     )
@@ -279,8 +280,8 @@ fun LocalToolsInstallDialog(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = when (hardwareInfo.vaBits) {
-                                            48 -> QuotaGreen
-                                            39 -> ai.antigem.theme.AppColors.warning
+                                            48 -> windowColors.success
+                                            39 -> windowColors.warning
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         }
                                     )
@@ -294,8 +295,8 @@ fun LocalToolsInstallDialog(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(
                                         when (hardwareInfo.hasAtomics) {
-                                            true -> QuotaGreen.copy(alpha = 0.12f)
-                                            false -> ai.antigem.theme.AppColors.danger.copy(alpha = 0.12f)
+                                            true -> windowColors.success.copy(alpha = 0.12f)
+                                            false -> windowColors.danger.copy(alpha = 0.12f)
                                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                                         }
                                     )
@@ -315,8 +316,8 @@ fun LocalToolsInstallDialog(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = when (hardwareInfo.hasAtomics) {
-                                            true -> QuotaGreen
-                                            false -> ai.antigem.theme.AppColors.danger
+                                            true -> windowColors.success
+                                            false -> windowColors.danger
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         }
                                     )
@@ -339,7 +340,7 @@ fun LocalToolsInstallDialog(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selectedSourceType == 0) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    if (selectedSourceType == 0) windowColors.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -353,7 +354,7 @@ fun LocalToolsInstallDialog(
                                     RadioButton(
                                         selected = selectedSourceType == 0,
                                         onClick = { selectedSourceType = 0 },
-                                        colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                                        colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                                         modifier = Modifier.clearAndSetSemantics { }
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -370,10 +371,10 @@ fun LocalToolsInstallDialog(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(QuotaGreen.copy(alpha = 0.15f))
+                                                    .background(windowColors.success.copy(alpha = 0.15f))
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {
-                                                Text(L.common.recommended, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = QuotaGreen)
+                                                Text(L.common.recommended, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = windowColors.success)
                                             }
                                         }
                                         Text(
@@ -398,7 +399,7 @@ fun LocalToolsInstallDialog(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Outlined.Storage, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.padding(horizontal = 12.dp).size(20.dp))
+                                    Icon(Icons.Outlined.Storage, contentDescription = null, tint = windowColors.primary, modifier = Modifier.padding(horizontal = 12.dp).size(20.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = L.common.ubuntuChrootRoot,
@@ -422,7 +423,7 @@ fun LocalToolsInstallDialog(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selectedSourceType == 2) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    if (selectedSourceType == 2) windowColors.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -434,7 +435,7 @@ fun LocalToolsInstallDialog(
                                         RadioButton(
                                             selected = selectedSourceType == 2,
                                             onClick = { selectedSourceType = 2 },
-                                            colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                                            colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                                             modifier = Modifier.clearAndSetSemantics { }
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -471,7 +472,7 @@ fun LocalToolsInstallDialog(
                                                 text = L.settings.localToolsInstall.selectedValue(selectedFileUri.toString().substringAfterLast("/")),
                                                 fontSize = 10.5.sp,
                                                 fontFamily = FontFamily.Monospace,
-                                                color = QuotaGreen,
+                                                color = windowColors.success,
                                                 modifier = Modifier.padding(top = 4.dp)
                                             )
                                         }
@@ -485,7 +486,7 @@ fun LocalToolsInstallDialog(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selectedSourceType == 1) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    if (selectedSourceType == 1) windowColors.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -499,7 +500,7 @@ fun LocalToolsInstallDialog(
                                     RadioButton(
                                         selected = selectedSourceType == 1,
                                         onClick = { selectedSourceType = 1 },
-                                        colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta),
+                                        colors = RadioButtonDefaults.colors(selectedColor = windowColors.primary),
                                         modifier = Modifier.clearAndSetSemantics { }
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -516,10 +517,10 @@ fun LocalToolsInstallDialog(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(ai.antigem.theme.AppColors.accentIndigo.copy(alpha = 0.15f))
+                                                    .background(windowColors.accentIndigo.copy(alpha = 0.15f))
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {
-                                                Text(L.settings.localToolsInstall.minimal33mb, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = ai.antigem.theme.AppColors.accentIndigo)
+                                                Text(L.settings.localToolsInstall.minimal33mb, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = windowColors.accentIndigo)
                                             }
                                         }
                                         Text(
@@ -541,7 +542,7 @@ fun LocalToolsInstallDialog(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             CircularProgressIndicator(
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 modifier = Modifier.size(36.dp)
                             )
                             Spacer(modifier = Modifier.height(14.dp))
@@ -589,14 +590,14 @@ fun LocalToolsInstallDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(L.settings.localToolsInstall.architecture, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(info.arch, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                                        Text(info.arch, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = windowColors.primary)
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(L.settings.localToolsInstall.packageSize, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(info.sizeFormatted, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = QuotaGreen)
+                                        Text(info.sizeFormatted, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = windowColors.success)
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
@@ -642,7 +643,7 @@ fun LocalToolsInstallDialog(
                                     text = "$pct%",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     // the progress bar below says it
                                     modifier = Modifier.clearAndSetSemantics { }
                                 )
@@ -662,7 +663,7 @@ fun LocalToolsInstallDialog(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant
                             )
 
@@ -706,7 +707,7 @@ fun LocalToolsInstallDialog(
                                     text = "$pct%",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     // the progress bar below says it
                                     modifier = Modifier.clearAndSetSemantics { }
                                 )
@@ -726,7 +727,7 @@ fun LocalToolsInstallDialog(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant
                             )
 
@@ -765,7 +766,7 @@ fun LocalToolsInstallDialog(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant
                             )
 
@@ -794,7 +795,7 @@ fun LocalToolsInstallDialog(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = QuotaGreen,
+                                color = windowColors.success,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant
                             )
                         }
@@ -804,14 +805,14 @@ fun LocalToolsInstallDialog(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            color = QuotaGreen.copy(alpha = 0.12f)
+                            color = windowColors.success.copy(alpha = 0.12f)
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = QuotaGreen,
+                                        tint = windowColors.success,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -819,7 +820,7 @@ fun LocalToolsInstallDialog(
                                         text = state.message,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = QuotaGreen
+                                        color = windowColors.success
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -873,7 +874,7 @@ fun LocalToolsInstallDialog(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        color = ai.antigem.theme.AppColors.terminalBg,
+                        color = windowColors.terminalBg,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
@@ -889,7 +890,7 @@ fun LocalToolsInstallDialog(
                                     Icon(
                                         imageVector = Icons.Default.Terminal,
                                         contentDescription = null,
-                                        tint = ClaudeTerracotta,
+                                        tint = windowColors.primary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -898,7 +899,7 @@ fun LocalToolsInstallDialog(
                                         fontSize = 11.5.sp,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = ai.antigem.theme.AppColors.onTerminal(Color.White)
+                                        color = windowColors.onTerminal(Color.White)
                                     )
                                 }
                                 Icon(
@@ -916,7 +917,7 @@ fun LocalToolsInstallDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 60.dp, max = 150.dp)
-                                        .background(ai.antigem.theme.AppColors.terminalBg, RoundedCornerShape(6.dp))
+                                        .background(windowColors.terminalBg, RoundedCornerShape(6.dp))
                                         .padding(6.dp)
                                 ) {
                                     if (installerLogs.isEmpty()) {
@@ -936,11 +937,11 @@ fun LocalToolsInstallDialog(
                                                 fontFamily = FontFamily.Monospace,
                                                 lineHeight = 13.sp,
                                                 color = if (logLine.contains("⚠") || logLine.contains("Fail") || logLine.contains("Error")) {
-                                                    ai.antigem.theme.AppColors.danger
+                                                    windowColors.danger
                                                 } else if (logLine.contains("✓") || logLine.contains("Success") || logLine.contains("ready") || logLine.contains("Extracted")) {
-                                                    QuotaGreen
+                                                    windowColors.success
                                                 } else {
-                                                    ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+                                                    windowColors.onTerminal(windowColors.editorText)
                                                 }
                                             )
                                         }
@@ -981,7 +982,7 @@ fun LocalToolsInstallDialog(
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Download,
@@ -1024,7 +1025,7 @@ fun LocalToolsInstallDialog(
                                 },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                             ) {
                                 Icon(imageVector = Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -1058,7 +1059,7 @@ fun LocalToolsInstallDialog(
                             onClick = onDismiss,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1085,7 +1086,7 @@ fun LocalToolsInstallDialog(
                                     },
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                                 ) {
                                     Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))

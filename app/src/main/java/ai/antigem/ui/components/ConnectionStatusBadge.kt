@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.remote.AgyActiveInstance
 import ai.antigem.data.remote.BridgeConnectionState
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @Composable
@@ -33,15 +33,16 @@ fun ConnectionStatusBadge(
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var showDialog by remember { mutableStateOf(false) }
 
     val (dotColor, labelText) = when (state) {
-        BridgeConnectionState.CONNECTED_READY -> Pair(ai.antigem.theme.AppColors.success, L.components.connectionStatusBadge.bridgeReady)
-        BridgeConnectionState.STREAMING -> Pair(ai.antigem.theme.AppColors.success, L.components.connectionStatusBadge.generating)
-        BridgeConnectionState.SPAWNING_INSTANCE -> Pair(ai.antigem.theme.AppColors.warning, L.components.connectionStatusBadge.warmingInstance)
-        BridgeConnectionState.CONNECTING -> Pair(ai.antigem.theme.AppColors.info, L.components.connectionStatusBadge.connecting)
-        BridgeConnectionState.RECONNECTING -> Pair(ai.antigem.theme.AppColors.info, L.components.connectionStatusBadge.reconnecting)
-        BridgeConnectionState.OFFLINE_ERROR -> Pair(ai.antigem.theme.AppColors.danger, L.components.connectionStatusBadge.bridgeOffline)
+        BridgeConnectionState.CONNECTED_READY -> Pair(windowColors.success, L.components.connectionStatusBadge.bridgeReady)
+        BridgeConnectionState.STREAMING -> Pair(windowColors.success, L.components.connectionStatusBadge.generating)
+        BridgeConnectionState.SPAWNING_INSTANCE -> Pair(windowColors.warning, L.components.connectionStatusBadge.warmingInstance)
+        BridgeConnectionState.CONNECTING -> Pair(windowColors.info, L.components.connectionStatusBadge.connecting)
+        BridgeConnectionState.RECONNECTING -> Pair(windowColors.info, L.components.connectionStatusBadge.reconnecting)
+        BridgeConnectionState.OFFLINE_ERROR -> Pair(windowColors.danger, L.components.connectionStatusBadge.bridgeOffline)
     }
 
     Box(
@@ -123,7 +124,7 @@ fun ConnectionStatusBadge(
                                             text = inst.model,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 12.5.sp,
-                                            color = ClaudeTerracotta
+                                            color = windowColors.primary
                                         )
                                         Text(
                                             text = L.components.connectionStatusBadge.pidPid(inst.pid),

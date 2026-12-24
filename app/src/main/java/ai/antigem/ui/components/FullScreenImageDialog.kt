@@ -38,6 +38,7 @@ import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import java.io.File
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /**
@@ -51,6 +52,7 @@ fun FullScreenImageDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
@@ -102,7 +104,7 @@ fun FullScreenImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ai.antigem.theme.AppColors.terminalBg.copy(alpha = 0.96f))
+                .background(windowColors.terminalBg.copy(alpha = 0.96f))
         ) {
             // Main Zoomable & Pannable Image Area
             Box(
@@ -174,12 +176,12 @@ fun FullScreenImageDialog(
                         .a11yMinTouchTarget(LocalTalkBackOn.current)
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(ai.antigem.theme.AppColors.onTerminal(Color.White.copy(alpha = 0.15f)))
+                        .background(windowColors.onTerminal(Color.White.copy(alpha = 0.15f)))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = L.common.close,
-                        tint = ai.antigem.theme.AppColors.onTerminal(Color.White)
+                        tint = windowColors.onTerminal(Color.White)
                     )
                 }
 
@@ -187,7 +189,7 @@ fun FullScreenImageDialog(
 
                 Text(
                     text = title.ifBlank { L.components.fullScreenImage.imageViewer },
-                    color = ai.antigem.theme.AppColors.onTerminal(Color.White),
+                    color = windowColors.onTerminal(Color.White),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -205,12 +207,12 @@ fun FullScreenImageDialog(
                             .a11yMinTouchTarget(LocalTalkBackOn.current)
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(ai.antigem.theme.AppColors.onTerminal(Color.White.copy(alpha = 0.12f)))
+                            .background(windowColors.onTerminal(Color.White.copy(alpha = 0.12f)))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = L.components.fullScreenImage.resetZoom,
-                            tint = ai.antigem.theme.AppColors.onTerminal(Color.White),
+                            tint = windowColors.onTerminal(Color.White),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -233,12 +235,12 @@ fun FullScreenImageDialog(
                         .a11yMinTouchTarget(LocalTalkBackOn.current)
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(ai.antigem.theme.AppColors.onTerminal(Color.White.copy(alpha = 0.15f)))
+                        .background(windowColors.onTerminal(Color.White.copy(alpha = 0.15f)))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = L.common.download,
-                        tint = ai.antigem.theme.AppColors.onTerminal(Color.White),
+                        tint = windowColors.onTerminal(Color.White),
                         modifier = Modifier.size(18.dp)
                     )
                 }

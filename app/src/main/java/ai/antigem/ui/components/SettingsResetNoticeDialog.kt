@@ -6,7 +6,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontWeight
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /**
@@ -15,6 +15,7 @@ import ai.antigem.i18n.L
  */
 @Composable
 fun SettingsResetNoticeDialog(onDismiss: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     AlertDialog(
         // shown once: only OK (or Back) closes it, a stray tap outside must not hide it for good
         onDismissRequest = onDismiss,
@@ -22,7 +23,7 @@ fun SettingsResetNoticeDialog(onDismiss: () -> Unit) {
         title = { Text(L.components.settingsResetNotice.settingsWereReset) },
         text = { Text(L.components.settingsResetNotice.antigemsSettingsFileOnThisPhone) },
         confirmButton = {
-            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)) {
+            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)) {
                 Text(L.common.ok, fontWeight = FontWeight.Bold)
             }
         }

@@ -6,8 +6,7 @@ import ai.antigem.data.local.ChatBackups.Agent
 import ai.antigem.data.local.LocalEnvironmentManager
 import ai.antigem.data.local.StoragePaths
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.mergedIntoRow
 import android.net.Uri
 import android.util.Log
@@ -77,6 +76,7 @@ import java.io.File
  */
 @Composable
 internal fun ChatsBackupDialog(onDismiss: () -> Unit, onStart: (ScriptExecutionInfo) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val home = remember { LocalEnvironmentManager.getHomeDir(context) }
     val hasData = remember { Agent.entries.associateWith { ChatBackups.hasData(home, it) } }
@@ -135,7 +135,7 @@ internal fun ChatsBackupDialog(onDismiss: () -> Unit, onStart: (ScriptExecutionI
                 },
                 enabled = selected.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White)
             ) {
                 Text(L.settings.dialog.startBackup, fontWeight = FontWeight.SemiBold)
             }
@@ -151,6 +151,7 @@ internal fun ChatsBackupDialog(onDismiss: () -> Unit, onStart: (ScriptExecutionI
  */
 @Composable
 internal fun ChatsRestoreDialog(onDismiss: () -> Unit, onStart: (ScriptExecutionInfo) -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var path by remember { mutableStateOf("") }
@@ -238,7 +239,7 @@ internal fun ChatsRestoreDialog(onDismiss: () -> Unit, onStart: (ScriptExecution
                 )
                 if (copying || inspecting) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = windowColors.primary)
                         Text(
                             if (copying) L.settings.chatBackups.copyingTheFile else L.settings.dialog.inspectingArchiveContentsManifest,
                             fontSize = 12.sp,
@@ -246,7 +247,7 @@ internal fun ChatsRestoreDialog(onDismiss: () -> Unit, onStart: (ScriptExecution
                         )
                     }
                 }
-                problem?.let { Text(it, fontSize = 12.sp, color = AppColors.danger) }
+                problem?.let { Text(it, fontSize = 12.sp, color = windowColors.danger) }
                 if (found.isNotEmpty()) {
                     Text(L.settings.chatBackups.inThisBackup, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     found.forEach { agent ->
@@ -278,7 +279,7 @@ internal fun ChatsRestoreDialog(onDismiss: () -> Unit, onStart: (ScriptExecution
                 },
                 enabled = !copying && !inspecting && problem == null && selected.isNotEmpty(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White)
             ) {
                 Text(L.settings.dialog.startRestore, fontWeight = FontWeight.SemiBold)
             }

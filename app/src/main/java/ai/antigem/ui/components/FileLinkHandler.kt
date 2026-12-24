@@ -28,8 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -116,6 +115,7 @@ fun FileDetailsDialog(
     onOpenWith: (path: String) -> Unit = onOpenInIde
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     // the dialog opens with the quick details; the line count (which reads the file) follows from the IO thread
     val quickDetails = remember(filePath) { extractFileDetails(filePath, countLines = false) }
     val details by produceState(quickDetails, filePath) {
@@ -131,14 +131,14 @@ fun FileDetailsDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ClaudeTerracotta.copy(alpha = 0.15f),
+                    color = windowColors.primary.copy(alpha = 0.15f),
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = ai.antigem.data.files.FileKinds.icon(kind, details.name),
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -240,7 +240,7 @@ fun FileDetailsDialog(
                             else -> onOpenWith(details.fullPath)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Icon(
                         imageVector = when {
@@ -279,6 +279,7 @@ fun MarkdownDocViewerModal(
     onOpenInIde: (path: String) -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val fileName = remember(filePath) { File(filePath).name }
     val blocks = remember(content) { parseMarkdownBlocks(content) }
     val listState = rememberLazyListState()
@@ -337,7 +338,7 @@ fun MarkdownDocViewerModal(
                             Icon(
                                 imageVector = Icons.Outlined.Edit,
                                 contentDescription = L.components.fileLinkHandler.editInIde,
-                                tint = ClaudeTerracotta
+                                tint = windowColors.primary
                             )
                         }
                     },

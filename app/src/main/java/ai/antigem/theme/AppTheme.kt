@@ -32,7 +32,12 @@ data class AppTheme(
      */
     val wallpaper: String? = null,
     /** How much the theme's background covers its own picture, 0..0.95 (raised to what readability needs). */
-    val wallpaperFade: Float? = null
+    val wallpaperFade: Float? = null,
+    /**
+     * Per-surface look (chat, sidebar, terminal): wallpaper, fade, zoom, offsets and vignette. Null (or a null field)
+     * keeps the app's existing behavior; see [ThemeAppearance].
+     */
+    val appearance: ThemeAppearance? = null
 ) {
     companion object {
         const val WALLPAPER_IMAGE = "image"

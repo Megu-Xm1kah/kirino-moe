@@ -49,6 +49,7 @@ fun CascadeMcpCatalogDialog(
     onInstallPlugin: (AvailableCascadePluginDto) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedReadmeUrl by remember { mutableStateOf<Pair<String, String>?>(null) } // Pair(Title, URL)
 
@@ -87,13 +88,13 @@ fun CascadeMcpCatalogDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                                .background(windowColors.primary.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Storefront,
                                 contentDescription = null,
-                                tint = ClaudeTerracotta,
+                                tint = windowColors.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -150,7 +151,7 @@ fun CascadeMcpCatalogDialog(
                 if (isLoading && availablePlugins.isEmpty()) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(color = ClaudeTerracotta, modifier = Modifier.size(32.dp))
+                            CircularProgressIndicator(color = windowColors.primary, modifier = Modifier.size(32.dp))
                             Text(L.settings.cascadeMcpCatalog.loadingAvailableMcpCatalog, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                         }
                     }
@@ -206,6 +207,7 @@ private fun CascadePluginCard(
     onInstall: () -> Unit,
     onViewReadme: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -242,13 +244,13 @@ private fun CascadePluginCard(
                         if (plugin.trustLevel.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = GeminiBlue.copy(alpha = 0.12f)
+                                color = windowColors.info.copy(alpha = 0.12f)
                             ) {
                                 Text(
                                     text = plugin.trustLevel,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = GeminiBlue,
+                                    color = windowColors.info,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -268,16 +270,16 @@ private fun CascadePluginCard(
                 if (isInstalled) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = QuotaGreen.copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f))
+                        color = windowColors.success.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.4f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
-                            Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                            Icon(Icons.Default.Check, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(14.dp))
+                            Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success)
                         }
                     }
                 } else {
@@ -285,7 +287,7 @@ private fun CascadePluginCard(
                         onClick = onInstall,
                         enabled = !isInstalling,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(32.dp)
                     ) {
@@ -329,7 +331,7 @@ private fun CascadePluginCard(
                         text = "🌐 Remote: ${plugin.remote.template.serverUrl}",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = GeminiBlue,
+                        color = windowColors.info,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -357,6 +359,7 @@ fun ReadmePreviewDialog(
     readmeUrl: String,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var content by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -428,7 +431,7 @@ fun ReadmePreviewDialog(
                 ) {
                     if (isLoading) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = ClaudeTerracotta)
+                            CircularProgressIndicator(color = windowColors.primary)
                         }
                     } else if (error != null) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

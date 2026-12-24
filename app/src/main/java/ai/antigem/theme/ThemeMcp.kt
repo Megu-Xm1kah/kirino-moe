@@ -17,7 +17,22 @@ object ThemeMcp {
         "duplicate one first. Colors are hex like #1E293B or #FF1E293B. " +
         "A theme can also have a wallpaper behind the chat, the sidebar and the terminal: one of the drawn ones (theme_wallpapers) or its own " +
         "picture (wallpaper_image: an absolute path on this phone, an https link or a data: URI). The app always fades a picture enough for the " +
-        "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture."
+        "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture. " +
+        "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
+        "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
+        "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4, cornerDp 0 to 48, and ambient " +
+        "(none, stars, dust, sparkles or aurora). Alongside chat/sidebar/terminal, appearance takes uiFont and monoFont (default, sans, serif, " +
+        "monospace, or font:<safe local asset id>; never raw paths), density (compact, normal or cozy) and bubbleStyle (solid, glass, outlined or gradient). " +
+        "Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
+        "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
+        "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it). " +
+        "To pick colors from an existing theme or a picture: theme_palette returns a deterministic suggested seed palette as token names and hex values, " +
+        "contrast ratios and warnings, without creating or applying anything. source=theme reads an existing loaded theme (id/name, default the theme " +
+        "on screen); source=user_wallpaper samples the user's own wallpaper already chosen in Settings → Themes → Chat wallpaper; source=theme_wallpaper " +
+        "samples the actual saved picture of a registered theme's own wallpaper (id/name, default the theme on screen) without changing the app's " +
+        "wallpaper, cache or selection. If a theme has only drawn art or its picture is unavailable, theme_wallpaper says so and does not fall back to token colors. " +
+        "For image sources, contrast ratios are estimates from sampled colors, not actual rendered contrast; the returned suggested_theme.colors and " +
+        "suggested_theme.dark can be passed to theme_create."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -41,10 +56,52 @@ object ThemeMcp {
         "The theme's own wallpaper picture: an absolute path on this phone (e.g. a file you saved in the home folder), an https link to a picture, or a data:image/...;base64,... URI. At most 20 MB; kept small (1280 px).")
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
+    private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}; null clears the whole surface"
+    ).apply {
+        put("properties", JSONObject().apply {
+            put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
+            put("fade", prop("number", "0 to 1: how much the theme's background covers this surface's wallpaper; null clears it"))
+            put("zoom", prop("number", "1 to 4: zoom of this surface's wallpaper (1 = fitted); null clears it"))
+            put("offsetX", prop("number", "-1 to 1: horizontal focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
+            put("offsetY", prop("number", "-1 to 1: vertical focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
+            put("vignette", prop("number", "0 to 1: extra darkening toward the edges; null clears it"))
+            put("opacity", prop("number", "0 to 1: opacity of this surface's material; null keeps the theme's default"))
+            put("blurDp", prop("number", "0 to 32: backdrop blur of this surface's material in dp; null keeps the theme's default"))
+            put("borderDp", prop("number", "0 to 4: border width of this surface's material in dp; null keeps the theme's default"))
+            put("cornerDp", prop("number", "0 to 48: corner radius of this surface's material in dp; null keeps the theme's default"))
+            put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
+        })
+    }
+
+    private val appearanceProp = "appearance" to prop("object",
+        "Appearance overrides under appearance: surfaces {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}, " +
+            "plus root fields uiFont, monoFont, density and bubbleStyle. " +
+            "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
+            "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
+    ).apply {
+        put("properties", JSONObject().apply {
+            put("chat", surfaceStyleSchema("Chat surface"))
+            put("sidebar", surfaceStyleSchema("Sidebar surface"))
+            put("terminal", surfaceStyleSchema("Terminal surface"))
+            put("uiFont", prop("string", "UI font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("monoFont", prop("string", "Monospace font: default, sans, serif, monospace, or font:<safe local asset id> (letters, digits, _ and -, max 64 chars; never a raw path). null clears it and inherits the theme's default; omitted on update keeps the previous choice"))
+            put("density", prop("string", "Spacing density: compact, normal or cozy. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.DENSITIES))
+            put("bubbleStyle", prop("string", "Chat bubble style: solid, glass, outlined or gradient. null clears it and inherits the theme's default; omitted on update keeps the previous choice", ThemeAppearance.BUBBLE_STYLES))
+        })
+    }
+
     fun tools(): JSONArray = JSONArray().apply {
         put(tool("theme_list", "Every theme (built-in and custom), light or dark, and which one is used for each side and on screen now."))
         put(tool("theme_get", "All colors of one theme (as hex), plus its readability check.", emptyList(), idProp))
         put(tool("theme_tokens", "Every color token a theme can set, what it is used for, and which ones are the seeds to give when creating a theme."))
+        put(tool("theme_palette",
+            "Suggest a deterministic seed palette (token names and hex colors) from an existing loaded theme, the user's own chosen wallpaper, or a registered theme's own wallpaper picture, " +
+                "without creating or applying a theme. Returns suggested_theme.colors and suggested_theme.dark for theme_create, contrast ratios " +
+                "for text pairs and warnings. Sampled image contrast is an estimate from sampled colors, not actual rendered contrast.",
+            emptyList(),
+            "source" to prop("string", "Where to extract from: theme (an existing loaded theme's resolved tokens; see id), user_wallpaper (the user's own Chat wallpaper chosen in Settings → Themes → Chat wallpaper), or theme_wallpaper (the actual saved picture of a registered theme's own wallpaper; see id, no fallback to tokens). Default: theme", listOf(ThemePalette.SOURCE_THEME, ThemePalette.SOURCE_USER_WALLPAPER, ThemePalette.SOURCE_THEME_WALLPAPER)),
+            idProp))
         put(tool("theme_wallpapers", "The drawn wallpapers a theme can use (by id, with whether they suit a dark or a light theme), and the app's wallpaper setting."))
         put(tool("theme_apply", "Use a theme (for its side: light or dark). If the app's mode would not show that side, the mode switches to it.",
             listOf("id"), idProp))
@@ -58,13 +115,13 @@ object ThemeMcp {
             colorsProp,
             "base" to prop("string", "Theme to start from (default: the default theme of the same side)"),
             "about" to prop("string", "One line describing the look"),
-            wallpaperProp, wallpaperImageProp, wallpaperFadeProp,
+            wallpaperProp, wallpaperImageProp, wallpaperFadeProp, appearanceProp,
             "apply" to prop("boolean", "Use it right away (default true)")))
         put(tool("theme_update", "Change colors, name or description of a custom theme (only the given colors change; dependent ones are worked out again).",
             listOf("id"), idProp, colorsProp,
             "name" to prop("string", "New name"), "about" to prop("string", "New description"),
             "remove" to prop("array", "Tokens to reset to the base theme's value"),
-            wallpaperProp, wallpaperImageProp, wallpaperFadeProp,
+            wallpaperProp, wallpaperImageProp, wallpaperFadeProp, appearanceProp,
             "apply" to prop("boolean", "Also use it now")))
         put(tool("theme_duplicate", "Copy a theme (built-in or custom) into a new custom theme you can edit.", listOf("id"), idProp,
             "name" to prop("string", "Name of the copy")))
@@ -88,6 +145,7 @@ object ThemeMcp {
             t.builtIn && themeHasArt(t.id) -> put("wallpaper", t.id)
         }
         t.wallpaperFade?.let { put("wallpaper_fade", it.toDouble()) }
+        t.appearance?.takeUnless { it.isEmpty() }?.let { put("appearance", it.toJson()) }
         if (t.about.isNotBlank()) put("about", t.about)
         t.base?.let { put("base", it) }
         val uses = listOfNotNull(
@@ -110,6 +168,137 @@ object ThemeMcp {
             }
         }
         return out
+    }
+
+    /**
+     * Reads the "appearance" argument against [current]. Missing "appearance" keeps [current]; JSON null clears all of
+     * it. Inside it, omitted surfaces and fields keep their value and JSON null clears that surface or field. Bad
+     * values are reported in [problems] and not applied. Returns null when nothing is left set.
+     */
+    private fun appearanceOf(args: JSONObject, current: ThemeAppearance?, problems: MutableList<String>): ThemeAppearance? {
+        if (!args.has("appearance")) return current
+        if (args.isNull("appearance")) return null
+        val o = args.optJSONObject("appearance")
+        if (o == null) {
+            problems += "appearance must be an object (or null to clear it)"
+            return current
+        }
+        var chat = current?.chat
+        var sidebar = current?.sidebar
+        var terminal = current?.terminal
+        var uiFont = current?.uiFont
+        var monoFont = current?.monoFont
+        var density = current?.density
+        var bubbleStyle = current?.bubbleStyle
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (val key = raw.trim().lowercase()) {
+                ThemeAppearance.KEY_CHAT -> chat = surfaceAfter(key, raw, o, chat, problems)
+                ThemeAppearance.KEY_SIDEBAR -> sidebar = surfaceAfter(key, raw, o, sidebar, problems)
+                ThemeAppearance.KEY_TERMINAL -> terminal = surfaceAfter(key, raw, o, terminal, problems)
+                "uifont", "ui_font" -> uiFont = stringAfter(raw, o, "appearance.uiFont", uiFont,
+                    "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "monofont", "mono_font" -> monoFont = stringAfter(raw, o, "appearance.monoFont", monoFont,
+                    "default, sans, serif, monospace or font:<safe local asset id>", { ThemeAppearance.normalizeFont(it) }, problems)
+                "density" -> density = stringAfter(raw, o, "appearance.density", density,
+                    ThemeAppearance.DENSITIES.joinToString(", "), { ThemeAppearance.normalizeDensity(it) }, problems)
+                "bubblestyle", "bubble_style" -> bubbleStyle = stringAfter(raw, o, "appearance.bubbleStyle", bubbleStyle,
+                    ThemeAppearance.BUBBLE_STYLES.joinToString(", "), { ThemeAppearance.normalizeBubbleStyle(it) }, problems)
+                else -> problems += "unknown appearance key \"$raw\" (use chat, sidebar, terminal, uiFont, monoFont, density or bubbleStyle)"
+            }
+        }
+        return ThemeAppearance(
+            chat = chat, sidebar = sidebar, terminal = terminal,
+            uiFont = uiFont, monoFont = monoFont, density = density, bubbleStyle = bubbleStyle
+        ).bounded().takeUnless { it.isEmpty() }
+    }
+
+    /**
+     * A string field of appearance: JSON null clears it, a valid value (normalized by [normalize]) sets it, anything
+     * else is reported and leaves it as it was ([current]).
+     */
+    private fun stringAfter(
+        rawKey: String, o: JSONObject, label: String, current: String?, allowed: String,
+        normalize: (String?) -> String?, problems: MutableList<String>
+    ): String? {
+        if (o.isNull(rawKey)) return null
+        val given = o.optString(rawKey).trim()
+        val normalized = normalize(given)
+        if (normalized != null) return normalized
+        problems += "$label \"$given\" is not one of $allowed"
+        return current
+    }
+
+    /** Applies one surface object of "appearance" on top of [current]; JSON null clears the surface. */
+    private fun surfaceAfter(surfaceKey: String, rawKey: String, parent: JSONObject, current: SurfaceStyle?, problems: MutableList<String>): SurfaceStyle? {
+        if (parent.isNull(rawKey)) return null
+        val o = parent.optJSONObject(rawKey)
+        if (o == null) {
+            problems += "appearance.$surfaceKey must be an object (or null to clear it)"
+            return current
+        }
+        val label = "appearance.$surfaceKey"
+        var style = current ?: SurfaceStyle()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val raw = keys.next()
+            when (raw.trim().lowercase()) {
+                "wallpaper" -> {
+                    if (o.isNull(raw)) {
+                        // JSON null clears the override so the surface inherits the theme's wallpaper again
+                        style = style.copy(wallpaper = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeWallpaper(given)
+                        if (normalized != null) style = style.copy(wallpaper = normalized)
+                        else problems += "$label.wallpaper \"$given\" is not a drawn wallpaper id, art:<id>, image or none (see theme_wallpapers)"
+                    }
+                }
+                "fade" -> style = style.copy(fade = boundedNumber(o, raw, "$label.fade", SurfaceStyle.FADE_MIN, SurfaceStyle.FADE_MAX, style.fade, problems))
+                "zoom" -> style = style.copy(zoom = boundedNumber(o, raw, "$label.zoom", SurfaceStyle.ZOOM_MIN, SurfaceStyle.ZOOM_MAX, style.zoom, problems))
+                "offsetx", "offset_x" -> style = style.copy(offsetX = boundedNumber(o, raw, "$label.offsetX", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetX, problems))
+                "offsety", "offset_y" -> style = style.copy(offsetY = boundedNumber(o, raw, "$label.offsetY", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetY, problems))
+                "vignette" -> style = style.copy(vignette = boundedNumber(o, raw, "$label.vignette", SurfaceStyle.VIGNETTE_MIN, SurfaceStyle.VIGNETTE_MAX, style.vignette, problems))
+                "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
+                "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
+                "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
+                "ambient" -> {
+                    if (o.isNull(raw)) {
+                        // JSON null clears the override so the surface inherits the theme's ambient default again
+                        style = style.copy(ambient = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeAmbient(given)
+                        if (normalized != null) style = style.copy(ambient = normalized)
+                        else problems += "$label.ambient \"$given\" is not one of ${SurfaceStyle.AMBIENTS.joinToString(", ")}"
+                    }
+                }
+                else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
+            }
+        }
+        return style.bounded().takeUnless { it.isEmpty() }
+    }
+
+    /**
+     * A number field of appearance: JSON null clears it, a number in [min]..[max] sets it, anything else is reported
+     * and leaves it as it was ([current]).
+     */
+    private fun boundedNumber(o: JSONObject, key: String, label: String, min: Float, max: Float, current: Float?, problems: MutableList<String>): Float? {
+        if (o.isNull(key)) return null
+        val raw = o.opt(key)
+        val d = (raw as? Number)?.toDouble() ?: Double.NaN
+        if (!d.isFinite()) {
+            problems += "$label must be a number from $min to $max"
+            return current
+        }
+        val f = d.toFloat()
+        if (f < min || f > max) {
+            problems += "$label must be from $min to $max (got $raw)"
+            return current
+        }
+        return f
     }
 
     /** The drawn wallpapers (built-in themes with art). */
@@ -198,6 +387,29 @@ object ThemeMcp {
                 })
                 put("note", "Give the seeds when creating; the rest (containers, on_* text colors, outlines, surface levels) is worked out unless you set them.")
             })
+            "theme_palette" -> {
+                val source = args.optString("source").trim().lowercase().ifBlank { ThemePalette.SOURCE_THEME }
+                when (source) {
+                    ThemePalette.SOURCE_THEME, "existing_theme", "existing" -> {
+                        val t = target(args) ?: return error("No theme \"${args.optString("id")}\". Use theme_list.")
+                        json(ThemePalette.fromTheme(t))
+                    }
+                    ThemePalette.SOURCE_USER_WALLPAPER, "wallpaper", "picture", "user" -> {
+                        when (val result = ThemePalette.fromUserWallpaper()) {
+                            is ThemePalette.WallpaperResult.Ok -> json(result.palette)
+                            is ThemePalette.WallpaperResult.Unavailable -> error(result.reason)
+                        }
+                    }
+                    ThemePalette.SOURCE_THEME_WALLPAPER, "wallpaper_theme", "theme_picture" -> {
+                        val t = target(args) ?: return error("No theme \"${args.optString("id")}\". Use theme_list.")
+                        when (val result = ThemePalette.fromThemeWallpaper(t)) {
+                            is ThemePalette.WallpaperResult.Ok -> json(result.palette)
+                            is ThemePalette.WallpaperResult.Unavailable -> error(result.reason)
+                        }
+                    }
+                    else -> error("source must be \"theme\", \"user_wallpaper\" or \"theme_wallpaper\"")
+                }
+            }
             "theme_apply" -> {
                 val t = target(args) ?: return error("No theme \"${args.optString("id")}\". Use theme_list.")
                 val mode = ThemeManager.select(t)
@@ -214,10 +426,11 @@ object ThemeMcp {
                 val dark = args.optBoolean("dark")
                 val problems = ArrayList<String>()
                 val colors = colorsOf(args, problems)
+                val appearance = appearanceOf(args, null, problems)
                 val base = args.optString("base").trim().ifBlank { null }?.let { ThemeManager.find(it) ?: return error("No base theme \"$it\".") }
                     ?: BuiltInThemes.default(dark)
                 if (base.dark != dark) problems += "base ${base.name} is a ${if (base.dark) "dark" else "light"} theme; its colors were still used where you gave none"
-                val saved = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = dark, about = args.optString("about").take(200), base = base.id, colors = colors))
+                val saved = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = dark, about = args.optString("about").take(200), base = base.id, colors = colors, appearance = appearance))
                 val t = withWallpaper(saved, args, problems)
                 val apply = args.optBoolean("apply", true)
                 val mode = if (apply) ThemeManager.select(t) else null
@@ -228,11 +441,13 @@ object ThemeMcp {
                 if (t.builtIn) return error("${t.name} is built in and cannot be changed. Use theme_duplicate, then update the copy.")
                 val problems = ArrayList<String>()
                 val changes = colorsOf(args, problems)
+                val appearance = appearanceOf(args, t.appearance, problems)
                 val remove = args.optJSONArray("remove")?.let { a -> (0 until a.length()).map { a.optString(it).trim().lowercase() } }.orEmpty()
                 val updated = withWallpaper(ThemeManager.saveCustom(t.copy(
                     name = args.optString("name").trim().ifBlank { t.name }.take(40),
                     about = if (args.has("about")) args.optString("about").take(200) else t.about,
-                    colors = (t.colors - remove.toSet()) + changes
+                    colors = (t.colors - remove.toSet()) + changes,
+                    appearance = appearance
                 )), args, problems)
                 val apply = args.optBoolean("apply") || ThemeManager.current.id == updated.id
                 val mode = if (args.optBoolean("apply")) ThemeManager.select(updated) else null
@@ -250,7 +465,8 @@ object ThemeMcp {
                     else -> null
                 }
                 var copy = ThemeManager.saveCustom(AppTheme(id = "", name = nm.take(40), dark = t.dark, about = t.about, base = t.id,
-                    colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }, wallpaper = wallpaper, wallpaperFade = t.wallpaperFade))
+                    colors = ThemeManager.resolvedColors(t).filterKeys { it in ThemeTokens.keys }, wallpaper = wallpaper, wallpaperFade = t.wallpaperFade,
+                    appearance = t.appearance))
                 if (wallpaper == AppTheme.WALLPAPER_IMAGE && !ChatWallpaper.copyThemeImage(t.id, copy.id)) {
                     copy = ThemeManager.saveCustom(copy.copy(wallpaper = null))
                 }

@@ -31,7 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.domain.model.ChatAttachment
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,6 +73,7 @@ fun ChatAudioPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     // keyed on the attachment: the DisposableEffect below releases the player when the id changes, so a new
     // attachment in this slot gets a new player and fresh state
@@ -252,7 +253,7 @@ fun ChatAudioPlayer(
             Surface(
                 onClick = { playOrPauseAudio() },
                 shape = CircleShape,
-                color = ClaudeTerracotta,
+                color = windowColors.primary,
                 modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -292,7 +293,7 @@ fun ChatAudioPlayer(
                         Icon(
                             imageVector = Icons.Rounded.Mic,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -322,7 +323,7 @@ fun ChatAudioPlayer(
                         .fillMaxWidth()
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
                 )
             }
@@ -333,7 +334,7 @@ fun ChatAudioPlayer(
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
                 contentDescription = null,
-                tint = if (isPlaying) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                tint = if (isPlaying) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                 modifier = Modifier.size(20.dp)
             )
         }

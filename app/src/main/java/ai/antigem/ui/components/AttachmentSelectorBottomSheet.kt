@@ -22,8 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -35,6 +34,7 @@ fun AttachmentSelectorBottomSheet(
     onPickFromFiles: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -63,7 +63,7 @@ fun AttachmentSelectorBottomSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachmentOptionTile(
                     icon = Icons.Outlined.PhotoCamera,
-                    iconColor = ClaudeTerracotta,
+                    iconColor = windowColors.primary,
                     title = L.components.attachmentSelectorBottom.cameraPhoto,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -73,7 +73,7 @@ fun AttachmentSelectorBottomSheet(
                 )
                 AttachmentOptionTile(
                     icon = Icons.Outlined.Image,
-                    iconColor = ClaudeTerracotta,
+                    iconColor = windowColors.primary,
                     title = L.components.attachmentSelectorBottom.photoImage,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -88,7 +88,7 @@ fun AttachmentSelectorBottomSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachmentOptionTile(
                     icon = Icons.Outlined.Description,
-                    iconColor = GeminiBlue,
+                    iconColor = windowColors.info,
                     title = L.components.attachmentSelectorBottom.documentFile,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -98,7 +98,7 @@ fun AttachmentSelectorBottomSheet(
                 )
                 AttachmentOptionTile(
                     icon = Icons.Outlined.Folder,
-                    iconColor = ClaudeTerracotta,
+                    iconColor = windowColors.primary,
                     title = L.components.attachmentSelectorBottom.fromFiles,
                     modifier = Modifier.weight(1f),
                     onClick = {

@@ -77,6 +77,7 @@ fun SkillsAndPluginsSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke
 ) {
+    val windowColors = LocalWindowColors.current
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Skills, 1: Installed Plugins, 2: Google Marketplace
     var selectedSkillForDetail by remember { mutableStateOf<SkillDefinitionDto?>(null) }
     var showSkillsFromGitHub by remember { mutableStateOf(false) }
@@ -123,8 +124,8 @@ fun SkillsAndPluginsSubScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = QuotaGreen.copy(alpha = 0.12f)),
-                    border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.35f))
+                    colors = CardDefaults.cardColors(containerColor = windowColors.success.copy(alpha = 0.12f)),
+                    border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.35f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -133,8 +134,8 @@ fun SkillsAndPluginsSubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(18.dp))
-                        Text(text = statusMessage, fontSize = 12.5.sp, color = QuotaGreen, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(18.dp))
+                        Text(text = statusMessage, fontSize = 12.5.sp, color = windowColors.success, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                         IconButton(onClick = onClearStatus, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)) {
                             Icon(Icons.Default.Close, contentDescription = L.common.dismiss, modifier = Modifier.size(16.dp))
                         }
@@ -268,6 +269,7 @@ private fun SkillsTabView(
     onRefresh: () -> Unit,
     onSkillClick: (SkillDefinitionDto) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     // the user's own skills folder (from the bridge): which listed skills can be turned off, and the ones already off
     // (Antigravity has no switch: a turned-off skill is moved aside, so Antigravity no longer lists it)
     val scope = rememberCoroutineScope()
@@ -340,7 +342,7 @@ private fun SkillsTabView(
 
             IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = windowColors.info)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = L.common.refresh, modifier = Modifier.size(18.dp))
                 }
@@ -349,7 +351,7 @@ private fun SkillsTabView(
 
         if (isLoading && skills.isEmpty() && offSkills.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = GeminiBlue)
+                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = windowColors.info)
             }
         } else if (shown.isEmpty() && offSkills.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -398,11 +400,12 @@ private fun SkillItemCard(
     busy: Boolean = false,
     onToggle: ((Boolean) -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val categoryColor = when (skill.discoveryCategory) {
-        "DISCOVERY_CATEGORY_BUILTIN" -> ClaudeTerracotta
-        "DISCOVERY_CATEGORY_INSTALLED" -> GeminiBlue
-        "DISCOVERY_CATEGORY_WORKSPACE" -> QuotaGreen
-        else -> ai.antigem.theme.AppColors.accentAlt
+        "DISCOVERY_CATEGORY_BUILTIN" -> windowColors.primary
+        "DISCOVERY_CATEGORY_INSTALLED" -> windowColors.info
+        "DISCOVERY_CATEGORY_WORKSPACE" -> windowColors.success
+        else -> windowColors.accentAlt
     }
 
     val categoryBadgeText = when (skill.discoveryCategory) {
@@ -475,7 +478,7 @@ private fun SkillItemCard(
                             Text(
                                 text = "from ${skill.pluginName}",
                                 fontSize = 11.sp,
-                                color = GeminiBlue,
+                                color = windowColors.info,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -555,6 +558,7 @@ private fun InstalledPluginsTabView(
     onDeletePlugin: (String, String) -> Unit,
     onSkillClick: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     // agy's plugin switches (~/.gemini/config/config.json, changed with `agy plugin enable|disable`)
     val scope = rememberCoroutineScope()
     var states by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -578,7 +582,7 @@ private fun InstalledPluginsTabView(
             )
             IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = windowColors.info)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = L.common.refresh, modifier = Modifier.size(18.dp))
                 }
@@ -587,7 +591,7 @@ private fun InstalledPluginsTabView(
 
         if (isLoading && plugins.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = GeminiBlue)
+                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = windowColors.info)
             }
         } else if (plugins.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -641,6 +645,7 @@ private fun InstalledPluginCard(
     toggling: Boolean = false,
     onToggle: ((Boolean) -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     if (showDeleteConfirmDialog) {
@@ -697,10 +702,10 @@ private fun InstalledPluginCard(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(GeminiBlue.copy(alpha = 0.12f)),
+                            .background(windowColors.info.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = GeminiBlue, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Extension, contentDescription = null, tint = windowColors.info, modifier = Modifier.size(20.dp))
                     }
                 }
 
@@ -746,13 +751,13 @@ private fun InstalledPluginCard(
                 if (plugin.isGlobal) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = GeminiBlue.copy(alpha = 0.12f)
+                        color = windowColors.info.copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = L.common.global,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = GeminiBlue,
+                            color = windowColors.info,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -833,6 +838,7 @@ private fun GooglePluginsStoreTabView(
     onRefresh: () -> Unit,
     onInstall: (String, String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -851,7 +857,7 @@ private fun GooglePluginsStoreTabView(
             )
             IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = L.common.loading }, strokeWidth = 2.dp, color = windowColors.info)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = L.common.refresh, modifier = Modifier.size(18.dp))
                 }
@@ -860,7 +866,7 @@ private fun GooglePluginsStoreTabView(
 
         if (isLoading && catalog.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = GeminiBlue)
+                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = L.common.loading }, color = windowColors.info)
             }
         } else if (catalog.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -900,6 +906,7 @@ private fun GoogleCatalogPluginCard(
     isInstalling: Boolean,
     onInstall: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val p = item.plugin ?: return
 
     Card(
@@ -936,13 +943,13 @@ private fun GoogleCatalogPluginCard(
                         if (p.trustLevel.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = GeminiBlue.copy(alpha = 0.12f)
+                                color = windowColors.info.copy(alpha = 0.12f)
                             ) {
                                 Text(
                                     text = p.trustLevel,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = GeminiBlue,
+                                    color = windowColors.info,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -961,16 +968,16 @@ private fun GoogleCatalogPluginCard(
                 if (isInstalled) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = QuotaGreen.copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f))
+                        color = windowColors.success.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, windowColors.success.copy(alpha = 0.4f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
-                            Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                            Icon(Icons.Default.Check, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(14.dp))
+                            Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success)
                         }
                     }
                 } else {
@@ -978,7 +985,7 @@ private fun GoogleCatalogPluginCard(
                         onClick = onInstall,
                         enabled = !isInstalling,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = GeminiBlue),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.info),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(32.dp)
                     ) {

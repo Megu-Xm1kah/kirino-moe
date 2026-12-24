@@ -3,7 +3,7 @@ package ai.antigem.ui.drawer
 import ai.antigem.data.preferences.TrashedChats
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentMark
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
@@ -56,6 +56,7 @@ internal fun TrashDrawerContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     var deleteTarget by remember { mutableStateOf<TrashedChats.Entry?>(null) }
     var confirmEmpty by remember { mutableStateOf(false) }
 
@@ -70,7 +71,7 @@ internal fun TrashDrawerContent(
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -78,7 +79,7 @@ internal fun TrashDrawerContent(
                     text = L.drawer.chatHistoryDrawer.trashCount(entries.size),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClaudeTerracotta,
+                    color = windowColors.primary,
                     modifier = Modifier.weight(1f)
                 )
                 if (entries.isNotEmpty()) {

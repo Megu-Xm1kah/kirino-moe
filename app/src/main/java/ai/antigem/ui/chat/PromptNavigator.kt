@@ -3,8 +3,7 @@ package ai.antigem.ui.chat
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.i18n.L
-import ai.antigem.theme.AppColors
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.parseAgentPrompt
 import androidx.compose.foundation.BorderStroke
@@ -448,6 +447,7 @@ private fun ArrowButton(
     iconSize: Int = 22,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -459,7 +459,7 @@ private fun ArrowButton(
         Icon(
             imageVector = icon,
             contentDescription = description,
-            tint = if (enabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+            tint = if (enabled) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
             modifier = Modifier.size(iconSize.dp)
         )
     }
@@ -475,6 +475,7 @@ private fun PromptListSheet(
     onDismiss: () -> Unit
 ) {
     // from the rows in memory (nothing is fetched); again when a page comes in from the load action below
+    val windowColors = LocalWindowColors.current
     val entries = remember(rows.value) { entriesOf(rows.value) }
     val userCount = remember(entries) { entries.count { it.kind == PromptKind.USER } }
     val callbackCount = entries.size - userCount
@@ -551,7 +552,7 @@ private fun PromptListSheet(
                     )
                     if (canLoadOlder) {
                         if (loadingOlder) {
-                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = ClaudeTerracotta)
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = windowColors.primary)
                             Spacer(Modifier.width(6.dp))
                         }
                         TextButton(
@@ -607,7 +608,7 @@ private fun PromptListSheet(
                         .fillMaxWidth()
                         .padding(vertical = 1.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .then(if (isCurrent) Modifier.background(ClaudeTerracotta.copy(alpha = 0.10f)) else Modifier)
+                        .then(if (isCurrent) Modifier.background(windowColors.primary.copy(alpha = 0.10f)) else Modifier)
                         .clickable(role = Role.Button) { onPick(e.key) }
                         .padding(horizontal = 8.dp, vertical = 10.dp)
                 ) {
@@ -617,7 +618,7 @@ private fun PromptListSheet(
                                 text = e.number.toString(),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isCurrent) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                                color = if (isCurrent) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                 modifier = Modifier.width(32.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -674,12 +675,13 @@ private fun PromptListSheet(
 /** A compact filter pill above the prompt list ("Mine 4", "All 12", "Callbacks 8"). */
 @Composable
 private fun PromptFilterChip(label: String, count: Int, selected: Boolean, onClick: () -> Unit) {
-    val fg = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+    val windowColors = LocalWindowColors.current
+    val fg = if (selected) windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) ClaudeTerracotta.copy(alpha = 0.16f) else AppColors.fill)
+            .background(if (selected) windowColors.primary.copy(alpha = 0.16f) else windowColors.fill)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
@@ -711,10 +713,11 @@ private fun PromptAgentBadge(name: String, agent: AgentKind?) {
 /** A callback's state at a glance: Settled, Waiting, Timed out. */
 @Composable
 private fun PromptStatusPill(label: String, tone: PromptTone) {
+    val windowColors = LocalWindowColors.current
     val color = when (tone) {
-        PromptTone.DONE -> AppColors.success
-        PromptTone.WAITING -> AppColors.warning
-        PromptTone.FAILED -> AppColors.danger
+        PromptTone.DONE -> windowColors.success
+        PromptTone.WAITING -> windowColors.warning
+        PromptTone.FAILED -> windowColors.danger
         PromptTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
@@ -745,27 +748,28 @@ private fun PromptMeta(time: String, attachments: String) {
 /** A one-line filter field for a long chat's prompt list. */
 @Composable
 private fun PromptSearchField(value: String, onValueChange: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.fill)
+            .background(windowColors.fill)
             .padding(horizontal = 10.dp)
             .height(36.dp)
     ) {
-        Icon(Icons.Filled.Search, contentDescription = null, tint = AppColors.textSecondary, modifier = Modifier.size(16.dp))
+        Icon(Icons.Filled.Search, contentDescription = null, tint = windowColors.textSecondary, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) {
-                Text("Search prompts", color = AppColors.textSecondary, fontSize = 13.5.sp, maxLines = 1)
+                Text("Search prompts", color = windowColors.textSecondary, fontSize = 13.5.sp, maxLines = 1)
             }
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 13.5.sp),
-                cursorBrush = SolidColor(ClaudeTerracotta),
+                cursorBrush = SolidColor(windowColors.primary),
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -773,7 +777,7 @@ private fun PromptSearchField(value: String, onValueChange: (String) -> Unit) {
             Icon(
                 Icons.Filled.Close,
                 contentDescription = L.common.clear,
-                tint = AppColors.textSecondary,
+                tint = windowColors.textSecondary,
                 modifier = Modifier
                     .size(16.dp)
                     .clip(CircleShape)

@@ -34,9 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.lifecycleScope
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.local.LocalEnvironmentManager
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -59,6 +57,7 @@ fun GitCloneDialog(
     initialUrl: String = ""
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var repoUrl by remember { mutableStateOf(initialUrl) }
     // Signed in to GitHub (Settings → GitHub): private repositories clone too, and can be picked from a list
@@ -189,13 +188,13 @@ fun GitCloneDialog(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(ClaudeTerracotta.copy(alpha = 0.14f)),
+                                    .background(windowColors.primary.copy(alpha = 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Outlined.CloudDownload, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.CloudDownload, contentDescription = null, tint = windowColors.primary, modifier = Modifier.size(20.dp))
                             }
-                            isRunning -> Icon(Icons.Default.Terminal, contentDescription = null, tint = GeminiBlue, modifier = Modifier.size(22.dp))
-                            exitCode == 0 -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
+                            isRunning -> Icon(Icons.Default.Terminal, contentDescription = null, tint = windowColors.info, modifier = Modifier.size(22.dp))
+                            exitCode == 0 -> Icon(Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(22.dp))
                             else -> Icon(Icons.Default.Error, contentDescription = null, tint = Color.Red, modifier = Modifier.size(22.dp))
                         }
                         Column {
@@ -216,8 +215,8 @@ fun GitCloneDialog(
                                 fontSize = 11.5.sp,
                                 color = when {
                                     !started -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    isRunning -> GeminiBlue
-                                    exitCode == 0 -> QuotaGreen
+                                    isRunning -> windowColors.info
+                                    exitCode == 0 -> windowColors.success
                                     else -> Color.Red
                                 }
                             )
@@ -287,7 +286,7 @@ fun GitCloneDialog(
                             .fillMaxWidth()
                             .height(46.dp),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                     ) {
                         Icon(Icons.Outlined.CloudDownload, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -297,8 +296,8 @@ fun GitCloneDialog(
                     // Terminal output container
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = ai.antigem.theme.AppColors.terminalBg,
-                        border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
+                        color = windowColors.terminalBg,
+                        border = BorderStroke(1.dp, windowColors.editorBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -312,11 +311,11 @@ fun GitCloneDialog(
                             items(logs) { line ->
                                 val cleanLine = line.replace(Regex("\u001B\\[[;\\d]*m"), "")
                                 val lineColor = when {
-                                    cleanLine.startsWith("❌") || cleanLine.startsWith("fatal:") || cleanLine.startsWith("error:") -> ai.antigem.theme.AppColors.danger
-                                    cleanLine.startsWith("✅") -> ai.antigem.theme.AppColors.success
-                                    cleanLine.startsWith("⚠️") || cleanLine.startsWith("warning:") -> ai.antigem.theme.AppColors.warning
-                                    cleanLine.startsWith("=") || cleanLine.startsWith("[") -> ai.antigem.theme.AppColors.info
-                                    else -> ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+                                    cleanLine.startsWith("❌") || cleanLine.startsWith("fatal:") || cleanLine.startsWith("error:") -> windowColors.danger
+                                    cleanLine.startsWith("✅") -> windowColors.success
+                                    cleanLine.startsWith("⚠️") || cleanLine.startsWith("warning:") -> windowColors.warning
+                                    cleanLine.startsWith("=") || cleanLine.startsWith("[") -> windowColors.info
+                                    else -> windowColors.onTerminal(windowColors.editorText)
                                 }
                                 Text(
                                     text = cleanLine,
@@ -344,7 +343,7 @@ fun GitCloneDialog(
                                     logs.add(L.components.gitClone.cloneCancelledByUser)
                                 },
                                 shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                             ) {
                                 Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -376,6 +375,7 @@ fun GitCloneDialog(
 /** The signed-in GitHub account's repositories (Settings → GitHub), searchable; picking one gives its clone URL. */
 @Composable
 private fun GitHubRepoPicker(github: ai.antigem.data.github.GitHubManager.State, onPick: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     var query by remember { mutableStateOf("") }
     val q = query.trim()
     val matches = remember(github.repos, q) {
@@ -394,7 +394,7 @@ private fun GitHubRepoPicker(github: ai.antigem.data.github.GitHubManager.State,
                 Text(L.components.gitClone.loadingYourRepositories, fontSize = 12.sp)
             }
             github.reposError != null && github.repos.isEmpty() ->
-                Text(github.reposError, fontSize = 12.sp, color = ai.antigem.theme.AppColors.danger)
+                Text(github.reposError, fontSize = 12.sp, color = windowColors.danger)
             matches.isEmpty() -> Text(if (q.isEmpty()) L.components.gitClone.noRepositories else L.components.gitClone.noRepositoryMatchesQ(q), fontSize = 12.sp)
         }
         if (matches.isNotEmpty()) {
@@ -415,7 +415,7 @@ private fun GitHubRepoPicker(github: ai.antigem.data.github.GitHubManager.State,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                 if (repo.isPrivate) {
                                     Spacer(Modifier.width(6.dp))
-                                    Text(L.common.private, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ai.antigem.theme.AppColors.warning)
+                                    Text(L.common.private, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = windowColors.warning)
                                 }
                             }
                             repo.description?.let {

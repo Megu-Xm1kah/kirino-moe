@@ -2,7 +2,7 @@ package ai.antigem.ui.components
 
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.i18n.L
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
@@ -46,12 +46,13 @@ internal fun ToolOutputText(
     isFailed: Boolean,
     onOpenFullOutput: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val diffColors = DiffColors(
-        addedText = ai.antigem.theme.AppColors.editorAddedText,
-        addedBg = ai.antigem.theme.AppColors.editorAddedBg,
-        removedText = ai.antigem.theme.AppColors.editorRemovedText,
-        removedBg = ai.antigem.theme.AppColors.editorRemovedBg,
-        hunk = ClaudeTerracotta
+        addedText = windowColors.editorAddedText,
+        addedBg = windowColors.editorAddedBg,
+        removedText = windowColors.editorRemovedText,
+        removedBg = windowColors.editorRemovedBg,
+        hunk = windowColors.primary
     )
     val diff = remember(shownText, isEditFile) {
         if (isEditFile && looksLikeUnifiedDiff(shownText)) {
@@ -78,7 +79,7 @@ internal fun ToolOutputText(
     // a file read: its line numbers as a gutter
     val firstNumber = toolCall.firstLine?.takeIf { isViewFile && diff == null }
         ?.let { it + if (folded && fromEnd) preview.totalLines - foldAt else 0 }
-    val shownOutput = remember(visible, diff, firstNumber, diffColors.addedText, diffColors.addedBg, diffColors.removedText, diffColors.removedBg) {
+    val shownOutput = remember(visible, diff, firstNumber, diffColors.addedText, diffColors.addedBg, diffColors.removedText, diffColors.removedBg, diffColors.hunk) {
         when {
             diff != null -> highlightDiffView(visible, diff, diffColors)
             firstNumber != null -> {
@@ -110,7 +111,7 @@ internal fun ToolOutputText(
         fontFamily = FontFamily.Monospace,
         fontSize = 11.sp,
         lineHeight = 16.sp,
-        color = ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText),
+        color = windowColors.onTerminal(windowColors.editorText),
         onTextLayout = { outputFeed?.onTextLayout?.invoke(it) },
         modifier = Modifier
             .fillMaxWidth()
@@ -127,7 +128,7 @@ internal fun ToolOutputText(
             },
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = ClaudeTerracotta,
+            color = windowColors.primary,
             modifier = Modifier
                 .padding(top = 6.dp)
                 .clip(RoundedCornerShape(6.dp))
@@ -159,7 +160,7 @@ internal fun ToolOutputText(
                 text = L.components.agentToolCallCard.openFullOutput,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = ClaudeTerracotta
+                color = windowColors.primary
             )
         }
     }

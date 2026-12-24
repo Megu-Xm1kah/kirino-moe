@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import ai.antigem.data.media.YouTubeMediaSessionManager
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.isAppInDarkTheme
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
@@ -65,9 +65,10 @@ fun FloatingVideoPlayerOverlay(
     var offsetY by remember { mutableStateOf(screenHeightPx * 0.25f) }
 
     val isDark = isAppInDarkTheme()
-    val bgColor = ai.antigem.theme.AppColors.card
-    val borderColor = ai.antigem.theme.AppColors.border
-    val contentColor = ai.antigem.theme.AppColors.onBackground
+    val windowColors = LocalWindowColors.current
+    val bgColor = windowColors.card
+    val borderColor = windowColors.border
+    val contentColor = windowColors.onBackground
 
     Box(
         modifier = modifier
@@ -274,7 +275,7 @@ fun FloatingVideoPlayerOverlay(
                                     }
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = if (activeState.isPlaying) Color(0xFFFF0000) else ClaudeTerracotta
+                                    containerColor = if (activeState.isPlaying) Color(0xFFFF0000) else windowColors.primary
                                 ),
                                 modifier = Modifier.size(34.dp)
                             ) {

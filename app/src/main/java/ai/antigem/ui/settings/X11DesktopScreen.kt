@@ -35,7 +35,7 @@ import ai.antigem.data.x11.X11DesktopManager
 import ai.antigem.data.x11.X11DesktopManager.Browser
 import ai.antigem.data.x11.X11DesktopManager.Desktop
 import ai.antigem.data.x11.X11DesktopManager.Task
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.bouncyVerticalScroll
 import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
@@ -48,6 +48,7 @@ import ai.antigem.ui.settings.search.searchableSetting
 /** Settings → X11 Desktop: installs Termux:X11, its termux-x11 command and a desktop, then starts it. */
 @Composable
 fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         X11DesktopManager.init(context)
@@ -78,11 +79,11 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
         state.message?.let { msg ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = (if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen).copy(alpha = 0.1f)
+                color = (if (state.isError) MaterialTheme.colorScheme.error else windowColors.success).copy(alpha = 0.1f)
             ) {
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     // a task's result comes by itself: TalkBack reads it out
-                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else QuotaGreen, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                    Text(msg, fontSize = 12.5.sp, color = if (state.isError) MaterialTheme.colorScheme.error else windowColors.success, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                     IconButton(onClick = X11DesktopManager::clearMessage) { Icon(Icons.Default.Close, L.common.dismiss, Modifier.size(18.dp)) }
                 }
             }
@@ -113,7 +114,7 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
                     else -> L.settings.x11Desktop.wrongBuild
                 },
                 cardBg, cardBorder,
-                badgeColor = if (state.appOk) QuotaGreen else Amber
+                badgeColor = if (state.appOk) windowColors.success else windowColors.warning
             ) {
                 when {
                     app == null -> {
@@ -161,7 +162,7 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
                 else -> null
             },
             cardBg, cardBorder,
-            badgeColor = if (state.companionOk) QuotaGreen else Amber
+            badgeColor = if (state.companionOk) windowColors.success else windowColors.warning
         ) {
             if (state.chroot) {
                 // the app starts the X server itself and shares its display with the chroot
@@ -172,7 +173,7 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
             if (state.companion != null && !state.companionOk) {
                 Text(
                     L.settings.x11Desktop.companionIsInstalledButThisTermux(state.companion, state.neededCompanion),
-                    fontSize = 12.5.sp, color = Amber
+                    fontSize = 12.5.sp, color = windowColors.warning
                 )
             }
             if (!state.companionOk) {
@@ -246,7 +247,7 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(L.settings.x11Desktop.webBrowser, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
                     if (browserInstalled) {
-                        Pill(L.common.installed, QuotaGreen)
+                        Pill(L.common.installed, windowColors.success)
                     } else {
                         Pill(L.common.optional, MaterialTheme.colorScheme.primary)
                     }
@@ -320,18 +321,19 @@ fun X11DesktopScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: 
 
 @Composable
 private fun IntroCard(running: Boolean, cardBg: Color, cardBorder: BorderStroke) {
+    val windowColors = LocalWindowColors.current
     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(L.settings.x11Desktop.linuxDesktop, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-                if (running) Pill(L.common.running, QuotaGreen)
+                if (running) Pill(L.common.running, windowColors.success)
             }
             Hint(L.settings.x11Desktop.runLinuxDesktopAppsABrowser)
             Text(
                 L.settings.x11Desktop.theDesktopRunsInsideAntigemSo,
-                fontSize = 12.sp, color = QuotaGreen
+                fontSize = 12.sp, color = windowColors.success
             )
         }
     }

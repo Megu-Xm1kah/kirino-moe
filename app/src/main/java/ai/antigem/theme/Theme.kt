@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import android.app.UiModeManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -84,35 +85,56 @@ fun isSystemInDarkThemeRobust(): Boolean {
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
 @Composable
 fun GeminiTheme(
     darkTheme: Boolean = isSystemInDarkThemeRobust(),
+    scope: ThemeScope = ThemeScope(),
     content: @Composable () -> Unit
 ) {
-    // the light or dark theme the user picked (Settings → Themes, or theme_mcp); see ThemeManager
-    ThemeManager.setEffectiveDark(darkTheme)
-    val colorScheme = ThemeManager.schemeOf(ThemeManager.themeFor(darkTheme))
-    // the terminal emulator takes its colors from the theme too
-    val themeColors = ThemeManager.colors
-    SideEffect { ThemeTerminal.apply(themeColors) }
-
     val view = LocalView.current
-    if (!view.isInEditMode) {
-        val activity = view.context as? Activity
-        if (activity != null && activity !is ai.antigem.ui.bubble.FloatingChatActivity) {
-            SideEffect {
-                val window = activity.window
+    val activity = view.context.findActivity()
+    val isPrimaryWindow = activity is ai.antigem.MainActivity
+    val isFloatingWindow = activity is ai.antigem.ui.bubble.FloatingChatActivity
+    // Only the primary window publishes the global dark side, global default terminal colors and global state.
+    // Scoped / secondary windows resolve their own theme and never write any global value.
+    if (isPrimaryWindow) ThemeManager.setEffectiveDark(darkTheme)
+    val fallbackTheme = ThemeManager.themeFor(darkTheme)
+    // this window's theme: its chat/project overrides (if any), else the global theme for this side
+    val activeTheme = ThemeOverrides.resolve(scope, darkTheme, fallbackTheme)
+    val colorScheme = ThemeManager.schemeOf(activeTheme)
+    // the resolved colors for this explicit theme, without swapping any global singleton
+    val themeColors = ThemeManager.colorsOf(activeTheme)
+    if (isPrimaryWindow) {
+        val globalColors = ThemeManager.colorsOf(fallbackTheme)
+        SideEffect { ThemeTerminal.apply(globalColors) }
+    }
+
+    if (!view.isInEditMode && activity != null && !isFloatingWindow) {
+        SideEffect {
+            val window = activity.window
+            if (!isPrimaryWindow) {
+                // MainActivity's scoped DisposableEffect owns the status/navigation bar colors and icon brightness
+                // (including the terminal view); only other hosts set them here.
                 // Transparent, not the theme colour: the app paints its own background behind the status bar
                 // (edge-to-edge), so the drawer and its scrim can extend over it. On targetSdk 28 an opaque colour
                 // is drawn on top of the app and hid the top of the drawer.
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = colorScheme.background.toArgb()
-                // what shows behind the app during transitions: the theme, not the white splash layer
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colorScheme.background.toArgb()))
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = !darkTheme
                 insetsController.isAppearanceLightNavigationBars = !darkTheme
             }
+            // what shows behind the app during transitions: the theme, not the white splash layer
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(colorScheme.background.toArgb()))
         }
     }
 
@@ -127,15 +149,29 @@ fun GeminiTheme(
         if (platformClipboard is ai.antigem.data.clipboard.SafeComposeClipboard) platformClipboard
         else ai.antigem.data.clipboard.SafeComposeClipboard(context, platformClipboard)
     }
+    val themeId = activeTheme.id
+    val uiFont = activeTheme.appearance?.uiFont
+    val monoFont = activeTheme.appearance?.monoFont
+    // the theme's own typography (ThemeExtras) stays the base; the theme's uiFont (preset or local font:<id>)
+    // overrides only the family, keeping every style's weight, size and line height. Keyed by the values so editing
+    // the same custom theme refreshes the fonts.
+    val baseTypography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
+    val uiFontFamily = ThemeFonts.rememberThemeFont(uiFont)
+    val typography = androidx.compose.runtime.remember(baseTypography, uiFontFamily) {
+        ThemeFonts.withFontFamily(baseTypography, uiFontFamily)
+    }
+    val monoFontFamily = ThemeFonts.rememberThemeFont(monoFont)
+        ?: androidx.compose.ui.text.font.FontFamily.Monospace
     val provided = buildList {
         add(LocalIsDarkTheme provides darkTheme)
+        add(LocalThemeScope provides scope)
+        add(LocalWindowTheme provides activeTheme)
+        add(LocalWindowColors provides themeColors)
         add(ai.antigem.i18n.LocalLanguageVersion provides languageVersion)
         add(androidx.compose.ui.platform.LocalClipboard provides safeClipboard)
+        add(LocalMonoFontFamily provides monoFontFamily)
         if (rtl) add(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl)
     }.toTypedArray()
-    // the theme's font, for the few themes that have one (TEST, see ThemeExtras)
-    val themeId = ThemeManager.themeFor(darkTheme).id
-    val typography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
     CompositionLocalProvider(*provided) {
         MaterialTheme(
             colorScheme = colorScheme,

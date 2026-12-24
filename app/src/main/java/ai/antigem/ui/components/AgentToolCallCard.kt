@@ -92,6 +92,7 @@ fun AgentToolCallCard(
     }
 
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val isExpanded = ToolCallExpansionCache.isExpanded(toolCall, default = false)
 
     val isSearch = toolCall.toolType == ToolType.SEARCH_WEB
@@ -214,10 +215,10 @@ fun AgentToolCallCard(
     }
 
     val actionColor = when {
-        isPendingApproval -> ai.antigem.theme.AppColors.warning
-        isRunning -> ClaudeTerracotta
+        isPendingApproval -> windowColors.warning
+        isRunning -> windowColors.primary
         isSuccess -> MaterialTheme.colorScheme.onSurface
-        isTerminated || isFailed -> ai.antigem.theme.AppColors.danger
+        isTerminated || isFailed -> windowColors.danger
         isRejected -> Color.Gray
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -281,28 +282,28 @@ fun AgentToolCallCard(
                 Icon(
                     imageVector = Icons.Default.HourglassEmpty,
                     contentDescription = L.components.agentToolCallCard.pendingApproval,
-                    tint = ai.antigem.theme.AppColors.warning,
+                    tint = windowColors.warning,
                     modifier = Modifier.size(14.dp)
                 )
             } else if (isRunning) {
                 Icon(
                     imageVector = toolIcon,
                     contentDescription = L.common.running,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(14.dp)
                 )
             } else if (isSuccess) {
                 Icon(
                     imageVector = toolIcon,
                     contentDescription = null,
-                    tint = QuotaGreen,
+                    tint = windowColors.success,
                     modifier = Modifier.size(14.dp)
                 )
             } else if (isTerminated) {
                 Icon(
                     imageVector = Icons.Default.Cancel,
                     contentDescription = L.components.agentToolCallCard.terminated,
-                    tint = ai.antigem.theme.AppColors.danger,
+                    tint = windowColors.danger,
                     modifier = Modifier.size(14.dp)
                 )
             } else if (isRejected) {
@@ -354,7 +355,7 @@ fun AgentToolCallCard(
                         .a11yMinTouchTarget(LocalTalkBackOn.current)
                         .size(22.dp)
                         .clip(CircleShape)
-                        .background(ai.antigem.theme.AppColors.danger.copy(alpha = 0.18f))
+                        .background(windowColors.danger.copy(alpha = 0.18f))
                         .clickable(
                             role = androidx.compose.ui.semantics.Role.Button,
                             onClick = { onTerminate(toolCall) }
@@ -364,7 +365,7 @@ fun AgentToolCallCard(
                     Icon(
                         imageVector = Icons.Default.Stop,
                         contentDescription = L.components.agentToolCallCard.stopCommand,
-                        tint = ai.antigem.theme.AppColors.danger,
+                        tint = windowColors.danger,
                         modifier = Modifier.size(12.dp)
                     )
                 }
@@ -421,14 +422,14 @@ fun AgentToolCallCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(if (exitOk) QuotaGreen.copy(alpha = 0.12f) else Color.Red.copy(alpha = 0.12f))
+                        .background(if (exitOk) windowColors.success.copy(alpha = 0.12f) else Color.Red.copy(alpha = 0.12f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "exit ${toolCall.exitCode}",
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (exitOk) QuotaGreen else Color.Red
+                        color = if (exitOk) windowColors.success else Color.Red
                     )
                 }
             }
@@ -462,7 +463,7 @@ fun AgentToolCallCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
+                    color = windowColors.terminalBg,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
@@ -477,7 +478,7 @@ fun AgentToolCallCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(ai.antigem.theme.AppColors.editorBg)
+                                .background(windowColors.editorBg)
                                 .clickable(onClickLabel = L.components.agentToolCallCard.fullView) {
                                     if (displayUri.isNotBlank()) showFullScreenViewer = true
                                 },
@@ -579,7 +580,7 @@ fun AgentToolCallCard(
                 Icon(
                     imageVector = Icons.Default.Forum,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = windowColors.primary,
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
@@ -587,7 +588,7 @@ fun AgentToolCallCard(
                     text = L.components.agentToolCallCard.openSubagentChat,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ClaudeTerracotta
+                    color = windowColors.primary
                 )
             }
         }
@@ -600,7 +601,7 @@ fun AgentToolCallCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = ai.antigem.theme.AppColors.terminalBg,
+                color = windowColors.terminalBg,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -644,7 +645,7 @@ fun AgentToolCallCard(
                                 },
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp,
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 modifier = Modifier.weight(1f).pathGestures(toolCall.filePath.orEmpty())
                             )
                         } else {
@@ -660,7 +661,7 @@ fun AgentToolCallCard(
                                     fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.5.sp,
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     maxLines = if (commandOpen) Int.MAX_VALUE else COMMAND_FOLD_LINES,
                                     overflow = TextOverflow.Ellipsis,
                                     onTextLayout = {
@@ -674,7 +675,7 @@ fun AgentToolCallCard(
                                         text = if (commandOpen) L.components.agentToolCallCard.showLess else L.components.agentToolCallCard.showFullCommand,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = ClaudeTerracotta.copy(alpha = 0.75f),
+                                        color = windowColors.primary.copy(alpha = 0.75f),
                                         modifier = Modifier
                                             .padding(top = 2.dp)
                                             .clip(RoundedCornerShape(6.dp))

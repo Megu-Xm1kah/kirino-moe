@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import ai.antigem.data.remote.core.AntiGemLiveDiagnostics
+import ai.antigem.theme.LocalWindowColors
 import kotlin.math.roundToInt
 import ai.antigem.i18n.L
 
@@ -37,6 +38,7 @@ fun FloatingDiagnosticsOverlay(
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null
 ) {
+    val windowColors = LocalWindowColors.current
     val snapshot by AntiGemLiveDiagnostics.snapshot.collectAsState()
 
     var isExpanded by remember { mutableStateOf(false) }
@@ -70,8 +72,8 @@ fun FloatingDiagnosticsOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = ai.antigem.theme.AppColors.editorPanel.copy(alpha = 0.93f),
-                border = BorderStroke(1.dp, if (snapshot.isLagging || snapshot.agyQueued > 0) ai.antigem.theme.AppColors.danger else ai.antigem.theme.AppColors.success.copy(alpha = 0.27f)),
+                color = windowColors.editorPanel.copy(alpha = 0.93f),
+                border = BorderStroke(1.dp, if (snapshot.isLagging || snapshot.agyQueued > 0) windowColors.danger else windowColors.success.copy(alpha = 0.27f)),
                 shadowElevation = 8.dp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
@@ -90,14 +92,14 @@ fun FloatingDiagnosticsOverlay(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (snapshot.isLagging || snapshot.agyQueued > 0) ai.antigem.theme.AppColors.danger else ai.antigem.theme.AppColors.success)
+                                .background(if (snapshot.isLagging || snapshot.agyQueued > 0) windowColors.danger else windowColors.success)
                         )
 
                         Text(
                             text = "🧵 ${snapshot.activeJvmThreads}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ai.antigem.theme.AppColors.editorText,
+                            color = windowColors.editorText,
                             fontFamily = FontFamily.Monospace
                         )
 
@@ -105,7 +107,7 @@ fun FloatingDiagnosticsOverlay(
                             text = "⚡${snapshot.agyRunning + snapshot.ideRunning}r",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (snapshot.agyRunning > 0) ai.antigem.theme.AppColors.info else ai.antigem.theme.AppColors.editorMuted,
+                            color = if (snapshot.agyRunning > 0) windowColors.info else windowColors.editorMuted,
                             fontFamily = FontFamily.Monospace
                         )
 
@@ -114,7 +116,7 @@ fun FloatingDiagnosticsOverlay(
                                 text = "⏳${snapshot.agyQueued + snapshot.ideQueued}q",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ai.antigem.theme.AppColors.danger,
+                                color = windowColors.danger,
                                 fontFamily = FontFamily.Monospace
                             )
                         }
@@ -122,14 +124,14 @@ fun FloatingDiagnosticsOverlay(
                         Text(
                             text = "🔌${snapshot.agyConns + snapshot.ideConns}c",
                             fontSize = 11.sp,
-                            color = ai.antigem.theme.AppColors.editorMuted,
+                            color = windowColors.editorMuted,
                             fontFamily = FontFamily.Monospace
                         )
 
                         Text(
                             text = if (snapshot.ioLagMs >= 0) "${snapshot.ioLagMs}ms" else L.components.floatingDiagnosticsOverlay.err,
                             fontSize = 10.sp,
-                            color = if (snapshot.isLagging) ai.antigem.theme.AppColors.danger else ai.antigem.theme.AppColors.success,
+                            color = if (snapshot.isLagging) windowColors.danger else windowColors.success,
                             fontFamily = FontFamily.Monospace
                         )
                     }
@@ -142,13 +144,13 @@ fun FloatingDiagnosticsOverlay(
                                 .widthIn(max = 280.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            HorizontalDivider(color = ai.antigem.theme.AppColors.editorText.copy(alpha = 0.2f), thickness = 0.5.dp)
+                            HorizontalDivider(color = windowColors.editorText.copy(alpha = 0.2f), thickness = 0.5.dp)
 
                             // Groups
                             Text(
                                 text = L.components.floatingDiagnosticsOverlay.threadGroupsThreadgroupsummary(snapshot.threadGroupSummary),
                                 fontSize = 10.sp,
-                                color = ai.antigem.theme.AppColors.editorMuted,
+                                color = windowColors.editorMuted,
                                 fontFamily = FontFamily.Monospace
                             )
 
@@ -161,13 +163,13 @@ fun FloatingDiagnosticsOverlay(
                                     text = L.components.floatingDiagnosticsOverlay.agygrpcHub,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ai.antigem.theme.AppColors.editorInfoText,
+                                    color = windowColors.editorInfoText,
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
                                     text = L.components.floatingDiagnosticsOverlay.runAgyrunningQAgyqueuedPoolAgyconns(snapshot.agyRunning, snapshot.agyQueued, snapshot.agyConns, snapshot.agyIdleConns),
                                     fontSize = 10.sp,
-                                    color = ai.antigem.theme.AppColors.editorText,
+                                    color = windowColors.editorText,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
@@ -181,13 +183,13 @@ fun FloatingDiagnosticsOverlay(
                                     text = L.components.floatingDiagnosticsOverlay.ideBridge,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ai.antigem.theme.AppColors.success,
+                                    color = windowColors.success,
                                     fontFamily = FontFamily.Monospace
                                 )
                                 Text(
                                     text = L.components.floatingDiagnosticsOverlay.runIderunningQIdequeuedPoolIdeconns(snapshot.ideRunning, snapshot.ideQueued, snapshot.ideConns, snapshot.ideIdleConns),
                                     fontSize = 10.sp,
-                                    color = ai.antigem.theme.AppColors.editorText,
+                                    color = windowColors.editorText,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
@@ -198,14 +200,14 @@ fun FloatingDiagnosticsOverlay(
                                     text = L.components.floatingDiagnosticsOverlay.blockedSocketReads,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ai.antigem.theme.AppColors.warning,
+                                    color = windowColors.warning,
                                     fontFamily = FontFamily.Monospace
                                 )
                                 snapshot.topBlockedThreads.forEach { trace ->
                                     Text(
                                         text = "• $trace",
                                         fontSize = 9.sp,
-                                        color = ai.antigem.theme.AppColors.warning,
+                                        color = windowColors.warning,
                                         fontFamily = FontFamily.Monospace,
                                         maxLines = 1
                                     )
@@ -223,7 +225,7 @@ fun FloatingDiagnosticsOverlay(
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Text(L.components.floatingDiagnosticsOverlay.hideHud, fontSize = 10.sp, color = ai.antigem.theme.AppColors.danger)
+                                    Text(L.components.floatingDiagnosticsOverlay.hideHud, fontSize = 10.sp, color = windowColors.danger)
                                 }
                             }
                         }

@@ -100,6 +100,12 @@ object ThemeManager {
 
     fun schemeOf(theme: AppTheme): ColorScheme = resolve(theme).scheme
 
+    /**
+     * The resolved colors of [theme], using the same resolver/cache as [colors] but without changing the active
+     * global theme. Used for explicit per-window theme snapshots.
+     */
+    fun colorsOf(theme: AppTheme): ThemeColors = resolve(theme).colors
+
     /** Every token of [theme] as ARGB (Material slots it leaves to Material's defaults included). */
     fun resolvedColors(theme: AppTheme): Map<String, Long> {
         val r = resolve(theme)
@@ -238,6 +244,7 @@ object ThemeManager {
         put("colors", JSONObject().apply { t.colors.forEach { (k, v) -> put(k, ThemeTokens.hex(v)) } })
         t.wallpaper?.let { put("wallpaper", it) }
         t.wallpaperFade?.let { put("wallpaper_fade", it.toDouble()) }
+        t.appearance?.takeUnless { it.isEmpty() }?.let { put("appearance", it.toJson()) }
     }
 
     fun fromJson(o: JSONObject): AppTheme? {
@@ -249,10 +256,12 @@ object ThemeManager {
             it == AppTheme.WALLPAPER_IMAGE || (it.startsWith(AppTheme.WALLPAPER_ART) && themeHasArt(it.removePrefix(AppTheme.WALLPAPER_ART)))
         }
         val fade = if (o.has("wallpaper_fade")) o.optDouble("wallpaper_fade").toFloat().takeIf { !it.isNaN() }?.coerceIn(0f, 0.95f) else null
+        // per-surface appearance (chat, sidebar, terminal); a legacy payload without it stays as before
+        val appearance = ThemeAppearance.fromJson(o.optJSONObject("appearance"))
         return AppTheme(
             id = o.optString("id").trim(), name = name.take(40), dark = o.optBoolean("dark"),
             about = o.optString("about").take(200), builtIn = false, base = o.optString("base").ifBlank { null }, colors = colors,
-            wallpaper = wallpaper, wallpaperFade = fade
+            wallpaper = wallpaper, wallpaperFade = fade, appearance = appearance
         )
     }
 
@@ -327,6 +336,17 @@ class ThemeColors(scheme: ColorScheme, map: Map<String, Long>) {
     val terminalBg = c(map, "terminal_bg", Color(0xFF000000))
     val terminalFg = c(map, "terminal_fg", Color(0xFFFFFFFF))
     val terminalCursor = c(map, "terminal_cursor", Color(0xFFFFFFFF))
+
+    /** Whether the terminal is light (the light themes with a wallpaper have one): what is drawn on [terminalBg] must be dark. */
+    val terminalIsLight: Boolean get() = terminalBg.luminance() > 0.5f
+
+    /**
+     * Text or an icon drawn on [terminalBg]: [onDark] (what it always was) on a dark terminal; on a light terminal the
+     * terminal's own text color instead, [lightAlpha] strong for quieter text (keeping [onDark]'s own alpha).
+     */
+    fun onTerminal(onDark: Color, lightAlpha: Float = 1f): Color =
+        if (terminalIsLight) terminalFg.copy(alpha = onDark.alpha * lightAlpha) else onDark
+
     val inverseSurface = scheme.inverseSurface
     val inverseOnSurface = scheme.inverseOnSurface
     /** Terminal ANSI palette 0-15 (ARGB). */
@@ -392,15 +412,15 @@ object AppColors {
     val terminalFg: Color get() = ThemeManager.colors.terminalFg
     val terminalCursor: Color get() = ThemeManager.colors.terminalCursor
 
-    /** Whether the terminal is light (the light themes with a wallpaper have one): what is drawn on [terminalBg] must be dark. */
-    val terminalIsLight: Boolean get() = terminalBg.luminance() > 0.5f
+    /** Whether the terminal is light, from the resolved window colors. */
+    val terminalIsLight: Boolean get() = ThemeManager.colors.terminalIsLight
 
     /**
-     * Text or an icon drawn on [terminalBg]: [onDark] (what it always was) on a dark terminal; on a light terminal the
-     * terminal's own text color instead, [lightAlpha] strong for quieter text (keeping [onDark]'s own alpha).
+     * Text or an icon drawn on the terminal background, delegated to [ThemeColors.onTerminal] so global and window
+     * snapshots share one implementation.
      */
     fun onTerminal(onDark: Color, lightAlpha: Float = 1f): Color =
-        if (terminalIsLight) terminalFg.copy(alpha = onDark.alpha * lightAlpha) else onDark
+        ThemeManager.colors.onTerminal(onDark, lightAlpha)
 
     val inverseSurface: Color get() = ThemeManager.colors.inverseSurface
     val inverseOnSurface: Color get() = ThemeManager.colors.inverseOnSurface

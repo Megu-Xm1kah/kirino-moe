@@ -30,8 +30,7 @@ import androidx.compose.ui.unit.sp
 import ai.antigem.data.remote.dto.AskQuestionOptionDto
 import ai.antigem.data.remote.dto.AskQuestionResponseItemDto
 import ai.antigem.domain.model.*
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 
 /** True where the chat shows unanswered questions in the docked question panel; the card then stays compact. */
@@ -45,6 +44,7 @@ fun ChoiceQuestionnaireCard(
     onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val questionnaire = toolCall.questionnaire
 
     val isCompleted = toolCall.status == "SUCCESS" || toolCall.status == "COMPLETED" || toolCall.status == "DONE"
@@ -56,15 +56,15 @@ fun ChoiceQuestionnaireCard(
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
             shape = RoundedCornerShape(12.dp),
-            color = ai.antigem.theme.AppColors.card,
-            border = BorderStroke(1.dp, ai.antigem.theme.AppColors.border)
+            color = windowColors.card,
+            border = BorderStroke(1.dp, windowColors.border)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
                         contentDescription = null,
-                        tint = ClaudeTerracotta,
+                        tint = windowColors.primary,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -72,14 +72,14 @@ fun ChoiceQuestionnaireCard(
                         text = L.components.choiceQuestionnaireCard.questionnaire,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ai.antigem.theme.AppColors.onBackground
+                        color = windowColors.onBackground
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = toolCall.command,
                     fontSize = 12.sp,
-                    color = ai.antigem.theme.AppColors.textSecondary
+                    color = windowColors.textSecondary
                 )
             }
         }
@@ -106,10 +106,10 @@ fun ChoiceQuestionnaireCard(
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
+        color = windowColors.card,
         border = BorderStroke(
             1.2.dp,
-            if (isCompleted) QuotaGreen.copy(alpha = 0.5f) else ai.antigem.theme.AppColors.border
+            if (isCompleted) windowColors.success.copy(alpha = 0.5f) else windowColors.border
         )
     ) {
         Column(
@@ -126,7 +126,7 @@ fun ChoiceQuestionnaireCard(
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = QuotaGreen,
+                        tint = windowColors.success,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -134,7 +134,7 @@ fun ChoiceQuestionnaireCard(
                         text = L.components.choiceQuestionnaireCard.preferencesSubmitted,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ai.antigem.theme.AppColors.onBackground
+                        color = windowColors.onBackground
                     )
                 }
 
@@ -148,8 +148,8 @@ fun ChoiceQuestionnaireCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(ai.antigem.theme.AppColors.fill)
-                        .border(BorderStroke(1.dp, ai.antigem.theme.AppColors.border), RoundedCornerShape(8.dp))
+                        .background(windowColors.fill)
+                        .border(BorderStroke(1.dp, windowColors.border), RoundedCornerShape(8.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -164,14 +164,14 @@ fun ChoiceQuestionnaireCard(
                                     text = L.components.choiceQuestionnaireCard.q,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ai.antigem.theme.AppColors.info,
+                                    color = windowColors.info,
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
                                 Text(
                                     text = item.question,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ai.antigem.theme.AppColors.onBackground,
+                                    color = windowColors.onBackground,
                                     lineHeight = 17.sp,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -188,14 +188,14 @@ fun ChoiceQuestionnaireCard(
                                     text = "↳ A:",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = QuotaGreen,
+                                    color = windowColors.success,
                                     modifier = Modifier.padding(start = 6.dp, end = 6.dp)
                                 )
                                 Text(
                                     text = item.answer,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = ai.antigem.theme.AppColors.onBackground,
+                                    color = windowColors.onBackground,
                                     lineHeight = 17.sp,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -204,7 +204,7 @@ fun ChoiceQuestionnaireCard(
 
                         if (index < pairs.lastIndex) {
                             HorizontalDivider(
-                                color = ai.antigem.theme.AppColors.card,
+                                color = windowColors.card,
                                 thickness = 1.dp,
                                 modifier = Modifier.padding(top = 4.dp)
                             )
@@ -249,7 +249,7 @@ fun ChoiceQuestionnaireCard(
                     if (qIndex < questionnaire.questions.lastIndex) {
                         Spacer(modifier = Modifier.height(18.dp))
                         HorizontalDivider(
-                            color = ai.antigem.theme.AppColors.card,
+                            color = windowColors.card,
                             thickness = 1.dp,
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
@@ -274,7 +274,7 @@ fun ChoiceQuestionnaireCard(
                         Text(
                             text = L.common.cancel,
                             fontSize = 12.5.sp,
-                            color = ai.antigem.theme.AppColors.textSecondary
+                            color = windowColors.textSecondary
                         )
                     }
 
@@ -298,7 +298,7 @@ fun ChoiceQuestionnaireCard(
                             Text(
                                 text = L.common.skip,
                                 fontSize = 12.5.sp,
-                                color = ai.antigem.theme.AppColors.textSecondary
+                                color = windowColors.textSecondary
                             )
                         }
 
@@ -339,8 +339,8 @@ fun ChoiceQuestionnaireCard(
                             },
                             enabled = hasSelections,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ClaudeTerracotta,
-                                disabledContainerColor = ClaudeTerracotta.copy(alpha = 0.3f),
+                                containerColor = windowColors.primary,
+                                disabledContainerColor = windowColors.primary.copy(alpha = 0.3f),
                                 contentColor = Color.White,
                                 disabledContentColor = Color.White.copy(alpha = 0.5f)
                             ),
@@ -379,6 +379,7 @@ private fun QuestionBlockView(
     onOtherToggled: () -> Unit,
     onCustomTextChanged: (String) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val currentSelected = selectedOptions[question.id] ?: emptySet()
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -390,7 +391,7 @@ private fun QuestionBlockView(
             Icon(
                 imageVector = Icons.Outlined.ChatBubbleOutline,
                 contentDescription = null,
-                tint = ai.antigem.theme.AppColors.textSecondary,
+                tint = windowColors.textSecondary,
                 modifier = Modifier.size(16.dp)
             )
 
@@ -400,7 +401,7 @@ private fun QuestionBlockView(
                 text = question.prompt,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = ai.antigem.theme.AppColors.onBackground,
+                color = windowColors.onBackground,
                 modifier = Modifier.weight(1f).semantics { heading() }
             )
 
@@ -408,14 +409,14 @@ private fun QuestionBlockView(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = ai.antigem.theme.AppColors.fill,
+                    color = windowColors.fill,
                     modifier = Modifier.padding(start = 4.dp)
                 ) {
                     Text(
                         text = L.components.choiceQuestionnaireCard.multiSelect,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ai.antigem.theme.AppColors.textSecondary,
+                        color = windowColors.textSecondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -423,14 +424,14 @@ private fun QuestionBlockView(
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = ai.antigem.theme.AppColors.fill,
+                    color = windowColors.fill,
                     modifier = Modifier.padding(start = 4.dp)
                 ) {
                     Text(
                         text = "$questionNumber of $totalQuestions",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ai.antigem.theme.AppColors.textSecondary,
+                        color = windowColors.textSecondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -442,7 +443,7 @@ private fun QuestionBlockView(
             Text(
                 text = question.description,
                 fontSize = 11.5.sp,
-                color = ai.antigem.theme.AppColors.textSecondary,
+                color = windowColors.textSecondary,
                 modifier = Modifier.padding(start = 24.dp)
             )
         }
@@ -496,21 +497,21 @@ private fun QuestionBlockView(
                             Text(
                                 text = L.components.choiceQuestionnaireCard.typeYourCustomAnswerHere,
                                 fontSize = 12.sp,
-                                color = ai.antigem.theme.AppColors.textSecondary
+                                color = windowColors.textSecondary
                             )
                         },
                         textStyle = androidx.compose.ui.text.TextStyle(
                             fontSize = 12.5.sp,
-                            color = ai.antigem.theme.AppColors.onBackground
+                            color = windowColors.onBackground
                         ),
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 3,
                         shape = RoundedCornerShape(8.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ClaudeTerracotta,
-                            unfocusedBorderColor = ai.antigem.theme.AppColors.border,
-                            focusedContainerColor = ai.antigem.theme.AppColors.fill,
-                            unfocusedContainerColor = ai.antigem.theme.AppColors.fill
+                            focusedBorderColor = windowColors.primary,
+                            unfocusedBorderColor = windowColors.border,
+                            focusedContainerColor = windowColors.fill,
+                            unfocusedContainerColor = windowColors.fill
                         )
                     )
                 }
@@ -528,8 +529,9 @@ private fun OptionRow(
     isMultiSelect: Boolean,
     onClick: () -> Unit
 ) {
-    val bgColor = if (isSelected) ai.antigem.theme.AppColors.fill else ai.antigem.theme.AppColors.card
-    val borderColor = if (isSelected) ClaudeTerracotta.copy(alpha = 0.8f) else ai.antigem.theme.AppColors.border
+    val windowColors = LocalWindowColors.current
+    val bgColor = if (isSelected) windowColors.fill else windowColors.card
+    val borderColor = if (isSelected) windowColors.primary.copy(alpha = 0.8f) else windowColors.border
 
     Surface(
         modifier = Modifier
@@ -553,7 +555,7 @@ private fun OptionRow(
             // Number Box [ 1 ], [ 2 ], etc. matching screenshot
             Surface(
                 shape = RoundedCornerShape(4.dp),
-                color = if (isSelected) ClaudeTerracotta else ai.antigem.theme.AppColors.fill,
+                color = if (isSelected) windowColors.primary else windowColors.fill,
                 modifier = Modifier.size(20.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -562,7 +564,7 @@ private fun OptionRow(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isSelected) Color.White else ai.antigem.theme.AppColors.onBackground
+                        color = if (isSelected) Color.White else windowColors.onBackground
                     )
                 }
             }
@@ -575,13 +577,13 @@ private fun OptionRow(
                     text = label,
                     fontSize = 12.5.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) ai.antigem.theme.AppColors.onBackground else ai.antigem.theme.AppColors.onBackground
+                    color = if (isSelected) windowColors.onBackground else windowColors.onBackground
                 )
                 if (!description.isNullOrBlank()) {
                     Text(
                         text = description,
                         fontSize = 10.5.sp,
-                        color = ai.antigem.theme.AppColors.textSecondary
+                        color = windowColors.textSecondary
                     )
                 }
             }
@@ -593,10 +595,10 @@ private fun OptionRow(
                 modifier = Modifier
                     .size(16.dp)
                     .clip(if (isMultiSelect) RoundedCornerShape(4.dp) else CircleShape)
-                    .background(if (isSelected) ClaudeTerracotta else Color.Transparent)
+                    .background(if (isSelected) windowColors.primary else Color.Transparent)
                     .border(
                         1.2.dp,
-                        if (isSelected) ClaudeTerracotta else ai.antigem.theme.AppColors.textSecondary,
+                        if (isSelected) windowColors.primary else windowColors.textSecondary,
                         if (isMultiSelect) RoundedCornerShape(4.dp) else CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -734,10 +736,11 @@ private fun parseAnswerSummary(output: String, questionnaire: ChoiceQuestionnair
 /** Compact in-chat state of a question answered through the docked panel. */
 @Composable
 private fun QuestionPanelStatusRow(toolCall: ToolCall, questionnaire: ChoiceQuestionnaire, modifier: Modifier) {
+    val windowColors = LocalWindowColors.current
     val waiting = toolCall.status == "AWAITING_CHOICE"
     val (title, tint) = when {
-        waiting -> L.components.choiceQuestionnaireCard.waitingForYourAnswer to ClaudeTerracotta
-        toolCall.status == "RUNNING" -> L.components.choiceQuestionnaireCard.answerSent to QuotaGreen
+        waiting -> L.components.choiceQuestionnaireCard.waitingForYourAnswer to windowColors.primary
+        toolCall.status == "RUNNING" -> L.components.choiceQuestionnaireCard.answerSent to windowColors.success
         else -> L.components.choiceQuestionnaireCard.questionDismissed to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     }
     Surface(

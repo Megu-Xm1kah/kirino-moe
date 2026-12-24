@@ -99,6 +99,7 @@ internal fun BackupsSubScreen(
     cardBorder: BorderStroke,
     onStopServer: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val systemConnectionState by ai.antigem.data.remote.AgyBridgeService.instance.systemConnectionState.collectAsState()
@@ -175,8 +176,8 @@ internal fun BackupsSubScreen(
         if (isAnyServerRunning) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = ai.antigem.theme.AppColors.warning.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, ai.antigem.theme.AppColors.warning.copy(alpha = 0.25f)),
+                color = windowColors.warning.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, windowColors.warning.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -187,7 +188,7 @@ internal fun BackupsSubScreen(
                     Icon(
                         imageVector = Icons.Outlined.Info,
                         contentDescription = null,
-                        tint = ai.antigem.theme.AppColors.warning,
+                        tint = windowColors.warning,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -373,7 +374,7 @@ internal fun BackupsSubScreen(
                         Toast.makeText(context, L.settings.dialog.stoppingServerPleaseReRunActionname(actionName), Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White)
                 ) {
                     Text(L.settings.dialog.stopServer, fontWeight = FontWeight.SemiBold)
                 }
@@ -434,10 +435,10 @@ internal fun BackupsSubScreen(
                             )
                         }
                         TextButton(onClick = { envBackupDirPicker.launch(StoragePaths.initialUri(envBackupDir)) }) {
-                            Text(L.common.change, color = ClaudeTerracotta)
+                            Text(L.common.change, color = windowColors.primary)
                         }
                     }
-                    envBackupDirError?.let { Text(it, fontSize = 12.sp, color = ai.antigem.theme.AppColors.danger) }
+                    envBackupDirError?.let { Text(it, fontSize = 12.sp, color = windowColors.danger) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -480,7 +481,7 @@ internal fun BackupsSubScreen(
                         }
                     },
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White)
                 ) {
                     Text(L.settings.dialog.startBackup, fontWeight = FontWeight.SemiBold)
                 }
@@ -537,6 +538,7 @@ private fun BackupSectionLabel(text: String) {
 /** Small neutral note row (icon + text): the "keep this file private" hint (lock) or what a backup leaves out (info). */
 @Composable
 internal fun BackupNote(text: String, icon: ImageVector = Icons.Outlined.Lock) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -549,7 +551,7 @@ internal fun BackupNote(text: String, icon: ImageVector = Icons.Outlined.Lock) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = ai.antigem.theme.AppColors.warning,
+            tint = windowColors.warning,
             modifier = Modifier.size(15.dp).padding(top = 1.dp)
         )
         Text(
@@ -656,10 +658,11 @@ private fun BackupActionCard(
 
 @Composable
 private fun BackupPrimaryButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     Button(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White),
+        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary, contentColor = Color.White),
         elevation = null,
         modifier = Modifier.fillMaxWidth().height(44.dp)
     ) {
@@ -697,6 +700,7 @@ private fun ProjectsBackupRestoreDialog(
     onRequestStoragePermission: (() -> Unit) -> Unit,
     onExecuteScript: (ScriptExecutionInfo) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Backup, 1 = Restore
@@ -932,14 +936,14 @@ private fun ProjectsBackupRestoreDialog(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = ClaudeTerracotta.copy(alpha = 0.15f),
+                            color = windowColors.primary.copy(alpha = 0.15f),
                             modifier = Modifier.size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.Workspaces,
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -969,7 +973,7 @@ private fun ProjectsBackupRestoreDialog(
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    contentColor = ClaudeTerracotta,
+                    contentColor = windowColors.primary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
@@ -1021,8 +1025,8 @@ private fun ProjectsBackupRestoreDialog(
                                     // Git-Aware (Clean)
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (backupMode == "git") ClaudeTerracotta.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, if (backupMode == "git") ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                                        color = if (backupMode == "git") windowColors.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (backupMode == "git") windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .selectable(selected = backupMode == "git", role = Role.RadioButton) { backupMode = "git" }
@@ -1035,11 +1039,11 @@ private fun ProjectsBackupRestoreDialog(
                                             Icon(
                                                 imageVector = if (backupMode == "git") Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
                                                 contentDescription = null,
-                                                tint = if (backupMode == "git") ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (backupMode == "git") windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Column {
-                                                Text(L.settings.dialog.gitAwareClean, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (backupMode == "git") ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
+                                                Text(L.settings.dialog.gitAwareClean, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (backupMode == "git") windowColors.primary else MaterialTheme.colorScheme.onSurface)
                                                 Text(L.settings.dialog.excludesNodeModulesBuildCaches, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         }
@@ -1048,8 +1052,8 @@ private fun ProjectsBackupRestoreDialog(
                                     // Full Raw Archive
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (backupMode == "full") ClaudeTerracotta.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, if (backupMode == "full") ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                                        color = if (backupMode == "full") windowColors.primary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (backupMode == "full") windowColors.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .selectable(selected = backupMode == "full", role = Role.RadioButton) { backupMode = "full" }
@@ -1062,11 +1066,11 @@ private fun ProjectsBackupRestoreDialog(
                                             Icon(
                                                 imageVector = if (backupMode == "full") Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
                                                 contentDescription = null,
-                                                tint = if (backupMode == "full") ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (backupMode == "full") windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Column {
-                                                Text(L.settings.dialog.fullRawArchive, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (backupMode == "full") ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
+                                                Text(L.settings.dialog.fullRawArchive, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (backupMode == "full") windowColors.primary else MaterialTheme.colorScheme.onSurface)
                                                 Text(L.settings.dialog.allFilesSymlinksPermissionsAsIs, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                         }
@@ -1095,7 +1099,7 @@ private fun ProjectsBackupRestoreDialog(
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Text(L.settings.dialog.selectAll, fontSize = 11.5.sp, color = ClaudeTerracotta)
+                                    Text(L.settings.dialog.selectAll, fontSize = 11.5.sp, color = windowColors.primary)
                                 }
                                 TextButton(
                                     onClick = { selectedProjectPaths.clear() },
@@ -1179,17 +1183,17 @@ private fun ProjectsBackupRestoreDialog(
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFamily = FontFamily.Monospace,
-                                                color = ClaudeTerracotta.copy(alpha = 0.8f),
+                                                color = windowColors.primary.copy(alpha = 0.8f),
                                                 modifier = Modifier.padding(end = 6.dp)
                                             )
                                         }
 
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
-                                            color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                                            color = if (isSelected) windowColors.primary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
                                             border = BorderStroke(
                                                 1.dp,
-                                                if (isSelected) ClaudeTerracotta.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                                if (isSelected) windowColors.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1204,7 +1208,7 @@ private fun ProjectsBackupRestoreDialog(
                                                 Checkbox(
                                                     checked = isSelected,
                                                     onCheckedChange = { toggleNode() },
-                                                    colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                                                    colors = CheckboxDefaults.colors(checkedColor = windowColors.primary),
                                                     modifier = Modifier.size(20.dp).mergedIntoRow()
                                                 )
                                                 Column(modifier = Modifier.weight(1f)) {
@@ -1222,13 +1226,13 @@ private fun ProjectsBackupRestoreDialog(
                                                         if (childProjectsCount > 0) {
                                                             Surface(
                                                                 shape = RoundedCornerShape(4.dp),
-                                                                color = ClaudeTerracotta.copy(alpha = 0.15f)
+                                                                color = windowColors.primary.copy(alpha = 0.15f)
                                                             ) {
                                                                 Text(
                                                                     text = "$childProjectsCount ${if (childProjectsCount == 1) "sub-project" else "sub-projects"}",
                                                                     fontSize = 9.5.sp,
                                                                     fontWeight = FontWeight.Bold,
-                                                                    color = ClaudeTerracotta,
+                                                                    color = windowColors.primary,
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                                 )
                                                             }
@@ -1236,26 +1240,26 @@ private fun ProjectsBackupRestoreDialog(
                                                         if (isCoveredByParent && parentProj != null) {
                                                             Surface(
                                                                 shape = RoundedCornerShape(4.dp),
-                                                                color = ai.antigem.theme.AppColors.success.copy(alpha = 0.15f)
+                                                                color = windowColors.success.copy(alpha = 0.15f)
                                                             ) {
                                                                 Text(
                                                                     text = L.settings.dialog.includedWithName(parentProj.name),
                                                                     fontSize = 9.5.sp,
                                                                     fontWeight = FontWeight.Medium,
-                                                                    color = ai.antigem.theme.AppColors.success,
+                                                                    color = windowColors.success,
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                                 )
                                                             }
                                                         } else if (parentProj != null) {
                                                             Surface(
                                                                 shape = RoundedCornerShape(4.dp),
-                                                                color = ClaudeTerracotta.copy(alpha = 0.12f)
+                                                                color = windowColors.primary.copy(alpha = 0.12f)
                                                             ) {
                                                                 Text(
                                                                     text = L.settings.dialog.insideName(parentProj.name),
                                                                     fontSize = 9.5.sp,
                                                                     fontWeight = FontWeight.Medium,
-                                                                    color = ClaudeTerracotta,
+                                                                    color = windowColors.primary,
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                                                 )
                                                             }
@@ -1299,7 +1303,7 @@ private fun ProjectsBackupRestoreDialog(
                             },
                             enabled = selectedCount > 0,
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1341,7 +1345,7 @@ private fun ProjectsBackupRestoreDialog(
                             singleLine = true,
                             trailingIcon = {
                                 IconButton(onClick = { filePickerLauncher.launch("*/*") }) {
-                                    Icon(Icons.Outlined.FolderOpen, contentDescription = L.settings.dialog.chooseFile, tint = ClaudeTerracotta)
+                                    Icon(Icons.Outlined.FolderOpen, contentDescription = L.settings.dialog.chooseFile, tint = windowColors.primary)
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1354,13 +1358,13 @@ private fun ProjectsBackupRestoreDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(vertical = 4.dp)
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ClaudeTerracotta)
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = windowColors.primary)
                                 Text(L.settings.dialog.inspectingArchiveContentsManifest, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
 
                         archiveError?.let { err ->
-                            Text(text = err, color = ai.antigem.theme.AppColors.danger, fontSize = 11.5.sp)
+                            Text(text = err, color = windowColors.danger, fontSize = 11.5.sp)
                         }
 
                         if (manifestProjects.isNotEmpty()) {
@@ -1393,7 +1397,7 @@ private fun ProjectsBackupRestoreDialog(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.padding(vertical = 2.dp)
                                         ) {
-                                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = windowColors.primary, modifier = Modifier.size(16.dp))
                                             Column {
                                                 Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                                 if (item.originalPath.isNotBlank()) {
@@ -1439,7 +1443,7 @@ private fun ProjectsBackupRestoreDialog(
                                     Icon(
                                         imageVector = if (conflictStrategy == "bak") Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
                                         contentDescription = null,
-                                        tint = if (conflictStrategy == "bak") ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (conflictStrategy == "bak") windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Column {
@@ -1461,7 +1465,7 @@ private fun ProjectsBackupRestoreDialog(
                                     Icon(
                                         imageVector = if (conflictStrategy == "overwrite") Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
                                         contentDescription = null,
-                                        tint = if (conflictStrategy == "overwrite") ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = if (conflictStrategy == "overwrite") windowColors.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Column {
@@ -1481,7 +1485,7 @@ private fun ProjectsBackupRestoreDialog(
                             Checkbox(
                                 checked = useCustomRestoreDir,
                                 onCheckedChange = { useCustomRestoreDir = it },
-                                colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                                colors = CheckboxDefaults.colors(checkedColor = windowColors.primary),
                                 modifier = Modifier.size(20.dp).mergedIntoRow()
                             )
                             Text(L.settings.dialog.restoreToCustomParentDirectory, fontSize = 12.sp)
@@ -1523,7 +1527,7 @@ private fun ProjectsBackupRestoreDialog(
                             },
                             enabled = restoreZipPath.isNotBlank(),
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Outlined.SettingsBackupRestore, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1542,6 +1546,7 @@ private fun ScriptExecutionDialog(
     info: ScriptExecutionInfo,
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logs = remember { mutableStateListOf<String>() }
@@ -1634,11 +1639,11 @@ private fun ScriptExecutionDialog(
                             Icon(
                                 imageVector = Icons.Default.Terminal,
                                 contentDescription = null,
-                                tint = GeminiBlue,
+                                tint = windowColors.info,
                                 modifier = Modifier.size(22.dp)
                             )
                         } else if (exitCode == 0) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(22.dp))
                         } else {
                             Icon(Icons.Default.Error, contentDescription = null, tint = Color.Red, modifier = Modifier.size(22.dp))
                         }
@@ -1653,7 +1658,7 @@ private fun ScriptExecutionDialog(
                             Text(
                                 text = if (isRunning) L.settings.dialog.executingInRootfsEnvironment else if (exitCode == 0) L.settings.dialog.completedInValueSExit0((durationMs / 1000.0)) else L.settings.dialog.finishedWithErrorExitExitcode(exitCode),
                                 fontSize = 11.5.sp,
-                                color = if (isRunning) GeminiBlue else if (exitCode == 0) QuotaGreen else Color.Red
+                                color = if (isRunning) windowColors.info else if (exitCode == 0) windowColors.success else Color.Red
                             )
                         }
                     }
@@ -1670,8 +1675,8 @@ private fun ScriptExecutionDialog(
                 // Terminal output container
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
-                    border = BorderStroke(1.dp, ai.antigem.theme.AppColors.editorBorder),
+                    color = windowColors.terminalBg,
+                    border = BorderStroke(1.dp, windowColors.editorBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -1685,11 +1690,11 @@ private fun ScriptExecutionDialog(
                         items(logs) { line ->
                             val cleanLine = line.replace(Regex("\u001B\\[[;\\d]*m"), "")
                             val lineColor = when {
-                                cleanLine.startsWith("❌") || cleanLine.contains("Error", ignoreCase = true) -> ai.antigem.theme.AppColors.danger
-                                cleanLine.startsWith("✅") || cleanLine.startsWith("🎉") || cleanLine.contains("Success", ignoreCase = true) -> ai.antigem.theme.AppColors.success
-                                cleanLine.startsWith("⚠️") || cleanLine.contains("Note:", ignoreCase = true) || cleanLine.contains("Warning:", ignoreCase = true) -> ai.antigem.theme.AppColors.warning
-                                cleanLine.startsWith("=") || cleanLine.startsWith("[") -> ai.antigem.theme.AppColors.info
-                                else -> ai.antigem.theme.AppColors.onTerminal(ai.antigem.theme.AppColors.editorText)
+                                cleanLine.startsWith("❌") || cleanLine.contains("Error", ignoreCase = true) -> windowColors.danger
+                                cleanLine.startsWith("✅") || cleanLine.startsWith("🎉") || cleanLine.contains("Success", ignoreCase = true) -> windowColors.success
+                                cleanLine.startsWith("⚠️") || cleanLine.contains("Note:", ignoreCase = true) || cleanLine.contains("Warning:", ignoreCase = true) -> windowColors.warning
+                                cleanLine.startsWith("=") || cleanLine.startsWith("[") -> windowColors.info
+                                else -> windowColors.onTerminal(windowColors.editorText)
                             }
                             Text(
                                 text = cleanLine,
@@ -1718,7 +1723,7 @@ private fun ScriptExecutionDialog(
                                 logs.add(L.settings.dialog.executionCancelledByUser)
                             },
                             shape = RoundedCornerShape(8.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                         ) {
                             Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1729,7 +1734,7 @@ private fun ScriptExecutionDialog(
                             onClick = onDismiss,
                             shape = RoundedCornerShape(8.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (exitCode == 0) QuotaGreen else MaterialTheme.colorScheme.primary
+                                containerColor = if (exitCode == 0) windowColors.success else MaterialTheme.colorScheme.primary
                             )
                         ) {
                             Text(L.common.done, fontWeight = FontWeight.Bold, fontSize = 13.sp)
