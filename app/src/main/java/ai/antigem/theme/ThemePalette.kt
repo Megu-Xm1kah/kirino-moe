@@ -142,7 +142,7 @@ object ThemePalette {
             )
         return withContext(Dispatchers.Default) {
             try {
-                sampleWallpaper(image, SOURCE_USER_WALLPAPER)
+                sampleWallpaper(image.soft, SOURCE_USER_WALLPAPER)
             } catch (e: Throwable) {
                 WallpaperResult.Unavailable("The user's wallpaper could not be sampled: ${e.message ?: e.javaClass.simpleName}")
             }

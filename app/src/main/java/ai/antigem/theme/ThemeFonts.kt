@@ -210,4 +210,4 @@ object ThemeFonts {
  * The monospace font used by code blocks and other code surfaces. Set by GeminiTheme from the active theme's
  * [ThemeAppearance.monoFont]; [FontFamily.Monospace] when the theme has no override (or it is invalid/missing).
  */
-val LocalMonoFontFamily = staticCompositionLocalOf { FontFamily.Monospace }
+val LocalMonoFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }

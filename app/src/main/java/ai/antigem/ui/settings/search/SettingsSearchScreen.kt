@@ -147,9 +147,9 @@ internal fun rememberSettingsSearchState(): SettingsSearchState {
 /** The icon and color of a top page, as on the main Settings page. */
 @Composable
 private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
+    val windowColors = LocalWindowColors.current
     val c = windowColors
     return when (section) {
-    val windowColors = LocalWindowColors.current
         SettingsSection.THEMES -> Icons.Outlined.Palette to c.accentPink
         SettingsSection.LANGUAGE -> Icons.Outlined.Translate to c.accentTeal
         SettingsSection.APPEARANCE -> Icons.Outlined.Tune to c.accentAlt
