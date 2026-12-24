@@ -230,6 +230,10 @@ class MainActivity : ComponentActivity() {
             }
             // The page overview: a card per page, opened from the switcher's pill or the overview pill
             var showPageOverview by remember { mutableStateOf(false) }
+            // Window-local drawer state per page: the visible page's history drawer hides the floating switcher
+            // and overview pill while it is opening/open (offscreen pages never leak their state).
+            val chatDrawerVisibility = remember { ai.antigem.ui.drawer.DrawerVisibilityState() }
+            val teamsDrawerVisibility = remember { ai.antigem.ui.drawer.DrawerVisibilityState() }
             // Every page change goes through here. While the overview can be opened, the page being left is pictured for
             // its card (not while the overview covers it: it pictured that page when it opened)
             val pageState = remember {
@@ -641,30 +645,34 @@ class MainActivity : ComponentActivity() {
                                                         !showPageOverview
                                                 )
                                         ) {
-                                            ChatScreen(
-                                                viewModel = chatViewModel,
-                                                onNavigateToIde = {
-                                                    previousViewMode = currentViewMode
-                                                    currentViewMode = AppViewMode.IDE
-                                                },
-                                                onNavigateToTerminal = {
-                                                    previousViewMode = currentViewMode
-                                                    currentViewMode = AppViewMode.TERMINAL
-                                                },
-                                                onNavigateToBrowser = {
-                                                    previousViewMode = currentViewMode
-                                                    currentViewMode = AppViewMode.BROWSER
-                                                },
-                                                onNavigateToNotes = {
-                                                    previousViewMode = currentViewMode
-                                                    currentViewMode = AppViewMode.NOTES
-                                                },
-                                                onNavigateToFiles = {
-                                                    previousViewMode = currentViewMode
-                                                    currentViewMode = AppViewMode.FILES
-                                                },
-                                                onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
-                                            )
+                                            CompositionLocalProvider(
+                                                ai.antigem.ui.drawer.LocalDrawerVisibility provides chatDrawerVisibility
+                                            ) {
+                                                ChatScreen(
+                                                    viewModel = chatViewModel,
+                                                    onNavigateToIde = {
+                                                        previousViewMode = currentViewMode
+                                                        currentViewMode = AppViewMode.IDE
+                                                    },
+                                                    onNavigateToTerminal = {
+                                                        previousViewMode = currentViewMode
+                                                        currentViewMode = AppViewMode.TERMINAL
+                                                    },
+                                                    onNavigateToBrowser = {
+                                                        previousViewMode = currentViewMode
+                                                        currentViewMode = AppViewMode.BROWSER
+                                                    },
+                                                    onNavigateToNotes = {
+                                                        previousViewMode = currentViewMode
+                                                        currentViewMode = AppViewMode.NOTES
+                                                    },
+                                                    onNavigateToFiles = {
+                                                        previousViewMode = currentViewMode
+                                                        currentViewMode = AppViewMode.FILES
+                                                    },
+                                                    onBottomAreaTopChanged = { chatBottomAreaTop.value = it }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -960,18 +968,22 @@ class MainActivity : ComponentActivity() {
                                         .hiddenWhileOffscreen(currentViewMode == AppViewMode.TEAMS && !showPageOverview)
                                 ) {
                                     if (hasEverOpenedTeams) {
-                                        ai.antigem.ui.teams.TeamsScreen(
-                                            vm = chatViewModel,
-                                            isVisible = currentViewMode == AppViewMode.TEAMS,
-                                            onClose = {
-                                                currentViewMode =
-                                                    if (previousViewMode == AppViewMode.TEAMS) AppViewMode.CHAT else previousViewMode
-                                            },
-                                            onShowChat = {
-                                                previousViewMode = currentViewMode
-                                                currentViewMode = AppViewMode.CHAT
-                                            }
-                                        )
+                                        CompositionLocalProvider(
+                                            ai.antigem.ui.drawer.LocalDrawerVisibility provides teamsDrawerVisibility
+                                        ) {
+                                            ai.antigem.ui.teams.TeamsScreen(
+                                                vm = chatViewModel,
+                                                isVisible = currentViewMode == AppViewMode.TEAMS,
+                                                onClose = {
+                                                    currentViewMode =
+                                                        if (previousViewMode == AppViewMode.TEAMS) AppViewMode.CHAT else previousViewMode
+                                                },
+                                                onShowChat = {
+                                                    previousViewMode = currentViewMode
+                                                    currentViewMode = AppViewMode.CHAT
+                                                }
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1082,6 +1094,11 @@ class MainActivity : ComponentActivity() {
                                     }
                                     showPageOverview = false // after the page change (see switcherNavigateBack)
                                 }
+                                val hideFloatingOverlays = ai.antigem.ui.drawer.isDrawerOverlayHidden(
+                                    currentViewMode,
+                                    chatDrawerVisibility,
+                                    teamsDrawerVisibility
+                                )
                                 val pageOverviewScope = rememberCoroutineScope()
                                 ai.antigem.ui.components.PageOverview(
                                     visible = showPageOverview,
@@ -1099,97 +1116,99 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = { showPageOverview = false },
                                     keepScroll = pageOverviewKeepScroll
                                 )
-                                ai.antigem.ui.components.FloatingSwitcherWidget(
-                                    currentViewMode = currentViewMode,
-                                    orientation = floatingSwitcherOrientation,
-                                    items = floatingSwitcherItems,
-                                    autoCollapseTimeoutSec = floatingSwitcherAutoCollapseSec,
-                                    savedPosXRatio = floatingSwitcherPosX,
-                                    savedPosYRatio = floatingSwitcherPosY,
-                                    handleIcon = floatingSwitcherHandleIcon,
-                                    scale = floatingSwitcherScale,
-                                    tapOpensOverview = switcherTapOpensOverview &&
-                                        currentViewMode != AppViewMode.SETTINGS,
-                                    onOpenOverview = togglePageOverview,
-                                    positionLocked = switcherLocked,
-                                    onPositionLockedChange = { locked ->
-                                        lifecycleScope.launch { switcherPrefs.saveFloatingSwitcherLocked(locked) }
-                                    },
-                                    // the chat is composed only while it is shown: use its input position only then
-                                    bottomAreaTopPx = {
-                                        if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
-                                    },
-                                    onNavigateToChat = {
-                                        if (currentViewMode != AppViewMode.CHAT) {
-                                            previousViewMode = currentViewMode
-                                            currentViewMode = AppViewMode.CHAT
-                                        }
-                                    },
-                                    settingsSelected = currentViewMode == AppViewMode.SETTINGS,
-                                    onNavigateToSettings = { settingsWindow.open = true },
-                                    onNavigateToIde = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.IDE
-                                    },
-                                    onNavigateToBrowser = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.BROWSER
-                                    },
-                                    onNavigateToTerminal = openTerminalFromSwitcher,
-                                    onNavigateToNotes = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.NOTES
-                                    },
-                                    onNavigateToFiles = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.FILES
-                                    },
-                                    onNavigateToRun = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.RUN
-                                    },
-                                    onNavigateToPrivateSpace = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.PRIVATE_SPACE
-                                    },
-                                    onNavigateToTeams = {
-                                        previousViewMode = currentViewMode
-                                        currentViewMode = AppViewMode.TEAMS
-                                    },
-                                    onNavigateBack = switcherNavigateBack,
-                                    onPositionSaved = { x, y ->
-                                        chatViewModel.saveFloatingSwitcherPosition(x, y)
-                                    },
-                                    onOrientationChange = { chatViewModel.setFloatingSwitcherOrientation(it) }
-                                )
-                                // The overview pill: a second pill that only opens the page overview (Settings → Appearance)
-                                if (overviewPillEnabled) {
-                                    val overviewPillScope = rememberCoroutineScope()
+                                if (!hideFloatingOverlays) {
                                     ai.antigem.ui.components.FloatingSwitcherWidget(
                                         currentViewMode = currentViewMode,
                                         orientation = floatingSwitcherOrientation,
                                         items = floatingSwitcherItems,
-                                        autoCollapseTimeoutSec = 0,
-                                        savedPosXRatio = overviewPillPosX,
-                                        savedPosYRatio = overviewPillPosY,
-                                        handleIconOverride = ai.antigem.ui.components.PageOverviewPillIcon,
-                                        scale = overviewPillScale,
-                                        tapOpensOverview = true,
+                                        autoCollapseTimeoutSec = floatingSwitcherAutoCollapseSec,
+                                        savedPosXRatio = floatingSwitcherPosX,
+                                        savedPosYRatio = floatingSwitcherPosY,
+                                        handleIcon = floatingSwitcherHandleIcon,
+                                        scale = floatingSwitcherScale,
+                                        tapOpensOverview = switcherTapOpensOverview &&
+                                            currentViewMode != AppViewMode.SETTINGS,
                                         onOpenOverview = togglePageOverview,
                                         positionLocked = switcherLocked,
+                                        onPositionLockedChange = { locked ->
+                                            lifecycleScope.launch { switcherPrefs.saveFloatingSwitcherLocked(locked) }
+                                        },
+                                        // the chat is composed only while it is shown: use its input position only then
                                         bottomAreaTopPx = {
                                             if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
                                         },
-                                        // it never opens the icon panel
-                                        onNavigateToChat = {},
-                                        onNavigateToIde = {},
-                                        onNavigateToBrowser = {},
-                                        onNavigateToTerminal = {},
+                                        onNavigateToChat = {
+                                            if (currentViewMode != AppViewMode.CHAT) {
+                                                previousViewMode = currentViewMode
+                                                currentViewMode = AppViewMode.CHAT
+                                            }
+                                        },
+                                        settingsSelected = currentViewMode == AppViewMode.SETTINGS,
+                                        onNavigateToSettings = { settingsWindow.open = true },
+                                        onNavigateToIde = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.IDE
+                                        },
+                                        onNavigateToBrowser = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.BROWSER
+                                        },
+                                        onNavigateToTerminal = openTerminalFromSwitcher,
+                                        onNavigateToNotes = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.NOTES
+                                        },
+                                        onNavigateToFiles = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.FILES
+                                        },
+                                        onNavigateToRun = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.RUN
+                                        },
+                                        onNavigateToPrivateSpace = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.PRIVATE_SPACE
+                                        },
+                                        onNavigateToTeams = {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.TEAMS
+                                        },
                                         onNavigateBack = switcherNavigateBack,
                                         onPositionSaved = { x, y ->
-                                            overviewPillScope.launch { switcherPrefs.saveOverviewPillPosition(x, y) }
-                                        }
+                                            chatViewModel.saveFloatingSwitcherPosition(x, y)
+                                        },
+                                        onOrientationChange = { chatViewModel.setFloatingSwitcherOrientation(it) }
                                     )
+                                    // The overview pill: a second pill that only opens the page overview (Settings → Appearance)
+                                    if (overviewPillEnabled) {
+                                        val overviewPillScope = rememberCoroutineScope()
+                                        ai.antigem.ui.components.FloatingSwitcherWidget(
+                                            currentViewMode = currentViewMode,
+                                            orientation = floatingSwitcherOrientation,
+                                            items = floatingSwitcherItems,
+                                            autoCollapseTimeoutSec = 0,
+                                            savedPosXRatio = overviewPillPosX,
+                                            savedPosYRatio = overviewPillPosY,
+                                            handleIconOverride = ai.antigem.ui.components.PageOverviewPillIcon,
+                                            scale = overviewPillScale,
+                                            tapOpensOverview = true,
+                                            onOpenOverview = togglePageOverview,
+                                            positionLocked = switcherLocked,
+                                            bottomAreaTopPx = {
+                                                if (currentViewMode == AppViewMode.CHAT && switcherKeepAboveInput) chatBottomAreaTop.value else null
+                                            },
+                                            // it never opens the icon panel
+                                            onNavigateToChat = {},
+                                            onNavigateToIde = {},
+                                            onNavigateToBrowser = {},
+                                            onNavigateToTerminal = {},
+                                            onNavigateBack = switcherNavigateBack,
+                                            onPositionSaved = { x, y ->
+                                                overviewPillScope.launch { switcherPrefs.saveOverviewPillPosition(x, y) }
+                                            }
+                                        )
+                                    }
                                 }
                                 if (showSwitcherToolsInstall) {
                                     ai.antigem.ui.settings.LocalToolsInstallDialog(
