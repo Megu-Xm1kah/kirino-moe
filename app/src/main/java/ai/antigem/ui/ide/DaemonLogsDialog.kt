@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.daemon.DaemonStatus
 import ai.antigem.data.daemon.IdeDaemonManager
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
 import ai.antigem.i18n.L
 
@@ -30,6 +31,7 @@ import ai.antigem.i18n.L
 fun DaemonLogsDialog(
     onDismiss: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
     val status by IdeDaemonManager.status.collectAsState()
     val statusMessage by IdeDaemonManager.statusMessage.collectAsState()
@@ -76,9 +78,9 @@ fun DaemonLogsDialog(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = when (status) {
-                        DaemonStatus.RUNNING -> ai.antigem.theme.AppColors.success
-                        DaemonStatus.STARTING -> ai.antigem.theme.AppColors.warning
-                        else -> ai.antigem.theme.AppColors.danger
+                        DaemonStatus.RUNNING -> windowColors.success
+                        DaemonStatus.STARTING -> windowColors.warning
+                        else -> windowColors.danger
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -145,7 +147,7 @@ fun DaemonLogsDialog(
                 // Terminal Log Console
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = ai.antigem.theme.AppColors.editorBg,
+                    color = windowColors.editorBg,
                     modifier = Modifier
                         .fillMaxSize()
                         .weight(1f)
@@ -172,10 +174,10 @@ fun DaemonLogsDialog(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         color = when {
-                                            logLine.contains("🎉") || logLine.contains("✅") -> ai.antigem.theme.AppColors.success
-                                            logLine.contains("❌") -> ai.antigem.theme.AppColors.danger
-                                            logLine.contains("SSH Execution Output") -> ai.antigem.theme.AppColors.info
-                                            else -> ai.antigem.theme.AppColors.editorText
+                                            logLine.contains("🎉") || logLine.contains("✅") -> windowColors.success
+                                            logLine.contains("❌") -> windowColors.danger
+                                            logLine.contains("SSH Execution Output") -> windowColors.info
+                                            else -> windowColors.editorText
                                         }
                                     ),
                                     modifier = Modifier.padding(vertical = 2.dp)

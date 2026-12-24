@@ -29,7 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.daemon.*
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -54,6 +54,7 @@ fun GitSourceControlView(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     // bigger row buttons while TalkBack is on
     val talkBackOn = rememberTalkBackOn()
@@ -166,7 +167,7 @@ fun GitSourceControlView(
                     Box {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = ClaudeTerracotta.copy(alpha = 0.15f),
+                            color = windowColors.primary.copy(alpha = 0.15f),
                             modifier = Modifier.clickable { showBranchMenu = true }
                         ) {
                             Row(
@@ -176,7 +177,7 @@ fun GitSourceControlView(
                                 Icon(
                                     imageVector = Icons.Default.AltRoute,
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -184,14 +185,14 @@ fun GitSourceControlView(
                                     text = status?.branch ?: L.ide.gitSourceControlView.head,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    color = ClaudeTerracotta,
+                                    color = windowColors.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
                                     contentDescription = null,
-                                    tint = ClaudeTerracotta,
+                                    tint = windowColors.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -218,7 +219,7 @@ fun GitSourceControlView(
                                                 Icon(
                                                     imageVector = Icons.Default.Check,
                                                     contentDescription = null,
-                                                    tint = ClaudeTerracotta,
+                                                    tint = windowColors.primary,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
@@ -226,7 +227,7 @@ fun GitSourceControlView(
                                             Text(
                                                 text = b.name,
                                                 fontWeight = if (b.isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (b.isCurrent) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                                                color = if (b.isCurrent) windowColors.primary else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     },
@@ -279,14 +280,14 @@ fun GitSourceControlView(
                             Icon(
                                 imageVector = Icons.Default.CloudUpload,
                                 contentDescription = L.ide.gitSourceControlView.push,
-                                tint = if (unpushedCount > 0) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                tint = if (unpushedCount > 0) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                         if (unpushedCount > 0) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = ClaudeTerracotta,
+                                color = windowColors.primary,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .offset(x = 2.dp, y = (-2).dp)
@@ -434,7 +435,7 @@ fun GitSourceControlView(
                                 }
                             },
                             enabled = !isOperating,
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             if (isOperating) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
@@ -455,7 +456,7 @@ fun GitSourceControlView(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (commitMessage.isNotBlank()) ClaudeTerracotta.copy(alpha = 0.6f)
+                    if (commitMessage.isNotBlank()) windowColors.primary.copy(alpha = 0.6f)
                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -468,7 +469,7 @@ fun GitSourceControlView(
                         fontSize = 13.sp,
                         lineHeight = 18.sp
                     ),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(ClaudeTerracotta),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(windowColors.primary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 54.dp, max = 90.dp)
@@ -520,7 +521,7 @@ fun GitSourceControlView(
                 enabled = !isOperating && (status?.hasChanges == true || commitMessage.isNotBlank()),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ClaudeTerracotta,
+                    containerColor = windowColors.primary,
                     contentColor = Color.White
                 ),
                 modifier = Modifier
@@ -600,7 +601,7 @@ fun GitSourceControlView(
                                         onClick = { showDiscardAllDialog = true },
                                         modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Undo, contentDescription = L.ide.gitSourceControlView.discardAll, modifier = Modifier.size(13.dp), tint = ai.antigem.theme.AppColors.danger)
+                                        Icon(imageVector = Icons.Default.Undo, contentDescription = L.ide.gitSourceControlView.discardAll, modifier = Modifier.size(13.dp), tint = windowColors.danger)
                                     }
                                     IconButton(
                                         onClick = {
@@ -612,7 +613,7 @@ fun GitSourceControlView(
                                         },
                                         modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Add, contentDescription = L.ide.gitSourceControlView.stageAll, modifier = Modifier.size(14.dp), tint = ai.antigem.theme.AppColors.success)
+                                        Icon(imageVector = Icons.Default.Add, contentDescription = L.ide.gitSourceControlView.stageAll, modifier = Modifier.size(14.dp), tint = windowColors.success)
                                     }
                                 }
                             }
@@ -657,7 +658,7 @@ fun GitSourceControlView(
                                         onClick = { showDiscardAllUntrackedDialog = true },
                                         modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Undo, contentDescription = L.ide.gitSourceControlView.discardAllUntracked, modifier = Modifier.size(13.dp), tint = ai.antigem.theme.AppColors.danger)
+                                        Icon(imageVector = Icons.Default.Undo, contentDescription = L.ide.gitSourceControlView.discardAllUntracked, modifier = Modifier.size(13.dp), tint = windowColors.danger)
                                     }
                                     IconButton(
                                         onClick = {
@@ -669,7 +670,7 @@ fun GitSourceControlView(
                                         },
                                         modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Add, contentDescription = L.ide.gitSourceControlView.stageAllUntracked, modifier = Modifier.size(14.dp), tint = ai.antigem.theme.AppColors.success)
+                                        Icon(imageVector = Icons.Default.Add, contentDescription = L.ide.gitSourceControlView.stageAllUntracked, modifier = Modifier.size(14.dp), tint = windowColors.success)
                                     }
                                 }
                             }
@@ -710,7 +711,7 @@ fun GitSourceControlView(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = ai.antigem.theme.AppColors.success, modifier = Modifier.size(28.dp))
+                                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(28.dp))
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(L.ide.gitSourceControlView.workingTreeIsClean, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -788,7 +789,7 @@ fun GitSourceControlView(
                 showConfigDialog = false
                 configPromptReason = null
             },
-            icon = { Icon(Icons.Default.Tune, contentDescription = null, tint = ClaudeTerracotta) },
+            icon = { Icon(Icons.Default.Tune, contentDescription = null, tint = windowColors.primary) },
             title = {
                 Text(
                     text = if (configPromptReason != null) L.ide.gitSourceControlView.gitAuthorSetup else L.ide.gitSourceControlView.gitConfiguration,
@@ -806,20 +807,20 @@ fun GitSourceControlView(
                     if (configPromptReason != null) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = ai.antigem.theme.AppColors.warningContainer,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, ai.antigem.theme.AppColors.warning),
+                            color = windowColors.warningContainer,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, windowColors.warning),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Info, contentDescription = null, tint = ai.antigem.theme.AppColors.warning, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Info, contentDescription = null, tint = windowColors.warning, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = configPromptReason!!,
                                     fontSize = 12.sp,
-                                    color = ai.antigem.theme.AppColors.warning,
+                                    color = windowColors.warning,
                                     lineHeight = 16.sp
                                 )
                             }
@@ -937,7 +938,7 @@ fun GitSourceControlView(
                         Checkbox(
                             checked = configIsGlobal,
                             onCheckedChange = { configIsGlobal = it },
-                            colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                            colors = CheckboxDefaults.colors(checkedColor = windowColors.primary),
                             modifier = Modifier.mergedIntoRow()
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -980,7 +981,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(if (configPromptReason != null) L.ide.gitSourceControlView.saveContinue else L.common.save)
                 }
@@ -1000,7 +1001,7 @@ fun GitSourceControlView(
     if (executionError != null) {
         AlertDialog(
             onDismissRequest = { executionError = null },
-            icon = { Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = ai.antigem.theme.AppColors.danger) },
+            icon = { Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = windowColors.danger) },
             title = { Text(executionError!!.first, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
             text = {
                 Column {
@@ -1052,7 +1053,7 @@ fun GitSourceControlView(
                             fontSize = 13.5.sp,
                             lineHeight = 18.sp
                         ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(ClaudeTerracotta),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(windowColors.primary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1093,7 +1094,7 @@ fun GitSourceControlView(
                         showNewBranchDialog = false
                     }
                 ) {
-                    Text(L.common.create, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                    Text(L.common.create, fontWeight = FontWeight.Bold, color = windowColors.primary)
                 }
             },
             dismissButton = {
@@ -1125,7 +1126,7 @@ fun GitSourceControlView(
                             fontSize = 13.5.sp,
                             lineHeight = 18.sp
                         ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(ClaudeTerracotta),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(windowColors.primary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1163,7 +1164,7 @@ fun GitSourceControlView(
                         showStashDialog = false
                     }
                 ) {
-                    Text(L.ide.gitSourceControlView.stash, fontWeight = FontWeight.Bold, color = ClaudeTerracotta)
+                    Text(L.ide.gitSourceControlView.stash, fontWeight = FontWeight.Bold, color = windowColors.primary)
                 }
             },
             dismissButton = {
@@ -1180,7 +1181,7 @@ fun GitSourceControlView(
         val fileName = File(targetPath).name
         AlertDialog(
             onDismissRequest = { pendingDiscardFile = null },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = ai.antigem.theme.AppColors.danger) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = windowColors.danger) },
             title = { Text(L.ide.gitSourceControlView.discardChanges, fontWeight = FontWeight.Bold) },
             text = { Text(L.ide.gitSourceControlView.areYouSureYouWantTo(fileName)) },
             confirmButton = {
@@ -1196,7 +1197,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                 ) {
                     Text(L.ide.gitSourceControlView.discard)
                 }
@@ -1213,7 +1214,7 @@ fun GitSourceControlView(
     if (showDiscardAllDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardAllDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = ai.antigem.theme.AppColors.danger) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = windowColors.danger) },
             title = { Text(L.ide.gitSourceControlView.discardAllChanges, fontWeight = FontWeight.Bold) },
             text = { Text(L.ide.gitSourceControlView.areYouSureYouWantTo2) },
             confirmButton = {
@@ -1228,7 +1229,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                 ) {
                     Text(L.ide.gitSourceControlView.discardAll)
                 }
@@ -1245,7 +1246,7 @@ fun GitSourceControlView(
     if (showDiscardAllUntrackedDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardAllUntrackedDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = ai.antigem.theme.AppColors.danger) },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = windowColors.danger) },
             title = { Text(L.ide.gitSourceControlView.discardUntrackedFiles, fontWeight = FontWeight.Bold) },
             text = { Text(L.ide.gitSourceControlView.areYouSureYouWantTo3) },
             confirmButton = {
@@ -1261,7 +1262,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.danger)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.danger)
                 ) {
                     Text(L.ide.gitSourceControlView.discardUntracked)
                 }
@@ -1279,7 +1280,7 @@ fun GitSourceControlView(
     if (showUnstageAllDialog) {
         AlertDialog(
             onDismissRequest = { showUnstageAllDialog = false },
-            icon = { Icon(Icons.Default.RemoveCircleOutline, contentDescription = null, tint = ai.antigem.theme.AppColors.danger) },
+            icon = { Icon(Icons.Default.RemoveCircleOutline, contentDescription = null, tint = windowColors.danger) },
             title = { Text(L.ide.gitSourceControlView.unstageAllChanges, fontWeight = FontWeight.Bold) },
             text = { Text(L.ide.gitSourceControlView.areYouSureYouWantTo4) },
             confirmButton = {
@@ -1295,7 +1296,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.ide.gitSourceControlView.unstageAll)
                 }
@@ -1312,7 +1313,7 @@ fun GitSourceControlView(
     if (showPullDialog) {
         AlertDialog(
             onDismissRequest = { showPullDialog = false },
-            icon = { Icon(Icons.Default.CloudDownload, contentDescription = null, tint = ClaudeTerracotta) },
+            icon = { Icon(Icons.Default.CloudDownload, contentDescription = null, tint = windowColors.primary) },
             title = { Text(L.ide.gitSourceControlView.gitPull, fontWeight = FontWeight.Bold) },
             text = { Text(L.ide.gitSourceControlView.pullLatestChangesFromTheRemote) },
             confirmButton = {
@@ -1332,7 +1333,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.ide.gitSourceControlView.pull)
                 }
@@ -1350,7 +1351,7 @@ fun GitSourceControlView(
         val unpushedCount = status?.unpushedCount ?: status?.ahead ?: 0
         AlertDialog(
             onDismissRequest = { showPushDialog = false },
-            icon = { Icon(Icons.Default.CloudUpload, contentDescription = null, tint = ClaudeTerracotta) },
+            icon = { Icon(Icons.Default.CloudUpload, contentDescription = null, tint = windowColors.primary) },
             title = { Text(L.ide.gitSourceControlView.gitPush, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -1378,7 +1379,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(if (unpushedCount > 0) "Push ($unpushedCount)" else L.ide.gitSourceControlView.push)
                 }
@@ -1395,7 +1396,7 @@ fun GitSourceControlView(
     if (showCommitDialog) {
         AlertDialog(
             onDismissRequest = { showCommitDialog = false },
-            icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ClaudeTerracotta) },
+            icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = windowColors.primary) },
             title = { Text(L.ide.gitSourceControlView.confirmCommit, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -1437,7 +1438,7 @@ fun GitSourceControlView(
                             isOperating = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                 ) {
                     Text(L.ide.gitSourceControlView.commit)
                 }
@@ -1510,15 +1511,16 @@ private fun GitFileRow(
     untracked: Boolean = false,
     talkBackOn: Boolean = false
 ) {
+    val windowColors = LocalWindowColors.current
     val fileName = remember(file.path) { File(file.path).name }
     val parentDir = remember(file.path) { File(file.path).parent ?: "" }
 
     val (statusBg, statusFg) = when (file.status) {
-        "M" -> Pair(ai.antigem.theme.AppColors.warningContainer, ai.antigem.theme.AppColors.warning)
-        "A", "U" -> Pair(ai.antigem.theme.AppColors.successContainer, ai.antigem.theme.AppColors.success)
-        "D" -> Pair(ai.antigem.theme.AppColors.dangerContainer, ai.antigem.theme.AppColors.danger)
-        "R" -> Pair(ai.antigem.theme.AppColors.infoContainer, ai.antigem.theme.AppColors.info)
-        else -> Pair(ai.antigem.theme.AppColors.fill, ai.antigem.theme.AppColors.textSecondary)
+        "M" -> Pair(windowColors.warningContainer, windowColors.warning)
+        "A", "U" -> Pair(windowColors.successContainer, windowColors.success)
+        "D" -> Pair(windowColors.dangerContainer, windowColors.danger)
+        "R" -> Pair(windowColors.infoContainer, windowColors.info)
+        else -> Pair(windowColors.fill, windowColors.textSecondary)
     }
 
     Row(
@@ -1575,7 +1577,7 @@ private fun GitFileRow(
                 Icon(
                     imageVector = Icons.Default.Undo,
                     contentDescription = L.ide.gitSourceControlView.discard,
-                    tint = ai.antigem.theme.AppColors.danger,
+                    tint = windowColors.danger,
                     modifier = Modifier.size(13.dp)
                 )
             }
@@ -1604,6 +1606,7 @@ private fun CommitLogRow(
     onToggle: () -> Unit = {},
     onOpenFileDiff: (filePath: String) -> Unit = {}
 ) {
+    val windowColors = LocalWindowColors.current
     Card(
         shape = RoundedCornerShape(6.dp),
         colors = CardDefaults.cardColors(
@@ -1629,7 +1632,7 @@ private fun CommitLogRow(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ClaudeTerracotta,
+                        color = windowColors.primary,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                 }
@@ -1637,8 +1640,8 @@ private fun CommitLogRow(
                     Spacer(modifier = Modifier.width(4.dp))
                     Surface(
                         shape = RoundedCornerShape(4.dp),
-                        color = ai.antigem.theme.AppColors.warningContainer,
-                        border = androidx.compose.foundation.BorderStroke(0.5.dp, ai.antigem.theme.AppColors.warning)
+                        color = windowColors.warningContainer,
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, windowColors.warning)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1647,7 +1650,7 @@ private fun CommitLogRow(
                             Icon(
                                 imageVector = Icons.Default.CloudOff,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.warning,
+                                tint = windowColors.warning,
                                 modifier = Modifier.size(9.dp)
                             )
                             Spacer(modifier = Modifier.width(2.dp))
@@ -1655,7 +1658,7 @@ private fun CommitLogRow(
                                 text = L.ide.gitSourceControlView.notPushed,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ai.antigem.theme.AppColors.warning
+                                color = windowColors.warning
                             )
                         }
                     }
@@ -1701,7 +1704,7 @@ private fun CommitLogRow(
 
                 if (isLoadingDetails) {
                     Box(modifier = Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ClaudeTerracotta, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = windowColors.primary, strokeWidth = 2.dp)
                     }
                 } else if (details != null) {
                     if (details.body.isNotBlank()) {
@@ -1724,10 +1727,10 @@ private fun CommitLogRow(
 
                         details.changedFiles.forEach { fileChange ->
                             val (badgeBg, badgeFg) = when (fileChange.status) {
-                                "M" -> Pair(ai.antigem.theme.AppColors.warningContainer, ai.antigem.theme.AppColors.warning)
-                                "A" -> Pair(ai.antigem.theme.AppColors.successContainer, ai.antigem.theme.AppColors.success)
-                                "D" -> Pair(ai.antigem.theme.AppColors.dangerContainer, ai.antigem.theme.AppColors.danger)
-                                else -> Pair(ai.antigem.theme.AppColors.fill, ai.antigem.theme.AppColors.textSecondary)
+                                "M" -> Pair(windowColors.warningContainer, windowColors.warning)
+                                "A" -> Pair(windowColors.successContainer, windowColors.success)
+                                "D" -> Pair(windowColors.dangerContainer, windowColors.danger)
+                                else -> Pair(windowColors.fill, windowColors.textSecondary)
                             }
 
                             Row(

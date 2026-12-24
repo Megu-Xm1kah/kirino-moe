@@ -49,7 +49,7 @@ import ai.antigem.data.daemon.IdeApiClient
 import ai.antigem.data.daemon.OpenTab
 import ai.antigem.data.daemon.ProjectItem
 import ai.antigem.data.daemon.IdeDaemonManager
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.components.LocalTerminalContent
 import ai.antigem.data.local.LocalPtySession
 import androidx.compose.ui.zIndex
@@ -78,7 +78,6 @@ import kotlinx.coroutines.delay
 
 import ai.antigem.data.daemon.TabDiskUpdateResult
 import androidx.compose.ui.draw.clip
-import ai.antigem.theme.GeminiBlue
 import ai.antigem.data.ide.RunConfigManager
 import ai.antigem.data.ide.RunConfiguration
 import ai.antigem.data.local.LocalTerminalManager
@@ -106,6 +105,7 @@ fun IdeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     val coroutineScope = rememberCoroutineScope()
 
     val conversations by (viewModel?.conversations ?: MutableStateFlow(emptyList())).collectAsState()
@@ -520,7 +520,7 @@ fun IdeScreen(
                                 Icon(
                                     imageVector = if (showMarkdownPreview) Icons.Default.Code else Icons.Default.Visibility,
                                     contentDescription = if (showMarkdownPreview) L.ide.screen.editMarkdownSource else L.ide.screen.previewMarkdown,
-                                    tint = if (showMarkdownPreview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                    tint = if (showMarkdownPreview) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -538,7 +538,7 @@ fun IdeScreen(
                                 Icon(
                                     imageVector = if (showHtmlPreview) Icons.Default.Code else Icons.Default.Visibility,
                                     contentDescription = if (showHtmlPreview) L.ide.screen.editHtmlSource else L.ide.screen.previewHtml,
-                                    tint = if (showHtmlPreview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                    tint = if (showHtmlPreview) windowColors.primary else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -733,7 +733,7 @@ fun IdeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isCustomMode) GeminiBlue.copy(alpha = 0.18f) else ai.antigem.theme.AppColors.success.copy(alpha = 0.14f))
+                                    .background(if (isCustomMode) windowColors.info.copy(alpha = 0.18f) else windowColors.success.copy(alpha = 0.14f))
                             ) {
                                 IconButton(
                                     onClick = {
@@ -769,7 +769,7 @@ fun IdeScreen(
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = if (isCustomMode) L.ide.screen.runProfileSelectedprofilename(selectedProfileName) else L.ide.screen.runActiveFile,
-                                            tint = if (isCustomMode) GeminiBlue else ai.antigem.theme.AppColors.success,
+                                            tint = if (isCustomMode) windowColors.info else windowColors.success,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         if (isCustomMode) {
@@ -778,7 +778,7 @@ fun IdeScreen(
                                                     .align(Alignment.TopEnd)
                                                     .size(6.dp)
                                                     .clip(CircleShape)
-                                                    .background(GeminiBlue)
+                                                    .background(windowColors.info)
                                             )
                                         }
                                     }
@@ -799,7 +799,7 @@ fun IdeScreen(
                                     Icon(
                                         imageVector = Icons.Default.ArrowDropDown,
                                         contentDescription = L.ide.screen.runConfigurations,
-                                        tint = if (isCustomMode) GeminiBlue else ai.antigem.theme.AppColors.success,
+                                        tint = if (isCustomMode) windowColors.info else windowColors.success,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -834,7 +834,7 @@ fun IdeScreen(
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
                                             contentDescription = null,
-                                            tint = if (isAutoMode) ai.antigem.theme.AppColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = if (isAutoMode) windowColors.success else MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     },
@@ -843,7 +843,7 @@ fun IdeScreen(
                                             Icon(
                                                 Icons.Default.Check,
                                                 contentDescription = L.common.selected,
-                                                tint = ai.antigem.theme.AppColors.success,
+                                                tint = windowColors.success,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -910,7 +910,7 @@ fun IdeScreen(
                                                 Icon(
                                                     imageVector = Icons.Default.Tune,
                                                     contentDescription = null,
-                                                    tint = if (isSelected) GeminiBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    tint = if (isSelected) windowColors.info else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             },
@@ -919,7 +919,7 @@ fun IdeScreen(
                                                     Icon(
                                                         Icons.Default.Check,
                                                         contentDescription = L.common.selected,
-                                                        tint = GeminiBlue,
+                                                        tint = windowColors.info,
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                 }
@@ -1051,7 +1051,7 @@ fun IdeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ai.antigem.theme.AppColors.editorBg)
+                    .background(windowColors.editorBg)
             ) {
                 // Where the open file is (tap to copy its full path; "Open folder" when it is outside the project)
                 if (activeTab != null) {
@@ -1069,14 +1069,14 @@ fun IdeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(if (talkBackOn) 48.dp else 38.dp) // 48dp tabs while TalkBack is on
-                            .background(ai.antigem.theme.AppColors.editorPanel)
+                            .background(windowColors.editorPanel)
                     ) {
                         items(openTabs) { tab ->
                             val isSelected = tab.path == activeTabPath
                             Row(
                                 modifier = Modifier
                                     .height(if (talkBackOn) 48.dp else 38.dp)
-                                    .background(if (isSelected) ai.antigem.theme.AppColors.editorBg else ai.antigem.theme.AppColors.editorLine)
+                                    .background(if (isSelected) windowColors.editorBg else windowColors.editorLine)
                                     .clickable { IdeDaemonManager.setActiveTabPath(tab.path) }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1085,7 +1085,7 @@ fun IdeScreen(
                                     Icon(
                                         imageVector = Icons.Default.Difference,
                                         contentDescription = null,
-                                        tint = ClaudeTerracotta,
+                                        tint = windowColors.primary,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -1102,7 +1102,7 @@ fun IdeScreen(
                                     Icon(
                                         imageVector = Icons.Default.Lock,
                                         contentDescription = L.ide.screen.readOnly,
-                                        tint = ai.antigem.theme.AppColors.warning.copy(alpha = 0.85f),
+                                        tint = windowColors.warning.copy(alpha = 0.85f),
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Spacer(modifier = Modifier.width(5.dp))
@@ -1110,7 +1110,7 @@ fun IdeScreen(
                                 Text(
                                     text = if (tab.isModified) "${tab.name} *" else tab.name,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isSelected) (if (tab.isDiff) ClaudeTerracotta else if (tab.isReadOnly) ai.antigem.theme.AppColors.warning else Color.White) else (if (tab.isReadOnly) ai.antigem.theme.AppColors.editorMuted else Color.LightGray),
+                                    color = if (isSelected) (if (tab.isDiff) windowColors.primary else if (tab.isReadOnly) windowColors.warning else Color.White) else (if (tab.isReadOnly) windowColors.editorMuted else Color.LightGray),
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1160,7 +1160,7 @@ fun IdeScreen(
                         } catch (_: Exception) {}
                     }
                     Surface(
-                        color = ai.antigem.theme.AppColors.editorPanel,
+                        color = windowColors.editorPanel,
                         shadowElevation = 4.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1176,7 +1176,7 @@ fun IdeScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(34.dp)
-                                    .background(ai.antigem.theme.AppColors.editorLine, shape = RoundedCornerShape(4.dp))
+                                    .background(windowColors.editorLine, shape = RoundedCornerShape(4.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -1210,7 +1210,7 @@ fun IdeScreen(
                                             fontFamily = FontFamily.Monospace
                                         ),
                                         singleLine = true,
-                                        cursorBrush = SolidColor(ai.antigem.theme.AppColors.info),
+                                        cursorBrush = SolidColor(windowColors.info),
                                         modifier = Modifier
                                             .weight(1f)
                                             .focusRequester(findFocusRequester),
@@ -1218,7 +1218,7 @@ fun IdeScreen(
                                             if (findQuery.isEmpty()) {
                                                 Text(
                                                     text = L.ide.screen.findInFile2,
-                                                    color = ai.antigem.theme.AppColors.editorMuted,
+                                                    color = windowColors.editorMuted,
                                                     fontSize = 13.sp,
                                                     fontFamily = FontFamily.Monospace
                                                 )
@@ -1256,7 +1256,7 @@ fun IdeScreen(
                                 }
                                 Text(
                                     text = matchText,
-                                    color = if (searchMatchCount > 0) Color.LightGray else ai.antigem.theme.AppColors.danger,
+                                    color = if (searchMatchCount > 0) Color.LightGray else windowColors.danger,
                                     fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     modifier = Modifier.padding(horizontal = 4.dp)
@@ -1302,7 +1302,7 @@ fun IdeScreen(
                             ) {
                                 Text(
                                     text = L.ide.screen.aa,
-                                    color = if (isCaseSensitive) ai.antigem.theme.AppColors.info else Color.Gray,
+                                    color = if (isCaseSensitive) windowColors.info else Color.Gray,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -1334,7 +1334,7 @@ fun IdeScreen(
                 // Auto-Reload Info Banner
                 if (autoUpdateNotification != null) {
                     Surface(
-                        color = ai.antigem.theme.AppColors.editorInfoBg,
+                        color = windowColors.editorInfoBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1346,14 +1346,14 @@ fun IdeScreen(
                             Icon(
                                 imageVector = Icons.Default.Sync,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.info,
+                                tint = windowColors.info,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = autoUpdateNotification!!,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ai.antigem.theme.AppColors.editorInfoText,
+                                color = windowColors.editorInfoText,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1363,7 +1363,7 @@ fun IdeScreen(
                 // Read-Only Warning Banner
                 if (activeTab != null && activeTab.isReadOnly && !activeTab.isDiff) {
                     Surface(
-                        color = ai.antigem.theme.AppColors.editorBorder,
+                        color = windowColors.editorBorder,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1375,7 +1375,7 @@ fun IdeScreen(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.warning,
+                                tint = windowColors.warning,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1383,7 +1383,7 @@ fun IdeScreen(
                                 text = L.ide.screen.historicalRevisionReadOnly,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 11.5.sp,
-                                color = ai.antigem.theme.AppColors.editorText,
+                                color = windowColors.editorText,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -1393,7 +1393,7 @@ fun IdeScreen(
                 // Disk Conflict Warning Banner
                 if (activeTab != null && activeTab.diskConflict) {
                     Surface(
-                        color = ai.antigem.theme.AppColors.editorLine,
+                        color = windowColors.editorLine,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1405,21 +1405,21 @@ fun IdeScreen(
                             Icon(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
-                                tint = ai.antigem.theme.AppColors.warning,
+                                tint = windowColors.warning,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = L.ide.screen.fileModifiedOnDiskExternally,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = ai.antigem.theme.AppColors.warning,
+                                color = windowColors.warning,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(
                                 onClick = { conflictDialogTab = activeTab },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
-                                Text(L.ide.screen.resolve, color = ai.antigem.theme.AppColors.warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(L.ide.screen.resolve, color = windowColors.warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1527,8 +1527,8 @@ fun IdeScreen(
                                 .weight(1f)
                         )
                     } else {
-                        // the editor follows the app theme's IDE colors (re-applied when the theme changes)
-                        val editorThemeColors = ai.antigem.ui.ide.EditorThemeColors.fromAppTheme()
+                        // the editor follows this window's IDE colors (re-applied when the theme changes)
+                        val editorThemeColors = ai.antigem.ui.ide.EditorThemeColors.fromAppTheme(windowColors)
                         key(activeTab.path) {
                             AndroidView<CodeEditorView>(
                                 factory = { ctx ->
@@ -1661,7 +1661,7 @@ fun IdeScreen(
                             Button(
                                 onClick = { goToLine() },
                                 enabled = canGo,
-                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                                colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                             ) {
                                 Text(L.ide.screen.go)
                             }
@@ -1680,7 +1680,7 @@ fun IdeScreen(
                 val closingTarget = tabToClose!!
                 AlertDialog(
                     onDismissRequest = { tabToClose = null },
-                    icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = ClaudeTerracotta) },
+                    icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = windowColors.primary) },
                     title = { Text(L.ide.screen.unsavedChanges, fontWeight = FontWeight.Bold) },
                     text = { Text(L.ide.screen.doYouWantToSaveThe(closingTarget.name)) },
                     confirmButton = {
@@ -1705,7 +1705,7 @@ fun IdeScreen(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.ide.screen.saveClose)
                         }
@@ -1718,7 +1718,7 @@ fun IdeScreen(
                                 IdeDaemonManager.closeTab(target.path)
                             }
                         ) {
-                            Text(L.ide.screen.dontSave, color = ai.antigem.theme.AppColors.danger)
+                            Text(L.ide.screen.dontSave, color = windowColors.danger)
                         }
                     }
                 )
@@ -1729,7 +1729,7 @@ fun IdeScreen(
                 val conflictingTarget = conflictDialogTab!!
                 AlertDialog(
                     onDismissRequest = { conflictDialogTab = null },
-                    icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = ai.antigem.theme.AppColors.warning) },
+                    icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = windowColors.warning) },
                     title = { Text(L.ide.screen.fileConflictDetected, fontWeight = FontWeight.Bold) },
                     text = {
                         Column {
@@ -1761,7 +1761,7 @@ fun IdeScreen(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.ide.screen.overwriteDiskKeepMine)
                         }
@@ -1775,7 +1775,7 @@ fun IdeScreen(
                                 Toast.makeText(context, L.ide.screen.revertedToDiskVersion, Toast.LENGTH_SHORT).show()
                             }
                         ) {
-                            Text(L.ide.screen.revertToDisk, color = ai.antigem.theme.AppColors.danger)
+                            Text(L.ide.screen.revertToDisk, color = windowColors.danger)
                         }
                     }
                 )
@@ -1787,7 +1787,7 @@ fun IdeScreen(
                 val folderName = File(folder).name.ifBlank { folder }
                 AlertDialog(
                     onDismissRequest = { folderToOpen = null },
-                    icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = ClaudeTerracotta) },
+                    icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = windowColors.primary) },
                     title = { Text(L.ide.screen.openNameAsTheProject(folderName), fontWeight = FontWeight.Bold) },
                     text = {
                         Column {
@@ -1814,7 +1814,7 @@ fun IdeScreen(
                                 // its files, right away
                                 coroutineScope.launch { drawerState.open() }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary)
                         ) {
                             Text(L.common.open)
                         }
@@ -1920,7 +1920,7 @@ fun IdeScreen(
                         Icon(
                             imageVector = Icons.Default.WarningAmber,
                             contentDescription = null,
-                            tint = ai.antigem.theme.AppColors.warning,
+                            tint = windowColors.warning,
                             modifier = Modifier.size(32.dp)
                         )
                     },
@@ -1947,7 +1947,7 @@ fun IdeScreen(
                                 binaryWarningDialog = null
                                 openInIde(tabInfo.path, tabInfo.name, tabInfo.size, force = true)
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.warning)
+                            colors = ButtonDefaults.buttonColors(containerColor = windowColors.warning)
                         ) {
                             Text(L.ide.screen.openAnyway, color = Color.Black, fontWeight = FontWeight.Bold)
                         }
@@ -1967,7 +1967,7 @@ fun IdeScreen(
                         Icon(
                             imageVector = Icons.Default.WarningAmber,
                             contentDescription = null,
-                            tint = ai.antigem.theme.AppColors.warning,
+                            tint = windowColors.warning,
                             modifier = Modifier.size(32.dp)
                         )
                     },
@@ -2022,15 +2022,15 @@ fun IdeScreen(
                             .fillMaxWidth()
                             .height(panelHeightDp),
                         shape = if (isRunnerMaximized) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-                        color = ai.antigem.theme.AppColors.editorBg,
-                        border = if (isRunnerMaximized) null else BorderStroke(1.dp, ai.antigem.theme.AppColors.editorText.copy(alpha = 0.2f)),
+                        color = windowColors.editorBg,
+                        border = if (isRunnerMaximized) null else BorderStroke(1.dp, windowColors.editorText.copy(alpha = 0.2f)),
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp
                     ) {
                         LocalTerminalContent(
                             customSession = session,
                             showFloatingPill = false,
-                            backgroundColor = ai.antigem.theme.AppColors.terminalBg,
+                            backgroundColor = windowColors.terminalBg,
                             isMaximized = isRunnerMaximized,
                             // TalkBack: out of reach while the sidebar is drawn over it
                             coveredForA11y = sidebarOpen,
@@ -2079,6 +2079,7 @@ private fun AddRunProfileDialog(
     onDismiss: () -> Unit,
     onSaveProfile: (RunConfiguration) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val defaultRunner = activeFilePath?.let { RunConfigManager.getDefaultRunnerForFile(it, projectPath) }
 
     var profileName by remember { mutableStateOf(defaultRunner?.name ?: L.ide.screen.customRun) }
@@ -2102,7 +2103,7 @@ private fun AddRunProfileDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
-            Icon(Icons.Default.Tune, contentDescription = null, tint = ai.antigem.theme.AppColors.success, modifier = Modifier.size(28.dp))
+            Icon(Icons.Default.Tune, contentDescription = null, tint = windowColors.success, modifier = Modifier.size(28.dp))
         },
         title = {
             Text(L.ide.screen.addRunConfiguration2, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -2199,7 +2200,7 @@ private fun AddRunProfileDialog(
                     )
                     onSaveProfile(config)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.success)
+                colors = ButtonDefaults.buttonColors(containerColor = windowColors.success)
             ) {
                 Text(L.ide.screen.saveProfile, fontWeight = FontWeight.Bold)
             }

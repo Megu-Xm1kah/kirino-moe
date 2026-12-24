@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import ai.antigem.data.preferences.AuthPreferences
+import ai.antigem.theme.LocalWindowColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +69,7 @@ fun ImageAssetViewer(
     onToggleXmlSource: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -134,8 +136,8 @@ fun ImageAssetViewer(
             .background(
                 when (bgMode) {
                     1 -> Color.White
-                    2 -> ai.antigem.theme.AppColors.editorBg
-                    else -> ai.antigem.theme.AppColors.editorBg
+                    2 -> windowColors.editorBg
+                    else -> windowColors.editorBg
                 }
             )
     ) {
@@ -211,7 +213,7 @@ fun ImageAssetViewer(
                 .padding(12.dp)
                 .fillMaxWidth(0.92f),
             shape = RoundedCornerShape(10.dp),
-            color = ai.antigem.theme.AppColors.editorPanel.copy(alpha = 0.93f),
+            color = windowColors.editorPanel.copy(alpha = 0.93f),
             tonalElevation = 6.dp
         ) {
             Row(
@@ -326,12 +328,13 @@ fun ImageAssetViewer(
 
 @Composable
 private fun CheckerboardCanvas(modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     Canvas(modifier = modifier) {
         val squareSize = 16.dp.toPx()
         val cols = (size.width / squareSize).toInt() + 1
         val rows = (size.height / squareSize).toInt() + 1
-        val dark = ai.antigem.theme.AppColors.editorPanel
-        val light = ai.antigem.theme.AppColors.editorLine
+        val dark = windowColors.editorPanel
+        val light = windowColors.editorLine
 
         for (c in 0 until cols) {
             for (r in 0 until rows) {

@@ -11,38 +11,44 @@ import androidx.compose.ui.text.input.VisualTransformation
 import ai.antigem.data.nativecore.NativeHighlight
 import java.util.regex.Pattern
 
-/** The IDE's syntax colors: the app theme's syntax tokens, so the editor follows the theme. */
-object CodeSyntaxColors {
-    private val c get() = ai.antigem.theme.AppColors
-    val Keyword: Color get() = c.syntaxKeyword
-    val ControlKeyword: Color get() = c.syntaxControl
-    val Type: Color get() = c.syntaxType
-    val Function: Color get() = c.syntaxFunction
-    val String: Color get() = c.syntaxString
-    val Number: Color get() = c.syntaxNumber
-    val Comment: Color get() = c.syntaxComment
-    val Tag: Color get() = c.syntaxTag
-    val Attribute: Color get() = c.syntaxAttribute
-    val Property: Color get() = c.syntaxAttribute
-    val NumberLiteral: Color get() = c.syntaxNumber
-    val Default: Color get() = c.editorText
+/** The IDE's syntax colors for one window color snapshot. */
+class CodeSyntaxColors(colors: ai.antigem.theme.ThemeColors) {
+    val Keyword: Color = colors.syntaxKeyword
+    val ControlKeyword: Color = colors.syntaxControl
+    val Type: Color = colors.syntaxType
+    val Function: Color = colors.syntaxFunction
+    val String: Color = colors.syntaxString
+    val Number: Color = colors.syntaxNumber
+    val Comment: Color = colors.syntaxComment
+    val Tag: Color = colors.syntaxTag
+    val Attribute: Color = colors.syntaxAttribute
+    val Property: Color = colors.syntaxAttribute
+    val NumberLiteral: Color = colors.syntaxNumber
+    val Default: Color = colors.editorText
 }
 
-class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTransformation {
+class CodeSyntaxVisualTransformation(
+    private val fileName: String,
+    private val colors: CodeSyntaxColors
+) : VisualTransformation {
+
+    constructor(fileName: String, colors: ai.antigem.theme.ThemeColors) : this(fileName, CodeSyntaxColors(colors))
 
     private var lastRawText: String? = null
     private var lastTransformed: AnnotatedString? = null
+    private var lastColors: CodeSyntaxColors? = null
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         val cached = lastTransformed
-        val highlighted = if (lastRawText == raw && cached != null) {
+        val highlighted = if (lastRawText == raw && lastColors === colors && cached != null) {
             cached
         } else {
             val ext = fileName.substringAfterLast('.', "").lowercase()
             // the Rust core keeps this file's line states between edits; the Kotlin highlighter is the fallback
-            val result = highlightCodeNative(fileName, raw, ext) ?: highlightCode(raw, ext)
+            val result = highlightCodeNative(fileName, raw, ext, colors) ?: highlightCode(raw, ext, colors)
             lastRawText = raw
+            lastColors = colors
             lastTransformed = result
             result
         }
@@ -89,27 +95,27 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
         private val HTML_TAG_PATTERN = Pattern.compile("</?[a-zA-Z0-9:-]+(\\s+[^>]*)?/?>")
         private val JSON_KEY_PATTERN = Pattern.compile("\"([^\"\\\\]|\\\\.)*\"(?=\\s*:)")
 
-        fun highlightCode(code: String, ext: String): AnnotatedString {
+        fun highlightCode(code: String, ext: String, colors: CodeSyntaxColors): AnnotatedString {
             return buildAnnotatedString {
                 append(code)
 
                 // 1. Strings
-                highlightMatches(DOUBLE_QUOTE_STRING.matcher(code), SpanStyle(color = CodeSyntaxColors.String))
-                highlightMatches(SINGLE_QUOTE_STRING.matcher(code), SpanStyle(color = CodeSyntaxColors.String))
-                highlightMatches(BACKTICK_STRING.matcher(code), SpanStyle(color = CodeSyntaxColors.String))
+                highlightMatches(DOUBLE_QUOTE_STRING.matcher(code), SpanStyle(color = colors.String))
+                highlightMatches(SINGLE_QUOTE_STRING.matcher(code), SpanStyle(color = colors.String))
+                highlightMatches(BACKTICK_STRING.matcher(code), SpanStyle(color = colors.String))
 
                 // Special handling for HTML / XML / SVG
                 if (ext in listOf("html", "xml", "svg", "jsx", "tsx")) {
-                    highlightMatches(HTML_TAG_PATTERN.matcher(code), SpanStyle(color = CodeSyntaxColors.Tag))
+                    highlightMatches(HTML_TAG_PATTERN.matcher(code), SpanStyle(color = colors.Tag))
                 }
 
                 // Special handling for JSON
                 if (ext == "json") {
-                    highlightMatches(JSON_KEY_PATTERN.matcher(code), SpanStyle(color = CodeSyntaxColors.Property))
+                    highlightMatches(JSON_KEY_PATTERN.matcher(code), SpanStyle(color = colors.Property))
                 }
 
                 // 2. Numbers
-                highlightMatches(NUMBER_PATTERN.matcher(code), SpanStyle(color = CodeSyntaxColors.Number))
+                highlightMatches(NUMBER_PATTERN.matcher(code), SpanStyle(color = colors.Number))
 
                 // 3. Identifiers & Keywords
                 val wordMatcher = WORD_PATTERN.matcher(code)
@@ -120,13 +126,13 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
 
                     when {
                         CONTROL_KEYWORDS.contains(word) -> {
-                            addStyle(SpanStyle(color = CodeSyntaxColors.ControlKeyword, fontWeight = FontWeight.Bold), start, end)
+                            addStyle(SpanStyle(color = colors.ControlKeyword, fontWeight = FontWeight.Bold), start, end)
                         }
                         KEYWORDS.contains(word) -> {
-                            addStyle(SpanStyle(color = CodeSyntaxColors.Keyword, fontWeight = FontWeight.Bold), start, end)
+                            addStyle(SpanStyle(color = colors.Keyword, fontWeight = FontWeight.Bold), start, end)
                         }
                         TYPES.contains(word) -> {
-                            addStyle(SpanStyle(color = CodeSyntaxColors.Type), start, end)
+                            addStyle(SpanStyle(color = colors.Type), start, end)
                         }
                     }
                 }
@@ -138,13 +144,13 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
                     val start = funcMatcher.start(1)
                     val end = funcMatcher.end(1)
                     if (!KEYWORDS.contains(name) && !CONTROL_KEYWORDS.contains(name)) {
-                        addStyle(SpanStyle(color = CodeSyntaxColors.Function), start, end)
+                        addStyle(SpanStyle(color = colors.Function), start, end)
                     }
                 }
 
                 // 5. Comments (Applied LAST so comments override strings/keywords inside them)
-                highlightMatches(SINGLE_LINE_COMMENT.matcher(code), SpanStyle(color = CodeSyntaxColors.Comment))
-                highlightMatches(MULTI_LINE_COMMENT.matcher(code), SpanStyle(color = CodeSyntaxColors.Comment))
+                highlightMatches(SINGLE_LINE_COMMENT.matcher(code), SpanStyle(color = colors.Comment))
+                highlightMatches(MULTI_LINE_COMMENT.matcher(code), SpanStyle(color = colors.Comment))
             }
         }
 
@@ -153,22 +159,22 @@ class CodeSyntaxVisualTransformation(private val fileName: String) : VisualTrans
          * library is missing (32-bit phones, host tests) or returns an invalid payload. Spans are UTF-16 ranges,
          * exactly like Kotlin string indices.
          */
-        private fun highlightCodeNative(fileKey: String, code: String, ext: String): AnnotatedString? {
+        private fun highlightCodeNative(fileKey: String, code: String, ext: String, colors: CodeSyntaxColors): AnnotatedString? {
             val spans = NativeHighlight.spans(fileKey, code, ext) ?: return null
             return buildAnnotatedString {
                 append(code)
                 for (span in spans) {
                     if (span.start < 0 || span.end > code.length || span.start >= span.end) continue
                     val style = when (span.kind) {
-                        NativeHighlight.STRING -> SpanStyle(color = CodeSyntaxColors.String)
-                        NativeHighlight.TAG -> SpanStyle(color = CodeSyntaxColors.Tag)
-                        NativeHighlight.PROPERTY -> SpanStyle(color = CodeSyntaxColors.Property)
-                        NativeHighlight.NUMBER -> SpanStyle(color = CodeSyntaxColors.Number)
-                        NativeHighlight.CONTROL_KEYWORD -> SpanStyle(color = CodeSyntaxColors.ControlKeyword, fontWeight = FontWeight.Bold)
-                        NativeHighlight.KEYWORD -> SpanStyle(color = CodeSyntaxColors.Keyword, fontWeight = FontWeight.Bold)
-                        NativeHighlight.TYPE -> SpanStyle(color = CodeSyntaxColors.Type)
-                        NativeHighlight.FUNCTION -> SpanStyle(color = CodeSyntaxColors.Function)
-                        NativeHighlight.COMMENT -> SpanStyle(color = CodeSyntaxColors.Comment)
+                        NativeHighlight.STRING -> SpanStyle(color = colors.String)
+                        NativeHighlight.TAG -> SpanStyle(color = colors.Tag)
+                        NativeHighlight.PROPERTY -> SpanStyle(color = colors.Property)
+                        NativeHighlight.NUMBER -> SpanStyle(color = colors.Number)
+                        NativeHighlight.CONTROL_KEYWORD -> SpanStyle(color = colors.ControlKeyword, fontWeight = FontWeight.Bold)
+                        NativeHighlight.KEYWORD -> SpanStyle(color = colors.Keyword, fontWeight = FontWeight.Bold)
+                        NativeHighlight.TYPE -> SpanStyle(color = colors.Type)
+                        NativeHighlight.FUNCTION -> SpanStyle(color = colors.Function)
+                        NativeHighlight.COMMENT -> SpanStyle(color = colors.Comment)
                         else -> continue
                     }
                     addStyle(style, span.start, span.end)

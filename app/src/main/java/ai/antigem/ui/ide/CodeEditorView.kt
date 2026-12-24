@@ -342,9 +342,8 @@ data class EditorThemeColors(
             punctuation = 0xFFD4D4D4.toInt(), annotation = 0xFFDCDCAA.toInt(), tag = 0xFF569CD6.toInt(), attribute = 0xFF9CDCFE.toInt()
         )
 
-        /** The current app theme's IDE colors (reading them in Compose follows theme changes). */
-        fun fromAppTheme(): EditorThemeColors {
-            val c = ai.antigem.theme.AppColors
+        /** The IDE colors of the given window color snapshot. */
+        fun fromAppTheme(c: ai.antigem.theme.ThemeColors): EditorThemeColors {
             fun i(color: androidx.compose.ui.graphics.Color) = color.toArgb()
             return EditorThemeColors(
                 background = i(c.editorBg), panel = i(c.editorPanel), line = i(c.editorLine), border = i(c.editorBorder),
