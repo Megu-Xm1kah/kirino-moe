@@ -1,5 +1,6 @@
 package ai.antigem.companion.profile
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -498,5 +499,227 @@ class CompanionStoreTest {
         )
         assertTrue(store.forgetEpisode("gemini-chan", LocalDate.of(2026, 12, 24)))
         assertTrue(store.listEpisodeDates("gemini-chan").isEmpty())
+    }
+
+    @Test fun saveProfileSettingsNullExpectedCreatesOnly() = runBlocking {
+        val desired = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Explicit persona",
+            config = CompanionConfig(
+                harness = "opencode",
+                model = "savant",
+                pack = "pack-a",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.PREFERENCES)
+            )
+        )
+        assertTrue(store.saveProfileSettings(null, desired))
+        val loaded = store.readProfile("gemini-chan")!!
+        assertEquals(desired.persona, loaded.persona)
+        assertEquals(desired.config, loaded.config)
+
+        assertFalse(
+            store.saveProfileSettings(
+                null,
+                desired.copy(persona = "Must not overwrite")
+            )
+        )
+        assertEquals(desired.persona, store.readProfile("gemini-chan")!!.persona)
+
+        val partialDir = path(".antigem/companions/partial-profile").apply { mkdirs() }
+        File(partialDir, "persona.md").writeText("partial")
+        assertFalse(
+            store.saveProfileSettings(
+                null,
+                CompanionProfile("partial-profile", "new", CompanionConfig())
+            )
+        )
+        assertEquals("partial", File(partialDir, "persona.md").readText())
+        assertFalse(File(partialDir, "config.json").exists())
+    }
+
+    @Test fun saveProfileSettingsRejectsStaleEdits() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Initial",
+            config = CompanionConfig(harness = "opencode", model = "savant", pack = "pack-a")
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+
+        val stale = initial.copy(persona = "Stale")
+        val desired = initial.copy(persona = "Updated")
+        assertFalse(store.saveProfileSettings(stale, desired))
+        assertEquals(initial.persona, store.readProfile("gemini-chan")!!.persona)
+
+        assertTrue(store.saveProfileSettings(initial, desired))
+        assertEquals(desired.persona, store.readProfile("gemini-chan")!!.persona)
+
+        assertFalse(store.saveProfileSettings(initial, initial.copy(persona = "Too late")))
+        assertEquals(desired.persona, store.readProfile("gemini-chan")!!.persona)
+
+        val missingExpected = CompanionProfile(
+            "missing-profile",
+            "base",
+            CompanionConfig()
+        )
+        assertFalse(
+            store.saveProfileSettings(
+                missingExpected,
+                missingExpected.copy(persona = "new")
+            )
+        )
+        assertFalse(path(".antigem/companions/missing-profile").exists())
+    }
+
+    @Test fun saveProfileSettingsPreservesConfigAndDisabledCategories() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "Persona",
+            config = CompanionConfig(
+                harness = "opencode",
+                model = "savant",
+                pack = "pack-a",
+                disabledMemoryCategories = setOf(
+                    CompanionMemoryCategory.PREFERENCES,
+                    CompanionMemoryCategory.ONGOING
+                )
+            )
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "HIDDEN_PREF")
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.ONGOING, "HIDDEN_ONGOING")
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.RELATIONSHIPS, "VISIBLE_RELATIONSHIP")
+
+        val desired = initial.copy(
+            persona = "Updated persona",
+            config = initial.config.copy(harness = "codex", model = "model-x")
+        )
+        assertTrue(store.saveProfileSettings(initial, desired))
+
+        val loaded = store.readProfile("gemini-chan")!!
+        assertEquals("Updated persona", loaded.persona)
+        assertEquals("codex", loaded.config.harness)
+        assertEquals("model-x", loaded.config.model)
+        assertEquals("pack-a", loaded.config.pack)
+        assertEquals(initial.config.disabledMemoryCategories, loaded.config.disabledMemoryCategories)
+
+        val context = store.readContext("gemini-chan")!!
+        assertTrue(context.contains("VISIBLE_RELATIONSHIP"))
+        assertFalse(context.contains("HIDDEN_PREF"))
+        assertFalse(context.contains("HIDDEN_ONGOING"))
+    }
+
+    @Test fun saveProfileSettingsFailureBetweenWritesRestoresPreviousProfile() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "old persona",
+            config = CompanionConfig(
+                harness = "old-harness",
+                model = "old-model",
+                pack = "old-pack",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.PREFERENCES)
+            )
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+        val failingStore = CompanionStore(home) { target ->
+            if (target.name == COMPANION_CONFIG_FILE) {
+                throw CompanionStorageException("injected failure between writes")
+            }
+        }
+        val desired = initial.copy(
+            persona = "new persona",
+            config = initial.config.copy(
+                harness = "new-harness",
+                model = "new-model",
+                pack = "new-pack",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
+            )
+        )
+
+        val failure = expectFailure { failingStore.saveProfileSettings(initial, desired) }
+        assertTrue(failure is CompanionStorageException)
+
+        val restored = store.readProfile("gemini-chan")!!
+        assertEquals(initial.persona, restored.persona)
+        assertEquals(initial.config, restored.config)
+        assertEquals(
+            setOf(CompanionMemoryCategory.PREFERENCES),
+            restored.config.disabledMemoryCategories
+        )
+        assertFalse(path(".antigem/companions/gemini-chan/$PROFILE_TRANSACTION_DIR").exists())
+    }
+
+    @Test fun saveProfileSettingsCancellationBetweenWritesRestoresPreviousProfile() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "old persona",
+            config = CompanionConfig(harness = "old-harness", model = "old-model", pack = "old-pack")
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+        val cancellingStore = CompanionStore(home) { target ->
+            if (target.name == COMPANION_CONFIG_FILE) {
+                throw CancellationException("injected cancellation between writes")
+            }
+        }
+        val desired = initial.copy(
+            persona = "new persona",
+            config = initial.config.copy(harness = "new-harness", model = "new-model")
+        )
+
+        val failure = expectFailure { cancellingStore.saveProfileSettings(initial, desired) }
+        assertTrue(failure is CancellationException)
+
+        val restored = store.readProfile("gemini-chan")!!
+        assertEquals(initial.persona, restored.persona)
+        assertEquals(initial.config, restored.config)
+        assertFalse(path(".antigem/companions/gemini-chan/$PROFILE_TRANSACTION_DIR").exists())
+    }
+
+    @Test fun cancelledSaveProfileSettingsCreateLeavesNoProfile() = runBlocking {
+        val job = launch(Dispatchers.IO) {
+            cancel()
+            store.saveProfileSettings(
+                null,
+                CompanionProfile("other-profile", "persona", CompanionConfig())
+            )
+        }
+        job.join()
+        assertFalse(path(".antigem/companions/other-profile").exists())
+    }
+
+    @Test fun unfinishedProfileTransactionIsRecoveredOrFailsClosed() = runBlocking {
+        val initial = CompanionProfile(
+            id = "gemini-chan",
+            persona = "old persona",
+            config = CompanionConfig(
+                harness = "old-harness",
+                model = "old-model",
+                pack = "old-pack",
+                disabledMemoryCategories = setOf(CompanionMemoryCategory.PREFERENCES)
+            )
+        )
+        assertTrue(store.saveProfileSettings(null, initial))
+        val dir = path(".antigem/companions/gemini-chan")
+        val oldConfigText = File(dir, "config.json").readText()
+        val oldPersonaText = File(dir, "persona.md").readText()
+
+        File(dir, "persona.md").writeText("partially new persona")
+        File(dir, "config.json").writeText(
+            "{\"schemaVersion\":1,\"harness\":\"new\",\"model\":\"new\",\"pack\":\"new\",\"disabledMemoryCategories\":[]}\n"
+        )
+        val txn = File(dir, PROFILE_TRANSACTION_DIR).apply { mkdirs() }
+        File(txn, PROFILE_TRANSACTION_PERSONA_BACKUP).writeText(oldPersonaText)
+        File(txn, PROFILE_TRANSACTION_CONFIG_BACKUP).writeText(oldConfigText)
+        File(txn, PROFILE_TRANSACTION_JOURNAL).writeText("prepared\n")
+
+        val recovered = store.readProfile("gemini-chan")!!
+        assertEquals(initial.persona, recovered.persona)
+        assertEquals(initial.config, recovered.config)
+        assertFalse(txn.exists())
+
+        val broken = File(dir, PROFILE_TRANSACTION_DIR).apply { mkdirs() }
+        File(broken, PROFILE_TRANSACTION_JOURNAL).writeText("prepared\n")
+        val failure = expectFailure { store.readProfile("gemini-chan") }
+        assertTrue(failure is CompanionStorageException)
+        assertEquals(initial.persona, File(dir, "persona.md").readText())
     }
 }

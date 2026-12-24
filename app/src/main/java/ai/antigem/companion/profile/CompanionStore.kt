@@ -25,6 +25,7 @@ import java.time.format.DateTimeParseException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 const val MAX_PERSONA_BYTES = 64 * 1024
 const val MAX_CONFIG_BYTES = 64 * 1024
@@ -35,6 +36,14 @@ const val DEFAULT_EPISODE_PAGE_SIZE = 30
 const val MAX_EPISODE_PAGE_SIZE = 200
 const val MAX_BRAIN_FIELD_LENGTH = 256
 
+internal const val PROFILE_TRANSACTION_DIR = ".profile-txn"
+internal const val PROFILE_TRANSACTION_JOURNAL = "journal"
+internal const val PROFILE_TRANSACTION_PERSONA_BACKUP = "persona.old"
+internal const val PROFILE_TRANSACTION_CONFIG_BACKUP = "config.old"
+internal const val PROFILE_TRANSACTION_PERSONA_STAGE = "persona.new"
+internal const val PROFILE_TRANSACTION_CONFIG_STAGE = "config.new"
+
+private const val PROFILE_CREATE_STAGING_PREFIX = ".staging-"
 private const val READ_BUFFER_BYTES = 8 * 1024
 private val COMPANION_ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 private val EPISODE_DATE_REGEX = Regex("\\d{4}-\\d{2}-\\d{2}")
@@ -58,7 +67,12 @@ private val EPISODE_FILE_REGEX = Regex("(\\d{4}-\\d{2}-\\d{2})\\.md")
  * writes are replaced atomically, and all operations for one companion are serialized by one
  * per-profile lock.
  */
-class CompanionStore(home: File) {
+class CompanionStore internal constructor(
+    home: File,
+    private val beforeProfileFileReplace: ((File) -> Unit)?
+) {
+    constructor(home: File) : this(home, null)
+
     private val homeRoot: File = home.absoluteFile.normalize()
     private val companionsRoot: File = File(File(homeRoot, COMPANION_STORAGE_DIR), COMPANIONS_DIR)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
@@ -218,6 +232,40 @@ class CompanionStore(home: File) {
                 }
                 rollbackErrors.forEach { e.addSuppressed(it) }
                 throw e
+            }
+        }
+    }
+
+    /**
+     * Compare-and-save of a complete profile (`persona.md` + `config.json`) under one per-profile
+     * lock.
+     *
+     * With `expected == null` this is create-only: returns false if any profile directory exists,
+     * including a partial one. Otherwise the current complete profile must equal [expected], or the
+     * method returns false without writing. The desired persona and config are validated and staged
+     * first; the two production files are then replaced as one journaled transaction. Replacing an
+     * existing profile keeps both files consistent on failure or cancellation: the previous data is
+     * restored, or an unfinished transaction is recovered/fails closed on the next locked access.
+     */
+    suspend fun saveProfileSettings(
+        expected: CompanionProfile?,
+        desired: CompanionProfile
+    ): Boolean = withContext(Dispatchers.IO) {
+        validateCompanionId(desired.id)
+        if (expected != null && expected.id != desired.id) {
+            throw IllegalArgumentException("expected.id must match desired.id")
+        }
+        val configFile = configFile(desired.id)
+        val personaFile = personaFile(desired.id)
+        val configText = encodeConfig(configFile, desired.config)
+        validateTextSizeForWrite(personaFile, desired.persona, MAX_PERSONA_BYTES)
+        validateTextSizeForWrite(configFile, configText, MAX_CONFIG_BYTES)
+
+        withProfileLock(desired.id) { ctx ->
+            if (expected == null) {
+                createProfileAtomicallyLocked(ctx, desired, configText)
+            } else {
+                saveExistingProfileLocked(ctx, expected, desired, configText)
             }
         }
     }
@@ -560,6 +608,10 @@ class CompanionStore(home: File) {
     private fun readConfigLocked(ctx: CoroutineContext, id: String): CompanionConfig? {
         val file = configFile(id)
         val text = readTextLocked(ctx, file, MAX_CONFIG_BYTES) ?: return null
+        return decodeConfig(file, text)
+    }
+
+    private fun decodeConfig(file: File, text: String): CompanionConfig {
         val config = try {
             json.decodeFromString(CompanionConfig.serializer(), text)
         } catch (e: SerializationException) {
@@ -580,6 +632,274 @@ class CompanionStore(home: File) {
             )
         }
         return json.encodeToString(CompanionConfig.serializer(), config) + "\n"
+    }
+
+    // ---- Compare-and-save transactions ----
+
+    /** Stages a complete new profile in a sibling directory and publishes it with one rename. */
+    private fun createProfileAtomicallyLocked(
+        ctx: CoroutineContext,
+        desired: CompanionProfile,
+        configText: String
+    ): Boolean {
+        val id = desired.id
+        val dir = companionDirectory(id)
+        guardPath(dir)
+        val dirPath = dir.toPath()
+        if (Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return false
+        val parent = dir.parentFile
+            ?: throw CompanionStorageException("Companion directory has no parent: ${dir.path}")
+        guardPath(parent)
+        if (!parent.exists()) {
+            if (!parent.mkdirs() && !parent.isDirectory) {
+                throw CompanionStorageException("Unable to create directory: ${parent.path}")
+            }
+        } else if (!parent.isDirectory) {
+            throw CompanionStorageException("Expected a directory: ${parent.path}")
+        }
+        guardPath(dir)
+        val staging = File(parent, "$PROFILE_CREATE_STAGING_PREFIX$id-${UUID.randomUUID()}")
+        guardPath(staging)
+        var moved = false
+        try {
+            try {
+                Files.createDirectory(staging.toPath())
+            } catch (e: IOException) {
+                throw CompanionStorageException("Unable to create staging directory: ${staging.path}", e)
+            }
+            ctx.ensureActive()
+            writeTextLocked(
+                ctx,
+                File(staging, COMPANION_PERSONA_FILE),
+                desired.persona,
+                MAX_PERSONA_BYTES
+            )
+            ctx.ensureActive()
+            writeTextLocked(
+                ctx,
+                File(staging, COMPANION_CONFIG_FILE),
+                configText,
+                MAX_CONFIG_BYTES
+            )
+            ctx.ensureActive()
+            try {
+                try {
+                    Files.move(staging.toPath(), dirPath, StandardCopyOption.ATOMIC_MOVE)
+                } catch (e: AtomicMoveNotSupportedException) {
+                    Files.move(staging.toPath(), dirPath)
+                }
+                moved = true
+            } catch (e: FileAlreadyExistsException) {
+                // Another actor created the profile first; leave it untouched.
+            } catch (e: IOException) {
+                throw CompanionStorageException("Unable to create companion profile: ${dir.path}", e)
+            }
+            return moved
+        } catch (e: Throwable) {
+            try {
+                if (!moved) cleanupOwnedDirectory(EmptyCoroutineContext, staging)
+            } catch (cleanupError: Throwable) {
+                e.addSuppressed(cleanupError)
+            }
+            throw e
+        } finally {
+            if (!moved) {
+                try {
+                    cleanupOwnedDirectory(EmptyCoroutineContext, staging)
+                } catch (_: Throwable) {
+                    // Best effort: a no-journal staging directory is ignored by profile reads.
+                }
+            }
+        }
+    }
+
+    /** Updates an existing complete profile if and only if it still matches [expected]. */
+    private fun saveExistingProfileLocked(
+        ctx: CoroutineContext,
+        expected: CompanionProfile,
+        desired: CompanionProfile,
+        configText: String
+    ): Boolean {
+        val id = desired.id
+        val dir = companionDirectory(id)
+        guardPath(dir)
+        val dirPath = dir.toPath()
+        if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return false
+        if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+        }
+        val personaTarget = personaFile(id)
+        val configTarget = configFile(id)
+        val currentPersona = readTextLocked(ctx, personaTarget, MAX_PERSONA_BYTES) ?: return false
+        val currentConfigText = readTextLocked(ctx, configTarget, MAX_CONFIG_BYTES) ?: return false
+        val currentConfig = decodeConfig(configTarget, currentConfigText)
+        val current = CompanionProfile(id, currentPersona, currentConfig)
+        if (current != expected) return false
+        if (current == desired) return true
+
+        val txnDir = File(dir, PROFILE_TRANSACTION_DIR)
+        guardPath(txnDir)
+        val txnPath = txnDir.toPath()
+        if (Files.exists(txnPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Unfinished companion profile transaction: ${txnDir.path}")
+        }
+        try {
+            Files.createDirectory(txnPath)
+        } catch (e: IOException) {
+            throw CompanionStorageException("Unable to create transaction directory: ${txnDir.path}", e)
+        }
+        val stagePersona = File(txnDir, PROFILE_TRANSACTION_PERSONA_STAGE)
+        val stageConfig = File(txnDir, PROFILE_TRANSACTION_CONFIG_STAGE)
+        val backupPersona = File(txnDir, PROFILE_TRANSACTION_PERSONA_BACKUP)
+        val backupConfig = File(txnDir, PROFILE_TRANSACTION_CONFIG_BACKUP)
+        val journal = File(txnDir, PROFILE_TRANSACTION_JOURNAL)
+        try {
+            ctx.ensureActive()
+            writeTextLocked(ctx, stagePersona, desired.persona, MAX_PERSONA_BYTES)
+            writeTextLocked(ctx, stageConfig, configText, MAX_CONFIG_BYTES)
+            writeTextLocked(ctx, backupPersona, currentPersona, MAX_PERSONA_BYTES)
+            writeTextLocked(ctx, backupConfig, currentConfigText, MAX_CONFIG_BYTES)
+            ctx.ensureActive()
+            writeTextLocked(ctx, journal, "prepared\n", 64)
+            ctx.ensureActive()
+            replaceProfileFileLocked(ctx, stagePersona, personaTarget)
+            ctx.ensureActive()
+            replaceProfileFileLocked(ctx, stageConfig, configTarget)
+            try {
+                Files.deleteIfExists(journal.toPath())
+            } catch (e: IOException) {
+                throw CompanionStorageException(
+                    "Unable to commit companion profile transaction: ${journal.path}",
+                    e
+                )
+            }
+            try {
+                cleanupOwnedDirectory(EmptyCoroutineContext, txnDir)
+            } catch (_: Throwable) {
+                // No journal means the new profile is committed; leftover staging is cleaned on next access.
+            }
+            return true
+        } catch (e: Throwable) {
+            try {
+                recoverProfileTransactionLocked(EmptyCoroutineContext, id)
+            } catch (recoveryError: Throwable) {
+                e.addSuppressed(recoveryError)
+            }
+            throw e
+        }
+    }
+
+    private fun replaceProfileFileLocked(
+        ctx: CoroutineContext,
+        stage: File,
+        target: File
+    ) {
+        ctx.ensureActive()
+        guardPath(target)
+        if (Files.isSymbolicLink(target.toPath())) {
+            throw CompanionStorageException("Refusing symbolic link in companion storage: ${target.path}")
+        }
+        beforeProfileFileReplace?.invoke(target)
+        ctx.ensureActive()
+        try {
+            try {
+                Files.move(
+                    stage.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(
+                    stage.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: IOException) {
+            throw CompanionStorageException("Failed to replace ${target.path}", e)
+        }
+    }
+
+    /**
+     * Recovers an unfinished journaled profile update by restoring both backups, or fails closed
+     * with [CompanionStorageException] when the transaction is incomplete or unsafe. A transaction
+     * directory without a journal is only staging debris and is removed without touching the profile.
+     */
+    private fun recoverProfileTransactionLocked(ctx: CoroutineContext, id: String) {
+        ctx.ensureActive()
+        val dir = companionDirectory(id)
+        if (!Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
+        val txnDir = File(dir, PROFILE_TRANSACTION_DIR)
+        guardPath(txnDir)
+        val txnPath = txnDir.toPath()
+        if (!Files.exists(txnPath, LinkOption.NOFOLLOW_LINKS)) return
+        if (Files.isSymbolicLink(txnPath) || !Files.isDirectory(txnPath, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Invalid companion transaction path: ${txnDir.path}")
+        }
+        val journal = File(txnDir, PROFILE_TRANSACTION_JOURNAL)
+        val journalPath = journal.toPath()
+        if (Files.exists(journalPath, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSymbolicLink(journalPath) ||
+                !Files.isRegularFile(journalPath, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                throw CompanionStorageException("Invalid companion transaction journal: ${journal.path}")
+            }
+            val backupPersona = File(txnDir, PROFILE_TRANSACTION_PERSONA_BACKUP)
+            val backupConfig = File(txnDir, PROFILE_TRANSACTION_CONFIG_BACKUP)
+            val oldPersona = readTextLocked(ctx, backupPersona, MAX_PERSONA_BYTES)
+                ?: throw CompanionStorageException("Incomplete companion profile transaction: ${txnDir.path}")
+            val oldConfig = readTextLocked(ctx, backupConfig, MAX_CONFIG_BYTES)
+                ?: throw CompanionStorageException("Incomplete companion profile transaction: ${txnDir.path}")
+            writeTextLocked(ctx, personaFile(id), oldPersona, MAX_PERSONA_BYTES)
+            writeTextLocked(ctx, configFile(id), oldConfig, MAX_CONFIG_BYTES)
+            try {
+                Files.deleteIfExists(journalPath)
+            } catch (e: IOException) {
+                throw CompanionStorageException(
+                    "Unable to finish companion transaction recovery: ${txnDir.path}",
+                    e
+                )
+            }
+        }
+        cleanupOwnedDirectory(ctx, txnDir)
+    }
+
+    private fun cleanupOwnedDirectory(ctx: CoroutineContext, dir: File) {
+        val path = dir.toPath()
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        if (Files.isSymbolicLink(path) || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Invalid companion staging path: ${dir.path}")
+        }
+        val entries = dir.listFiles()
+            ?: throw CompanionStorageException("Unable to list companion staging directory: ${dir.path}")
+        for (entry in entries) {
+            ctx.ensureActive()
+            val entryPath = entry.toPath()
+            if (Files.isSymbolicLink(entryPath) ||
+                Files.isDirectory(entryPath, LinkOption.NOFOLLOW_LINKS)
+            ) {
+                throw CompanionStorageException(
+                    "Unexpected entry in companion staging directory: ${entry.path}"
+                )
+            }
+            try {
+                Files.deleteIfExists(entryPath)
+            } catch (e: IOException) {
+                throw CompanionStorageException(
+                    "Unable to delete companion staging file: ${entry.path}",
+                    e
+                )
+            }
+        }
+        try {
+            Files.deleteIfExists(path)
+        } catch (e: IOException) {
+            throw CompanionStorageException(
+                "Unable to delete companion staging directory: ${dir.path}",
+                e
+            )
+        }
     }
 
     // ---- Safe file IO ----
@@ -834,6 +1154,7 @@ class CompanionStore(home: File) {
         val lock = profileLocks.computeIfAbsent(id) { Any() }
         return synchronized(lock) {
             ctx.ensureActive()
+            recoverProfileTransactionLocked(ctx, id)
             block(ctx)
         }
     }
