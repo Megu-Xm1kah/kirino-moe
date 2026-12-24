@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.agent.fx.FxChatBackend
 import ai.antigem.data.agent.fx.FxPreferences
 import ai.antigem.data.agent.fx.FxProviderInfo
@@ -256,6 +257,7 @@ fun FxModelSheet(backend: FxChatBackend, onDismiss: () -> Unit) {
  */
 @Composable
 fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val permissionPref by fx.prefs.permissionMode.collectAsState()
     val acpMode by fx.modeId.collectAsState()
     // what the next send will really use: the saved preference, never the restored session's live mode
@@ -287,7 +289,7 @@ fun FxControlsStrip(fx: FxChatBackend, modifier: Modifier = Modifier) {
         ControlChip(
             text = permissionName(permission),
             icon = Icons.Outlined.Shield,
-            color = if (permission == FxPreferences.MODE_ASK) FxAccent else ai.antigem.theme.AppColors.warning,
+            color = if (permission == FxPreferences.MODE_ASK) FxAccent else windowColors.warning,
             highlighted = permission != FxPreferences.MODE_ASK,
             onClick = if (busy) null else ({ permissionSheet = true })
         )
