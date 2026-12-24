@@ -1,9 +1,9 @@
 package ai.antigem.ui.onboarding
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import ai.antigem.i18n.LanguageManager
 import ai.antigem.i18n.LanguageRepo
-import ai.antigem.theme.AppColors
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
 import androidx.activity.compose.BackHandler
@@ -142,6 +142,7 @@ internal fun LanguagePickerSheet(visible: Boolean, onDismiss: () -> Unit) {
 
 @Composable
 private fun LanguagePickerContent(onDone: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     // the language (or pack) being switched to / downloaded now
     var busy by remember { mutableStateOf<String?>(null) }
@@ -240,12 +241,12 @@ private fun LanguagePickerContent(onDone: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(L.onboarding.languagePicker.loadingList, fontSize = 13.5.sp, color = AppColors.textSecondary)
+                        Text(L.onboarding.languagePicker.loadingList, fontSize = 13.5.sp, color = windowColors.textSecondary)
                     }
                 }
                 packs.isEmpty() && LanguageRepo.error != null && LanguageRepo.packs.isEmpty() -> item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
-                        Text(ai.antigem.ui.settings.repoErrorText(LanguageRepo.error), fontSize = 13.sp, lineHeight = 18.sp, color = AppColors.textSecondary)
+                        Text(ai.antigem.ui.settings.repoErrorText(LanguageRepo.error), fontSize = 13.sp, lineHeight = 18.sp, color = windowColors.textSecondary)
                         TextButton(onClick = { scope.launch { LanguageRepo.refresh() } }) { Text(L.common.retry) }
                     }
                 }
@@ -253,7 +254,7 @@ private fun LanguagePickerContent(onDone: () -> Unit) {
                     Text(
                         if (q.isNotEmpty()) L.onboarding.languagePicker.noMatches else L.onboarding.languagePicker.allOnPhone,
                         fontSize = 13.sp,
-                        color = AppColors.textSecondary,
+                        color = windowColors.textSecondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
                     )
                 }
@@ -277,12 +278,13 @@ private fun LanguagePickerContent(onDone: () -> Unit) {
 
 @Composable
 private fun LanguageRow(title: String, subtitle: String, selected: Boolean, busy: Boolean, download: Boolean, onClick: () -> Unit) {
+    val windowColors = LocalWindowColors.current
     val accent = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) accent.copy(alpha = 0.08f) else AppColors.card,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent else AppColors.border.copy(alpha = 0.5f)),
+        color = if (selected) accent.copy(alpha = 0.08f) else windowColors.card,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent else windowColors.border.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth().semantics {
             role = Role.RadioButton
             stateDescription = if (selected) L.common.inUse else ""
@@ -290,8 +292,8 @@ private fun LanguageRow(title: String, subtitle: String, selected: Boolean, busy
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AppColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, fontSize = 12.sp, color = AppColors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = windowColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = 12.sp, color = windowColors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(10.dp))
             Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {

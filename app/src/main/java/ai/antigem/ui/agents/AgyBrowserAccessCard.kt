@@ -1,10 +1,10 @@
 package ai.antigem.ui.agents
 
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.data.agent.agy.AgyWebAccess
 import ai.antigem.i18n.L
 import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
-import ai.antigem.theme.GeminiBlue
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import androidx.compose.foundation.layout.Column
@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun AgyBrowserAccessCard(modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val enabled by AgyWebAccess.enabled.collectAsState()
     var busy by remember { mutableStateOf(false) }
@@ -74,7 +75,7 @@ fun AgyBrowserAccessCard(modifier: Modifier = Modifier) {
                     keywords = "web page chip proxy"
                 ).toggleRowSemantics(on, { set(it) })
             ) {
-                Icon(Icons.Outlined.Language, null, tint = GeminiBlue, modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Language, null, tint = windowColors.info, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(L.agents.agyBrowserAccessCard.browserAccess, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 if (busy) {
