@@ -69,9 +69,8 @@ import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.label
 import ai.antigem.ui.components.rememberTalkBackOn
 import ai.antigem.i18n.L
-
-private val AllowGreen: androidx.compose.ui.graphics.Color get() = ai.antigem.theme.AppColors.success
-private val DenyRed: androidx.compose.ui.graphics.Color get() = ai.antigem.theme.AppColors.danger
+import ai.antigem.theme.LocalWindowColors
+import ai.antigem.theme.ThemeColors
 
 class ApprovalChoice(val label: String, val description: String? = null, val onClick: () -> Unit)
 
@@ -133,6 +132,7 @@ fun AgentApprovalPanel(
 @Composable
 private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit)?, onDenyAll: (() -> Unit)?) {
     val accent = item.agent.accent()
+    val windowColors = LocalWindowColors.current
     val talkBackOn = rememberTalkBackOn()
     var denying by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
@@ -182,7 +182,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                             })
                         }
                         onDenyAll?.let {
-                            DropdownMenuItem(text = { Text(L.agents.agentApproval.denyAllCount(count), color = DenyRed) }, onClick = {
+                            DropdownMenuItem(text = { Text(L.agents.agentApproval.denyAllCount(count), color = windowColors.danger) }, onClick = {
                                 overflow = false
                                 it()
                             })
@@ -215,7 +215,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        previewText(item.preview),
+                        previewText(item.preview, windowColors),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
@@ -257,7 +257,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = { item.onDeny(feedback.trim().ifBlank { null }) },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (item.secondary.isEmpty()) DenyRed else accent),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (item.secondary.isEmpty()) windowColors.danger else accent),
                         shape = RoundedCornerShape(12.dp)
                     ) { Text(item.denyLabel, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                 }
@@ -270,7 +270,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                     onClick = item.primary.onClick,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AllowGreen)
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.success)
                 ) {
                     // fixed icons and colours: a language can't change what a button looks like (only English labels here)
                     Icon(Icons.Outlined.Check, null, modifier = Modifier.size(16.dp))
@@ -295,9 +295,9 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { denying = true }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                    Icon(Icons.Outlined.Close, null, tint = DenyRed, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Close, null, tint = windowColors.danger, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(item.denyLabel, color = DenyRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(item.denyLabel, color = windowColors.danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.weight(1f))
                 if (item.always.isNotEmpty()) {
@@ -334,7 +334,7 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
                 Button(
                     onClick = item.primary.onClick,
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AllowGreen),
+                    colors = ButtonDefaults.buttonColors(containerColor = windowColors.success),
                     contentPadding = PaddingValues(horizontal = 18.dp)
                 ) {
                     Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -346,14 +346,14 @@ private fun ApprovalBody(item: ApprovalItem, count: Int, onAllowAll: (() -> Unit
     }
 }
 
-private fun previewText(raw: String): AnnotatedString = buildAnnotatedString {
+private fun previewText(raw: String, colors: ThemeColors): AnnotatedString = buildAnnotatedString {
     raw.lines().forEachIndexed { i, line ->
         if (i > 0) append('\n')
         when {
-            line.startsWith("+ ") -> withStyle(SpanStyle(color = AllowGreen)) { append(line) }
-            line.startsWith("- ") -> withStyle(SpanStyle(color = DenyRed)) { append(line) }
+            line.startsWith("+ ") -> withStyle(SpanStyle(color = colors.success)) { append(line) }
+            line.startsWith("- ") -> withStyle(SpanStyle(color = colors.danger)) { append(line) }
             line.startsWith("$ ") -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(line) }
-            line.startsWith("# ") -> withStyle(SpanStyle(color = ai.antigem.theme.AppColors.textSecondary)) { append(line) }
+            line.startsWith("# ") -> withStyle(SpanStyle(color = colors.textSecondary)) { append(line) }
             else -> append(line)
         }
     }

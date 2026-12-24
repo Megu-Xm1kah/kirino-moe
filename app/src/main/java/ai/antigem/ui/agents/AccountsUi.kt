@@ -69,6 +69,7 @@ import ai.antigem.ui.drawer.parseProfileAvatarModel
 import ai.antigem.i18n.L
 import ai.antigem.ui.components.LocalTalkBackOn
 import ai.antigem.ui.components.a11yMinTouchTarget
+import ai.antigem.theme.LocalWindowColors
 
 /**
  * "Sign out of [agentName]?" with Sign out / Cancel, shown before every agent sign-out (a sign-out button can appear right
@@ -580,8 +581,9 @@ private fun SectionButton(
     primary: Color? = null,
     onClick: () -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     val color = when {
-        danger -> ai.antigem.theme.AppColors.danger
+        danger -> windowColors.danger
         primary != null -> primary
         else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
     }

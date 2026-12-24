@@ -54,9 +54,7 @@ import ai.antigem.ui.settings.SettingsSection
 import ai.antigem.ui.settings.search.searchableSetting
 import ai.antigem.domain.model.AgentKind
 import ai.antigem.ui.components.label
-
-private val Ok: androidx.compose.ui.graphics.Color get() = ai.antigem.theme.AppColors.success
-private val Warn: androidx.compose.ui.graphics.Color get() = ai.antigem.theme.AppColors.warning
+import ai.antigem.theme.LocalWindowColors
 
 /** Asks to update the IDE bridge when its version is not the app's. Shown once per version pair unless "Later". */
 @Composable
@@ -152,13 +150,14 @@ fun AgyUpdateDialog(hubOnline: Boolean, onOpenUpdate: () -> Unit) {
 /** One line for the Servers screen: the connected bridge's version and whether it matches the app. */
 @Composable
 fun BridgeVersionLine(modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val bridge by BridgeInfo.version.collectAsState()
     val b = bridge
     val (text, color) = when {
         b == null -> L.agents.bridgeUi.bridgeVersionNotConnected to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-        BridgeInfo.compareBridgeToApp(b) == 0 -> L.agents.bridgeUi.bridgeVersionBMatchesTheApp(b) to Ok
-        BridgeInfo.compareBridgeToApp(b) < 0 -> L.agents.bridgeUi.bridgeVersionBTheAppIs(b, BridgeInfo.appVersion) to Warn
-        else -> "Bridge version: $b, newer than the app (${BridgeInfo.appVersion}): update the app" to Warn
+        BridgeInfo.compareBridgeToApp(b) == 0 -> L.agents.bridgeUi.bridgeVersionBMatchesTheApp(b) to windowColors.success
+        BridgeInfo.compareBridgeToApp(b) < 0 -> L.agents.bridgeUi.bridgeVersionBTheAppIs(b, BridgeInfo.appVersion) to windowColors.warning
+        else -> "Bridge version: $b, newer than the app (${BridgeInfo.appVersion}): update the app" to windowColors.warning
     }
     Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = color, modifier = modifier)
 }
@@ -166,6 +165,7 @@ fun BridgeVersionLine(modifier: Modifier = Modifier) {
 /** Settings > Antigravity > Antigravity CLI: the agy CLI on the bridge's machine (this phone or the server): version and install. */
 @Composable
 fun AgyCliCard(modifier: Modifier = Modifier) {
+    val windowColors = LocalWindowColors.current
     val cli by BridgeInfo.agyCli.collectAsState()
     val error by BridgeInfo.agyError.collectAsState()
     val job by BridgeInfo.job.collectAsState()
@@ -196,7 +196,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
                 else -> {
                     Text(
                         "agy is not installed on ${if (remote) "the server" else "this device"}.",
-                        fontSize = 12.5.sp, color = Warn
+                        fontSize = 12.5.sp, color = windowColors.warning
                     )
                     if (cli!!.path.isNotBlank()) Text(cli!!.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = subtle)
                 }
@@ -227,7 +227,7 @@ fun AgyCliCard(modifier: Modifier = Modifier) {
                 // a newer agy was installed: the server was restarted so the hub runs it
                 updatedTo?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(L.agents.bridgeUi.updatedToAgyValueTheServer(it), fontSize = 12.sp, color = Ok)
+                    Text(L.agents.bridgeUi.updatedToAgyValueTheServer(it), fontSize = 12.sp, color = windowColors.success)
                 }
             }
             job?.let { j ->

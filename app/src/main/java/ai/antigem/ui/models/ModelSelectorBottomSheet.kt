@@ -59,9 +59,7 @@ import ai.antigem.domain.model.ModelQuota
 import ai.antigem.domain.model.QuotaAgent
 import ai.antigem.domain.model.QuotaGroup
 import ai.antigem.domain.model.QuotaSummaryResponse
-import ai.antigem.theme.QuotaAmber
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.agents.AgentSheetHeader
 import ai.antigem.ui.components.AgyAccent
 import ai.antigem.ui.components.ClaudeAccent
@@ -217,9 +215,10 @@ private fun agyGroupColor(g: QuotaGroup): Color = when {
 
 @Composable
 private fun NoModelsCard() {
+    val windowColors = LocalWindowColors.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
+        color = windowColors.card,
         modifier = Modifier.fillMaxWidth().padding(top = 14.dp)
     ) {
         Column(Modifier.padding(18.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -250,6 +249,7 @@ private fun AgyModelCard(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
@@ -261,7 +261,7 @@ private fun AgyModelCard(
         onClick = { onSelect((active ?: variantWithLevel(variants, currentLevel) ?: defaultVariant(variants)).model.id) },
         enabled = !editing,
         shape = RoundedCornerShape(14.dp),
-        color = ai.antigem.theme.AppColors.card,
+        color = windowColors.card,
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
         // TalkBack: "Selected" / "Not selected"
         modifier = modifier.fillMaxWidth().semantics { this.selected = isActive }
@@ -436,11 +436,12 @@ fun QuotaBadgeChip(
     fraction: Float?,
     modifier: Modifier = Modifier
 ) {
+    val windowColors = LocalWindowColors.current
     val pct = fraction?.let { (it * 100f).roundToInt().coerceIn(0, 100) } ?: 100
     val dotColor = when {
-        pct > 50 -> QuotaGreen
-        pct > 20 -> QuotaAmber
-        else -> QuotaRed
+        pct > 50 -> windowColors.success
+        pct > 20 -> windowColors.warning
+        else -> windowColors.danger
     }
 
     Surface(
