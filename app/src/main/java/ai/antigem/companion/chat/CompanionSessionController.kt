@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,10 +97,8 @@ class CompanionProfileGuard(
     private inline fun safely(block: () -> Unit) {
         try {
             block()
-        } catch (e: CancellationException) {
-            throw e
         } catch (_: Exception) {
-            // teardown is best effort; the session is already marked stale and fails closed
+            // teardown is best effort; one failing listener must not stop the others
         }
     }
 }
@@ -126,7 +125,8 @@ class CompanionSessionController(
     private val approvalHandlerAvailable: StateFlow<Boolean>,
     private val profileGuard: CompanionProfileGuard? = null,
     private val isIdAdoption: (oldId: String, newId: String) -> Boolean = { _, _ -> false },
-    private val onConversationIdChanged: (oldId: String, newId: String) -> Unit = { _, _ -> }
+    private val onConversationIdChanged: (oldId: String, newId: String) -> Unit = { _, _ -> },
+    private val modelReady: StateFlow<Boolean> = MutableStateFlow(true)
 ) : CompanionSession {
 
     private data class BackendCore(
@@ -153,6 +153,7 @@ class CompanionSessionController(
     private data class GateState(
         val persona: Boolean,
         val approvals: Boolean,
+        val modelReady: Boolean,
         val sendProblem: String?
     )
 
@@ -203,7 +204,7 @@ class CompanionSessionController(
             }
         }
         observer = lifecycleObserver
-        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        addLifecycleObserverOnMain(lifecycleObserver)
         profileGuard?.addInvalidationListener { invalidateForProfileChange() }
     }
 
@@ -262,16 +263,17 @@ class CompanionSessionController(
         val gateState = combine(
             personaConfigured,
             approvalHandlerAvailable,
+            modelReady,
             _sendProblem
-        ) { persona, approvals, sendProblem ->
-            GateState(persona, approvals, sendProblem)
+        ) { persona, approvals, ready, sendProblem ->
+            GateState(persona, approvals, ready, sendProblem)
         }
         observeJob = scope.launch {
             combine(backendState, gateState, _boundId, _active) { state, gate, bound, active ->
                 val effectiveBound = adoptIfNeeded(state, bound)
                 val boundNow = active && effectiveBound.isNotEmpty() && state.currentId == effectiveBound
                 val readyForOutput = boundNow && !state.loading
-                val canSendNow = readyForOutput && gate.persona && gate.approvals &&
+                val canSendNow = readyForOutput && gate.persona && gate.approvals && gate.modelReady &&
                     !state.streaming && state.activity == ChatActivity.IDLE
                 val problem = when {
                     !active -> null
@@ -329,7 +331,7 @@ class CompanionSessionController(
         if (!_active.value || !canSend.value) return false
         val currentId = backend.currentConversation.value?.id?.trim()?.takeIf { it.isNotEmpty() }
         if (currentId == null || currentId != _boundId.value) return false
-        if (!personaConfigured.value || !approvalHandlerAvailable.value) return false
+        if (!personaConfigured.value || !approvalHandlerAvailable.value || !modelReady.value) return false
         if (backend.isLoadingConversation.value || backend.isStreaming.value) return false
         if (backend.activity.value != ChatActivity.IDLE) return false
         return try {
@@ -385,23 +387,81 @@ class CompanionSessionController(
         if (closed) return
         closed = true
         stopObserving(detachBackend = false)
-        observer?.let { lifecycleOwner.lifecycle.removeObserver(it) }
-        observer = null
-        safely { backend.stop() }
-        safely { backend.detach() }
+        removeLifecycleObserver()
+        cleanup { backend.stop() }
+        cleanup { backend.detach() }
     }
 
     private fun invalidateForProfileChange() {
         if (profileInvalidated || closed) return
         profileInvalidated = true
-        stopObserving(detachBackend = false)
-        observer?.let { lifecycleOwner.lifecycle.removeObserver(it) }
-        observer = null
         closed = true
-        safely { backend.stop() }
-        safely { backend.detach() }
+        stopObserving(detachBackend = false)
+        removeLifecycleObserver()
+        cleanup { backend.stop() }
+        cleanup { backend.detach() }
         _problem.value = PROBLEM_PROFILE_CHANGED
         scope.cancel()
+    }
+
+    private fun addLifecycleObserverOnMain(lifecycleObserver: LifecycleEventObserver) {
+        onMain {
+            if (closed) return@onMain
+            try {
+                lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+            } catch (_: Exception) {
+                // observer registration is best effort; the session still fails closed
+            }
+        }
+    }
+
+    private fun removeLifecycleObserver() {
+        val current = observer ?: return
+        observer = null
+        onMain {
+            try {
+                lifecycleOwner.lifecycle.removeObserver(current)
+            } catch (_: Exception) {
+                // the reference is already cleared; teardown must still complete
+            }
+        }
+    }
+
+    private fun onMain(block: () -> Unit) {
+        val mainLooper = try {
+            android.os.Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        val currentLooper = try {
+            android.os.Looper.myLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        val safeBlock = {
+            try {
+                block()
+            } catch (_: Exception) {
+                // lifecycle/main-thread failures must never abort teardown
+            }
+        }
+        if (mainLooper == null || currentLooper == mainLooper) {
+            safeBlock()
+        } else {
+            try {
+                CoroutineScope(Dispatchers.Main.immediate).launch { safeBlock() }
+            } catch (_: Exception) {
+                // no main dispatcher: the caller already cleared its own reference
+            }
+        }
+    }
+
+    private inline fun cleanup(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: Exception) {
+            // cleanup is best effort and must not stop the remaining teardown steps
+        }
     }
 
     companion object {

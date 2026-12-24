@@ -35,13 +35,21 @@ class CompanionSessionControllerTest {
     private class FakeLifecycleOwner : LifecycleOwner {
         private val observers = mutableListOf<LifecycleObserver>()
         private var lifecycleState = Lifecycle.State.INITIALIZED
+        var addCalls = 0
+        var removeCalls = 0
+        var addFailure: Throwable? = null
+        var removeFailure: Throwable? = null
 
         override val lifecycle: Lifecycle = object : Lifecycle() {
             override fun addObserver(observer: LifecycleObserver) {
+                addCalls++
+                addFailure?.let { throw it }
                 observers += observer
             }
 
             override fun removeObserver(observer: LifecycleObserver) {
+                removeCalls++
+                removeFailure?.let { throw it }
                 observers -= observer
             }
 
@@ -140,6 +148,7 @@ class CompanionSessionControllerTest {
         persona: Boolean = true,
         approvals: Boolean = true,
         profileGuard: CompanionProfileGuard? = null,
+        modelReady: MutableStateFlow<Boolean> = MutableStateFlow(true),
         isIdAdoption: (String, String) -> Boolean = { _, _ -> false }
     ): Fixture {
         val backend = FakeBackend(id)
@@ -157,7 +166,8 @@ class CompanionSessionControllerTest {
             approvalHandlerAvailable = approvalFlow,
             profileGuard = profileGuard,
             isIdAdoption = isIdAdoption,
-            onConversationIdChanged = { oldId, newId -> changed += oldId to newId }
+            onConversationIdChanged = { oldId, newId -> changed += oldId to newId },
+            modelReady = modelReady
         )
         lifecycle.start()
         advanceUntilIdle()
@@ -494,6 +504,79 @@ class CompanionSessionControllerTest {
             assertTrue(fx.controller.requiresReopen.value)
             assertEquals(1, fx.backend.startCalls)
             assertTrue(fx.backend.sent.isEmpty())
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun modelReadinessGatesCanSendAndSend() = runTest {
+        val modelReady = MutableStateFlow(false)
+        val fx = fixture("chat-A", modelReady = modelReady)
+        try {
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            assertFalse(fx.controller.canSend.value)
+            assertFalse(fx.controller.send("too early"))
+            assertTrue(fx.backend.sent.isEmpty())
+
+            modelReady.value = true
+            advanceUntilIdle()
+            assertTrue(fx.controller.canSend.value)
+            assertTrue(fx.controller.send("ready"))
+            assertEquals(listOf("ready"), fx.backend.sent)
+
+            modelReady.value = false
+            advanceUntilIdle()
+            assertFalse(fx.controller.canSend.value)
+            assertFalse(fx.controller.send("not ready again"))
+            assertEquals(listOf("ready"), fx.backend.sent)
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun profileTeardownCompletesWhenRemoveObserverFails() = runTest {
+        val revision = MutableStateFlow(1L)
+        val guard = CompanionProfileGuard(expectedRevision = 1L, revision = revision)
+        val fx = fixture("chat-A", profileGuard = guard)
+        try {
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            assertTrue(fx.controller.canSend.value)
+
+            fx.lifecycle.removeFailure = IllegalStateException("off main thread")
+            revision.value = 2L
+            advanceUntilIdle()
+
+            assertEquals(1, fx.lifecycle.removeCalls)
+            assertTrue(guard.requiresReopen.value)
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.canSend.value)
+            assertNotNull(fx.controller.problem.value)
+            assertTrue(fx.backend.stopCalls >= 1)
+            assertTrue(fx.backend.detachCalls >= 1)
+        } finally {
+            fx.close()
+        }
+    }
+
+    @Test
+    fun closeCompletesWhenRemoveObserverFails() = runTest {
+        val fx = fixture("chat-A")
+        try {
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            fx.lifecycle.removeFailure = IllegalStateException("off main thread")
+
+            fx.controller.close()
+
+            assertEquals(1, fx.lifecycle.removeCalls)
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.canSend.value)
+            assertTrue(fx.backend.stopCalls >= 1)
+            assertTrue(fx.backend.detachCalls >= 1)
         } finally {
             fx.close()
         }
