@@ -102,6 +102,7 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.domain.model.ToolType
 import ai.antigem.theme.*
+import ai.antigem.theme.drawerContentBackdrop
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import ai.antigem.ui.components.ActiveContextSummaryCard
@@ -6499,6 +6500,9 @@ private fun ChatDrawerHost(
     onOpenAccounts: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
+    val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val drawerVisible = drawerState.currentValue == DrawerValue.Open || drawerState.targetValue == DrawerValue.Open
     ModalNavigationDrawer(
         drawerState = drawerState,
         // Keep TalkBack and D-pad focus on the visible page.
@@ -6571,7 +6575,17 @@ private fun ChatDrawerHost(
             )
         }
     ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawerContentBackdrop(
+                    material = sidebarMaterial,
+                    hasSidebarWallpaper = hasSidebarWallpaper,
+                    drawerVisible = drawerVisible
+                )
+        ) {
+            content()
+        }
     }
 }
 
