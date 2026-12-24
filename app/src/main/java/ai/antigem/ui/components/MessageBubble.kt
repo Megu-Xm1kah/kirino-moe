@@ -72,6 +72,8 @@ import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.theme.ClaudeTerracotta
 import ai.antigem.theme.GeminiBlue
+import ai.antigem.theme.chatBubbleBackground
+import ai.antigem.theme.rememberChatBubbleMaterial
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.material.icons.rounded.HeadsetMic
 import kotlinx.coroutines.delay
@@ -132,6 +134,7 @@ fun MessageBubble(
 
     val isUser = message.role == MessageRole.USER
     var showUserActions by remember { mutableStateOf(false) }
+    val bubbleMaterial = rememberChatBubbleMaterial()
 
     Column(
         modifier = modifier
@@ -139,8 +142,8 @@ fun MessageBubble(
             .padding(
                 start = if (insetContent) 16.dp else 0.dp,
                 end = if (insetContent) 16.dp else 0.dp,
-                top = if (isUser) 20.dp else 4.dp,
-                bottom = if (isUser) 6.dp else 10.dp
+                top = if (isUser) bubbleMaterial.density.userTop else bubbleMaterial.density.assistantTop,
+                bottom = if (isUser) bubbleMaterial.density.userBottom else bubbleMaterial.density.assistantBottom
             ),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
@@ -167,8 +170,7 @@ fun MessageBubble(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .chatBubbleBackground(bubbleMaterial)
                         // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                         // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                         .semantics {
@@ -187,7 +189,7 @@ fun MessageBubble(
                             }
                         }
                         .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = bubbleMaterial.density.contentHorizontal, vertical = bubbleMaterial.density.contentVertical)
                 ) {
                     val agentPrompt = remember(message.content) { parseAgentPrompt(message.content) }
                     val displayContent = remember(message.content) {
@@ -410,6 +412,7 @@ fun UserMessageBubble(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val bubbleMaterial = rememberChatBubbleMaterial()
     var showUserActions by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     // the prompt as it was sent, hidden parts included (for debugging)
@@ -439,7 +442,12 @@ fun UserMessageBubble(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = bubbleMaterial.density.userTop,
+                bottom = bubbleMaterial.density.userBottom
+            ),
         horizontalAlignment = Alignment.End
     ) {
         if (!message.contextSummary.isNullOrBlank() && message.contextSummary != "null") {
@@ -461,8 +469,7 @@ fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 330.dp)
                 .bringIntoViewRequester(bubbleBringIntoView)
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .chatBubbleBackground(bubbleMaterial)
                 // TalkBack: the actions under the bubble are also in its actions menu (no need to open the row).
                 // A heading: TalkBack's heading navigation jumps prompt to prompt in a long chat (the reply follows each)
                 .semantics {
@@ -485,7 +492,7 @@ fun UserMessageBubble(
                     }
                 }
                 .clickable(onClickLabel = if (showUserActions) L.components.a11y.hideMessageActions else L.components.a11y.showMessageActions) { showUserActions = !showUserActions }
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = bubbleMaterial.density.contentHorizontal, vertical = bubbleMaterial.density.contentVertical)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 0. Who sent it, when another agent did: the chip above the clean body
