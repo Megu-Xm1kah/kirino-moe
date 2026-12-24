@@ -50,11 +50,17 @@ import ai.antigem.i18n.L
  *   hide, reset position, quiet mode and close. Double tap pets the mascot (brief heart burst).
  * - `quiet` mode and the system reduced-motion setting disable animation, fling/landing and pet
  *   motion; the overlay also pauses while the host lifecycle is not RESUMED.
+ * - [activity] carries optional external activity (ongoing `thinking`/`working`/`waiting`/
+ *   `approval`, one-shot `success`/`error`). Its default is idle, preserving callers that only
+ *   pass [composerInset] / [onOpen]. Drag/landing take precedence and the latest ongoing state
+ *   resumes afterwards; one-shot events are keyed by a monotonically increasing id and are
+ *   skipped (consumed) when motion is not allowed.
  */
 @Composable
 fun MascotHost(
     composerInset: Dp = 0.dp,
     onOpen: (() -> Unit)? = null,
+    activity: MascotActivity = MascotActivity(),
 ) {
     val context = LocalContext.current.applicationContext
     val settings = MascotPreferences.current()
@@ -127,6 +133,7 @@ fun MascotHost(
             },
             onMenu = { controlsVisible = true },
             petActionLabel = L.settings.mascot.pet,
+            activity = activity,
         )
 
         if (controlsVisible) {

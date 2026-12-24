@@ -19,10 +19,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -49,9 +51,6 @@ import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
-
-private const val DRAG_STATE = "drag"
-private const val LANDING_STATE = "landing"
 
 private val MascotSettleSpring = spring<Offset>(
     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -88,6 +87,13 @@ private val MascotSettleSpring = spring<Offset>(
  *   keyboard does not drift the mascot after it closes.
  * - Container resizes (rotation, window size changes) re-clamp from the same normalized position.
  *
+ * External activity:
+ * - [activity] defaults to idle. Its ongoing state (`thinking`, `working`, `waiting`,
+ *   `approval`) plays while the sprite is at rest. Drag/settle and `landing` always take
+ *   precedence, after which the latest ongoing state resumes. One-shot events (`success`,
+ *   `error`) play once per monotonically increasing [MascotEvent.id] and never repeat on
+ *   recomposition; when reduced motion is active they are skipped and consumed.
+ *
  * Motion:
  * - No playback clock runs while the host lifecycle is not RESUMED or while [reducedMotion] is
  *   true; a non-looping `landing` state is reset to `idle` in that case so it can never stay
@@ -112,6 +118,7 @@ fun MascotOverlay(
     onPet: () -> Unit = {},
     onMenu: () -> Unit = {},
     petActionLabel: String? = null,
+    activity: MascotActivity = MascotActivity(),
 ) {
     val loaded = sprite ?: return
 
@@ -163,7 +170,11 @@ fun MascotOverlay(
     // Pixel position while dragging or while the release spring is running; null at rest.
     var livePosition by remember { mutableStateOf<MascotPoint?>(null) }
     var dragStartPx by remember { mutableStateOf(MascotPoint.Zero) }
-    var requestedState by remember { mutableStateOf(MascotManifest.IDLE_STATE) }
+    // `landing` plays after a drag/fling settles; a one-shot event may play in between landing
+    // and the ongoing activity. Both are overridden while `livePosition != null` (drag/settle).
+    var landing by remember { mutableStateOf(false) }
+    var playingEvent by remember { mutableStateOf<MascotEvent?>(null) }
+    var lastConsumedEventId by rememberSaveable { mutableLongStateOf(MascotReaction.NO_EVENT_ID) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
     var petPulse by remember { mutableIntStateOf(0) }
     var petProgress by remember { mutableFloatStateOf(0f) }
@@ -197,11 +208,37 @@ fun MascotOverlay(
     val currentSpriteHeight by rememberUpdatedState(spriteHeightPx)
     val currentMotionAllowed by rememberUpdatedState(motionAllowed)
 
-    // Stop any in-flight settle and never leave a non-looping state (landing) frozen on a paused
-    // clock (backgrounded lifecycle or reduced motion).
+    val reaction = MascotReaction.reduce(
+        manifest = loaded.manifest,
+        activity = activity,
+        dragging = livePosition != null,
+        landing = landing,
+        playingEvent = playingEvent,
+        lastConsumedEventId = lastConsumedEventId,
+        motionAllowed = motionAllowed,
+    )
+    val requestedState = reaction.state
+
+    // Commit the reaction bookkeeping after composition: consume event ids exactly once and start
+    // pending one-shots only while motion is allowed.
+    LaunchedEffect(reaction.playingEvent?.id, reaction.lastConsumedEventId, motionAllowed) {
+        if (reaction.lastConsumedEventId != lastConsumedEventId) {
+            lastConsumedEventId = reaction.lastConsumedEventId
+        }
+        if (!motionAllowed) {
+            playingEvent = null
+        } else {
+            val next = reaction.playingEvent
+            if (next != null && playingEvent?.id != next.id) playingEvent = next
+        }
+    }
+
+    // Stop any in-flight settle and never leave a non-looping state (landing/one-shot) frozen on a
+    // paused clock (backgrounded lifecycle, reduced motion or quiet mode).
     LaunchedEffect(motionAllowed) {
         if (!motionAllowed) {
-            requestedState = MascotManifest.IDLE_STATE
+            landing = false
+            playingEvent = null
             val pending = settleJob
             if (pending != null) {
                 pending.cancel()
@@ -221,11 +258,6 @@ fun MascotOverlay(
                 livePosition = null
                 onSettled?.invoke(normalized)
             }
-        }
-    }
-    LaunchedEffect(motionAllowed, requestedState) {
-        if (!motionAllowed && requestedState != MascotManifest.IDLE_STATE && requestedState != DRAG_STATE) {
-            requestedState = MascotManifest.IDLE_STATE
         }
     }
 
@@ -260,9 +292,11 @@ fun MascotOverlay(
             onDragStart = {
                 settleJob?.cancel()
                 settleJob = null
+                // Drag takes precedence over landing and any one-shot event already playing.
+                landing = false
+                playingEvent = null
                 livePosition = displayPx
                 dragStartPx = displayPx
-                requestedState = DRAG_STATE
             },
             onDrag = { total ->
                 val candidate = MascotPoint(
@@ -287,7 +321,7 @@ fun MascotOverlay(
                     )
                     restingNormalized = normalized
                     livePosition = null
-                    requestedState = MascotManifest.IDLE_STATE
+                    landing = false
                     onSettled?.invoke(normalized)
                 } else {
                     val target = MascotPosition.flingTarget(
@@ -324,7 +358,7 @@ fun MascotOverlay(
                         )
                         restingNormalized = normalized
                         livePosition = null
-                        requestedState = if (currentMotionAllowed) LANDING_STATE else MascotManifest.IDLE_STATE
+                        landing = currentMotionAllowed
                         onSettled?.invoke(normalized)
                         settleJob = null
                     }
@@ -334,7 +368,7 @@ fun MascotOverlay(
                 settleJob?.cancel()
                 settleJob = null
                 livePosition = null
-                requestedState = MascotManifest.IDLE_STATE
+                landing = false
             },
         )
 
@@ -353,7 +387,12 @@ fun MascotOverlay(
                 modifier = Modifier.fillMaxSize(),
                 requestedState = requestedState,
                 reducedMotion = reducedMotion,
-                onStateFinished = { requestedState = MascotManifest.IDLE_STATE },
+                onStateFinished = { finishedState ->
+                    when {
+                        finishedState == MascotStates.LANDING -> landing = false
+                        playingEvent?.state == finishedState -> playingEvent = null
+                    }
+                },
             )
             if (petProgress > 0f && !reducedMotion) {
                 Canvas(Modifier.fillMaxSize()) {
