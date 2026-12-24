@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "id": "gemini-chan",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "anchorX": 64,
+  "anchorY": 120,
+  "states": {
+    "idle": {
+      "sheet": "idle.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "drag": {
+      "sheet": "drag.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "landing": {
+      "sheet": "landing.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    }
+  }
+}
