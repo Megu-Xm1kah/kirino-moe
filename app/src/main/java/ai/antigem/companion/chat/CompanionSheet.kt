@@ -65,6 +65,7 @@ import ai.antigem.ui.components.a11yMinTouchTarget
 import ai.antigem.ui.components.rememberSheetStateFullUnderTalkBack
 import ai.antigem.ui.components.rememberTalkBackOn
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Optional caller-owned draft holder for [CompanionSheet].
@@ -82,12 +83,12 @@ class CompanionDraftHolder(initialText: String = "") {
  * The companion conversation in an accessible, expandable Material3 bottom sheet.
  *
  * Closing the sheet only calls [onDismiss]: it never stops the running session. The draft is cleared only after
- * [CompanionSession.send] accepts it. Nothing is sent automatically, and the backend's approval controls are not
- * surfaced here.
+ * [CompanionSession.send] accepts it. Nothing is sent automatically. Pending approval and question requests are
+ * shown only when a [CompanionRequests] source is supplied.
  */
 @Composable
 fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
-    CompanionSheet(session, null, null, onDismiss)
+    CompanionSheet(session, null, null, null, onDismiss)
 }
 
 /**
@@ -95,7 +96,7 @@ fun CompanionSheet(session: CompanionSession, onDismiss: () -> Unit) {
  */
 @Composable
 fun CompanionSheet(session: CompanionSession, draftHolder: CompanionDraftHolder?, onDismiss: () -> Unit) {
-    CompanionSheet(session, draftHolder, null, onDismiss)
+    CompanionSheet(session, draftHolder, null, null, onDismiss)
 }
 
 /**
@@ -109,10 +110,25 @@ fun CompanionSheet(
     snapshot: CompanionActivitySnapshot?,
     onDismiss: () -> Unit
 ) {
+    CompanionSheet(session, draftHolder, snapshot, null, onDismiss)
+}
+
+/**
+ * Same as [CompanionSheet] with an optional [requests] source for pending approval and question cards.
+ * Handler readiness is reported only while the sheet is visible and resumed, and reset on disposal.
+ */
+@Composable
+fun CompanionSheet(
+    session: CompanionSession,
+    draftHolder: CompanionDraftHolder?,
+    snapshot: CompanionActivitySnapshot?,
+    requests: CompanionRequests? = null,
+    onDismiss: () -> Unit
+) {
     // Everything below is recreated per session, so error/draft/list state from a previous session never flashes.
     key(session) {
         val localDraft = remember { CompanionDraftHolder() }
-        CompanionSheetContent(session, draftHolder ?: localDraft, snapshot, onDismiss)
+        CompanionSheetContent(session, draftHolder ?: localDraft, snapshot, requests, onDismiss)
     }
 }
 
@@ -122,6 +138,7 @@ private fun CompanionSheetContent(
     session: CompanionSession,
     draftHolder: CompanionDraftHolder,
     snapshot: CompanionActivitySnapshot?,
+    requests: CompanionRequests?,
     onDismiss: () -> Unit
 ) {
     val windowColors = LocalWindowColors.current
@@ -129,6 +146,11 @@ private fun CompanionSheetContent(
     val streaming by session.streaming.collectAsStateWithLifecycle()
     val canSend by session.canSend.collectAsStateWithLifecycle()
     val problem by session.problem.collectAsStateWithLifecycle()
+    val emptyRequests = remember { MutableStateFlow<List<ai.antigem.data.agent.codex.CodexPending>>(emptyList()) }
+    val pendingApprovals by (requests?.pendingApprovals ?: emptyRequests).collectAsStateWithLifecycle()
+    val pendingQuestions by (requests?.pendingQuestions ?: emptyRequests).collectAsStateWithLifecycle()
+    val hasPendingRequests = pendingApprovals.isNotEmpty() || pendingQuestions.isNotEmpty()
+    val requestHandlerAvailable = rememberCompanionRequestHandlerAvailable(requests)
 
     // Only user/assistant text is shown: raw tool, system and summary messages never reach the UI or scroll logic.
     val visibleMessages = messages.filter {
@@ -189,6 +211,15 @@ private fun CompanionSheetContent(
 
             if (snapshot != null) {
                 CompanionActivityHeader(snapshot)
+            }
+
+            if (requests != null && hasPendingRequests) {
+                CompanionRequestPanel(
+                    requests = requests,
+                    approvals = pendingApprovals,
+                    questions = pendingQuestions,
+                    enabled = requestHandlerAvailable
+                )
             }
 
             problem?.takeIf { it.isNotBlank() }?.let { message ->
@@ -287,9 +318,10 @@ private fun CompanionSheetContent(
                     }
                 } else {
                     val outgoing = draftHolder.text.trim()
+                    val sendEnabled = canSend && outgoing.isNotEmpty() && !hasPendingRequests
                     FilledIconButton(
                         onClick = {
-                            if (canSend && outgoing.isNotEmpty()) {
+                            if (sendEnabled) {
                                 val accepted = try {
                                     session.send(outgoing)
                                 } catch (e: CancellationException) {
@@ -300,7 +332,7 @@ private fun CompanionSheetContent(
                                 if (accepted) draftHolder.text = ""
                             }
                         },
-                        enabled = canSend && outgoing.isNotEmpty(),
+                        enabled = sendEnabled,
                         modifier = Modifier.a11yMinTouchTarget(talkBackOn)
                     ) {
                         Icon(

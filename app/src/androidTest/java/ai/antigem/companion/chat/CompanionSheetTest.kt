@@ -1,5 +1,6 @@
 package ai.antigem.companion.chat
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertExists
@@ -14,14 +15,23 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertDoesNotExist
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import ai.antigem.companion.runtime.CompanionActivitySnapshot
+import ai.antigem.data.agent.codex.CodexPending
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.i18n.L
 import ai.antigem.theme.GeminiTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -78,13 +88,119 @@ class CompanionSheetTest {
         }
     }
 
+    private class FakeCompanionRequests(
+        initialApprovals: List<CodexPending> = emptyList(),
+        initialQuestions: List<CodexPending> = emptyList(),
+        private val decideResult: (CodexPending, Boolean) -> Boolean = { _, _ -> true },
+        private val answerResult: (CodexPending, Map<String, List<String>>?) -> Boolean = { _, _ -> true }
+    ) : CompanionRequests {
+        private val _pendingApprovals = MutableStateFlow(initialApprovals)
+        override val pendingApprovals: StateFlow<List<CodexPending>> = _pendingApprovals
+
+        private val _pendingQuestions = MutableStateFlow(initialQuestions)
+        override val pendingQuestions: StateFlow<List<CodexPending>> = _pendingQuestions
+
+        val decisionCalls = mutableListOf<Pair<String, Boolean>>()
+        val answerCalls = mutableListOf<Pair<String, Map<String, List<String>>?>>()
+        val handlerReadiness = mutableListOf<Boolean>()
+
+        override fun decide(request: CodexPending, allow: Boolean): Boolean {
+            decisionCalls += request.key to allow
+            return decideResult(request, allow)
+        }
+
+        override fun answer(request: CodexPending, answers: Map<String, List<String>>?): Boolean {
+            answerCalls += request.key to answers
+            return answerResult(request, answers)
+        }
+
+        override fun setApprovalHandlerAvailable(available: Boolean) {
+            handlerReadiness += available
+        }
+
+        fun setApprovals(value: List<CodexPending>) {
+            _pendingApprovals.value = value
+        }
+
+        fun setQuestions(value: List<CodexPending>) {
+            _pendingQuestions.value = value
+        }
+    }
+
     private fun message(id: String, role: MessageRole, content: String): ChatMessage =
         ChatMessage(id = id, conversationId = "companion-test", role = role, content = content)
 
-    private fun ComposeContentTestRule.setCompanion(session: CompanionSession, onDismiss: () -> Unit = {}) {
+    private fun pending(
+        key: String,
+        method: String,
+        params: kotlinx.serialization.json.JsonObject
+    ): CodexPending = CodexPending(
+        key = key,
+        method = method,
+        params = params,
+        threadId = "companion-thread",
+        turnId = "turn-1",
+        itemId = "item-1"
+    )
+
+    private fun commandApproval(
+        key: String = "approval-1",
+        command: String = "rm -rf build",
+        cwd: String = "/tmp/project",
+        reason: String = "clean build output"
+    ): CodexPending = pending(
+        key,
+        "item/commandExecution/requestApproval",
+        buildJsonObject {
+            put("command", command)
+            put("cwd", cwd)
+            put("reason", reason)
+        }
+    )
+
+    private fun questionRequest(
+        key: String = "question-1",
+        prompt: String = "Pick database",
+        options: List<String> = listOf("SQLite", "Postgres"),
+        isSecret: Boolean = false
+    ): CodexPending = pending(
+        key,
+        "item/tool/requestUserInput",
+        buildJsonObject {
+            put(
+                "questions",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("id", "db")
+                            put("header", "Database")
+                            put("question", prompt)
+                            put("isOther", true)
+                            put("isSecret", isSecret)
+                            put("options", JsonArray(options.map { buildJsonObject { put("label", it) } }))
+                        }
+                    )
+                )
+            )
+        }
+    )
+
+    private fun ComposeContentTestRule.setCompanion(
+        session: CompanionSession,
+        requests: CompanionRequests? = null,
+        snapshot: CompanionActivitySnapshot? = null,
+        draftHolder: CompanionDraftHolder? = null,
+        onDismiss: () -> Unit = {}
+    ) {
         setContent {
             GeminiTheme(darkTheme = false) {
-                CompanionSheet(session = session, onDismiss = onDismiss)
+                CompanionSheet(
+                    session = session,
+                    draftHolder = draftHolder,
+                    snapshot = snapshot,
+                    requests = requests,
+                    onDismiss = onDismiss
+                )
             }
         }
     }
@@ -331,5 +447,279 @@ class CompanionSheetTest {
         assertTrue(dismissed)
         assertEquals(0, session.stopCount)
         assertTrue(session.streaming.value)
+    }
+
+    @Test
+    fun approvalShowsActionableDetailsAndRequiresExplicitOnceOrDeny() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialApprovals = listOf(commandApproval()))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.title).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.approvalNeeded).assertExists()
+        compose.onNodeWithText("$ rm -rf build").assertExists()
+        compose.onNodeWithText("/tmp/project").assertExists()
+        compose.onNodeWithText("clean build output").assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.deny).assertExists()
+
+        compose.onNode(hasSetTextAction()).performTextInput("waiting message")
+        compose.onNodeWithContentDescription(L.settings.companionSheet.send).assertIsNotEnabled()
+
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("approval-1" to true), requests.decisionCalls)
+        assertEquals(true, requests.handlerReadiness.lastOrNull())
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertIsNotEnabled()
+        assertEquals(1, requests.decisionCalls.size)
+    }
+
+    @Test
+    fun denyDispatchesFalse() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialApprovals = listOf(commandApproval()))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.deny).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.deny).performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("approval-1" to false), requests.decisionCalls)
+        compose.onNodeWithText(L.settings.companionSheet.deny).assertIsNotEnabled()
+    }
+
+    @Test
+    fun questionShowsOptionsFreeTextAndSendsSelectedAnswers() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialQuestions = listOf(questionRequest()))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick database").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("SQLite").assertExists()
+        compose.onNodeWithText("Postgres").performClick()
+        compose.onNodeWithContentDescription(
+            "${L.settings.companionSheet.answerField}: Pick database"
+        ).performTextInput("primary cluster")
+
+        compose.onNodeWithText(L.settings.companionSheet.sendAnswer).performClick()
+        compose.waitForIdle()
+
+        assertEquals(
+            listOf<Pair<String, Map<String, List<String>>?>>(
+                "question-1" to mapOf("db" to listOf("Postgres", "primary cluster"))
+            ),
+            requests.answerCalls
+        )
+        compose.onNodeWithText(L.settings.companionSheet.sendAnswer).assertIsNotEnabled()
+    }
+
+    @Test
+    fun skipQuestionDispatchesNullAnswers() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialQuestions = listOf(questionRequest()))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.skip).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.skip).performClick()
+        compose.waitForIdle()
+
+        assertEquals(
+            listOf<Pair<String, Map<String, List<String>>?>>("question-1" to null),
+            requests.answerCalls
+        )
+        compose.onNodeWithText(L.settings.companionSheet.skip).assertIsNotEnabled()
+    }
+
+    @Test
+    fun questionDraftIsDiscardedWhenRequestChanges() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialQuestions = listOf(questionRequest()))
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick database").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("SQLite").performClick()
+        compose.onNodeWithContentDescription(
+            "${L.settings.companionSheet.answerField}: Pick database"
+        ).performTextInput("stale answer")
+        assertEquals(
+            "stale answer",
+            compose.onNodeWithContentDescription(
+                "${L.settings.companionSheet.answerField}: Pick database"
+            ).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
+
+        compose.runOnIdle {
+            requests.setQuestions(
+                listOf(
+                    questionRequest(
+                        key = "question-2",
+                        prompt = "Pick region",
+                        options = listOf("EU", "US")
+                    )
+                )
+            )
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick region").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Pick database").assertDoesNotExist()
+        assertEquals(
+            "",
+            compose.onNodeWithContentDescription(
+                "${L.settings.companionSheet.answerField}: Pick region"
+            ).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
+    }
+
+    @Test
+    fun swappingSessionDiscardsQuestionDraft() {
+        val sessionA = FakeCompanionSession(initialCanSend = true)
+        val sessionB = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialQuestions = listOf(questionRequest()))
+        val current = mutableStateOf<CompanionSession>(sessionA)
+        compose.setContent {
+            GeminiTheme(darkTheme = false) {
+                CompanionSheet(
+                    session = current.value,
+                    draftHolder = null,
+                    snapshot = null,
+                    requests = requests,
+                    onDismiss = {}
+                )
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick database").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(
+            "${L.settings.companionSheet.answerField}: Pick database"
+        ).performTextInput("session A answer")
+
+        compose.runOnIdle { current.value = sessionB }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick database").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(
+            "",
+            compose.onNodeWithContentDescription(
+                "${L.settings.companionSheet.answerField}: Pick database"
+            ).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
+    }
+
+    @Test
+    fun failedApprovalDispatchShowsErrorAndAllowsRetry() {
+        var calls = 0
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(
+            initialApprovals = listOf(commandApproval()),
+            decideResult = { _, _ ->
+                calls++
+                calls > 1
+            }
+        )
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(L.settings.companionSheet.approveOnce).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(L.settings.companionSheet.approvalFailed).assertExists()
+        assertEquals(1, requests.decisionCalls.size)
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertIsEnabled()
+
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).performClick()
+        compose.waitForIdle()
+
+        assertEquals(2, requests.decisionCalls.size)
+        compose.onNodeWithText(L.settings.companionSheet.approvalFailed).assertDoesNotExist()
+        compose.onNodeWithText(L.settings.companionSheet.approveOnce).assertIsNotEnabled()
+    }
+
+    @Test
+    fun failedQuestionAnswerKeepsDraftAndShowsError() {
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(
+            initialQuestions = listOf(questionRequest()),
+            answerResult = { _, _ -> false }
+        )
+        compose.setCompanion(session, requests = requests)
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Pick database").fetchSemanticsNodes().isNotEmpty()
+        }
+        val field = compose.onNodeWithContentDescription(
+            "${L.settings.companionSheet.answerField}: Pick database"
+        )
+        field.performTextInput("keep my answer")
+        compose.onNodeWithText(L.settings.companionSheet.sendAnswer).performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText(L.settings.companionSheet.answerFailed).assertExists()
+        assertEquals(1, requests.answerCalls.size)
+        assertEquals(
+            "keep my answer",
+            field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        )
+        compose.onNodeWithText(L.settings.companionSheet.sendAnswer).assertIsEnabled()
+    }
+
+    @Test
+    fun handlerReadinessFollowsResumedLifecycleAndResetsOnDisposal() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle: LifecycleRegistry = LifecycleRegistry(this)
+        }
+        val session = FakeCompanionSession(initialCanSend = true)
+        val requests = FakeCompanionRequests(initialApprovals = listOf(commandApproval()))
+        val visible = mutableStateOf(true)
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                GeminiTheme(darkTheme = false) {
+                    if (visible.value) {
+                        CompanionSheet(
+                            session = session,
+                            draftHolder = null,
+                            snapshot = null,
+                            requests = requests,
+                            onDismiss = {}
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(requests.handlerReadiness.isEmpty())
+
+        compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        assertEquals(true, requests.handlerReadiness.lastOrNull())
+
+        compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        compose.waitForIdle()
+        assertEquals(false, requests.handlerReadiness.lastOrNull())
+
+        compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        assertEquals(true, requests.handlerReadiness.lastOrNull())
+
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        assertEquals(false, requests.handlerReadiness.lastOrNull())
     }
 }
