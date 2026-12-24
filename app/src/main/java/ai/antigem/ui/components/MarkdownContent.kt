@@ -114,9 +114,15 @@ import coil.request.ImageRequest
 import ai.antigem.data.remote.HubMediaResolver
 import ai.antigem.data.nativecore.NativeMarkdown
 import ai.antigem.theme.BuiltInThemes
+import ai.antigem.theme.FontTuning
+import ai.antigem.theme.LocalChatFontFamily
+import ai.antigem.theme.LocalChatFontTuning
+import ai.antigem.theme.LocalCodeFontTuning
+import ai.antigem.theme.LocalMonoFontFamily
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeColors
 import ai.antigem.theme.ThemeManager
+import ai.antigem.theme.withFontTuning
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
@@ -285,6 +291,8 @@ fun MarkdownBlockView(
     onSkipChoices: ((ai.antigem.domain.model.ToolCall, List<ai.antigem.data.remote.dto.AskQuestionResponseItemDto>) -> Unit)? = null
 ) {
     val windowColors = LocalWindowColors.current
+    val chatTuning = LocalChatFontTuning.current
+    val chatFamily = LocalChatFontFamily.current
     when (block) {
         is MarkdownBlock.AgentThought -> {
             ThinkingAccordion(
@@ -381,17 +389,17 @@ fun MarkdownBlockView(
                 val bulletFeed = rememberFeedText(0L, join = "")
                 Text(
                     text = if (block.indent == 0) "• " else "◦ ",
-                    fontWeight = FontWeight.Bold,
-                    color = windowColors.primary,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
                     style = TextStyle(
+                        fontWeight = FontWeight.Bold,
+                        color = windowColors.primary,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
                             alignment = LineHeightStyle.Alignment.Center,
                             trim = LineHeightStyle.Trim.None
                         )
-                    ),
+                    ).withFontTuning(chatTuning, chatFamily),
                     onTextLayout = { bulletFeed?.onTextLayout?.invoke(it) },
                     // the marker is no stop of its own for TalkBack ("bullet"); the item's text is
                     modifier = Modifier.clearAndSetSemantics { }.then(bulletFeed?.modifier ?: Modifier)
@@ -420,17 +428,17 @@ fun MarkdownBlockView(
                 val numFeed = rememberFeedText(0L, join = "")
                 Text(
                     text = "${block.number} ",
-                    fontWeight = FontWeight.Bold,
-                    color = windowColors.primary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 21.sp,
                     style = TextStyle(
+                        fontWeight = FontWeight.Bold,
+                        color = windowColors.primary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 21.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
                             alignment = LineHeightStyle.Alignment.Center,
                             trim = LineHeightStyle.Trim.None
                         )
-                    ),
+                    ).withFontTuning(chatTuning, chatFamily),
                     onTextLayout = { numFeed?.onTextLayout?.invoke(it) },
                     modifier = numFeed?.modifier ?: Modifier
                 )
@@ -534,8 +542,29 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
     val fileLinkHandler = LocalFileLinkHandler.current
     val windowColors = LocalWindowColors.current
     val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
-    val body = remember(block.text, isDark, density, fileLinkHandler, palette) {
-        MarkdownTextCache.getOrCompute(block.text, false, isDark, density, fileLinkHandler, palette)
+    val monoFontFamily = LocalMonoFontFamily.current
+    val codeTuning = LocalCodeFontTuning.current
+    val chatTuning = LocalChatFontTuning.current
+    val chatFamily = LocalChatFontFamily.current
+    val body = remember(
+        block.text,
+        isDark,
+        density,
+        fileLinkHandler,
+        palette,
+        monoFontFamily,
+        codeTuning
+    ) {
+        MarkdownTextCache.getOrCompute(
+            block.text,
+            false,
+            isDark,
+            density,
+            fileLinkHandler,
+            palette,
+            monoFontFamily,
+            codeTuning
+        )
     }
     // FormattedInlineText's default style; the number as in the Row: bold terracotta 13.5sp
     val style = TextStyle(
@@ -547,11 +576,11 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
             trim = LineHeightStyle.Trim.None
         ),
         color = MaterialTheme.colorScheme.onSurface
-    )
+    ).withFontTuning(chatTuning, chatFamily)
     val prefix = "${block.number} "
     val textMeasurer = rememberTextMeasurer()
     // the number's width: the text's wrapped lines start there
-    val indent = remember(prefix, density, textMeasurer) {
+    val indent = remember(prefix, density, textMeasurer, style) {
         val width = textMeasurer.measure(
             AnnotatedString(prefix),
             style = style.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = 13.5.sp))
@@ -605,6 +634,8 @@ fun MarkdownAlertView(
 ) {
     val isDark = isAppInDarkTheme()
     val windowColors = LocalWindowColors.current
+    val chatTuning = LocalChatFontTuning.current
+    val chatFamily = LocalChatFontFamily.current
     val style = when (alert.type) {
         AlertType.NOTE -> AlertStyle(
             accentColor = windowColors.info,
@@ -687,10 +718,12 @@ fun MarkdownAlertView(
                     val titleFeed = rememberFeedText(0L)
                     Text(
                         text = displayTitle,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = style.accentColor,
-                        letterSpacing = 0.3.sp,
+                        style = TextStyle(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = style.accentColor,
+                            letterSpacing = 0.3.sp
+                        ).withFontTuning(chatTuning, chatFamily),
                         onTextLayout = { titleFeed?.onTextLayout?.invoke(it) },
                         modifier = Modifier.semantics { heading() }.then(titleFeed?.modifier ?: Modifier)
                     )
@@ -2475,6 +2508,10 @@ fun MarkdownTableView(
     val density = LocalDensity.current
     val windowColors = LocalWindowColors.current
     val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
+    val monoFontFamily = LocalMonoFontFamily.current
+    val codeTuning = LocalCodeFontTuning.current
+    val chatTuning = LocalChatFontTuning.current
+    val chatFamily = LocalChatFontFamily.current
     // table semantics (row / column for each cell) only while TalkBack is on: no extra nodes per cell otherwise
     val talkBackOn = rememberTalkBackOn()
 
@@ -2503,15 +2540,45 @@ fun MarkdownTableView(
     }
 
     // Memoize cell AnnotatedStrings so table layout & scrolling takes 0.00ms
-    val cachedHeaders = remember(normalizedHeaders, isDark, density, palette) {
+    val cachedHeaders = remember(
+        normalizedHeaders,
+        isDark,
+        density,
+        palette,
+        monoFontFamily,
+        codeTuning
+    ) {
         normalizedHeaders.map { header ->
-            buildRichAnnotatedString(header, false, isDark, density, palette = palette)
+            buildRichAnnotatedString(
+                header,
+                false,
+                isDark,
+                density,
+                palette = palette,
+                monoFontFamily = monoFontFamily,
+                codeTuning = codeTuning
+            )
         }
     }
-    val cachedRows = remember(normalizedRows, isDark, density, palette) {
+    val cachedRows = remember(
+        normalizedRows,
+        isDark,
+        density,
+        palette,
+        monoFontFamily,
+        codeTuning
+    ) {
         normalizedRows.map { row ->
             row.map { cell ->
-                buildRichAnnotatedString(cell, false, isDark, density, palette = palette)
+                buildRichAnnotatedString(
+                    cell,
+                    false,
+                    isDark,
+                    density,
+                    palette = palette,
+                    monoFontFamily = monoFontFamily,
+                    codeTuning = codeTuning
+                )
             }
         }
     }
@@ -2620,7 +2687,7 @@ fun MarkdownTableView(
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = textAlign
-                                )
+                                ).withFontTuning(chatTuning, chatFamily)
                             )
                         }
                     }
@@ -2671,7 +2738,7 @@ fun MarkdownTableView(
                                         lineHeight = 19.sp,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         textAlign = textAlign
-                                    )
+                                    ).withFontTuning(chatTuning, chatFamily)
                                 )
                             }
                         }
@@ -2771,8 +2838,15 @@ object MarkdownTextCache {
     /** Texts still changing kept at once (one streaming reply, maybe a summary and a details body). */
     private const val MAX_PENDING = 4
 
-    /** The exact text, style flags and palette (not a hash: equal keys never collide by chance). */
-    private data class Key(val text: String, val isDark: Boolean, val isStrikethrough: Boolean, val palette: MarkdownPalette)
+    /** The exact text, style flags, palette and code font/tuning (not a hash: equal keys never collide by chance). */
+    private data class Key(
+        val text: String,
+        val isDark: Boolean,
+        val isStrikethrough: Boolean,
+        val palette: MarkdownPalette,
+        val monoFontFamily: FontFamily,
+        val codeTuning: FontTuning?
+    )
 
     private val cache = object : android.util.LruCache<Key, FormattedInlineResult>(MAX_BYTES) {
         override fun sizeOf(key: Key, value: FormattedInlineResult): Int {
@@ -2825,7 +2899,9 @@ object MarkdownTextCache {
         isDark: Boolean,
         density: Density?,
         fileLinkHandler: FileLinkHandler?,
-        palette: MarkdownPalette
+        palette: MarkdownPalette,
+        monoFontFamily: FontFamily = FontFamily.Monospace,
+        codeTuning: FontTuning? = null
     ): FormattedInlineResult {
         // Fast path for plain text without markdown tokens
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
@@ -2841,7 +2917,7 @@ object MarkdownTextCache {
             return FormattedInlineResult(str, emptyMap())
         }
 
-        val key = Key(text, isDark, isStrikethrough, palette)
+        val key = Key(text, isDark, isStrikethrough, palette, monoFontFamily, codeTuning)
         cache.get(key)?.let { return it }
 
         val base = synchronized(pending) {
@@ -2855,12 +2931,24 @@ object MarkdownTextCache {
             // still growing: the newest version this text extends
             pending.lastOrNull {
                 it.key.isDark == isDark && it.key.isStrikethrough == isStrikethrough && it.key.palette == palette &&
+                    it.key.monoFontFamily == monoFontFamily && it.key.codeTuning == codeTuning &&
                     text.length > it.text.length && text.startsWith(it.text)
             }
         }
 
         if (base != null) {
-            grow(base, text, key, isStrikethrough, isDark, density, fileLinkHandler, palette)?.let { grown ->
+            grow(
+                base,
+                text,
+                key,
+                isStrikethrough,
+                isDark,
+                density,
+                fileLinkHandler,
+                palette,
+                monoFontFamily,
+                codeTuning
+            )?.let { grown ->
                 synchronized(pending) {
                     if (pending.size >= MAX_PENDING) pending.removeFirst()
                     pending.addLast(grown)
@@ -2869,14 +2957,32 @@ object MarkdownTextCache {
             }
         }
 
-        val result = buildRichAnnotatedString(text, isStrikethrough, isDark, density, fileLinkHandler, palette)
+        val result = buildRichAnnotatedString(
+            text,
+            isStrikethrough,
+            isDark,
+            density,
+            fileLinkHandler,
+            palette,
+            monoFontFamily = monoFontFamily,
+            codeTuning = codeTuning
+        )
         // nothing it extends: not a text still growing, so the usual cache keeps it
         if (base == null) cache.put(key, result)
         val end = stableBoundary(text)
         val stable = when {
             // nothing completed yet: the prefix is empty, never the whole text (grow() would append to it)
             end == 0 -> FormattedInlineResult(AnnotatedString(""), emptyMap())
-            end < text.length -> buildRichAnnotatedString(text.substring(0, end), isStrikethrough, isDark, density, fileLinkHandler, palette)
+            end < text.length -> buildRichAnnotatedString(
+                text.substring(0, end),
+                isStrikethrough,
+                isDark,
+                density,
+                fileLinkHandler,
+                palette,
+                monoFontFamily = monoFontFamily,
+                codeTuning = codeTuning
+            )
             else -> result
         }
         synchronized(pending) {
@@ -2902,17 +3008,37 @@ object MarkdownTextCache {
         isDark: Boolean,
         density: Density?,
         fileLinkHandler: FileLinkHandler?,
-        palette: MarkdownPalette
+        palette: MarkdownPalette,
+        monoFontFamily: FontFamily,
+        codeTuning: FontTuning?
     ): Pending? {
         if (base.stable.inlineContent.isNotEmpty()) return null
-        val tail = buildRichAnnotatedString(text.substring(base.stableEnd), isStrikethrough, isDark, density, fileLinkHandler, palette)
+        val tail = buildRichAnnotatedString(
+            text.substring(base.stableEnd),
+            isStrikethrough,
+            isDark,
+            density,
+            fileLinkHandler,
+            palette,
+            monoFontFamily = monoFontFamily,
+            codeTuning = codeTuning
+        )
         val result = append(base.stable, tail) ?: return null
         val end = stableBoundary(text)
         // no new completed part, or it may still hold an open inline span: the prefix stays where it was
         if (end <= base.stableEnd) return Pending(key, text, result, base.stableEnd, base.stable)
         val segmentText = text.substring(base.stableEnd, end)
         if (!balancedInline(segmentText)) return Pending(key, text, result, base.stableEnd, base.stable)
-        val segment = buildRichAnnotatedString(segmentText, isStrikethrough, isDark, density, fileLinkHandler, palette)
+        val segment = buildRichAnnotatedString(
+            segmentText,
+            isStrikethrough,
+            isDark,
+            density,
+            fileLinkHandler,
+            palette,
+            monoFontFamily = monoFontFamily,
+            codeTuning = codeTuning
+        )
         val stable = append(base.stable, segment) ?: return Pending(key, text, result, base.stableEnd, base.stable)
         return Pending(key, text, result, end, stable)
     }
@@ -2982,11 +3108,12 @@ internal fun AnnotatedString.withMentionHighlights(
     colors: Map<String, Color>,
     allColor: Color,
     onMentionClick: ((String) -> Unit)? = null,
-    codeRanges: List<IntRange>? = null
+    codeRanges: List<IntRange>? = null,
+    codeFamily: FontFamily = FontFamily.Monospace
 ): AnnotatedString {
     if (colors.isEmpty() || !text.contains('@')) return this
     val code = codeRanges ?: spanStyles.mapNotNull { range ->
-        if (range.item.fontFamily == FontFamily.Monospace) range.start until range.end else null
+        if (range.item.fontFamily == codeFamily) range.start until range.end else null
     }
     fun inCode(start: Int, end: Int): Boolean = code.any { start < it.last + 1 && end > it.first }
 
@@ -3061,22 +3188,58 @@ fun FormattedInlineText(
     val fileLinkHandler = LocalFileLinkHandler.current
     val windowColors = LocalWindowColors.current
     val palette = remember(windowColors) { MarkdownPalette.of(windowColors) }
+    val monoFontFamily = LocalMonoFontFamily.current
+    val codeTuning = LocalCodeFontTuning.current
+    val chatTuning = LocalChatFontTuning.current
+    val chatFamily = LocalChatFontFamily.current
     val feedText = if (feedPart >= 0L) rememberFeedText(feedPart, feedJoin) else null
 
-    val result = remember(text, isStrikethrough, isDark, density, fileLinkHandler, palette) {
-        MarkdownTextCache.getOrCompute(text, isStrikethrough, isDark, density, fileLinkHandler, palette)
+    val result = remember(
+        text,
+        isStrikethrough,
+        isDark,
+        density,
+        fileLinkHandler,
+        palette,
+        monoFontFamily,
+        codeTuning
+    ) {
+        MarkdownTextCache.getOrCompute(
+            text,
+            isStrikethrough,
+            isDark,
+            density,
+            fileLinkHandler,
+            palette,
+            monoFontFamily,
+            codeTuning
+        )
     }
     val mentionColors = LocalMentionColors.current
     val onMentionClick = LocalOnMentionClick.current
     val allMentionColor = MaterialTheme.colorScheme.primary
-    val shown = remember(result.annotatedString, mentionColors, onMentionClick, allMentionColor) {
-        result.annotatedString.withMentionHighlights(mentionColors, allMentionColor, onMentionClick)
+    val shown = remember(
+        result.annotatedString,
+        mentionColors,
+        onMentionClick,
+        allMentionColor,
+        monoFontFamily
+    ) {
+        result.annotatedString.withMentionHighlights(
+            mentionColors,
+            allMentionColor,
+            onMentionClick,
+            codeFamily = monoFontFamily
+        )
+    }
+    val tunedStyle = remember(style, chatTuning, chatFamily) {
+        style.withFontTuning(chatTuning, chatFamily)
     }
 
     Text(
         text = shown,
         inlineContent = result.inlineContent,
-        style = style,
+        style = tunedStyle,
         onTextLayout = { feedText?.onTextLayout?.invoke(it) },
         modifier = if (feedText != null) modifier.then(feedText.modifier) else modifier
     )
@@ -3090,7 +3253,9 @@ private fun appendFormattedContent(
     fileLinkHandler: FileLinkHandler?,
     inlineContentMap: MutableMap<String, InlineTextContent>,
     palette: MarkdownPalette,
-    depth: Int
+    depth: Int,
+    monoFontFamily: FontFamily,
+    codeTuning: FontTuning?
 ) {
     if (depth >= 3 || (!content.contains('[') && !content.contains('<') && !content.contains('`') &&
         !content.contains('$') && !content.contains('*') && !content.contains('_') &&
@@ -3106,7 +3271,9 @@ private fun appendFormattedContent(
         density = density,
         fileLinkHandler = fileLinkHandler,
         palette = palette,
-        depth = depth + 1
+        depth = depth + 1,
+        monoFontFamily = monoFontFamily,
+        codeTuning = codeTuning
     )
     builder.append(nested.annotatedString)
     inlineContentMap.putAll(nested.inlineContent)
@@ -3119,7 +3286,9 @@ private fun buildRichAnnotatedString(
     density: Density? = null,
     fileLinkHandler: FileLinkHandler? = null,
     palette: MarkdownPalette = MarkdownPalette.default(isDark),
-    depth: Int = 0
+    depth: Int = 0,
+    monoFontFamily: FontFamily = FontFamily.Monospace,
+    codeTuning: FontTuning? = null
 ): FormattedInlineResult {
     val t0 = System.nanoTime()
     val builder = AnnotatedString.Builder()
@@ -3229,7 +3398,7 @@ private fun buildRichAnnotatedString(
                     SpanStyle(
                         color = palette.primary,
                         fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFontFamily,
                         background = palette.primary.copy(alpha = 0.09f)
                     )
                 )
@@ -3300,7 +3469,7 @@ private fun buildRichAnnotatedString(
                     SpanStyle(
                         color = palette.primary,
                         fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = monoFontFamily,
                         background = palette.primary.copy(alpha = 0.09f)
                     )
                 )
@@ -3360,7 +3529,7 @@ private fun buildRichAnnotatedString(
                 SpanStyle(
                     color = palette.primary,
                     fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFontFamily,
                     background = palette.primary.copy(alpha = 0.09f)
                 )
             )
@@ -3390,13 +3559,14 @@ private fun buildRichAnnotatedString(
                     )
                 }
                 builder.pushStyle(
-                    SpanStyle(
-                        fontFamily = FontFamily.Monospace,
-                        background = parsedColor.copy(alpha = if (isDark) 0.22f else 0.14f),
+                    TextStyle(
+                        fontFamily = monoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        color = palette.onBackground,
                         fontSize = 12.5.sp
-                    )
+                    ).withFontTuning(codeTuning).copy(
+                        background = parsedColor.copy(alpha = if (isDark) 0.22f else 0.14f),
+                        color = palette.onBackground
+                    ).toSpanStyle()
                 )
                 builder.append(" $codeContent ")
                 builder.pop()
@@ -3404,16 +3574,17 @@ private fun buildRichAnnotatedString(
                 builder.pushStyle(
                     // a quiet tint instead of a heavy pill: inline code is frequent in dense technical text.
                     // 13sp next to the 14sp body is ~93%: identifiers stay distinct without shouting.
-                    SpanStyle(
-                        fontFamily = FontFamily.Monospace,
+                    TextStyle(
+                        fontFamily = monoFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 13.sp
+                    ).withFontTuning(codeTuning).copy(
                         // a whisper of the theme's fill: readable in both themes without a dark sticker.
                         // Dark mode gets a touch more tint (0.38 vs 0.32) so code reads as code on OLED.
                         background = palette.fill.copy(alpha = if (isDark) 0.38f else 0.48f),
-                        fontWeight = FontWeight.Normal,
                         // dark: a lavender-white that stays brighter than the body text; light keeps the themed ink
-                        color = if (isDark) Color(0xFFEDE9F7) else palette.onBackground.copy(alpha = 0.90f),
-                        fontSize = 13.sp
-                    )
+                        color = if (isDark) Color(0xFFEDE9F7) else palette.onBackground.copy(alpha = 0.90f)
+                    ).toSpanStyle()
                 )
                 builder.append(" $codeContent ")
                 builder.pop()
@@ -3486,74 +3657,74 @@ private fun buildRichAnnotatedString(
             // Bold Italic ***...***
             val content = fullMatch.removeSurrounding("***")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("___") && fullMatch.endsWith("___") && fullMatch.length >= 6) {
             // Bold Italic ___...___
             val content = fullMatch.removeSurrounding("___")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("**") && fullMatch.endsWith("**") && fullMatch.length >= 4) {
             // Bold **...**
             val content = fullMatch.removeSurrounding("**")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("__") && fullMatch.endsWith("__") && fullMatch.length >= 4) {
             // Bold __...__
             val content = fullMatch.removeSurrounding("__")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("<b", ignoreCase = true) || fullMatch.startsWith("<strong", ignoreCase = true)) {
             // HTML Bold <b>...</b> or <strong>...</strong>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("~~") && fullMatch.endsWith("~~") && fullMatch.length >= 4) {
             // Strikethrough ~~...~~
             val content = fullMatch.removeSurrounding("~~")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("<u", ignoreCase = true)) {
             // HTML Underline <u>...</u>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.Underline))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("*") && fullMatch.endsWith("*") && fullMatch.length >= 2) {
             // Italic *...*
             val content = fullMatch.removeSurrounding("*")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("_") && fullMatch.endsWith("_") && fullMatch.length >= 2) {
             // Italic _..._
             val content = fullMatch.removeSurrounding("_")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("<i", ignoreCase = true) || fullMatch.startsWith("<em", ignoreCase = true)) {
             // HTML Italic <i>...</i> or <em>...</em>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("<s", ignoreCase = true) || fullMatch.startsWith("<del", ignoreCase = true) || fullMatch.startsWith("<strike", ignoreCase = true)) {
             // HTML Strikethrough <s>, <del>, <strike>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
             builder.pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = Color.Gray))
-            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth)
+            appendFormattedContent(builder, content, isDark, density, fileLinkHandler, inlineContentMap, palette, depth, monoFontFamily, codeTuning)
             builder.pop()
         } else if (fullMatch.startsWith("<kbd", ignoreCase = true)) {
             // HTML Keyboard Key <kbd>key</kbd>
             val content = fullMatch.replace(INLINE_TAG_STRIP_REGEX, "").trim()
             builder.pushStyle(
                 SpanStyle(
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = monoFontFamily,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     background = palette.fill,

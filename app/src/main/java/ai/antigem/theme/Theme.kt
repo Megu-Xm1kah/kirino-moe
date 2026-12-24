@@ -150,18 +150,35 @@ fun GeminiTheme(
         else ai.antigem.data.clipboard.SafeComposeClipboard(context, platformClipboard)
     }
     val themeId = activeTheme.id
-    val uiFont = activeTheme.appearance?.uiFont
-    val monoFont = activeTheme.appearance?.monoFont
+    val appearance = activeTheme.appearance
+    val uiFont = appearance?.uiFont
+    val monoFont = appearance?.monoFont
+    val chatFont = appearance?.chatFont
+    val uiTuning = appearance?.typography?.get(UI_FONT_TUNING_KEY)
+    val chatTuning = appearance?.typography?.get(CHAT_FONT_TUNING_KEY)
+    val codeTuning = appearance?.typography?.get(CODE_FONT_TUNING_KEY)
     // the theme's own typography (ThemeExtras) stays the base; the theme's uiFont (preset or local font:<id>)
     // overrides only the family, keeping every style's weight, size and line height. Keyed by the values so editing
     // the same custom theme refreshes the fonts.
     val baseTypography = androidx.compose.runtime.remember(themeId) { ThemeExtras.typographyFor(themeId) }
-    val uiFontFamily = ThemeFonts.rememberThemeFont(uiFont)
-    val typography = androidx.compose.runtime.remember(baseTypography, uiFontFamily) {
-        ThemeFonts.withFontFamily(baseTypography, uiFontFamily)
+    val uiFontFamily = ThemeFonts.rememberThemeFont(
+        uiFont,
+        uiTuning?.weight,
+        uiTuning?.italic
+    )
+    val typography = androidx.compose.runtime.remember(baseTypography, uiFontFamily, uiTuning) {
+        ThemeFonts.withFontFamily(baseTypography, uiFontFamily).withFontTuning(uiTuning)
     }
-    val monoFontFamily = ThemeFonts.rememberThemeFont(monoFont)
-        ?: androidx.compose.ui.text.font.FontFamily.Monospace
+    val chatFontFamily = ThemeFonts.rememberThemeFont(
+        chatFont,
+        chatTuning?.weight,
+        chatTuning?.italic
+    )
+    val monoFontFamily = ThemeFonts.rememberThemeFont(
+        monoFont,
+        codeTuning?.weight,
+        codeTuning?.italic
+    ) ?: androidx.compose.ui.text.font.FontFamily.Monospace
     val provided = buildList {
         add(LocalIsDarkTheme provides darkTheme)
         add(LocalThemeScope provides scope)
@@ -169,6 +186,9 @@ fun GeminiTheme(
         add(LocalWindowColors provides themeColors)
         add(ai.antigem.i18n.LocalLanguageVersion provides languageVersion)
         add(androidx.compose.ui.platform.LocalClipboard provides safeClipboard)
+        add(LocalChatFontFamily provides chatFontFamily)
+        add(LocalChatFontTuning provides chatTuning)
+        add(LocalCodeFontTuning provides codeTuning)
         add(LocalMonoFontFamily provides monoFontFamily)
         if (rtl) add(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl)
     }.toTypedArray()

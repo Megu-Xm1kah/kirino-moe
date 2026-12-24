@@ -52,8 +52,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
@@ -71,6 +73,8 @@ import kotlinx.coroutines.launch
 import ai.antigem.domain.model.ChatMessage
 import ai.antigem.domain.model.MessageRole
 import ai.antigem.theme.ChatBubbleMaterial
+import ai.antigem.theme.LocalChatFontFamily
+import ai.antigem.theme.LocalChatFontTuning
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.LocalWindowTheme
 import ai.antigem.theme.SurfaceMaterial
@@ -82,6 +86,7 @@ import ai.antigem.theme.componentStyle
 import ai.antigem.theme.rememberChatBubbleMaterial
 import ai.antigem.theme.resolveComponentShape
 import ai.antigem.theme.shouldApplyComponentMaterial
+import ai.antigem.theme.withFontTuning
 import ai.antigem.ui.teams.readableAccentOn
 import androidx.compose.material.icons.rounded.HeadsetMic
 import kotlinx.coroutines.delay
@@ -111,6 +116,16 @@ private fun Modifier.bubbleAppearance(bubbleMaterial: ChatBubbleMaterial): Modif
         fallbackFill = chatBubbleFallbackFill(bubbleMaterial, base, primaryContainer),
         fallbackWidth = SurfaceMaterial.borderWidth(bubbleMaterial)
     )
+}
+
+@Composable
+private fun chatBodyStyle(fontSize: TextUnit, lineHeight: TextUnit, color: Color): TextStyle {
+    val tuning = LocalChatFontTuning.current
+    val family = LocalChatFontFamily.current
+    return remember(fontSize, lineHeight, color, tuning, family) {
+        TextStyle(fontSize = fontSize, lineHeight = lineHeight, color = color)
+            .withFontTuning(tuning, family)
+    }
 }
 
 @Composable
@@ -234,9 +249,11 @@ fun MessageBubble(
                         val userText: @Composable () -> Unit = {
                             Text(
                                 text = displayContent,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = chatBodyStyle(
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
                                 onTextLayout = { userFeed?.onTextLayout?.invoke(it) },
                                 modifier = userFeed?.modifier ?: Modifier
                             )
@@ -616,9 +633,11 @@ fun UserMessageBubble(
                         val userText: @Composable () -> Unit = {
                             Text(
                                 text = styledContent,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = chatBodyStyle(
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
                                 maxLines = if (isTextExpanded) Int.MAX_VALUE else 6,
                                 overflow = TextOverflow.Ellipsis,
                                 onTextLayout = {
