@@ -1,10 +1,12 @@
 package ai.antigem.companion.chat
 
 import ai.antigem.data.agent.AgentChatBackend
+import ai.antigem.domain.model.ChatActivity
 import ai.antigem.domain.model.ChatMessage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,8 +20,8 @@ import kotlinx.coroutines.launch
  *
  * It never uses the main or floating chat ViewModel, never creates or sends a chat on its own, and only mirrors
  * the backend's messages/stream while the backend's current conversation matches this session's intended id.
- * When an agent adopts a temporary id for the same conversation (Codex, fx, Local, or an explicit callback),
- * the binding follows it; an unrelated conversation is never adopted and sends stay gated.
+ * The binding follows an ID change only when the explicitly injected [isIdAdoption] confirms that exact old/new
+ * pair for this dedicated backend; the default refuses every change.
  *
  * [conversationId] must be the companion's own conversation, already created by the backend factory. The backend
  * must be a dedicated instance (never a main/floating ChatViewModel backend), must be safe to call
@@ -33,15 +35,28 @@ class CompanionSessionController(
     private val scope: CoroutineScope,
     private val personaConfigured: StateFlow<Boolean>,
     private val approvalHandlerAvailable: StateFlow<Boolean>,
-    private val isIdAdoption: (oldId: String, newId: String) -> Boolean = ::defaultCompanionIdAdoption,
+    private val isIdAdoption: (oldId: String, newId: String) -> Boolean = { _, _ -> false },
     private val onConversationIdChanged: (oldId: String, newId: String) -> Unit = { _, _ -> }
 ) : CompanionSession {
 
+    private data class BackendCore(
+        val currentId: String?,
+        val messages: List<ChatMessage>,
+        val loading: Boolean
+    )
+
+    private data class BackendRun(
+        val streaming: Boolean,
+        val activity: ChatActivity,
+        val errorPresent: Boolean
+    )
+
     private data class BackendState(
         val currentId: String?,
-        val listedIds: Set<String>,
         val messages: List<ChatMessage>,
+        val loading: Boolean,
         val streaming: Boolean,
+        val activity: ChatActivity,
         val errorPresent: Boolean
     )
 
@@ -77,7 +92,6 @@ class CompanionSessionController(
     private val _active = MutableStateFlow(false)
     private val _sendProblem = MutableStateFlow<String?>(null)
     private var observeJob: Job? = null
-    private var boundWasListed = false
     private var needsBindOnStart = false
     private var closed = false
     private var observer: LifecycleEventObserver? = null
@@ -99,26 +113,43 @@ class CompanionSessionController(
         if (closed || _active.value) return
         _active.value = true
         _sendProblem.value = null
-        runCatching { backend.start() }
+        safely { backend.start() }
         val target = _boundId.value
         if (target.isNotEmpty() && (needsBindOnStart || backend.currentConversation.value?.id?.trim() != target)) {
-            runCatching { backend.selectConversation(target) }
+            safely { backend.selectConversation(target) }
         }
         needsBindOnStart = false
         observeJob?.cancel()
-        val backendState = combine(
+        val backendCore = combine(
             backend.currentConversation,
-            backend.conversations,
             backend.messages,
-            backend.isStreaming,
-            backend.conversationError
-        ) { current, conversations, messages, streaming, error ->
-            BackendState(
+            backend.isLoadingConversation
+        ) { current, messages, loading ->
+            BackendCore(
                 currentId = current?.id?.trim()?.takeIf { it.isNotEmpty() },
-                listedIds = conversations.mapTo(HashSet()) { it.id.trim() },
                 messages = messages,
+                loading = loading
+            )
+        }
+        val backendRun = combine(
+            backend.isStreaming,
+            backend.activity,
+            backend.conversationError
+        ) { streaming, activity, error ->
+            BackendRun(
                 streaming = streaming,
+                activity = activity,
                 errorPresent = !error.isNullOrBlank()
+            )
+        }
+        val backendState = combine(backendCore, backendRun) { core, run ->
+            BackendState(
+                currentId = core.currentId,
+                messages = core.messages,
+                loading = core.loading,
+                streaming = run.streaming,
+                activity = run.activity,
+                errorPresent = run.errorPresent
             )
         }
         val gateState = combine(
@@ -132,7 +163,9 @@ class CompanionSessionController(
             combine(backendState, gateState, _boundId, _active) { state, gate, bound, active ->
                 val effectiveBound = adoptIfNeeded(state, bound)
                 val boundNow = active && effectiveBound.isNotEmpty() && state.currentId == effectiveBound
-                val canSendNow = boundNow && gate.persona && gate.approvals && !state.streaming
+                val readyForOutput = boundNow && !state.loading
+                val canSendNow = readyForOutput && gate.persona && gate.approvals &&
+                    !state.streaming && state.activity == ChatActivity.IDLE
                 val problem = when {
                     !active -> null
                     gate.sendProblem != null -> gate.sendProblem
@@ -143,8 +176,12 @@ class CompanionSessionController(
                     else -> null
                 }
                 ExposedState(
-                    messages = if (boundNow) state.messages else emptyList(),
-                    streaming = if (boundNow) state.streaming else false,
+                    messages = if (readyForOutput) {
+                        state.messages.filter { it.conversationId == effectiveBound }
+                    } else {
+                        emptyList()
+                    },
+                    streaming = readyForOutput && state.streaming,
                     canSend = canSendNow,
                     problem = problem
                 )
@@ -159,34 +196,39 @@ class CompanionSessionController(
 
     private fun adoptIfNeeded(state: BackendState, bound: String): String {
         val current = state.currentId
-        if (bound.isEmpty() || current == null || current == bound) {
-            boundWasListed = bound.isNotEmpty() && bound in state.listedIds
-            return bound
+        if (bound.isEmpty() || current == null || current == bound) return bound
+        val adopt = try {
+            isIdAdoption(bound, current)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
-        val oldListed = bound in state.listedIds
-        val newListed = current in state.listedIds
-        val confirmedByList = boundWasListed && !oldListed && newListed
-        val adopt = isIdAdoption(bound, current) || confirmedByList
-        return if (adopt) {
-            boundWasListed = newListed
-            _boundId.value = current
-            runCatching { onConversationIdChanged(bound, current) }
-            current
-        } else {
-            boundWasListed = oldListed
-            bound
+        if (!adopt) return bound
+        _boundId.value = current
+        try {
+            onConversationIdChanged(bound, current)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // the trusted mapping was applied; a persistence callback failing must not leak a raw error
         }
+        return current
     }
 
     override fun send(text: String): Boolean {
         if (text.isBlank() || !_active.value || !canSend.value) return false
         val currentId = backend.currentConversation.value?.id?.trim()?.takeIf { it.isNotEmpty() }
         if (currentId == null || currentId != _boundId.value) return false
-        if (!personaConfigured.value || !approvalHandlerAvailable.value || backend.isStreaming.value) return false
+        if (!personaConfigured.value || !approvalHandlerAvailable.value) return false
+        if (backend.isLoadingConversation.value || backend.isStreaming.value) return false
+        if (backend.activity.value != ChatActivity.IDLE) return false
         return try {
             val accepted = backend.sendMessage(text, emptyList())
             _sendProblem.value = if (accepted) null else PROBLEM_SEND
             accepted
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             _sendProblem.value = PROBLEM_SEND
             false
@@ -197,7 +239,17 @@ class CompanionSessionController(
         if (!_active.value) return
         val currentId = backend.currentConversation.value?.id?.trim()?.takeIf { it.isNotEmpty() }
         if (currentId != _boundId.value) return
-        runCatching { backend.stopStreaming() }
+        safely { backend.stopStreaming() }
+    }
+
+    private inline fun safely(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // backend/lifecycle failures are surfaced through backend state or the generic problem text
+        }
     }
 
     private fun stopObserving(detachBackend: Boolean) {
@@ -211,7 +263,7 @@ class CompanionSessionController(
         _problem.value = null
         if (detachBackend) {
             needsBindOnStart = true
-            runCatching { backend.detach() }
+            safely { backend.detach() }
         }
     }
 
@@ -221,8 +273,8 @@ class CompanionSessionController(
         stopObserving(detachBackend = false)
         observer?.let { lifecycleOwner.lifecycle.removeObserver(it) }
         observer = null
-        runCatching { backend.stop() }
-        runCatching { backend.detach() }
+        safely { backend.stop() }
+        safely { backend.detach() }
     }
 
     companion object {
@@ -233,8 +285,3 @@ class CompanionSessionController(
         private const val PROBLEM_SEND = "The companion could not send that message."
     }
 }
-
-private val COMPANION_TEMPORARY_ID_PREFIXES = listOf("codex-new-", "fxl_", "local-new-")
-
-private fun defaultCompanionIdAdoption(oldId: String, newId: String): Boolean =
-    oldId.isNotBlank() && newId.isNotBlank() && COMPANION_TEMPORARY_ID_PREFIXES.any { oldId.startsWith(it) }
