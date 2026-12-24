@@ -7757,6 +7757,7 @@
     "settings.companionProfile.loading": "Loading profile…",
     "settings.companionProfile.loadError": "Couldn't load the companion profile.",
     "settings.companionProfile.saveError": "Couldn't save the companion profile.",
+    "settings.companionProfile.saveConflict": "The companion profile changed or was already created. Close this dialog and open it again to load the latest version.",
     "settings.companionProfile.notCreatedYet": "No saved profile yet. It is created only when you tap Save.",
     "settings.companionProfile.persona": "Persona",
     "settings.companionProfile.personaHint": "What Gemini Chan knows about who she is and how she talks. Leave it empty to keep it blank.",

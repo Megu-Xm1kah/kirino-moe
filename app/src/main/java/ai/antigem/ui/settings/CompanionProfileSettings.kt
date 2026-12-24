@@ -114,8 +114,9 @@ fun CompanionProfileSettingsCard(cardBg: Color) {
 
 /**
  * Isolated profile editor. Reads only the profile (persona + config) on open, never memory body files; memory
- * categories are toggled in the draft and written with [ai.antigem.companion.profile.CompanionStore.setMemoryCategoryDisabled]
- * on Save. A missing profile is created only by an explicit Save.
+ * categories are toggled in the draft and saved with [ai.antigem.companion.profile.CompanionStore.saveProfileSettings]
+ * from the originally loaded snapshot on Save. A missing profile is created only by an explicit Save, and a conflict
+ * or stale snapshot is reported without overwriting.
  */
 @Composable
 private fun CompanionProfileDialog(onDismiss: () -> Unit) {
@@ -129,6 +130,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     var disabled by remember { mutableStateOf<Set<CompanionMemoryCategory>>(emptySet()) }
     var loadError by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
+    var saveConflict by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
     LaunchedEffect(store) {
@@ -153,52 +155,26 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
     }
 
     fun save() {
-        if (saving || loading || loadError) return
+        if (saving || loading || loadError || saveConflict) return
         saving = true
         saveError = false
         scope.launch {
             try {
-                val existing = loaded
-                if (existing == null) {
-                    // Explicit provisioning only on Save; an empty persona and empty model/harness are not fabricated.
-                    val created = store.createIfAbsent(
-                        CompanionProfile(
-                            id = CompanionProfiles.DEFAULT_ID,
-                            persona = persona,
-                            config = CompanionConfig(
-                                harness = "",
-                                model = "",
-                                pack = "",
-                                disabledMemoryCategories = disabled
-                            )
-                        )
+                // W4's conditional save: the exact originally loaded snapshot is expected (null = create only).
+                // It returns false for a stale edit or an existing conflict and never overwrites in that case.
+                val expected = loaded
+                val desired = CompanionProfile(
+                    id = CompanionProfiles.DEFAULT_ID,
+                    persona = persona,
+                    config = (expected?.config ?: CompanionConfig()).copy(
+                        disabledMemoryCategories = disabled
                     )
-                    if (!created) {
-                        // Another writer created it first: update the existing profile, preserving its config fields.
-                        val current = store.readProfile(CompanionProfiles.DEFAULT_ID)
-                            ?: throw IllegalStateException("Companion profile is unavailable")
-                        if (persona != current.persona) {
-                            store.writePersona(CompanionProfiles.DEFAULT_ID, persona)
-                        }
-                        for (category in CompanionMemoryCategory.entries) {
-                            val wantDisabled = category in disabled
-                            if (wantDisabled != (category in current.config.disabledMemoryCategories)) {
-                                store.setMemoryCategoryDisabled(CompanionProfiles.DEFAULT_ID, category, wantDisabled)
-                            }
-                        }
-                    }
+                )
+                if (store.saveProfileSettings(expected, desired)) {
+                    onDismiss()
                 } else {
-                    if (persona != existing.persona) {
-                        store.writePersona(CompanionProfiles.DEFAULT_ID, persona)
-                    }
-                    for (category in CompanionMemoryCategory.entries) {
-                        val wantDisabled = category in disabled
-                        if (wantDisabled != (category in existing.config.disabledMemoryCategories)) {
-                            store.setMemoryCategoryDisabled(CompanionProfiles.DEFAULT_ID, category, wantDisabled)
-                        }
-                    }
+                    saveConflict = true
                 }
-                onDismiss()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -343,6 +319,13 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
                             ) { toggle(CompanionMemoryCategory.EPISODES, it) }
                         }
 
+                        if (saveConflict) {
+                            Text(
+                                L.settings.companionProfile.saveConflict,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                         if (saveError) {
                             Text(
                                 L.settings.companionProfile.saveError,
@@ -358,7 +341,7 @@ private fun CompanionProfileDialog(onDismiss: () -> Unit) {
             if (!loading && !loadError) {
                 Button(
                     onClick = { save() },
-                    enabled = !saving,
+                    enabled = !saving && !saveConflict,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.searchableSetting(
