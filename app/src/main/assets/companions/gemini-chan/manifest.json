@@ -41,6 +41,24 @@
       "frames": 4,
       "fps": 8,
       "loop": true
+    },
+    "success": {
+      "sheet": "success.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "error": {
+      "sheet": "error.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": false
+    },
+    "approval": {
+      "sheet": "approval.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
     }
   }
 }
