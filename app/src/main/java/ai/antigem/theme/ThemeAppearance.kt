@@ -11,8 +11,9 @@ import org.json.JSONObject
  */
 data class SurfaceStyle(
     /**
-     * The surface's wallpaper: "art:<id>" (a drawn built-in wallpaper, see [themeHasArt]) or
-     * [AppTheme.WALLPAPER_IMAGE] (the theme's own picture). Null inherits the theme's normal wallpaper.
+     * The surface's wallpaper: "art:<id>" (a drawn built-in wallpaper, see [themeHasArt]),
+     * [AppTheme.WALLPAPER_IMAGE] (the theme's own picture) or [WALLPAPER_NONE] (explicitly off; the renderer handles
+     * it). Null clears the override and inherits the theme's normal wallpaper.
      */
     val wallpaper: String? = null,
     /** How much the theme's background covers the surface's wallpaper, 0..1. */
@@ -63,6 +64,9 @@ data class SurfaceStyle(
         const val KEY_OFFSET_Y = "offsetY"
         const val KEY_VIGNETTE = "vignette"
 
+        /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
+        const val WALLPAPER_NONE = "none"
+
         const val FADE_MIN = 0f
         const val FADE_MAX = 1f
         const val ZOOM_MIN = 1f
@@ -77,12 +81,13 @@ data class SurfaceStyle(
         private const val KEY_OFFSET_Y_ALT = "offset_y"
 
         /**
-         * A wallpaper reference in its stored form: "art:<id>" for a drawn wallpaper, "image" for the theme's own
-         * picture, or null when it is not one of those.
+         * A wallpaper reference in its stored form: "none" (explicitly off), "art:<id>" for a drawn wallpaper,
+         * "image" for the theme's own picture, or null when it is not one of those.
          */
         fun normalizeWallpaper(value: String?): String? {
             val v = value?.trim().orEmpty()
             if (v.isEmpty()) return null
+            if (v.equals(WALLPAPER_NONE, ignoreCase = true)) return WALLPAPER_NONE
             if (v.equals(AppTheme.WALLPAPER_IMAGE, ignoreCase = true)) return AppTheme.WALLPAPER_IMAGE
             val artId = if (v.startsWith(AppTheme.WALLPAPER_ART)) v.removePrefix(AppTheme.WALLPAPER_ART) else v
             return artId.takeIf { themeHasArt(it) }?.let { AppTheme.WALLPAPER_ART + it }

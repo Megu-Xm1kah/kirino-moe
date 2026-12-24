@@ -20,7 +20,9 @@ object ThemeMcp {
         "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture. " +
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
         "theme_wallpapers, art:<id> or image), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers) " +
-        "and vignette 0 to 1. Omitted fields inherit the theme's normal look; pass null in theme_update to clear a field, a surface or the whole appearance."
+        "and vignette 0 to 1. Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
+        "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off, while null clears the override and makes it inherit again " +
+        "(pass null for a field, a surface or the whole appearance in theme_update to clear it)."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -48,7 +50,7 @@ object ThemeMcp {
         "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette}; null clears the whole surface"
     ).apply {
         put("properties", JSONObject().apply {
-            put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\"; null clears it and inherits the theme's wallpaper"))
+            put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
             put("fade", prop("number", "0 to 1: how much the theme's background covers this surface's wallpaper; null clears it"))
             put("zoom", prop("number", "1 to 4: zoom of this surface's wallpaper (1 = fitted); null clears it"))
             put("offsetX", prop("number", "-1 to 1: horizontal focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
@@ -60,7 +62,7 @@ object ThemeMcp {
     private val appearanceProp = "appearance" to prop("object",
         "Per-surface look overrides under appearance: {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette}. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
-            "null for appearance clears all of it."
+            "null for appearance clears all of it. A wallpaper of \"none\" is kept as \"none\" (explicitly off), not cleared."
     ).apply {
         put("properties", JSONObject().apply {
             put("chat", surfaceStyleSchema("Chat surface"))
@@ -186,16 +188,13 @@ object ThemeMcp {
             when (raw.trim().lowercase()) {
                 "wallpaper" -> {
                     if (o.isNull(raw)) {
+                        // JSON null clears the override so the surface inherits the theme's wallpaper again
                         style = style.copy(wallpaper = null)
                     } else {
                         val given = o.optString(raw).trim()
-                        if (given.isEmpty() || given.equals("none", ignoreCase = true)) {
-                            style = style.copy(wallpaper = null)
-                        } else {
-                            val normalized = SurfaceStyle.normalizeWallpaper(given)
-                            if (normalized != null) style = style.copy(wallpaper = normalized)
-                            else problems += "$label.wallpaper \"$given\" is not a drawn wallpaper id, art:<id> or image (see theme_wallpapers)"
-                        }
+                        val normalized = SurfaceStyle.normalizeWallpaper(given)
+                        if (normalized != null) style = style.copy(wallpaper = normalized)
+                        else problems += "$label.wallpaper \"$given\" is not a drawn wallpaper id, art:<id>, image or none (see theme_wallpapers)"
                     }
                 }
                 "fade" -> style = style.copy(fade = boundedNumber(o, raw, "$label.fade", SurfaceStyle.FADE_MIN, SurfaceStyle.FADE_MAX, style.fade, problems))
