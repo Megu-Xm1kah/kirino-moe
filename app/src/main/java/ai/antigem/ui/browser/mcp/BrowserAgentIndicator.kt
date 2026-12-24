@@ -1,5 +1,6 @@
 package ai.antigem.ui.browser.mcp
 
+import ai.antigem.theme.LocalWindowColors
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -48,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ai.antigem.theme.ClaudeTerracotta
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -101,6 +101,7 @@ object BrowserAgentIndicator {
 
 @Composable
 fun BrowserAgentOverlay(tabId: String, modifier: Modifier = Modifier, topInset: androidx.compose.ui.unit.Dp = 10.dp) {
+    val windowColors = LocalWindowColors.current
     val s = BrowserAgentIndicator.state(tabId) ?: return
     var active by remember { mutableStateOf(false) }
     LaunchedEffect(s.activeUntil) {
@@ -114,7 +115,7 @@ fun BrowserAgentOverlay(tabId: String, modifier: Modifier = Modifier, topInset: 
     val shown by animateFloatAsState(if (active) 1f else 0f, tween(if (active) 180 else 600), label = "agentShown")
     if (shown <= 0.01f) return
 
-    val accent = ClaudeTerracotta
+    val accent = windowColors.primary
     val pulse by rememberInfiniteTransition(label = "agentPulse").animateFloat(
         0.55f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse), label = "agentPulseValue"
     )
