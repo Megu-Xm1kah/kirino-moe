@@ -78,11 +78,17 @@ object ComponentStyles {
         return out
     }
 
-    /** Which surface a component inherits from: sidebar* → sidebar, terminal → terminal, everything else chat. */
-    fun baseSurfaceKey(key: String): String = when {
-        key.startsWith("sidebar") -> "sidebar"
-        key == TERMINAL -> "terminal"
-        else -> "chat"
+    /**
+     * Which surface a component inherits from: sidebar* → sidebar, terminal → terminal, everything else chat.
+     * The key is normalized first so calls like "SidebarRow" or "TERMINAL" resolve like their canonical keys.
+     */
+    fun baseSurfaceKey(key: String): String {
+        val canonical = normalizeKey(key) ?: key
+        return when {
+            canonical.startsWith("sidebar") -> "sidebar"
+            canonical == TERMINAL -> "terminal"
+            else -> "chat"
+        }
     }
 }
 
@@ -102,12 +108,13 @@ fun ThemeAppearance.componentOverride(key: String): SurfaceStyle? {
  * the surface; explicit zero and explicit `"none"` are kept.
  */
 fun ThemeAppearance.componentStyle(key: String): SurfaceStyle {
-    val base = when (ComponentStyles.baseSurfaceKey(key)) {
+    val canonical = ComponentStyles.normalizeKey(key) ?: key
+    val base = when (ComponentStyles.baseSurfaceKey(canonical)) {
         "sidebar" -> sidebar
         "terminal" -> terminal
         else -> chat
     } ?: SurfaceStyle()
-    val override = componentOverride(key) ?: return base
+    val override = componentOverride(canonical) ?: return base
     val restricted = ComponentStyles.restrict(override)
     return base.copy(
         opacity = restricted.opacity ?: base.opacity,

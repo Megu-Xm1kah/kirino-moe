@@ -70,6 +70,7 @@ import ai.antigem.theme.SurfaceStyle
 import ai.antigem.theme.SurfaceWallpaper
 import ai.antigem.theme.ThemeAppearance
 import ai.antigem.theme.ThemeDraftPreview
+import ai.antigem.theme.componentOverride
 import ai.antigem.theme.WallpaperEffects
 import ai.antigem.theme.WallpaperImage
 import ai.antigem.theme.themeHasArt
@@ -96,6 +97,7 @@ internal fun AppearanceEditorDialog(
     val history = remember(initial) { AppearanceUndoHistory(initial) }
     var working by remember(initial) { mutableStateOf(initial) }
     var surface by remember { mutableStateOf(AppearanceSurface.CHAT) }
+    var selectedComponent by remember(surface) { mutableStateOf<String?>(null) }
     var compareOriginal by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     val drawnWallpapers = remember { BuiltInThemes.all.filter { themeHasArt(it.id) } }
@@ -545,97 +547,24 @@ internal fun AppearanceEditorDialog(
                             }
                         }
 
-                        // The terminal has no material layer: hide its material controls, while its persisted fields
-                        // (opacity, borderDp, cornerDp, blurDp) stay untouched in the draft and on save.
+                        // The terminal has no material layer: hide its material/border controls, while its persisted fields
+                        // (opacity, borderDp, cornerDp, blurDp, borderMode, border colors, borderOpacity) stay untouched.
                         if (surface != AppearanceSurface.TERMINAL) {
                             EditorCard {
                                 EditorSectionHeader(
                                     L.settings.themeAppearance.materialTitle,
                                     L.settings.themeAppearance.materialHint
                                 )
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.opacity,
-                                    hint = L.settings.themeAppearance.opacityHint,
-                                    keywords = "material opacity transparency"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.opacity,
-                                        value = style.opacity,
-                                        inheritedValue = 1f,
-                                        range = SurfaceStyle.OPACITY_MIN..SurfaceStyle.OPACITY_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:opacity") { it.copy(opacity = value) } },
-                                        onClear = { updateStyle { it.copy(opacity = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.border,
-                                    hint = L.settings.themeAppearance.borderHint,
-                                    keywords = "material border width outline"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.border,
-                                        value = style.borderDp,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.BORDER_DP_MIN..SurfaceStyle.BORDER_DP_MAX,
-                                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:borderDp") { it.copy(borderDp = value) } },
-                                        onClear = { updateStyle { it.copy(borderDp = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.corners,
-                                    hint = L.settings.themeAppearance.cornersHint,
-                                    keywords = "material corner radius shape"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.corners,
-                                        value = style.cornerDp,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.CORNER_DP_MIN..SurfaceStyle.CORNER_DP_MAX,
-                                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:cornerDp") { it.copy(cornerDp = value) } },
-                                        onClear = { updateStyle { it.copy(cornerDp = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.blur,
-                                    hint = L.settings.themeAppearance.blurHint,
-                                    keywords = "material blur glass backdrop"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.blur,
-                                        value = style.blurDp,
-                                        inheritedValue = 0f,
-                                        range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
-                                        format = { L.settings.themeAppearance.valueDp(round1(it)) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
-                                        enabled = blurSupported,
-                                        onChange = { value -> updateStyle("slider:${surface.name}:blurDp") { it.copy(blurDp = value) } },
-                                        onClear = { updateStyle { it.copy(blurDp = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
-                                if (!blurSupported) {
-                                    Text(
-                                        L.settings.themeAppearance.blurUnsupported,
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                    )
-                                }
+                                AppearanceMaterialSliders(
+                                    style = style,
+                                    effectiveStyle = null,
+                                    prefix = surface.name,
+                                    blurSupported = blurSupported,
+                                    onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                    onCoalesceFinished = { history.endCoalescing() }
+                                )
                             }
 
-                            // Border style is surface-specific first (chat/sidebar); component overrides can layer on top later.
                             EditorCard {
                                 EditorSectionHeader(
                                     L.settings.themeAppearance.borderStyleTitle,
@@ -648,83 +577,47 @@ internal fun AppearanceEditorDialog(
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
                                 }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.borderMode,
-                                    hint = L.settings.themeAppearance.borderModeHint,
-                                    keywords = "border mode style adaptive separator outline inner glow gradient none"
-                                ) {
-                                    Column {
-                                        Text(
-                                            L.settings.themeAppearance.borderMode,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            SurfaceStyle.BORDER_MODES.forEach { mode ->
-                                                val selected = style.borderMode == mode ||
-                                                    (mode == SurfaceStyle.BORDER_MODE_ADAPTIVE && style.borderMode == null)
-                                                AppearanceChoice(borderModeLabel(mode), selected) {
-                                                    updateStyle {
-                                                        it.copy(
-                                                            borderMode = if (mode == SurfaceStyle.BORDER_MODE_ADAPTIVE) null else mode
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.borderColor,
-                                    hint = L.settings.themeAppearance.borderColorHint,
-                                    keywords = "border color hex palette swatch"
-                                ) {
-                                    BorderColorControl(
-                                        label = L.settings.themeAppearance.borderColor,
-                                        value = style.borderColor,
-                                        onChange = { color -> updateStyle { it.copy(borderColor = color) } }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.borderEndColor,
-                                    hint = L.settings.themeAppearance.borderEndColorHint,
-                                    keywords = "border end color gradient hex palette swatch"
-                                ) {
-                                    BorderColorControl(
-                                        label = L.settings.themeAppearance.borderEndColor,
-                                        value = style.borderEndColor,
-                                        onChange = { color -> updateStyle { it.copy(borderEndColor = color) } }
-                                    )
-                                }
-                                SearchableSetting(
-                                    SettingsSection.THEMES,
-                                    L.settings.themeAppearance.borderOpacity,
-                                    hint = L.settings.themeAppearance.borderOpacityHint,
-                                    keywords = "border opacity alpha percent"
-                                ) {
-                                    AppearanceSlider(
-                                        title = L.settings.themeAppearance.borderOpacity,
-                                        value = style.borderOpacity,
-                                        inheritedValue = 1f,
-                                        range = SurfaceStyle.BORDER_OPACITY_MIN..SurfaceStyle.BORDER_OPACITY_MAX,
-                                        format = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) },
-                                        numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
-                                        onChange = { value -> updateStyle("slider:${surface.name}:borderOpacity") { it.copy(borderOpacity = value) } },
-                                        onClear = { updateStyle { it.copy(borderOpacity = null) } },
-                                        onChangeFinished = { history.endCoalescing() }
-                                    )
-                                }
+                                AppearanceBorderControls(
+                                    style = style,
+                                    effectiveStyle = null,
+                                    prefix = surface.name,
+                                    onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                    onCoalesceFinished = { history.endCoalescing() }
+                                )
                             }
                         }
+
+                        // Surface tint applies to every surface; components can override it independently.
+                        EditorCard {
+                            EditorSectionHeader(
+                                L.settings.themeAppearance.tintTitle,
+                                L.settings.themeAppearance.tintHint
+                            )
+                            AppearanceTintControls(
+                                style = style,
+                                effectiveStyle = null,
+                                prefix = surface.name,
+                                onStyleUpdate = { coalesceKey, transform -> updateStyle(coalesceKey, transform) },
+                                onCoalesceFinished = { history.endCoalescing() }
+                            )
+                        }
+
+                        AppearanceComponentSection(
+                            surface = surface,
+                            appearance = working,
+                            selectedKey = selectedComponent,
+                            onSelect = { selectedComponent = it },
+                            onStyleUpdate = { componentKey, coalesceKey, transform ->
+                                val raw = working.componentOverride(componentKey) ?: SurfaceStyle()
+                                val updated = working.withComponentOverride(componentKey, transform(raw))
+                                commitAppearance(updated, coalesceKey)
+                            },
+                            onClear = { componentKey ->
+                                commitAppearance(working.withComponentOverride(componentKey, null))
+                            },
+                            onCoalesceFinished = { history.endCoalescing() },
+                            blurSupported = blurSupported
+                        )
 
                         EditorCard {
                             EditorSectionHeader(
@@ -846,7 +739,7 @@ internal fun AppearanceEditorDialog(
 }
 
 @Composable
-private fun EditorCard(content: @Composable () -> Unit) {
+internal fun EditorCard(content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -863,7 +756,7 @@ private fun EditorCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun EditorSectionHeader(title: String, hint: String) {
+internal fun EditorSectionHeader(title: String, hint: String) {
     Column {
         Text(
             title,
@@ -879,11 +772,263 @@ private fun EditorSectionHeader(title: String, hint: String) {
     }
 }
 
+/** Reusable material sliders for a surface or a raw component override. */
+@Composable
+internal fun AppearanceMaterialSliders(
+    style: SurfaceStyle,
+    effectiveStyle: SurfaceStyle?,
+    prefix: String,
+    blurSupported: Boolean,
+    onStyleUpdate: (String?, (SurfaceStyle) -> SurfaceStyle) -> Unit,
+    onCoalesceFinished: () -> Unit
+) {
+    val formatPercent: (Float) -> String = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) }
+    val formatDp: (Float) -> String = { L.settings.themeAppearance.valueDp(round1(it)) }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.opacity,
+        hint = L.settings.themeAppearance.opacityHint,
+        keywords = "material opacity transparency"
+    ) {
+        AppearanceSlider(
+            title = L.settings.themeAppearance.opacity,
+            value = style.opacity,
+            inheritedValue = 1f,
+            range = SurfaceStyle.OPACITY_MIN..SurfaceStyle.OPACITY_MAX,
+            format = formatPercent,
+            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+            inheritedDisplay = effectiveStyle?.let { formatPercent(it.opacity ?: 1f) },
+            onChange = { value -> onStyleUpdate("slider:$prefix:opacity") { it.copy(opacity = value) } },
+            onClear = { onStyleUpdate(null) { it.copy(opacity = null) } },
+            onChangeFinished = onCoalesceFinished
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.border,
+        hint = L.settings.themeAppearance.borderHint,
+        keywords = "material border width outline"
+    ) {
+        AppearanceSlider(
+            title = L.settings.themeAppearance.border,
+            value = style.borderDp,
+            inheritedValue = 0f,
+            range = SurfaceStyle.BORDER_DP_MIN..SurfaceStyle.BORDER_DP_MAX,
+            format = formatDp,
+            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+            inheritedDisplay = effectiveStyle?.let { formatDp(it.borderDp ?: 0f) },
+            onChange = { value -> onStyleUpdate("slider:$prefix:borderDp") { it.copy(borderDp = value) } },
+            onClear = { onStyleUpdate(null) { it.copy(borderDp = null) } },
+            onChangeFinished = onCoalesceFinished
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.corners,
+        hint = L.settings.themeAppearance.cornersHint,
+        keywords = "material corner radius shape"
+    ) {
+        AppearanceSlider(
+            title = L.settings.themeAppearance.corners,
+            value = style.cornerDp,
+            inheritedValue = 0f,
+            range = SurfaceStyle.CORNER_DP_MIN..SurfaceStyle.CORNER_DP_MAX,
+            format = formatDp,
+            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+            inheritedDisplay = effectiveStyle?.let { formatDp(it.cornerDp ?: 0f) },
+            onChange = { value -> onStyleUpdate("slider:$prefix:cornerDp") { it.copy(cornerDp = value) } },
+            onClear = { onStyleUpdate(null) { it.copy(cornerDp = null) } },
+            onChangeFinished = onCoalesceFinished
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.blur,
+        hint = L.settings.themeAppearance.blurHint,
+        keywords = "material blur glass backdrop"
+    ) {
+        Column {
+            AppearanceSlider(
+                title = L.settings.themeAppearance.blur,
+                value = style.blurDp,
+                inheritedValue = 0f,
+                range = SurfaceStyle.BLUR_DP_MIN..SurfaceStyle.BLUR_DP_MAX,
+                format = formatDp,
+                numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.DP),
+                inheritedDisplay = effectiveStyle?.let { formatDp(it.blurDp ?: 0f) },
+                enabled = blurSupported,
+                onChange = { value -> onStyleUpdate("slider:$prefix:blurDp") { it.copy(blurDp = value) } },
+                onClear = { onStyleUpdate(null) { it.copy(blurDp = null) } },
+                onChangeFinished = onCoalesceFinished
+            )
+            if (!blurSupported) {
+                Text(
+                    L.settings.themeAppearance.blurUnsupported,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                )
+            }
+        }
+    }
+}
+
+/** Reusable border controls for a surface or a raw component override. */
+@Composable
+internal fun AppearanceBorderControls(
+    style: SurfaceStyle,
+    effectiveStyle: SurfaceStyle?,
+    prefix: String,
+    onStyleUpdate: (String?, (SurfaceStyle) -> SurfaceStyle) -> Unit,
+    onCoalesceFinished: () -> Unit
+) {
+    val formatPercent: (Float) -> String = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) }
+    val inheritedBorderColor = effectiveStyle?.let { effective ->
+        effective.borderColor?.let { L.settings.themeAppearance.inheritedEffective(it) }
+            ?: L.settings.themeAppearance.inherited
+    }
+    val inheritedBorderEndColor = effectiveStyle?.let { effective ->
+        effective.borderEndColor?.let { L.settings.themeAppearance.inheritedEffective(it) }
+            ?: L.settings.themeAppearance.inherited
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.borderMode,
+        hint = L.settings.themeAppearance.borderModeHint,
+        keywords = "border mode style adaptive separator outline inner glow gradient none"
+    ) {
+        Column {
+            Text(
+                L.settings.themeAppearance.borderMode,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (effectiveStyle != null && style.borderMode == null) {
+                Text(
+                    L.settings.themeAppearance.inheritedEffective(
+                        borderModeLabel(effectiveStyle.borderMode ?: SurfaceStyle.BORDER_MODE_ADAPTIVE)
+                    ),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AppearanceChoice(L.settings.themeAppearance.inherited, style.borderMode == null) {
+                    onStyleUpdate(null) { it.copy(borderMode = null) }
+                }
+                SurfaceStyle.BORDER_MODES.forEach { mode ->
+                    AppearanceChoice(borderModeLabel(mode), style.borderMode == mode) {
+                        onStyleUpdate(null) { it.copy(borderMode = mode) }
+                    }
+                }
+            }
+        }
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.borderColor,
+        hint = L.settings.themeAppearance.borderColorHint,
+        keywords = "border color hex palette swatch"
+    ) {
+        BorderColorControl(
+            label = L.settings.themeAppearance.borderColor,
+            value = style.borderColor,
+            inheritedLabel = inheritedBorderColor,
+            onChange = { color -> onStyleUpdate(null) { it.copy(borderColor = color) } }
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.borderEndColor,
+        hint = L.settings.themeAppearance.borderEndColorHint,
+        keywords = "border end color gradient hex palette swatch"
+    ) {
+        BorderColorControl(
+            label = L.settings.themeAppearance.borderEndColor,
+            value = style.borderEndColor,
+            inheritedLabel = inheritedBorderEndColor,
+            onChange = { color -> onStyleUpdate(null) { it.copy(borderEndColor = color) } }
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.borderOpacity,
+        hint = L.settings.themeAppearance.borderOpacityHint,
+        keywords = "border opacity alpha percent"
+    ) {
+        AppearanceSlider(
+            title = L.settings.themeAppearance.borderOpacity,
+            value = style.borderOpacity,
+            inheritedValue = 1f,
+            range = SurfaceStyle.BORDER_OPACITY_MIN..SurfaceStyle.BORDER_OPACITY_MAX,
+            format = formatPercent,
+            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+            inheritedDisplay = effectiveStyle?.let { formatPercent(it.borderOpacity ?: 1f) },
+            onChange = { value -> onStyleUpdate("slider:$prefix:borderOpacity") { it.copy(borderOpacity = value) } },
+            onClear = { onStyleUpdate(null) { it.copy(borderOpacity = null) } },
+            onChangeFinished = onCoalesceFinished
+        )
+    }
+}
+
+/** Reusable tint controls for a surface or a raw component override. */
+@Composable
+internal fun AppearanceTintControls(
+    style: SurfaceStyle,
+    effectiveStyle: SurfaceStyle?,
+    prefix: String,
+    onStyleUpdate: (String?, (SurfaceStyle) -> SurfaceStyle) -> Unit,
+    onCoalesceFinished: () -> Unit
+) {
+    val formatPercent: (Float) -> String = { L.settings.themeAppearance.valuePercent((it * 100).roundToInt()) }
+    val inheritedTintColor = effectiveStyle?.let { effective ->
+        effective.tintColor?.let { L.settings.themeAppearance.inheritedEffective(it) }
+            ?: L.settings.themeAppearance.inherited
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.tintColor,
+        hint = L.settings.themeAppearance.tintColorHint,
+        keywords = "tint color hex palette swatch"
+    ) {
+        BorderColorControl(
+            label = L.settings.themeAppearance.tintColor,
+            value = style.tintColor,
+            inheritedLabel = inheritedTintColor,
+            onChange = { color -> onStyleUpdate(null) { it.copy(tintColor = color) } }
+        )
+    }
+    SearchableSetting(
+        SettingsSection.THEMES,
+        L.settings.themeAppearance.tintOpacity,
+        hint = L.settings.themeAppearance.tintOpacityHint,
+        keywords = "tint opacity alpha percent"
+    ) {
+        AppearanceSlider(
+            title = L.settings.themeAppearance.tintOpacity,
+            value = style.tintOpacity,
+            inheritedValue = 1f,
+            range = SurfaceStyle.TINT_OPACITY_MIN..SurfaceStyle.TINT_OPACITY_MAX,
+            format = formatPercent,
+            numericSpec = AppearanceNumericSpec(AppearanceNumericUnit.PERCENT),
+            inheritedDisplay = effectiveStyle?.let { formatPercent(it.tintOpacity ?: 1f) },
+            onChange = { value -> onStyleUpdate("slider:$prefix:tintOpacity") { it.copy(tintOpacity = value) } },
+            onClear = { onStyleUpdate(null) { it.copy(tintOpacity = null) } },
+            onChangeFinished = onCoalesceFinished
+        )
+    }
+}
+
 internal val AppearanceBorderPalette = listOf(
     "#FFFFFF", "#000000", "#FF4FD8", "#8B5CF6", "#00ACC1", "#22C55E", "#F59E0B", "#EF4444"
 )
 
-private fun borderModeLabel(mode: String): String = when (mode) {
+internal fun borderModeLabel(mode: String): String = when (mode) {
     SurfaceStyle.BORDER_MODE_NONE -> L.settings.themeAppearance.borderModeNone
     SurfaceStyle.BORDER_MODE_SEPARATOR -> L.settings.themeAppearance.borderModeSeparator
     SurfaceStyle.BORDER_MODE_OUTLINE -> L.settings.themeAppearance.borderModeOutline
@@ -899,9 +1044,10 @@ private fun borderSwatchColor(hex: String): Color {
 }
 
 @Composable
-private fun BorderColorControl(
+internal fun BorderColorControl(
     label: String,
     value: String?,
+    inheritedLabel: String? = null,
     onChange: (String?) -> Unit
 ) {
     val windowColors = LocalWindowColors.current
@@ -922,7 +1068,7 @@ private fun BorderColorControl(
                 }
             },
             label = { Text(label) },
-            placeholder = { Text(L.settings.themeAppearance.inherited) },
+            placeholder = { Text(inheritedLabel ?: L.settings.themeAppearance.inherited) },
             singleLine = true,
             isError = invalid,
             supportingText = if (invalid) {

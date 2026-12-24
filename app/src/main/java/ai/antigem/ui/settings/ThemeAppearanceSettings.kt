@@ -158,6 +158,7 @@ internal fun AppearanceSlider(
     range: ClosedFloatingPointRange<Float>,
     format: (Float) -> String,
     numericSpec: AppearanceNumericSpec = AppearanceNumericSpec(),
+    inheritedDisplay: String? = null,
     enabled: Boolean = true,
     onChange: (Float?) -> Unit,
     onClear: (() -> Unit)? = null,
@@ -184,7 +185,10 @@ internal fun AppearanceSlider(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                if (value == null) L.settings.themeAppearance.inherited else format(value),
+                if (value == null) {
+                    inheritedDisplay?.let { L.settings.themeAppearance.inheritedEffective(it) }
+                        ?: L.settings.themeAppearance.inherited
+                } else format(value),
                 fontSize = 11.5.sp,
                 fontWeight = if (value == null) FontWeight.Normal else FontWeight.SemiBold,
                 color = muted,
