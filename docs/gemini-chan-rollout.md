@@ -160,6 +160,30 @@ Register every eligible settings row with Kirino's settings search using its dis
 | Rendering cost | Compare scrolling, frame times and idle CPU with glass, particles and the overlay enabled separately and together |
 | Character consistency | Inspect a small set of idle, drag and landing loops before producing every pose |
 
+## Delegation and model assignments
+
+The roster has ten seats including the orchestrator. Activate seats as needed. Keep each worker with its domain across batches. The orchestrator defines shared interfaces and file ownership before concurrent work starts.
+
+| Seat | Harness and model | Effort | Responsibility |
+| --- | --- | --- | --- |
+| Orchestrator | Codex Astra 6.3 | Medium | Architecture, briefs, dependencies, capacity, evidence checks and documentation |
+| Worker 1 | OpenCode Savant 1.5 | Low | Theme engine, serialization and theme MCP |
+| Worker 2 | OpenCode Savant 1.5 | Low | Compose surfaces, appearance settings and companion sheet |
+| Worker 3 | OpenCode Savant 1.5 | Low | Mascot renderer, physics and pack loading |
+| Worker 4 | OpenCode Savant 1.5 | Low | Companion profiles, memory isolation and persistence |
+| Integration specialist | OpenCode Savant 1.5 | High | Harness handoff, ephemeral context, runtime events and project delegation |
+| Art director | Codex Astra 6.3 | Medium | Character reference, palette, poses, transparent sprite sheets and pack manifests |
+| Visual evaluator | AGY Gemini Neon | Medium | Inspect renders, animation previews and interaction recordings for consistency, readability and usability |
+| Code reviewer | AGY Gemini Neon | Medium | Independent full-batch audit of correctness, lifecycle, concurrency, privacy and regressions |
+| Pusher | OpenCode API DeepSeek V4.1 Flash 1214 | Low | Authorized push, GitHub Actions monitoring, failure reports and APK delivery |
+
+### Dispatch and handoffs
+
+- Use `savant/subq-savant-1.5`. Start regular workers at Low. The orchestrator may select Medium for a harder brief if supported. Confirm the available effort levels before dispatch, including High for integration.
+- Verify the Pusher's exact revision before activation. The listed `opencode/deepseek-v4.1-flash-free` alias does not establish that it serves 1214. Keep the seat dormant until explicit push approval.
+- Keep one art director throughout. Agree on the manifest with Worker 3 before producing all poses. The art director owns pack contents and Worker 3 owns parsing and playback.
+- Keep visual evaluation and code review in separate read-only chats. Send the complete implementation batch for review after all phases. Route findings to the original authors and verify fixes before closing review.
+
 ## Integration and release
 
 Use isolated worktrees for concurrent changes and one local commit per logical change. Follow repository approval rules for integration. Check each phase against its acceptance criteria and record any pending runtime checks. After all implementation phases, send the complete batch to a dedicated reviewer.
