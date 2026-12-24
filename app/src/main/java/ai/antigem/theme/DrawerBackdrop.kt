@@ -3,8 +3,13 @@ package ai.antigem.theme
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,6 +68,18 @@ object DrawerBackdrop {
                 style.borderOpacity != null
             )
 
+    /**
+     * The tint fill requested by [SurfaceStyle.tintColor] (#RRGGBB) and [SurfaceStyle.tintOpacity], or null when
+     * there is no valid visible tint. Null opacity defaults to fully opaque; explicit 0 hides the tint.
+     */
+    fun tintColorOf(style: SurfaceStyle?): Color? {
+        val raw = style?.tintColor ?: return null
+        val color = parseTintHex(raw) ?: return null
+        val opacity = (style.tintOpacity ?: 1f).coerceIn(0f, 1f)
+        if (opacity <= 0f) return null
+        return color.copy(alpha = opacity)
+    }
+
     /** Hardware RenderEffect blur is available on Android 12 (API 31) and newer. */
     fun supportsContentBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= Build.VERSION_CODES.S
@@ -92,6 +109,23 @@ object DrawerBackdrop {
         if (hasSidebarWallpaper || !usesContentBlur(hasSidebarWallpaper, material)) return explicit ?: 1f
         return if (supportsBlur) explicit ?: CONTENT_BLUR_TINT
         else maxOf(explicit ?: 0f, FALLBACK_SCRIM_ALPHA)
+    }
+}
+
+/** Parses a #RRGGBB tint color, or returns null for anything else. */
+internal fun parseTintHex(value: String?): Color? {
+    val text = value?.trim().orEmpty()
+    if (!Regex("^#[0-9A-Fa-f]{6}$").matches(text)) return null
+    val rgb = text.substring(1).toLong(16)
+    return Color((0xFF000000L or rgb).toInt())
+}
+
+/** Paints a translucent tint behind a composable's content, clipped to [shape]. */
+internal fun Modifier.appearanceTintBehind(color: Color?, shape: Shape): Modifier {
+    if (color == null) return this
+    return this.drawWithCache {
+        val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        onDrawBehind { drawPath(path, color) }
     }
 }
 

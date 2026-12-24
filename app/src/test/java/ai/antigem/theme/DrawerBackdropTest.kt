@@ -95,4 +95,23 @@ class DrawerBackdropTest {
         assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderMode = SurfaceStyle.BORDER_MODE_NONE)))
         assertTrue(DrawerBackdrop.hasExplicitBorder(SurfaceStyle(borderColor = "#112233")))
     }
+
+    @Test
+    fun tintColorParsesHexAndAppliesOpacity() {
+        val parsed = parseTintHex("#aabbcc")
+        assertEquals(0xAA / 255f, parsed?.red ?: -1f, 0.0001f)
+        assertEquals(0xBB / 255f, parsed?.green ?: -1f, 0.0001f)
+        assertEquals(0xCC / 255f, parsed?.blue ?: -1f, 0.0001f)
+        assertEquals(1f, parsed?.alpha ?: -1f, 0.0001f)
+        assertEquals(null, parseTintHex("AABBCC"))
+        assertEquals(null, parseTintHex("#AABBC"))
+        assertEquals(1f, DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC"))?.alpha ?: -1f, 0.0001f)
+        assertEquals(
+            0.5f,
+            DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0.5f))?.alpha ?: -1f,
+            0.0001f
+        )
+        assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0f)))
+        assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintOpacity = 0.5f)))
+    }
 }

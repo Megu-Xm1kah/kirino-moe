@@ -76,6 +76,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -5403,6 +5404,7 @@ private fun ChatTopBar(
     val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val headerStyle = LocalWindowTheme.current.appearance?.componentStyle("topBar")
     val chatMaterial = remember(headerStyle) { DrawerBackdrop.materialOf(headerStyle) }
+    val headerTint = DrawerBackdrop.tintColorOf(headerStyle)
     val materialShape: Shape = chatMaterial.cornerDp?.let { DrawerBackdrop.headerShape(it) } ?: RectangleShape
     val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
     val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
@@ -5425,6 +5427,7 @@ private fun ChatTopBar(
         expandedHeight = 52.dp,
         modifier = Modifier
             .then(materialModifier)
+            .appearanceTintBehind(headerTint, materialShape)
             .appearanceBorder(
                 style = headerStyle,
                 edge = AppearanceEdge.HEADER,
@@ -5932,8 +5935,8 @@ private fun ChatTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material paints its own layer
-            containerColor = if (chatMaterial.customized) Color.Transparent else ai.antigem.theme.chatPartBackground()
+            // see-through over the theme's wallpaper (TEST, see ThemeExtras); a custom material or tint paints its own layer
+            containerColor = if (chatMaterial.customized || headerTint != null) Color.Transparent else ai.antigem.theme.chatPartBackground()
         )
     )
 }
