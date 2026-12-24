@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import ai.antigem.theme.ClaudeTerracotta
+import ai.antigem.theme.LocalWindowColors
 import org.json.JSONArray
 import org.json.JSONObject
 import ai.antigem.i18n.L
@@ -34,6 +34,7 @@ fun RawPayloadDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val windowColors = LocalWindowColors.current
     var wrapLines by remember { mutableStateOf(true) }
 
     val prettyJson = remember(payloadJson) {
@@ -57,7 +58,7 @@ fun RawPayloadDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = ai.antigem.theme.AppColors.editorBg,
+            color = windowColors.editorBg,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
             modifier = Modifier
                 .fillMaxWidth(0.98f)
@@ -82,7 +83,7 @@ fun RawPayloadDialog(
                         Icon(
                             imageVector = Icons.Outlined.DataObject,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
+                            tint = windowColors.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -107,13 +108,13 @@ fun RawPayloadDialog(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ClaudeTerracotta.copy(alpha = 0.25f),
+                            selectedContainerColor = windowColors.primary.copy(alpha = 0.25f),
                             selectedLabelColor = Color.White,
-                            selectedLeadingIconColor = ClaudeTerracotta,
-                            containerColor = ai.antigem.theme.AppColors.editorPanel,
+                            selectedLeadingIconColor = windowColors.primary,
+                            containerColor = windowColors.editorPanel,
                             labelColor = Color.White.copy(alpha = 0.7f)
                         ),
-                        border = BorderStroke(1.dp, if (wrapLines) ClaudeTerracotta.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.1f))
+                        border = BorderStroke(1.dp, if (wrapLines) windowColors.primary.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.1f))
                     )
                 }
 
@@ -129,7 +130,7 @@ fun RawPayloadDialog(
                 // JSON Content Box
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ai.antigem.theme.AppColors.terminalBg,
+                    color = windowColors.terminalBg,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -154,7 +155,7 @@ fun RawPayloadDialog(
                             fontSize = 11.5.sp,
                             lineHeight = 16.5.sp,
                             fontFamily = FontFamily.Monospace,
-                            color = ai.antigem.theme.AppColors.accentTeal,
+                            color = windowColors.accentTeal,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -172,7 +173,7 @@ fun RawPayloadDialog(
                         onClick = {
                             if (SafeClipboard.copy(context, "Raw Payload JSON", prettyJson)) Toast.makeText(context, L.components.rawPayload.formattedJsonCopiedToClipboard, Toast.LENGTH_SHORT).show()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ai.antigem.theme.AppColors.editorPanel),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.editorPanel),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Icon(
@@ -187,7 +188,7 @@ fun RawPayloadDialog(
 
                     Button(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(containerColor = windowColors.primary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(L.common.close, fontSize = 13.sp, color = Color.White)

@@ -34,7 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.domain.model.QueuedMessage
-import ai.antigem.theme.AppColors
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.i18n.L
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -55,6 +55,7 @@ fun QueuedMessagesCard(
     modifier: Modifier = Modifier
 ) {
     val talkBackOn = rememberTalkBackOn()
+    val windowColors = LocalWindowColors.current
     AnimatedVisibility(
         visible = messages.isNotEmpty(),
         enter = fadeIn() + expandVertically(),
@@ -64,7 +65,7 @@ fun QueuedMessagesCard(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = AppColors.card,
+            color = windowColors.card,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
         ) {
             Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
@@ -72,7 +73,7 @@ fun QueuedMessagesCard(
                     Icon(
                         imageVector = Icons.Rounded.Schedule,
                         contentDescription = null,
-                        tint = AppColors.textSecondary,
+                        tint = windowColors.textSecondary,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(6.dp))
@@ -80,7 +81,7 @@ fun QueuedMessagesCard(
                         text = if (messages.size == 1) L.components.queuedMessagesCard.n1QueuedMessage else L.components.queuedMessagesCard.messagescountQueuedMessages(messages.size),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = AppColors.onBackground,
+                        color = windowColors.onBackground,
                         modifier = Modifier.semantics {
                             heading()
                             liveRegion = LiveRegionMode.Polite
@@ -90,7 +91,7 @@ fun QueuedMessagesCard(
                     Text(
                         text = L.components.queuedMessagesCard.sendsWhenTheAgentIsDone,
                         fontSize = 12.sp,
-                        color = AppColors.textSecondary,
+                        color = windowColors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -103,6 +104,7 @@ fun QueuedMessagesCard(
 
 @Composable
 private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (String) -> Unit, onDelete: (String) -> Unit) {
+    val windowColors = LocalWindowColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -119,7 +121,7 @@ private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (Strin
         Text(
             text = cleanLabel,
             fontSize = 13.sp,
-            color = if (msg.text.isBlank()) AppColors.textSecondary else AppColors.onBackground,
+            color = if (msg.text.isBlank()) windowColors.textSecondary else windowColors.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -130,7 +132,7 @@ private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (Strin
             // sent from here, not confirmed by the agent yet
             CircularProgressIndicator(
                 strokeWidth = 1.5.dp,
-                color = AppColors.textSecondary,
+                color = windowColors.textSecondary,
                 modifier = Modifier
                     .padding(horizontal = 12.dp)
                     .size(14.dp)
@@ -145,7 +147,7 @@ private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (Strin
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
                     contentDescription = L.components.queuedMessagesCard.sendNowValue(cleanLabel.take(60)),
-                    tint = AppColors.onBackground,
+                    tint = windowColors.onBackground,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -158,7 +160,7 @@ private fun QueuedRow(msg: QueuedMessage, talkBackOn: Boolean, onSendNow: (Strin
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = L.components.queuedMessagesCard.deleteValue(cleanLabel.take(60)),
-                    tint = AppColors.textSecondary,
+                    tint = windowColors.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
