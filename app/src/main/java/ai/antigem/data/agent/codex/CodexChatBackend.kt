@@ -2,6 +2,9 @@ package ai.antigem.data.agent.codex
 
 import android.app.Application
 import android.util.Log
+import ai.antigem.companion.chat.companionApprovalResult
+import ai.antigem.companion.chat.companionQuestionResult
+import ai.antigem.companion.chat.isExactOwnedRequest
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.CloudBoxScope
@@ -232,6 +235,10 @@ class CodexChatBackend(
     /** Pending user-input requests of the chat on screen (the Codex question cards). */
     val pendingQuestions: StateFlow<List<CodexPending>> = _pendingQuestions.asStateFlow()
 
+    private val _activeTurnId = MutableStateFlow<String?>(null)
+    /** The running turn's id of the chat on screen, or null when no turn is running. */
+    val activeTurnId: StateFlow<String?> = _activeTurnId.asStateFlow()
+
     /**
      * The chat on screen as one state: a pending request wins, then the running turn.
      */
@@ -287,7 +294,7 @@ class CodexChatBackend(
     private val sentTo = HashSet<String>()
     /** The chat's history is loading: nothing half loaded goes on screen meanwhile. */
     private var loadingHistory = false
-    private var attachedId: String? = null
+    @Volatile private var attachedId: String? = null
     /** The box and attachment generation the open Box chat belongs to: a late answer from another box is dropped. */
     private val boxScope = CloudBoxScopeTracker {
         CloudCooldownTracker.canonicalKeyFor(DshPreferences.remoteSnapshot().first)
@@ -381,6 +388,12 @@ class CodexChatBackend(
     private val running = HashSet<String>()
     private val localConversations = LinkedHashMap<String, Conversation>()
     private val pendingAll = LinkedHashMap<String, CodexPending>()
+    /** Snapshot of [pendingAll] and the running turn, published for exact companion dispatch checks. */
+    @Volatile private var pendingSnapshot: List<CodexPending> = emptyList()
+    @Volatile private var activeTurnSnapshot: String? = null
+    private val pendingDispatchLock = Any()
+    /** Requests already accepted for dispatch but not yet removed from [pendingAll]. */
+    private val claimedPending = HashMap<String, CodexPending>()
     private var lastServerList: List<Conversation> = emptyList()
     private val deleteGeneration = java.util.concurrent.atomic.AtomicLong(0)
     /** The chats each conversation spawned: thread/list returns them only when the call names their parent. */
@@ -1309,6 +1322,7 @@ class CodexChatBackend(
         } else if (client.remote) {
             boxScope.attach()
         } else null
+        publishPendingState()
     }
 
     /** Keeps [state] for chat [threadId], bounded (the oldest chat's state goes first). */
@@ -1955,6 +1969,109 @@ class CodexChatBackend(
         return r.isSuccess
     }
 
+    /**
+     * Dispatches an explicit one-time allow or deny for an exact pending approval of [ownerThreadId]'s running turn.
+     *
+     * Returns true only when the request was accepted for dispatch; the request is rechecked against the live
+     * pending map on the worker right before replying. Stale, duplicate, foreign, unsupported or detached requests
+     * are refused. Only a one-time allow or deny is ever sent (never a session/global grant).
+     */
+    fun decidePendingApproval(
+        request: CodexPending,
+        allow: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.isQuestion) return false
+        val result = companionApprovalResult(request, allow) ?: return false
+        if (request.threadId != ownerThreadId || request.turnId != ownerTurnId) return false
+        if (!claimPending(request, expectedQuestion = false, ownerThreadId, ownerTurnId)) return false
+        backendScope.launch(worker) {
+            try {
+                if (!isLiveOwnedRequest(request, expectedQuestion = false, ownerThreadId, ownerTurnId)) return@launch
+                answer(request, result)
+            } finally {
+                releasePendingClaim(request)
+                publishPendingState()
+            }
+        }
+        return true
+    }
+
+    /**
+     * Dispatches the native answer (or the explicit skip when [answers] is null) for an exact pending question of
+     * [ownerThreadId]'s running turn.
+     *
+     * Returns true only when the request was accepted for dispatch; the exact live request is rechecked on the
+     * worker before replying. Stale, duplicate, foreign, unsupported or detached requests are refused.
+     */
+    fun answerPendingQuestion(
+        request: CodexPending,
+        answers: Map<String, List<String>>?,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (!request.isQuestion) return false
+        val result = companionQuestionResult(request, answers) ?: return false
+        if (request.threadId != ownerThreadId || request.turnId != ownerTurnId) return false
+        if (!claimPending(request, expectedQuestion = true, ownerThreadId, ownerTurnId)) return false
+        backendScope.launch(worker) {
+            try {
+                if (!isLiveOwnedRequest(request, expectedQuestion = true, ownerThreadId, ownerTurnId)) return@launch
+                answer(request, result)
+            } finally {
+                releasePendingClaim(request)
+                publishPendingState()
+            }
+        }
+        return true
+    }
+
+    private fun claimPending(
+        request: CodexPending,
+        expectedQuestion: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.key.isBlank()) return false
+        if (request.isQuestion != expectedQuestion) return false
+        if (ownerThreadId.isBlank() || ownerTurnId.isNullOrBlank()) return false
+        if (!backendScope.isActive) return false
+        if (attachedId != ownerThreadId) return false
+        synchronized(pendingDispatchLock) {
+            if (claimedPending.containsKey(request.key)) return false
+            if (activeTurnSnapshot != ownerTurnId) return false
+            val live = pendingSnapshot.firstOrNull { it.key == request.key }
+            if (!isExactOwnedRequest(request, live, ownerThreadId, ownerTurnId)) return false
+            claimedPending[request.key] = request
+            return true
+        }
+    }
+
+    private fun isLiveOwnedRequest(
+        request: CodexPending,
+        expectedQuestion: Boolean,
+        ownerThreadId: String,
+        ownerTurnId: String?
+    ): Boolean {
+        if (request.isQuestion != expectedQuestion) return false
+        if (attachedId != ownerThreadId || transcript.threadId != ownerThreadId) return false
+        if (ownerTurnId.isNullOrBlank() || transcript.activeTurnId != ownerTurnId) return false
+        return isExactOwnedRequest(request, pendingAll[request.key], ownerThreadId, ownerTurnId)
+    }
+
+    private fun releasePendingClaim(request: CodexPending) {
+        synchronized(pendingDispatchLock) {
+            if (claimedPending[request.key] == request) claimedPending.remove(request.key)
+        }
+    }
+
+    private fun publishPendingState() {
+        pendingSnapshot = pendingAll.values.toList()
+        activeTurnSnapshot = transcript.activeTurnId
+        _activeTurnId.value = transcript.activeTurnId
+    }
+
     override fun approveTool(toolCall: ToolCall) = pendingForTool(toolCall.id) { approve(it) }
     override fun rejectTool(toolCall: ToolCall, reason: String?) = pendingForTool(toolCall.id) { deny(it, reason) }
 
@@ -2124,7 +2241,7 @@ class CodexChatBackend(
                         return
                     }
                     pendingAll[key] = p
-                    if (p.threadId == attachedId) emitNow()
+                    if (p.threadId == attachedId) emitNow() else publishPendingState()
                 } else {
                     handleNotification(method, params, key)
                 }
@@ -2148,7 +2265,9 @@ class CodexChatBackend(
             return
         }
         when (method) {
-            "serverRequest/resolved" -> if (key != null && pendingAll.remove(key) != null && tid == attachedId) emitNow()
+            "serverRequest/resolved" -> if (key != null && pendingAll.remove(key) != null) {
+                if (tid == attachedId) emitNow() else publishPendingState()
+            }
             "thread/status/changed" -> if (tid != null) {
                 val active = p.o("status").str("type") == "active"
                 if (if (active) running.add(tid) else running.remove(tid)) publishConversations()
@@ -2389,6 +2508,7 @@ class CodexChatBackend(
     }
 
     private fun emitNow() {
+        publishPendingState()
         val id = attachedId ?: return
         val scope = attachedScope
         // a late answer from another box (or an older attachment) never reaches the cache or the UI

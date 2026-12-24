@@ -90,10 +90,12 @@ class CompanionSessionController(
     override val problem: StateFlow<String?> = _problem.asStateFlow()
 
     private val _active = MutableStateFlow(false)
+    /** True while the lifecycle owner is started and the session is observing its bound conversation. */
+    val active: StateFlow<Boolean> = _active.asStateFlow()
     private val _sendProblem = MutableStateFlow<String?>(null)
     private var observeJob: Job? = null
     private var needsBindOnStart = false
-    private var closed = false
+    @Volatile private var closed = false
     private var observer: LifecycleEventObserver? = null
 
     init {
@@ -241,6 +243,9 @@ class CompanionSessionController(
         if (currentId != _boundId.value) return
         safely { backend.stopStreaming() }
     }
+
+    /** Releases the backend and stops observing; safe to call more than once. */
+    fun close() = release()
 
     private inline fun safely(block: () -> Unit) {
         try {

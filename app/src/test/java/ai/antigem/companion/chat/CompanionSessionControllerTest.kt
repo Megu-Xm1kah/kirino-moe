@@ -393,4 +393,33 @@ class CompanionSessionControllerTest {
             lifecycle.destroy()
         }
     }
+
+    @Test
+    fun activeFollowsLifecycleAndCloseReleasesOnce() = runTest {
+        val fx = fixture("chat-A")
+        try {
+            assertTrue(fx.controller.active.value)
+            fx.backend.messages.value = listOf(message("chat-A", "hello"))
+            advanceUntilIdle()
+            assertTrue(fx.controller.canSend.value)
+
+            fx.lifecycle.stop()
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.send("while stopped"))
+
+            fx.lifecycle.start()
+            advanceUntilIdle()
+            assertTrue(fx.controller.active.value)
+            assertTrue(fx.controller.canSend.value)
+
+            fx.controller.close()
+            fx.controller.close()
+            assertFalse(fx.controller.active.value)
+            assertFalse(fx.controller.canSend.value)
+            assertFalse(fx.controller.send("after close"))
+            assertTrue(fx.backend.sent.isEmpty())
+        } finally {
+            fx.close()
+        }
+    }
 }
