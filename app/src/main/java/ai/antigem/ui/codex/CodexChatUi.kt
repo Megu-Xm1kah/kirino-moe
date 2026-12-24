@@ -84,6 +84,7 @@ import ai.antigem.ui.claude.ControlChip
 import ai.antigem.ui.claude.UsageBar
 import ai.antigem.ui.claude.usageColor
 import ai.antigem.ui.components.CodexAccent
+import ai.antigem.theme.LocalWindowColors
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -196,10 +197,13 @@ fun codexModeDescription(mode: String): String = when (mode) {
 }
 
 @Composable
-fun codexModeColor(mode: String): androidx.compose.ui.graphics.Color = when (mode) {
-    CodexPreferences.MODE_FULL -> ai.antigem.theme.AppColors.warning
-    CodexPreferences.MODE_READ_ONLY -> ai.antigem.theme.AppColors.accentTeal
-    else -> CodexAccent
+fun codexModeColor(mode: String): androidx.compose.ui.graphics.Color {
+    val windowColors = LocalWindowColors.current
+    return when (mode) {
+        CodexPreferences.MODE_FULL -> windowColors.warning
+        CodexPreferences.MODE_READ_ONLY -> windowColors.accentTeal
+        else -> CodexAccent
+    }
 }
 
 fun codexModeIcon(mode: String): ImageVector = when (mode) {
@@ -218,6 +222,7 @@ fun codexEffortLabel(effort: String): String = when (effort) {
 /** Codex chat controls above the input: reasoning effort, approval mode, and the retry notice. */
 @Composable
 fun CodexControlsStrip(backend: CodexChatBackend) {
+    val windowColors = LocalWindowColors.current
     val efforts by backend.efforts.collectAsState()
     val effort by backend.effort.collectAsState()
     val mode by backend.permissionMode.collectAsState()
@@ -249,14 +254,14 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
             if (plan && lastPlan != null && !running) ControlChip(
                 text = L.codex.chatUi.implementPlan,
                 icon = Icons.Outlined.PlayArrow,
-                color = ai.antigem.theme.AppColors.success,
+                color = windowColors.success,
                 highlighted = true,
                 onClick = { backend.implementPlan() }
             )
             ControlChip(
                 text = if (plan) L.codex.chatUi.planMode else L.codex.chatUi.plan,
                 icon = Icons.Outlined.Lightbulb,
-                color = ai.antigem.theme.AppColors.accentTeal,
+                color = windowColors.accentTeal,
                 highlighted = plan,
                 onClick = { backend.setPlanMode(!plan) }
             )
@@ -279,7 +284,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
                 text = fraction?.let { L.chat.agyChatControls.contextPercent((it * 100).toInt()) }
                     ?: L.common.context,
                 icon = Icons.Outlined.DataUsage,
-                color = fraction?.let(::usageColor) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                color = fraction?.let { usageColor(it, windowColors) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 onClick = { contextDialog = true }
             )
             ControlChip(
@@ -378,6 +383,7 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
  */
 @Composable
 fun CodexProviderSwitchDialog(backend: CodexChatBackend) {
+    val windowColors = LocalWindowColors.current
     val sw by backend.pendingProviderSwitch.collectAsState()
     val pending = sw ?: return
     var wait by remember(pending) { mutableStateOf(3) }
@@ -395,7 +401,7 @@ fun CodexProviderSwitchDialog(backend: CodexChatBackend) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(L.codex.providers.thisChatRunsOnFromMovingIt(pending.fromLabel, pending.toLabel), fontSize = 13.5.sp)
                 Text(L.codex.providers.codexKeepsAChatOnOneProvider, fontSize = 13.sp, color = muted)
-                Text(L.codex.providers.theWholeConversationIsSentAgain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ai.antigem.theme.QuotaRed)
+                Text(L.codex.providers.theWholeConversationIsSentAgain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = windowColors.danger)
                 Text(L.codex.providers.startingANewChatIsUsuallyBetter, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
             }
         },
@@ -409,7 +415,7 @@ fun CodexProviderSwitchDialog(backend: CodexChatBackend) {
                 TextButton(onClick = { backend.confirmProviderSwitch() }, enabled = wait == 0) {
                     Text(
                         L.codex.providers.moveThisChat + if (wait > 0) " ($wait)" else "",
-                        color = if (wait == 0) ai.antigem.theme.QuotaRed else ai.antigem.theme.QuotaRed.copy(alpha = 0.4f),
+                        color = if (wait == 0) windowColors.danger else windowColors.danger.copy(alpha = 0.4f),
                         fontSize = 12.5.sp
                     )
                 }

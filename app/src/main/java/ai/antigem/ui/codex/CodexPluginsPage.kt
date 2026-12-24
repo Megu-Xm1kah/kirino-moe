@@ -53,8 +53,7 @@ import ai.antigem.data.agent.a
 import ai.antigem.data.agent.bool
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.str
-import ai.antigem.theme.QuotaGreen
-import ai.antigem.theme.QuotaRed
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -136,6 +135,7 @@ private fun friendly(e: Throwable): String {
  */
 @Composable
 fun CodexPluginsPage(backend: CodexChatBackend) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<CxPluginData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -245,7 +245,7 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                         }) {
                             OutlinedButton(onClick = {
                                 run(p.id, "uninstall", "plugin/uninstall", buildJsonObject { put("pluginId", p.id) }) { "${p.title} uninstalled" }
-                            }, enabled = ops[p.id] == null) { Text(L.common.uninstall, fontSize = 12.sp, color = QuotaRed) }
+                            }, enabled = ops[p.id] == null) { Text(L.common.uninstall, fontSize = 12.sp, color = windowColors.danger) }
                         }
                     }
                 }
@@ -338,7 +338,7 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                                         }) { Icon(Icons.Outlined.Refresh, L.codex.plugins.updateCatalog) }
                                         if (!builtIn) IconButton(onClick = {
                                             run("m:" + m.name, "remove", "marketplace/remove", buildJsonObject { put("marketplaceName", m.name) }) { "${m.title} removed" }
-                                        }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = QuotaRed.copy(alpha = 0.8f)) }
+                                        }) { Icon(Icons.Outlined.Delete, L.common.remove, tint = windowColors.danger.copy(alpha = 0.8f)) }
                                     }
                                 }
                             }
@@ -401,6 +401,7 @@ private fun Progress(action: String) {
 
 @Composable
 private fun PluginCard(p: CxPlugin, op: String?, onToggle: ((Boolean) -> Unit)? = null, action: @Composable () -> Unit) {
+    val windowColors = LocalWindowColors.current
     ClaudeCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -414,7 +415,7 @@ private fun PluginCard(p: CxPlugin, op: String?, onToggle: ((Boolean) -> Unit)? 
                 // TalkBack: which one this turns on or off
                 modifier = Modifier.semantics { contentDescription = p.title }
             )
-            else if (p.installed) Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+            else if (p.installed) Text(L.common.installed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = windowColors.success)
         }
         if (p.description.isNotBlank()) Text(p.description, fontSize = 11.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))

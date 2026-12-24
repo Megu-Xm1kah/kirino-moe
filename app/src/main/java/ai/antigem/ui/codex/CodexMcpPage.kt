@@ -58,10 +58,7 @@ import ai.antigem.data.agent.a
 import ai.antigem.data.agent.o
 import ai.antigem.data.agent.str
 import ai.antigem.data.remote.McpToolRegistry.McpEndpoint
-import ai.antigem.theme.ClaudeTerracotta
-import ai.antigem.theme.GeminiBlue
-import ai.antigem.theme.GeminiPurple
-import ai.antigem.theme.QuotaGreen
+import ai.antigem.theme.LocalWindowColors
 import ai.antigem.ui.claude.ClaudeCard
 import ai.antigem.ui.components.AppToastHelper
 import ai.antigem.ui.components.ChatToastType
@@ -130,6 +127,7 @@ private fun stringsOf(o: kotlinx.serialization.json.JsonObject?, key: String): M
  */
 @Composable
 fun CodexMcpPage(backend: CodexChatBackend) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var servers by remember { mutableStateOf<List<CodexChatBackend.McpServer>>(emptyList()) }
@@ -151,14 +149,14 @@ fun CodexMcpPage(backend: CodexChatBackend) {
     val bridge = ai.antigem.data.remote.AndroidLocalBridgeServer
     fun local(endpoint: McpEndpoint) = McpDraft(name = endpoint.serverName, url = endpoint.urlAt("http://127.0.0.1:${bridge.DEFAULT_PORT}"), headers = lines(deviceHeaders))
     val presets = listOfNotNull(
-        CodexMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, ClaudeTerracotta, null),
-        CodexMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, GeminiBlue, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
-        CodexMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, GeminiBlue, local(McpEndpoint.BROWSER), individual = true),
-        CodexMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, QuotaGreen, local(McpEndpoint.TERMINAL), individual = true),
-        CodexMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, ai.antigem.theme.AppColors.warning, local(McpEndpoint.NOTES), individual = true),
-        CodexMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentAlt, local(McpEndpoint.THEME), individual = true),
-        CodexMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, ai.antigem.theme.AppColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
-        CodexMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, ai.antigem.theme.AppColors.accentPink,
+        CodexMcpPreset(L.common.customPluginMcp, L.common.pickAnInstalledPlugin, Icons.Outlined.Extension, windowColors.primary, null),
+        CodexMcpPreset(L.common.miniAppDeveloper, L.codex.mcp.buildTestSignMiniApps, Icons.Outlined.Apps, windowColors.info, local(McpEndpoint.MINI_APP_DEVELOPER), individual = true),
+        CodexMcpPreset(L.common.browser, L.common.controlTheInAppBrowser, Icons.Outlined.Language, windowColors.info, local(McpEndpoint.BROWSER), individual = true),
+        CodexMcpPreset(L.common.terminal, L.codex.mcp.runCommandsInTheTerminal, Icons.Outlined.Terminal, windowColors.success, local(McpEndpoint.TERMINAL), individual = true),
+        CodexMcpPreset(L.common.notesToDos, L.codex.mcp.readEditYourNotes, Icons.Outlined.EditNote, windowColors.warning, local(McpEndpoint.NOTES), individual = true),
+        CodexMcpPreset(L.common.theme, L.codex.mcp.createSwitchAppThemes, Icons.Outlined.Palette, windowColors.accentAlt, local(McpEndpoint.THEME), individual = true),
+        CodexMcpPreset(L.common.language, L.codex.mcp.translateTheAppAddLanguages, Icons.Outlined.Translate, windowColors.accentTeal, local(McpEndpoint.LANGUAGE), individual = true),
+        CodexMcpPreset(L.common.stitch, L.codex.mcp.googleStitchUiDesignApiKey, Icons.Outlined.Palette, windowColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: "))
     ).filterNotNull()
     val kirinoToolsAvailable = ai.antigem.ui.settings.canConfigureKirinoMcp()
@@ -284,8 +282,8 @@ fun CodexMcpPage(backend: CodexChatBackend) {
                     "connected" -> (if (srv.toolCount > 0) L.codex.mcp.connectedToolcountTools(srv.toolCount) else L.codex.mcp.connected) to CodexAccent
                     "failed" -> L.common.failed to MaterialTheme.colorScheme.error
                     "disabled" -> L.common.disabled to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    "authenticationRequired" -> L.common.needsSignIn to ai.antigem.theme.AppColors.warning
-                    "starting", "notStarted" -> L.common.connecting to ai.antigem.theme.AppColors.warning
+                    "authenticationRequired" -> L.common.needsSignIn to windowColors.warning
+                    "starting", "notStarted" -> L.common.connecting to windowColors.warning
                     null -> L.codex.mcp.connectsWithTheNextChat to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                     else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 }
