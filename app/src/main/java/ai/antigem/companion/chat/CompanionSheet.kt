@@ -344,29 +344,41 @@ private fun CompanionActivityHeader(snapshot: CompanionActivitySnapshot) {
         }
     }
     if (items.isEmpty()) return
-    FlowRow(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(top = 6.dp)
     ) {
-        items.forEach { item ->
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = item.color.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, item.color.copy(alpha = 0.25f))
-            ) {
-                Text(
-                    text = item.text,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = item.color,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items.forEach { item ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = item.color.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, item.color.copy(alpha = 0.25f))
+                ) {
+                    Text(
+                        text = item.text,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = item.color,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = L.settings.companionSheet.partialVisibility,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = windowColors.textSecondary.copy(alpha = 0.8f),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

@@ -266,6 +266,7 @@ class CompanionSheetTest {
         compose.onNodeWithText("${L.settings.companionSheet.running} 3").assertExists()
         compose.onNodeWithText("${L.settings.companionSheet.workers} 2").assertExists()
         compose.onNodeWithText("${L.settings.companionSheet.running} 5").assertDoesNotExist()
+        compose.onNodeWithText(L.settings.companionSheet.partialVisibility).assertExists()
 
         compose.runOnIdle {
             snapshot.value = CompanionActivitySnapshot(
@@ -284,7 +285,34 @@ class CompanionSheetTest {
         compose.onNodeWithText("${L.settings.companionSheet.questions} 1").assertDoesNotExist()
         compose.onNodeWithText("${L.settings.companionSheet.running} 1").assertExists()
         compose.onNodeWithText("${L.settings.companionSheet.workers} 1").assertExists()
+        compose.onNodeWithText(L.settings.companionSheet.partialVisibility).assertExists()
         assertEquals("draft stays", compose.draftText())
+    }
+
+    @Test
+    fun partialVisibilityNoteAppearsEvenWhenKnownPendingCountsAreZero() {
+        val session = FakeCompanionSession()
+        compose.setContent {
+            GeminiTheme(darkTheme = false) {
+                CompanionSheet(
+                    session = session,
+                    draftHolder = null,
+                    snapshot = CompanionActivitySnapshot(
+                        running = 1,
+                        approvals = 0,
+                        questions = 0,
+                        activeWorkers = 0,
+                        hubOnline = true
+                    ),
+                    onDismiss = {}
+                )
+            }
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("${L.settings.companionSheet.running} 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(L.settings.companionSheet.partialVisibility).assertExists()
     }
 
     @Test
