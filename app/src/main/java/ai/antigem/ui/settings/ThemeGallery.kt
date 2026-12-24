@@ -73,13 +73,13 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
         appearanceDraft = transform(appearanceDraft).bounded()
     }
 
-    fun saveDraft() {
+    fun saveDraft(draft: ThemeAppearance = appearanceDraft) {
         val t = activeTheme
         if (t.builtIn) {
             showCopyDialog = true
             return
         }
-        val appearance = appearanceDraft.bounded().takeUnless { it.isEmpty() }
+        val appearance = draft.bounded().takeUnless { it.isEmpty() }
         ThemeManager.saveCustom(t.copy(appearance = appearance))
         Toast.makeText(context, L.settings.themeAppearance.saved, Toast.LENGTH_SHORT).show()
     }
@@ -141,10 +141,12 @@ fun ThemeGallery(cardBg: Color, themeMode: String, onSetThemeMode: (String) -> U
             cardBg = cardBg,
             theme = activeTheme,
             appearance = appearanceDraft,
-            onUpdate = { transform -> updateDraft(transform) },
             dirty = appearanceDirty,
-            onSave = { saveDraft() },
-            onReset = { appearanceDraft = ThemeAppearance() }
+            onSave = { updated ->
+                val bounded = updated.bounded()
+                appearanceDraft = bounded
+                saveDraft(bounded)
+            }
         )
         ThemeOverrideSettings(cardBg = cardBg)
         MascotSettingsCard(cardBg = cardBg)
