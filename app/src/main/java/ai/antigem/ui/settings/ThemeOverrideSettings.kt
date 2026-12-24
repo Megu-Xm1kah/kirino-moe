@@ -42,6 +42,7 @@ import ai.antigem.theme.LocalThemeScope
 import ai.antigem.theme.LocalWindowColors
 import ai.antigem.theme.ThemeManager
 import ai.antigem.theme.ThemeOverrides
+import ai.antigem.theme.ThemeScope
 import ai.antigem.ui.settings.search.SearchableSetting
 
 private enum class OverrideKind { CHAT, PROJECT }
@@ -65,6 +66,15 @@ fun ThemeOverrideSettings(cardBg: Color) {
     var picker by remember { mutableStateOf<PickerTarget?>(null) }
     // A picker opened for another chat/project must never apply to the newly active scope.
     LaunchedEffect(scope.chatId, scope.projectKey) { picker = null }
+
+    // Subscribe to ThemeOverrides' StateFlows through its existing reactive resolve() read (which collects both
+    // with collectAsStateWithLifecycle) so external updates (another window, forgetChat/forgetProject, remap)
+    // recompose these rows and the open picker. The exact-id getters below are then read from that current snapshot.
+    ThemeOverrides.resolve(
+        scope = ThemeScope(chatId = chatId, projectKey = projectKey),
+        dark = false,
+        fallback = ThemeManager.themeFor(false)
+    )
 
     fun idOf(kind: OverrideKind): String? = if (kind == OverrideKind.CHAT) chatId else projectKey
     fun storedOf(kind: OverrideKind, dark: Boolean): String? = idOf(kind)?.let { id ->

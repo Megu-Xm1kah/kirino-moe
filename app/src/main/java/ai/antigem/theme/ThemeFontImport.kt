@@ -27,7 +27,6 @@ object ThemeFontImport {
     private const val BUFFER_BYTES = 16 * 1024
     private const val MAX_ID_LENGTH = 64
     private const val MAX_SLUG_LENGTH = 48
-    private val lock = Any()
     private val UNSAFE_ID_CHARS = Regex("[^a-z0-9_-]+")
 
     enum class Reason { UNREADABLE, TOO_LARGE, INVALID_FONT, STORAGE, TIMEOUT }
@@ -100,7 +99,7 @@ object ThemeFontImport {
             temp.setWritable(true, true)
 
             val extension = if (ThemeFonts.fontTag(temp) == 0x4F54544F) "otf" else "ttf"
-            synchronized(lock) {
+            synchronized(ThemeFonts.fontStorageLock) {
                 val id = uniqueId(dir, baseId)
                 val target = runCatching { File(dir, "$id.$extension").canonicalFile }.getOrNull()
                     ?: return Result.Failure(Reason.STORAGE)
