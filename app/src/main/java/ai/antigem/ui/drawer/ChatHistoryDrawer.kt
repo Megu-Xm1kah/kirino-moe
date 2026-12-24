@@ -1,11 +1,11 @@
 package ai.antigem.ui.drawer
 
 import ai.antigem.theme.SurfaceKind
-import ai.antigem.theme.SurfaceMaterial
 import ai.antigem.theme.hasSurfaceWallpaper
 import ai.antigem.theme.rememberSurfaceMaterial
 import ai.antigem.theme.sidebarWallpaper
 import ai.antigem.theme.surfaceAmbient
+import ai.antigem.theme.wallpaperBackdropMaterial
 import ai.antigem.data.clipboard.SafeClipboard
 import ai.antigem.data.preferences.DrawerSwipePrefs
 import ai.antigem.ui.components.accent
@@ -1065,6 +1065,21 @@ fun ChatHistoryDrawer(
     val sidebarShape = sidebarMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: DrawerDefaults.shape
     val sidebarBorderWidth = sidebarMaterial.borderDp ?: 0.dp
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+    val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
+    val sidebarBaseFill = if (!showSidebarWallpaper || sidebarBlur || sidebarMaterial.opacity != null) {
+        MaterialTheme.colorScheme.surface
+    } else Color.Transparent
+    val sidebarMaterialModifier = if (sidebarMaterial.customized) {
+        Modifier.wallpaperBackdropMaterial(
+            surface = SurfaceKind.SIDEBAR,
+            shape = sidebarShape,
+            fill = sidebarBaseFill,
+            opacity = sidebarMaterial.opacity,
+            borderWidth = sidebarBorderWidth,
+            borderColor = sidebarBorderColor,
+            blurDp = sidebarMaterial.blurDp
+        )
+    } else Modifier
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxWidth(0.82f)
@@ -1073,13 +1088,10 @@ fun ChatHistoryDrawer(
                 else Modifier
             )
             .then(if (showSidebarWallpaper) Modifier.sidebarWallpaper() else Modifier)
-            .then(
-                if (sidebarBorderWidth > 0.dp) Modifier.border(sidebarBorderWidth, sidebarBorderColor, sidebarShape)
-                else Modifier
-            ),
+            .then(sidebarMaterialModifier),
         drawerShape = sidebarShape,
-        drawerContainerColor = if (showSidebarWallpaper) Color.Transparent
-            else SurfaceMaterial.withOpacity(MaterialTheme.colorScheme.surface, sidebarMaterial.opacity),
+        drawerContainerColor = if (showSidebarWallpaper || sidebarMaterial.customized) Color.Transparent
+            else MaterialTheme.colorScheme.surface,
         drawerTonalElevation = 0.dp
     ) {
         Column(

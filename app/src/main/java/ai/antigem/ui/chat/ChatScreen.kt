@@ -72,7 +72,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
@@ -5397,18 +5396,19 @@ private fun ChatTopBar(
     val topBarLineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
     val materialShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RectangleShape
-    val materialFill = SurfaceMaterial.withOpacity(
-        if (chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
-        else MaterialTheme.colorScheme.background,
-        chatMaterial.opacity
-    )
+    val hasBlur = (chatMaterial.blurDp ?: 0.dp) > 0.dp
+    val materialBaseFill = if (!hasBlur && chatMaterial.opacity == null && hasThemeWallpaper()) Color.Transparent
+        else MaterialTheme.colorScheme.background
     val materialBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-    val materialModifier = if (chatMaterial.customized) Modifier.drawBehind {
-        drawSurfaceMaterial(
+    val materialModifier = if (chatMaterial.customized) {
+        Modifier.wallpaperBackdropMaterial(
+            surface = SurfaceKind.CHAT,
             shape = materialShape,
-            fill = materialFill,
+            fill = materialBaseFill,
+            opacity = chatMaterial.opacity,
             borderWidth = chatMaterial.borderDp ?: 0.dp,
-            borderColor = materialBorderColor
+            borderColor = materialBorderColor,
+            blurDp = chatMaterial.blurDp
         )
     } else Modifier
     TopAppBar(

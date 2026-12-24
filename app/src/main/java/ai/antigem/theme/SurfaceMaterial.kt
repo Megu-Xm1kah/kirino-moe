@@ -52,11 +52,12 @@ data class ChatBubbleMaterial(
  */
 data class SurfaceMaterialSpec(
     val opacity: Float? = null,
+    val blurDp: Dp? = null,
     val borderDp: Dp? = null,
     val cornerDp: Dp? = null
 ) {
     /** True when at least one material field is set. */
-    val customized: Boolean get() = opacity != null || borderDp != null || cornerDp != null
+    val customized: Boolean get() = opacity != null || blurDp != null || borderDp != null || cornerDp != null
 }
 
 /**
@@ -112,6 +113,7 @@ object SurfaceMaterial {
         val style = SurfaceWallpaper.styleOf(theme, surface) ?: return SurfaceMaterialSpec()
         return SurfaceMaterialSpec(
             opacity = style.opacity?.coerceIn(0f, 1f),
+            blurDp = style.blurDp?.coerceIn(0f, 32f)?.let { it.dp },
             borderDp = style.borderDp?.coerceIn(0f, 4f)?.let { it.dp },
             cornerDp = style.cornerDp?.coerceIn(0f, 48f)?.let { it.dp }
         )

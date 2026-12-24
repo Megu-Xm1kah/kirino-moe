@@ -275,8 +275,18 @@ fun ChatInputBar(
     val composerBorder = ai.antigem.theme.AppColors.border.copy(alpha = if (isDark) 0.55f else 0.8f)
     val chatMaterial = rememberSurfaceMaterial(SurfaceKind.CHAT)
     val composerShape = chatMaterial.cornerDp?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(24.dp)
-    val composerColor = SurfaceMaterial.withOpacity(ai.antigem.theme.AppColors.card, chatMaterial.opacity)
     val composerBorderWidth = chatMaterial.borderDp ?: 1.dp
+    val composerMaterial = if (chatMaterial.customized) {
+        Modifier.wallpaperBackdropMaterial(
+            surface = SurfaceKind.CHAT,
+            shape = composerShape,
+            fill = ai.antigem.theme.AppColors.card,
+            opacity = chatMaterial.opacity,
+            borderWidth = composerBorderWidth,
+            borderColor = composerBorder,
+            blurDp = chatMaterial.blurDp
+        )
+    } else Modifier
 
     // Audio recording & Speech-to-Text state
     var recordMode by remember { mutableStateOf(AudioRecordMode.VOICE_NOTE) }
@@ -714,10 +724,11 @@ fun ChatInputBar(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (expanded) Modifier.weight(1f) else Modifier),
+                    .then(if (expanded) Modifier.weight(1f) else Modifier)
+                    .then(composerMaterial),
                 shape = composerShape,
-                color = composerColor,
-                border = if (composerBorderWidth > 0.dp) BorderStroke(composerBorderWidth, composerBorder) else null
+                color = if (chatMaterial.customized) Color.Transparent else ai.antigem.theme.AppColors.card,
+                border = if (chatMaterial.customized) null else BorderStroke(1.dp, composerBorder)
             ) {
                 if (isRecordingAudio) {
                     val infiniteTransition = rememberInfiniteTransition(label = "recPulse")

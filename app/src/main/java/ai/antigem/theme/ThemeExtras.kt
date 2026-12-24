@@ -502,6 +502,18 @@ private object PageWallpaperCache {
 /** Lets the pages' shared wallpaper picture go (the app is low on memory); it is drawn again when a page shows. */
 fun trimPageWallpaper() = PageWallpaperCache.trim()
 
+/** The finished shared wallpaper picture for [key], or null while it is drawing, failed or trimmed. */
+internal fun sharedWallpaperImage(key: String): ImageBitmap? = PageWallpaperCache.imageFor(key)
+
+/** Changes whenever a shared picture is ready or the cache is trimmed; read it in draw to redraw. */
+internal fun sharedWallpaperVersion(): Int = PageWallpaperCache.version.intValue
+
+/** The window size the chat wallpaper was drawn for, or [fallback] before the chat has published it. */
+internal fun sharedWallpaperArea(fallback: IntSize): IntSize {
+    val area = PageWallpaperCache.areaSize.value
+    return if (area.width > 0 && area.height > 0) area else fallback
+}
+
 /**
  * The chat's wallpaper behind a whole page other than the chat (Notes, Private Space, the Network inspector, Files) and
  * behind the sidebar, following Settings → Chat wallpaper (None: nothing). The page's own background and top bar then
@@ -545,7 +557,7 @@ private fun Modifier.sharedWallpaper(paint: Color, alpha: Float, surface: Surfac
  * user's picture, else the theme's own picture, else its drawn art, with [surface]'s [SurfaceStyle] applied on top.
  */
 @Composable
-private fun sharedWallpaperKey(surface: SurfaceKind): String? {
+internal fun sharedWallpaperKey(surface: SurfaceKind): String? {
     val theme = ThemeManager.current
     val mode = ChatWallpaper.mode
     if (mode == ChatWallpaper.Mode.NONE) return null
