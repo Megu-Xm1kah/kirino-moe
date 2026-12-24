@@ -35,6 +35,13 @@ object ThemeFonts {
     const val MAX_FONT_BYTES = 16L * 1024L * 1024L
     private const val LOAD_TIMEOUT_MS = 3_000L
 
+    /**
+     * Serializes local font id allocation and the exclusive rename into `filesDir/theme-fonts` across both direct
+     * font import ([ThemeFontImport]) and theme bundle import ([ThemeBundleAssets]) so concurrent imports with the
+     * same slug can never overwrite each other.
+     */
+    internal val fontStorageLock = Any()
+
     /** A safe local font asset id: starts alphanumeric, then letters, digits, '_' or '-', at most 64 chars. */
     private val SAFE_FONT_ID = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 

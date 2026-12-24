@@ -47,7 +47,6 @@ internal object ThemeBundleAssets {
     private const val ENTRY_NAME =
         "^(manifest\\.json|theme\\.json|resolved-colors\\.json|assets/wallpaper\\.jpg|assets/fonts/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\\.(ttf|otf))$"
     private val ALLOWED_NAME = Regex(ENTRY_NAME)
-    private val lock = Any()
 
     /** The archive entry name for a safe local font id and extension ("ttf" or "otf"). */
     fun fontEntry(id: String, extension: String): String {
@@ -299,7 +298,7 @@ internal object ThemeBundleAssets {
             tmp.setReadable(true, true)
             tmp.setWritable(false, false)
             tmp.setWritable(true, true)
-            synchronized(lock) {
+            synchronized(ThemeFonts.fontStorageLock) {
                 val newId = uniqueFontId(dir, sourceId)
                 val target = File(dir, "$newId.$ext").canonicalFile
                 if (target.parentFile != dir || target.name != "$newId.$ext") {
