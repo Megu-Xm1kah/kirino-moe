@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStreamReader
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -49,13 +50,14 @@ private val EPISODE_FILE_REGEX = Regex("(\\d{4}-\\d{2}-\\d{2})\\.md")
  *
  * Reads never create directories or files. All paths are kept inside the companion directory,
  * symlinks on the managed path are refused, reads are byte-bounded and strictly UTF-8 decoded,
- * and writes are serialized per companion and replaced atomically.
+ * writes are replaced atomically, and all operations for one companion are serialized by one
+ * per-profile lock.
  */
 class CompanionStore(home: File) {
     private val homeRoot: File = home.absoluteFile.normalize()
     private val companionsRoot: File = File(File(homeRoot, COMPANION_STORAGE_DIR), COMPANIONS_DIR)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
-    private val locks = ConcurrentHashMap<String, Any>()
+    private val profileLocks = ConcurrentHashMap<String, Any>()
 
     // ---- Profile ----
 
@@ -66,58 +68,58 @@ class CompanionStore(home: File) {
      */
     suspend fun readProfile(id: String): CompanionProfile? = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        val dir = companionDirectory(id)
-        guardPath(dir)
-        val dirPath = dir.toPath()
-        if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return@withContext null
-        if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+        withProfileLock(id) { ctx ->
+            val dir = companionDirectory(id)
+            guardPath(dir)
+            val dirPath = dir.toPath()
+            if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+                }
+                CompanionProfile(
+                    id = id,
+                    persona = readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES) ?: "",
+                    config = readConfigLocked(ctx, id) ?: CompanionConfig()
+                )
+            }
         }
-        CompanionProfile(
-            id = id,
-            persona = readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES) ?: "",
-            config = readConfigLocked(ctx, id) ?: CompanionConfig()
-        )
     }
 
     /** Reads `persona.md`, or null when it is missing. Does not create anything. */
     suspend fun readPersona(id: String): String? = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES)
+        withProfileLock(id) { ctx -> readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES) }
     }
 
     /** Writes `persona.md` atomically. */
     suspend fun writePersona(id: String, persona: String) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        writeText(personaFile(id), persona, MAX_PERSONA_BYTES)
+        withProfileLock(id) { ctx ->
+            writeTextLocked(ctx, personaFile(id), persona, MAX_PERSONA_BYTES)
+        }
     }
 
     /** Reads `config.json`, or null when it is missing. Does not create anything. */
     suspend fun readConfig(id: String): CompanionConfig? = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        readConfigLocked(ctx, id)
+        withProfileLock(id) { ctx -> readConfigLocked(ctx, id) }
     }
 
     /** Writes `config.json` atomically without touching the persona or memory. */
     suspend fun writeConfig(id: String, config: CompanionConfig) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        val file = configFile(id)
-        writeText(file, encodeConfig(file, config), MAX_CONFIG_BYTES)
+        withProfileLock(id) { ctx ->
+            val file = configFile(id)
+            writeTextLocked(ctx, file, encodeConfig(file, config), MAX_CONFIG_BYTES)
+        }
     }
 
     /**
      * Enables or disables one memory category in `config.json` (read-modify-write, serialized with
-     * other config writes). The category's files stay untouched.
+     * context reads, forgets and other writes for the same companion). The category's files stay
+     * untouched.
      */
     suspend fun setMemoryCategoryDisabled(
         id: String,
@@ -125,13 +127,9 @@ class CompanionStore(home: File) {
         disabled: Boolean
     ): CompanionConfig = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        val file = configFile(id)
-        guardPath(file)
-        val lock = lockFor(file)
-        synchronized(lock) {
-            ctx.ensureActive()
+        withProfileLock(id) { ctx ->
+            val file = configFile(id)
+            guardPath(file)
             val current = readConfigLocked(ctx, id) ?: CompanionConfig()
             val next = current.copy(
                 disabledMemoryCategories = if (disabled) {
@@ -150,9 +148,7 @@ class CompanionStore(home: File) {
     /** Reads every memory file into an immutable snapshot. Missing files are empty; nothing is created. */
     suspend fun readMemory(id: String): CompanionMemory = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        readMemoryLocked(ctx, id)
+        withProfileLock(id) { ctx -> readMemoryLocked(ctx, id) }
     }
 
     /** Reads one markdown memory file, or null when it is missing. */
@@ -160,9 +156,9 @@ class CompanionStore(home: File) {
         withContext(Dispatchers.IO) {
             validateCompanionId(id)
             requireMarkdownCategory(category)
-            val ctx = currentCoroutineContext()
-            ctx.ensureActive()
-            readTextLocked(ctx, memoryFile(id, category), MAX_MEMORY_BYTES)
+            withProfileLock(id) { ctx ->
+                readTextLocked(ctx, memoryFile(id, category), MAX_MEMORY_BYTES)
+            }
         }
 
     /** Replaces one markdown memory file atomically. */
@@ -173,12 +169,12 @@ class CompanionStore(home: File) {
     ) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         requireMarkdownCategory(category)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        writeText(memoryFile(id, category), content, MAX_MEMORY_BYTES)
+        withProfileLock(id) { ctx ->
+            writeTextLocked(ctx, memoryFile(id, category), content, MAX_MEMORY_BYTES)
+        }
     }
 
-    /** Appends to one markdown memory file atomically, serialized with other writes to that file. */
+    /** Appends to one markdown memory file atomically, serialized with other operations on that companion. */
     suspend fun appendMemory(
         id: String,
         category: CompanionMemoryCategory,
@@ -186,63 +182,62 @@ class CompanionStore(home: File) {
     ) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         requireMarkdownCategory(category)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        mutateText(memoryFile(id, category), MAX_MEMORY_BYTES) { existing ->
-            appendText(existing ?: "", text)
+        withProfileLock(id) { ctx ->
+            mutateTextLocked(ctx, memoryFile(id, category), MAX_MEMORY_BYTES) { existing ->
+                appendText(existing ?: "", text)
+            }
         }
     }
 
     /**
      * Explicitly forgets one category. Markdown categories delete their file; [CompanionMemoryCategory.EPISODES]
      * deletes all dated episode files (non-episode files are left alone). Returns true when anything was deleted.
+     * Serialized with context reads and privacy config edits for the same companion.
      */
     suspend fun forgetMemory(id: String, category: CompanionMemoryCategory): Boolean =
         withContext(Dispatchers.IO) {
             validateCompanionId(id)
-            val ctx = currentCoroutineContext()
-            ctx.ensureActive()
-            if (category == CompanionMemoryCategory.EPISODES) {
-                forgetAllEpisodes(ctx, id)
-            } else {
-                deleteFile(ctx, memoryFile(id, category))
+            withProfileLock(id) { ctx ->
+                if (category == CompanionMemoryCategory.EPISODES) {
+                    forgetAllEpisodes(ctx, id)
+                } else {
+                    deleteFileLocked(ctx, memoryFile(id, category))
+                }
             }
         }
 
     /** Reads all dated episodes sorted oldest to newest. Missing directory yields an empty list. */
     suspend fun readEpisodes(id: String): List<CompanionEpisode> = withContext(Dispatchers.IO) {
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        readEpisodesLocked(ctx, id)
+        withProfileLock(id) { ctx -> readEpisodesLocked(ctx, id) }
     }
 
     /** Reads one dated episode, or null when it is missing. */
     suspend fun readEpisode(id: String, date: LocalDate): String? = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        readTextLocked(ctx, episodeFile(id, date), MAX_EPISODE_BYTES)
+        withProfileLock(id) { ctx ->
+            readTextLocked(ctx, episodeFile(id, date), MAX_EPISODE_BYTES)
+        }
     }
 
     /** Writes one dated episode atomically, replacing the same date. */
     suspend fun writeEpisode(id: String, date: LocalDate, content: String) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        writeText(episodeFile(id, date), content, MAX_EPISODE_BYTES)
+        withProfileLock(id) { ctx ->
+            writeTextLocked(ctx, episodeFile(id, date), content, MAX_EPISODE_BYTES)
+        }
     }
 
     /** Appends to one dated episode atomically, creating it when absent. */
     suspend fun appendEpisode(id: String, date: LocalDate, text: String) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        mutateText(episodeFile(id, date), MAX_EPISODE_BYTES) { existing ->
-            appendText(existing ?: "", text)
+        withProfileLock(id) { ctx ->
+            mutateTextLocked(ctx, episodeFile(id, date), MAX_EPISODE_BYTES) { existing ->
+                appendText(existing ?: "", text)
+            }
         }
     }
 
@@ -250,41 +245,94 @@ class CompanionStore(home: File) {
     suspend fun forgetEpisode(id: String, date: LocalDate): Boolean = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        deleteFile(ctx, episodeFile(id, date))
+        withProfileLock(id) { ctx ->
+            deleteFileLocked(ctx, episodeFile(id, date))
+        }
     }
 
     // ---- Context ----
 
     /**
-     * Renders persona and active memory into one context string, excluding categories disabled in
-     * `config.json`. Returns null when the companion profile directory does not exist.
+     * Renders persona and active memory into bounded context. Disabled categories are filtered
+     * before any disk read, and the episode directory is not touched when episodes are disabled or
+     * [maxEpisodes] is zero. Newest dated episode files are chosen before their contents are read.
+     * Returns null when the companion profile directory does not exist.
      */
     suspend fun readContext(
         id: String,
-        maxEpisodes: Int = DEFAULT_MAX_CONTEXT_EPISODES
+        maxEpisodes: Int = DEFAULT_MAX_CONTEXT_EPISODES,
+        maxBytes: Int = DEFAULT_MAX_CONTEXT_BYTES
     ): String? = withContext(Dispatchers.IO) {
         require(maxEpisodes >= 0) { "maxEpisodes must not be negative" }
+        require(maxBytes >= 0) { "maxBytes must not be negative" }
         validateCompanionId(id)
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        val dir = companionDirectory(id)
-        guardPath(dir)
-        val dirPath = dir.toPath()
-        if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return@withContext null
-        if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+        withProfileLock(id) { ctx ->
+            val dir = companionDirectory(id)
+            guardPath(dir)
+            val dirPath = dir.toPath()
+            if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                null
+            } else {
+                if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw CompanionStorageException("Companion path is not a directory: ${dir.path}")
+                }
+                val byteBudget = maxBytes.coerceAtMost(MAX_CONTEXT_BYTES)
+                if (byteBudget == 0) {
+                    ""
+                } else {
+                    val episodeLimit = maxEpisodes.coerceAtMost(MAX_CONTEXT_EPISODES)
+                    val config = readConfigLocked(ctx, id) ?: CompanionConfig()
+                    val disabled = config.disabledMemoryCategories
+                    val persona = readUtf8PrefixLocked(ctx, personaFile(id), byteBudget) ?: ""
+                    val preferences = if (CompanionMemoryCategory.PREFERENCES in disabled) {
+                        ""
+                    } else {
+                        readUtf8PrefixLocked(
+                            ctx,
+                            memoryFile(id, CompanionMemoryCategory.PREFERENCES),
+                            byteBudget
+                        ) ?: ""
+                    }
+                    val relationships = if (CompanionMemoryCategory.RELATIONSHIPS in disabled) {
+                        ""
+                    } else {
+                        readUtf8PrefixLocked(
+                            ctx,
+                            memoryFile(id, CompanionMemoryCategory.RELATIONSHIPS),
+                            byteBudget
+                        ) ?: ""
+                    }
+                    val ongoing = if (CompanionMemoryCategory.ONGOING in disabled) {
+                        ""
+                    } else {
+                        readUtf8PrefixLocked(
+                            ctx,
+                            memoryFile(id, CompanionMemoryCategory.ONGOING),
+                            byteBudget
+                        ) ?: ""
+                    }
+                    val episodes = if (
+                        CompanionMemoryCategory.EPISODES in disabled || episodeLimit == 0
+                    ) {
+                        emptyList()
+                    } else {
+                        readNewestEpisodesPrefixLocked(ctx, id, episodeLimit, byteBudget)
+                    }
+                    renderCompanionContext(
+                        persona = persona,
+                        memory = CompanionMemory(
+                            preferences = preferences,
+                            relationships = relationships,
+                            ongoing = ongoing,
+                            episodes = episodes
+                        ),
+                        disabledCategories = disabled,
+                        maxEpisodes = episodeLimit,
+                        maxBytes = byteBudget
+                    )
+                }
+            }
         }
-        val persona = readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES) ?: ""
-        val config = readConfigLocked(ctx, id) ?: CompanionConfig()
-        val memory = readMemoryLocked(ctx, id)
-        renderCompanionContext(
-            persona = persona,
-            memory = memory,
-            disabledCategories = config.disabledMemoryCategories,
-            maxEpisodes = maxEpisodes
-        )
     }
 
     // ---- Locked memory helpers ----
@@ -307,6 +355,21 @@ class CompanionStore(home: File) {
     }
 
     private fun readEpisodesLocked(ctx: CoroutineContext, id: String): List<CompanionEpisode> {
+        val dated = listEpisodeFilesLocked(ctx, id)
+        return dated.map { (date, file) ->
+            ctx.ensureActive()
+            CompanionEpisode(
+                date = date.toString(),
+                content = readTextLocked(ctx, file, MAX_EPISODE_BYTES) ?: ""
+            )
+        }
+    }
+
+    /** Lists valid dated episode files oldest-to-newest without reading their contents. */
+    private fun listEpisodeFilesLocked(
+        ctx: CoroutineContext,
+        id: String
+    ): List<Pair<LocalDate, File>> {
         ctx.ensureActive()
         val dir = episodesDirectory(id)
         guardPath(dir)
@@ -325,31 +388,31 @@ class CompanionStore(home: File) {
         if (dated.size > MAX_EPISODE_FILES) {
             throw CompanionStorageException("Too many episode files (${dated.size}) in ${dir.path}")
         }
-        return dated.map { (date, file) ->
+        return dated
+    }
+
+    /** Chooses the newest [maxEpisodes] dated files before reading any of their contents. */
+    private fun readNewestEpisodesPrefixLocked(
+        ctx: CoroutineContext,
+        id: String,
+        maxEpisodes: Int,
+        maxBytes: Int
+    ): List<CompanionEpisode> {
+        val dated = listEpisodeFilesLocked(ctx, id)
+        return dated.takeLast(maxEpisodes).map { (date, file) ->
             ctx.ensureActive()
             CompanionEpisode(
                 date = date.toString(),
-                content = readTextLocked(ctx, file, MAX_EPISODE_BYTES) ?: ""
+                content = readUtf8PrefixLocked(ctx, file, maxBytes) ?: ""
             )
         }
     }
 
     private fun forgetAllEpisodes(ctx: CoroutineContext, id: String): Boolean {
-        ctx.ensureActive()
-        val dir = episodesDirectory(id)
-        guardPath(dir)
-        val dirPath = dir.toPath()
-        if (!Files.exists(dirPath, LinkOption.NOFOLLOW_LINKS)) return false
-        if (!Files.isDirectory(dirPath, LinkOption.NOFOLLOW_LINKS)) {
-            throw CompanionStorageException("Companion episodes path is not a directory: ${dir.path}")
-        }
-        val files = dir.listFiles()
-            ?: throw CompanionStorageException("Unable to list companion episodes: ${dir.path}")
+        val dated = listEpisodeFilesLocked(ctx, id)
         var deleted = false
-        for (file in files) {
-            val match = EPISODE_FILE_REGEX.matchEntire(file.name) ?: continue
-            if (parseEpisodeDateOrNull(match.groupValues[1]) == null) continue
-            if (deleteFile(ctx, file)) deleted = true
+        for ((_, file) in dated) {
+            if (deleteFileLocked(ctx, file)) deleted = true
         }
         return deleted
     }
@@ -457,6 +520,67 @@ class CompanionStore(home: File) {
         return decodeUtf8(guarded, bytes.toByteArray())
     }
 
+    /**
+     * Reads at most [maxBytes] bytes of strict UTF-8 from [file] without splitting a code point.
+     * The whole file is never loaded into memory and bytes beyond the prefix are not decoded.
+     */
+    private fun readUtf8PrefixLocked(ctx: CoroutineContext, file: File, maxBytes: Int): String? {
+        ctx.ensureActive()
+        val guarded = guardPath(file)
+        val path = guarded.toPath()
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        if (Files.isSymbolicLink(path)) {
+            throw CompanionStorageException("Refusing symbolic link in companion storage: ${guarded.path}")
+        }
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Expected a file, found a directory: ${guarded.path}")
+        }
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Expected a regular file: ${guarded.path}")
+        }
+        if (maxBytes <= 0) return ""
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val out = StringBuilder()
+        var used = 0
+        try {
+            InputStreamReader(guarded.inputStream(), decoder).use { reader ->
+                while (true) {
+                    ctx.ensureActive()
+                    val first = reader.read()
+                    if (first < 0) break
+                    val c = first.toChar()
+                    if (Character.isHighSurrogate(c)) {
+                        val second = reader.read()
+                        if (second < 0 || !Character.isLowSurrogate(second.toChar())) {
+                            throw CompanionStorageException("Invalid UTF-16 in ${guarded.path}")
+                        }
+                        if (used + 4 > maxBytes) break
+                        out.append(c).append(second.toChar())
+                        used += 4
+                    } else {
+                        val needed = when {
+                            c.code <= 0x7F -> 1
+                            c.code <= 0x7FF -> 2
+                            else -> 3
+                        }
+                        if (used + needed > maxBytes) break
+                        out.append(c)
+                        used += needed
+                    }
+                }
+            }
+        } catch (e: CompanionStorageException) {
+            throw e
+        } catch (e: CharacterCodingException) {
+            throw CompanionStorageException("Invalid UTF-8 in ${guarded.path}", e)
+        } catch (e: IOException) {
+            throw CompanionStorageException("Failed to read ${guarded.path}", e)
+        }
+        return out.toString()
+    }
+
     private fun decodeUtf8(file: File, bytes: ByteArray): String {
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
@@ -465,17 +589,6 @@ class CompanionStore(home: File) {
             decoder.decode(ByteBuffer.wrap(bytes)).toString()
         } catch (e: CharacterCodingException) {
             throw CompanionStorageException("Invalid UTF-8 in ${file.path}", e)
-        }
-    }
-
-    private suspend fun writeText(file: File, text: String, maxBytes: Int) {
-        val ctx = currentCoroutineContext()
-        ctx.ensureActive()
-        guardPath(file)
-        val lock = lockFor(file)
-        synchronized(lock) {
-            ctx.ensureActive()
-            writeTextLocked(ctx, file, text, maxBytes)
         }
     }
 
@@ -533,38 +646,33 @@ class CompanionStore(home: File) {
     }
 
     /** Serialized read-modify-write of one text file; cancellation before the move leaves it unchanged. */
-    private suspend fun mutateText(file: File, maxBytes: Int, transform: (String?) -> String) {
-        val ctx = currentCoroutineContext()
+    private fun mutateTextLocked(
+        ctx: CoroutineContext,
+        file: File,
+        maxBytes: Int,
+        transform: (String?) -> String
+    ) {
         ctx.ensureActive()
-        guardPath(file)
-        val lock = lockFor(file)
-        synchronized(lock) {
-            ctx.ensureActive()
-            val existing = readTextLocked(ctx, file, maxBytes)
-            val next = transform(existing)
-            writeTextLocked(ctx, file, next, maxBytes)
-        }
+        val existing = readTextLocked(ctx, file, maxBytes)
+        val next = transform(existing)
+        writeTextLocked(ctx, file, next, maxBytes)
     }
 
-    private fun deleteFile(ctx: CoroutineContext, file: File): Boolean {
+    private fun deleteFileLocked(ctx: CoroutineContext, file: File): Boolean {
         ctx.ensureActive()
         val guarded = guardPath(file)
         val path = guarded.toPath()
         if (Files.isSymbolicLink(path)) {
             throw CompanionStorageException("Refusing symbolic link in companion storage: ${guarded.path}")
         }
-        val lock = lockFor(guarded)
-        synchronized(lock) {
-            ctx.ensureActive()
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
-            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-                throw CompanionStorageException("Expected a regular file: ${guarded.path}")
-            }
-            try {
-                Files.deleteIfExists(path)
-            } catch (e: IOException) {
-                throw CompanionStorageException("Failed to delete ${guarded.path}", e)
-            }
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Expected a regular file: ${guarded.path}")
+        }
+        return try {
+            Files.deleteIfExists(path)
+        } catch (e: IOException) {
+            throw CompanionStorageException("Failed to delete ${guarded.path}", e)
         }
     }
 
@@ -580,7 +688,17 @@ class CompanionStore(home: File) {
     private fun episodeFile(id: String, date: LocalDate): File =
         File(episodesDirectory(id), "${date}.md")
 
-    // ---- Validation and small helpers ----
+    // ---- Validation and locking helpers ----
+
+    private suspend fun <T> withProfileLock(id: String, block: (CoroutineContext) -> T): T {
+        val ctx = currentCoroutineContext()
+        ctx.ensureActive()
+        val lock = profileLocks.computeIfAbsent(id) { Any() }
+        return synchronized(lock) {
+            ctx.ensureActive()
+            block(ctx)
+        }
+    }
 
     private fun validateCompanionId(id: String) {
         if (id.isEmpty() || id.length > MAX_COMPANION_ID_LENGTH || !COMPANION_ID_REGEX.matches(id)) {
@@ -615,7 +733,4 @@ class CompanionStore(home: File) {
         existing.endsWith("\n") -> existing + addition
         else -> existing + "\n" + addition
     }
-
-    private fun lockFor(file: File): Any =
-        locks.computeIfAbsent(file.absoluteFile.normalize().path) { Any() }
 }
