@@ -2,6 +2,7 @@ package ai.antigem.companion.profile
 
 import ai.antigem.data.local.LocalEnvironmentManager
 import android.content.Context
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -19,4 +20,17 @@ object CompanionProfiles {
         val key = home.absoluteFile.normalize().path
         return stores.computeIfAbsent(key) { CompanionStore(home) }
     }
+
+    /** Reads the current persisted companion context revision without creating storage. */
+    suspend fun readRevision(context: Context, id: String = DEFAULT_ID): Long =
+        store(context).readCompanionRevision(id)
+
+    /**
+     * Observable companion context revision for active session teardown. Collectors can compare
+     * each emitted value to the revision their session was built from and tear down when it moves.
+     */
+    suspend fun observeRevision(
+        context: Context,
+        id: String = DEFAULT_ID
+    ): StateFlow<Long> = store(context).observeCompanionRevision(id)
 }

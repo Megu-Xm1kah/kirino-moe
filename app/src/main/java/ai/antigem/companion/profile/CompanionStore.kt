@@ -3,7 +3,11 @@ package ai.antigem.companion.profile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -23,6 +27,7 @@ import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -34,6 +39,8 @@ const val MAX_EPISODE_FILES = 4096
 const val DEFAULT_EPISODE_PAGE_SIZE = 30
 const val MAX_EPISODE_PAGE_SIZE = 200
 const val MAX_BRAIN_FIELD_LENGTH = 256
+const val COMPANION_SESSION_REVISION_FILE = "revision"
+const val MAX_SESSION_REVISION_BYTES = 64
 
 internal const val PROFILE_TRANSACTION_DIR = ".profile-txn"
 internal const val PROFILE_TRANSACTION_JOURNAL = "journal"
@@ -48,6 +55,28 @@ private const val READ_BUFFER_BYTES = 8 * 1024
 private val COMPANION_ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 private val EPISODE_DATE_REGEX = Regex("\\d{4}-\\d{2}-\\d{2}")
 private val EPISODE_FILE_REGEX = Regex("(\\d{4}-\\d{2}-\\d{2})\\.md")
+
+/**
+ * On-disk metadata shape for `sessions/active.json`. It is deliberately private: the public
+ * [CompanionSessionBinding] stays unchanged, while the persisted file records the context
+ * revision the binding was created under so stale in-flight bindings cannot be revived.
+ */
+@Serializable
+private data class StoredSessionBinding(
+    val harness: String,
+    val model: String,
+    val hostKey: String,
+    val conversationId: String,
+    val revision: Long = 0L
+) {
+    fun toBinding(): CompanionSessionBinding =
+        CompanionSessionBinding(harness, model, hostKey, conversationId)
+}
+
+private data class BindingInvalidation(
+    val bindingText: String?,
+    val previousRevision: Long
+)
 
 /**
  * Disk-backed companion profile and personal memory under `<home>/.antigem/companions/<id>/`.
@@ -112,11 +141,18 @@ class CompanionStore internal constructor(
         withProfileLock(id) { ctx -> readTextLocked(ctx, personaFile(id), MAX_PERSONA_BYTES) }
     }
 
-    /** Writes `persona.md` atomically. */
+    /**
+     * Writes `persona.md` atomically. Invalidates the metadata session binding and advances the
+     * observable context revision before the new persona is committed.
+     */
     suspend fun writePersona(id: String, persona: String) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         withProfileLock(id) { ctx ->
-            writeTextLocked(ctx, personaFile(id), persona, MAX_PERSONA_BYTES)
+            val file = personaFile(id)
+            validateContextTargetLocked(file, persona, MAX_PERSONA_BYTES)
+            withBindingInvalidationLocked(ctx, id) {
+                writeTextLocked(ctx, file, persona, MAX_PERSONA_BYTES)
+            }
         }
     }
 
@@ -127,9 +163,10 @@ class CompanionStore internal constructor(
     }
 
     /**
-     * Writes `config.json` atomically without touching the persona or memory. Changing the
-     * profile's `harness` or `model` invalidates the `sessions/active.json` metadata binding
-     * (never backend conversations); pack/privacy-only edits preserve it.
+     * Writes `config.json` atomically without touching the persona or memory. Any config change
+     * (harness, model, pack or privacy categories) invalidates the `sessions/active.json`
+     * metadata binding and advances the observable context revision; never backend conversations.
+     * Rewriting an identical config preserves the binding.
      */
     suspend fun writeConfig(id: String, config: CompanionConfig) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
@@ -280,7 +317,8 @@ class CompanionStore internal constructor(
     /**
      * Enables or disables one memory category in `config.json` (read-modify-write, serialized with
      * context reads, forgets and other writes for the same companion). The category's files stay
-     * untouched.
+     * untouched. A changed privacy setting invalidates the metadata session binding and advances
+     * the observable context revision before the new config is committed.
      */
     suspend fun setMemoryCategoryDisabled(
         id: String,
@@ -299,20 +337,48 @@ class CompanionStore internal constructor(
                     current.disabledMemoryCategories - category
                 }
             )
-            writeTextLocked(ctx, file, encodeConfig(file, next), MAX_CONFIG_BYTES)
+            writeConfigWithBindingInvalidationLocked(ctx, id, current, next)
             next
         }
     }
 
-    // ---- Session binding ----
+    // ---- Session binding and context revision ----
+
+    /**
+     * Reads the persisted context revision for [id], or 0 when the profile or revision metadata
+     * does not exist. Never creates storage. This revision advances on every persona, config,
+     * privacy, forget or memory/episode edit and is stored as a numeric value only (never any
+     * private text). Malformed metadata fails closed with [CompanionStorageException].
+     *
+     * Integration can capture this value before reading context and pass it to the
+     * revision-checked [compareAndSetSessionBinding] overload; an active session can also observe
+     * changes through [observeCompanionRevision] to tear down when the revision moves.
+     */
+    suspend fun readCompanionRevision(id: String): Long = withContext(Dispatchers.IO) {
+        validateCompanionId(id)
+        withProfileLock(id) { ctx -> publishCurrentRevisionLocked(ctx, id) }
+    }
+
+    /**
+     * Ensures the persisted revision is loaded, then returns a process-wide [StateFlow] that
+     * updates whenever a context-changing edit or binding rollback advances/restores the revision.
+     * Active sessions can compare each value with the revision they were built from and tear down
+     * on any difference. The returned flow contains revision metadata only.
+     */
+    suspend fun observeCompanionRevision(id: String): StateFlow<Long> =
+        withContext(Dispatchers.IO) {
+            validateCompanionId(id)
+            withProfileLock(id) { ctx -> publishCurrentRevisionLocked(ctx, id) }
+            revisionFlow(id).asStateFlow()
+        }
 
     /**
      * Reads the persisted session binding for [id], or null when no binding exists or the stored
-     * binding is stale for the profile's current harness/model.
+     * binding is stale for the profile's current harness/model or context revision.
      *
-     * A stale binding (stored harness/model no longer matching `config.json`) is never returned
-     * and is never auto-reused after a profile harness/model switch. It is left untouched on disk;
-     * [compareAndSetSessionBinding] with `expected == null` may replace or clear it explicitly.
+     * A stale binding (stored harness/model no longer matching `config.json`, or stored under an
+     * older context revision) is never returned and is never auto-reused. It is left untouched on
+     * disk; [compareAndSetSessionBinding] may replace or clear it explicitly.
      * Missing profiles/bindings return null without creating storage. Malformed metadata fails
      * closed with [CompanionStorageException].
      */
@@ -322,13 +388,16 @@ class CompanionStore internal constructor(
             withProfileLock(id) { ctx ->
                 val stored = readStoredSessionBindingLocked(ctx, id) ?: return@withProfileLock null
                 val config = readCurrentProfileConfigLocked(ctx, id) ?: return@withProfileLock null
-                if (isCurrentSessionBinding(stored, config)) stored else null
+                val revision = publishCurrentRevisionLocked(ctx, id)
+                if (isCurrentSessionBinding(stored, config, revision)) stored.toBinding() else null
             }
         }
 
     /**
      * Compare-and-sets the metadata-only `sessions/active.json` binding for an existing profile
-     * under the shared per-profile lock.
+     * under the shared per-profile lock against the current context revision. This preserves the
+     * pre-revision API; callers that read context before binding should use the revision-checked
+     * overload so an edit between the read and the write cannot install stale instructions.
      *
      * - `expected` is compared exactly against the current effective binding, including
      *   [CompanionSessionBinding.hostKey]. A stale stored binding is treated as `null` (no active
@@ -351,38 +420,97 @@ class CompanionStore internal constructor(
         validateCompanionId(id)
         if (desired != null) validateSessionBindingFields(desired)
         withProfileLock(id) { ctx ->
-            val stored = readStoredSessionBindingLocked(ctx, id)
-            val config = readCurrentProfileConfigLocked(ctx, id)
-            val effectiveCurrent = if (
-                stored != null && config != null && isCurrentSessionBinding(stored, config)
-            ) {
-                stored
-            } else {
-                null
-            }
-            if (effectiveCurrent != expected) return@withProfileLock false
-            val file = sessionBindingFile(id)
-            if (desired == null) {
-                if (stored != null) deleteFileLocked(ctx, file)
-                true
-            } else {
-                if (config == null) {
-                    throw CompanionStorageException("Companion profile does not exist: $id")
-                }
-                if (desired.harness != config.harness || desired.model != config.model) {
-                    throw IllegalStateException(
-                        "Companion session binding harness/model does not match the current profile: $id"
-                    )
-                }
-                val text = try {
-                    sessionJson.encodeToString(CompanionSessionBinding.serializer(), desired)
-                } catch (e: SerializationException) {
-                    throw CompanionStorageException("Unable to encode companion session binding: ${file.path}", e)
-                }
-                writeTextLocked(ctx, file, text + "\n", MAX_SESSION_BINDING_BYTES)
-                true
-            }
+            val currentRevision = readRevisionLocked(ctx, id)
+            compareAndSetSessionBindingLocked(
+                ctx,
+                id,
+                currentRevision,
+                expected,
+                desired
+            )
         }
+    }
+
+    /**
+     * Revision-checked compare-and-set of the metadata-only `sessions/active.json` binding under
+     * the shared per-profile lock.
+     *
+     * Returns false without writing when [expectedRevision] no longer equals the current persisted
+     * revision (for example because a persona, privacy, forget or memory edit happened while the
+     * caller was reading context), or when [expected] does not exactly match the current effective
+     * binding. Pass the value returned by [readCompanionRevision] before reading context; after a
+     * mismatch the caller should re-read context and retry with the new revision. All other
+     * validation, clearing and malformed-metadata behavior matches the three-argument overload.
+     * Negative revisions are rejected with [IllegalArgumentException].
+     */
+    suspend fun compareAndSetSessionBinding(
+        id: String,
+        expectedRevision: Long,
+        expected: CompanionSessionBinding?,
+        desired: CompanionSessionBinding?
+    ): Boolean = withContext(Dispatchers.IO) {
+        validateCompanionId(id)
+        require(expectedRevision >= 0L) { "expectedRevision must not be negative" }
+        if (desired != null) validateSessionBindingFields(desired)
+        withProfileLock(id) { ctx ->
+            val currentRevision = readRevisionLocked(ctx, id)
+            if (currentRevision != expectedRevision) return@withProfileLock false
+            publishRevision(id, currentRevision)
+            compareAndSetSessionBindingLocked(
+                ctx,
+                id,
+                currentRevision,
+                expected,
+                desired
+            )
+        }
+    }
+
+    private fun compareAndSetSessionBindingLocked(
+        ctx: CoroutineContext,
+        id: String,
+        currentRevision: Long,
+        expected: CompanionSessionBinding?,
+        desired: CompanionSessionBinding?
+    ): Boolean {
+        val stored = readStoredSessionBindingLocked(ctx, id)
+        val config = readCurrentProfileConfigLocked(ctx, id)
+        val effectiveCurrent = if (
+            stored != null && config != null &&
+            isCurrentSessionBinding(stored, config, currentRevision)
+        ) {
+            stored.toBinding()
+        } else {
+            null
+        }
+        if (effectiveCurrent != expected) return false
+        val file = sessionBindingFile(id)
+        if (desired == null) {
+            if (stored != null) deleteFileLocked(ctx, file)
+            return true
+        }
+        if (config == null) {
+            throw CompanionStorageException("Companion profile does not exist: $id")
+        }
+        if (desired.harness != config.harness || desired.model != config.model) {
+            throw IllegalStateException(
+                "Companion session binding harness/model does not match the current profile: $id"
+            )
+        }
+        val storedDesired = StoredSessionBinding(
+            harness = desired.harness,
+            model = desired.model,
+            hostKey = desired.hostKey,
+            conversationId = desired.conversationId,
+            revision = currentRevision
+        )
+        val text = try {
+            sessionJson.encodeToString(StoredSessionBinding.serializer(), storedDesired)
+        } catch (e: SerializationException) {
+            throw CompanionStorageException("Unable to encode companion session binding: ${file.path}", e)
+        }
+        writeTextLocked(ctx, file, text + "\n", MAX_SESSION_BINDING_BYTES)
+        return true
     }
 
     // ---- Memory ----
@@ -403,7 +531,10 @@ class CompanionStore internal constructor(
             }
         }
 
-    /** Replaces one markdown memory file atomically. */
+    /**
+     * Replaces one markdown memory file atomically. Invalidates the metadata session binding and
+     * advances the observable context revision before the new content is committed.
+     */
     suspend fun writeMemory(
         id: String,
         category: CompanionMemoryCategory,
@@ -412,11 +543,19 @@ class CompanionStore internal constructor(
         validateCompanionId(id)
         requireMarkdownCategory(category)
         withProfileLock(id) { ctx ->
-            writeTextLocked(ctx, memoryFile(id, category), content, MAX_MEMORY_BYTES)
+            val file = memoryFile(id, category)
+            validateContextTargetLocked(file, content, MAX_MEMORY_BYTES)
+            withBindingInvalidationLocked(ctx, id) {
+                writeTextLocked(ctx, file, content, MAX_MEMORY_BYTES)
+            }
         }
     }
 
-    /** Appends to one markdown memory file atomically, serialized with other operations on that companion. */
+    /**
+     * Appends to one markdown memory file atomically, serialized with other operations on that
+     * companion. Invalidates the metadata session binding and advances the observable context
+     * revision before the appended content is committed.
+     */
     suspend fun appendMemory(
         id: String,
         category: CompanionMemoryCategory,
@@ -425,8 +564,12 @@ class CompanionStore internal constructor(
         validateCompanionId(id)
         requireMarkdownCategory(category)
         withProfileLock(id) { ctx ->
-            mutateTextLocked(ctx, memoryFile(id, category), MAX_MEMORY_BYTES) { existing ->
-                appendText(existing ?: "", text)
+            val file = memoryFile(id, category)
+            val existing = readTextLocked(ctx, file, MAX_MEMORY_BYTES) ?: ""
+            val next = appendText(existing, text)
+            validateTextSizeForWrite(file, next, MAX_MEMORY_BYTES)
+            withBindingInvalidationLocked(ctx, id) {
+                writeTextLocked(ctx, file, next, MAX_MEMORY_BYTES)
             }
         }
     }
@@ -434,6 +577,7 @@ class CompanionStore internal constructor(
     /**
      * Explicitly forgets one category. Markdown categories delete their file; [CompanionMemoryCategory.EPISODES]
      * deletes all dated episode files (non-episode files are left alone). Returns true when anything was deleted.
+     * Before deleting, the metadata session binding is invalidated and the observable context revision advances.
      * Serialized with context reads and privacy config edits for the same companion.
      */
     suspend fun forgetMemory(id: String, category: CompanionMemoryCategory): Boolean =
@@ -443,7 +587,11 @@ class CompanionStore internal constructor(
                 if (category == CompanionMemoryCategory.EPISODES) {
                     forgetAllEpisodes(ctx, id)
                 } else {
-                    deleteFileLocked(ctx, memoryFile(id, category))
+                    val file = memoryFile(id, category)
+                    if (!isExistingRegularFileLocked(file)) return@withProfileLock false
+                    withBindingInvalidationLocked(ctx, id) {
+                        deleteFileLocked(ctx, file)
+                    }
                 }
             }
         }
@@ -495,32 +643,53 @@ class CompanionStore internal constructor(
         }
     }
 
-    /** Writes one dated episode atomically, replacing the same date. */
+    /**
+     * Writes one dated episode atomically, replacing the same date. Invalidates the metadata
+     * session binding and advances the observable context revision before the episode commits.
+     */
     suspend fun writeEpisode(id: String, date: LocalDate, content: String) = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
         withProfileLock(id) { ctx ->
-            writeTextLocked(ctx, episodeFile(id, date), content, MAX_EPISODE_BYTES)
-        }
-    }
-
-    /** Appends to one dated episode atomically, creating it when absent. */
-    suspend fun appendEpisode(id: String, date: LocalDate, text: String) = withContext(Dispatchers.IO) {
-        validateCompanionId(id)
-        validateEpisodeDate(date)
-        withProfileLock(id) { ctx ->
-            mutateTextLocked(ctx, episodeFile(id, date), MAX_EPISODE_BYTES) { existing ->
-                appendText(existing ?: "", text)
+            val file = episodeFile(id, date)
+            validateContextTargetLocked(file, content, MAX_EPISODE_BYTES)
+            withBindingInvalidationLocked(ctx, id) {
+                writeTextLocked(ctx, file, content, MAX_EPISODE_BYTES)
             }
         }
     }
 
-    /** Forgets one dated episode. Returns true when the file existed and was deleted. */
+    /**
+     * Appends to one dated episode atomically, creating it when absent. Invalidates the metadata
+     * session binding and advances the observable context revision before the episode commits.
+     */
+    suspend fun appendEpisode(id: String, date: LocalDate, text: String) = withContext(Dispatchers.IO) {
+        validateCompanionId(id)
+        validateEpisodeDate(date)
+        withProfileLock(id) { ctx ->
+            val file = episodeFile(id, date)
+            val existing = readTextLocked(ctx, file, MAX_EPISODE_BYTES) ?: ""
+            val next = appendText(existing, text)
+            validateTextSizeForWrite(file, next, MAX_EPISODE_BYTES)
+            withBindingInvalidationLocked(ctx, id) {
+                writeTextLocked(ctx, file, next, MAX_EPISODE_BYTES)
+            }
+        }
+    }
+
+    /**
+     * Forgets one dated episode. Returns true when the file existed and was deleted. Before deleting,
+     * the metadata session binding is invalidated and the observable context revision advances.
+     */
     suspend fun forgetEpisode(id: String, date: LocalDate): Boolean = withContext(Dispatchers.IO) {
         validateCompanionId(id)
         validateEpisodeDate(date)
         withProfileLock(id) { ctx ->
-            deleteFileLocked(ctx, episodeFile(id, date))
+            val file = episodeFile(id, date)
+            if (!isExistingRegularFileLocked(file)) return@withProfileLock false
+            withBindingInvalidationLocked(ctx, id) {
+                deleteFileLocked(ctx, file)
+            }
         }
     }
 
@@ -684,6 +853,8 @@ class CompanionStore internal constructor(
 
     private fun forgetAllEpisodes(ctx: CoroutineContext, id: String): Boolean {
         val dated = listEpisodeFilesLocked(ctx, id)
+        if (dated.isEmpty()) return false
+        invalidateSessionBindingLocked(ctx, id)
         var deleted = false
         for ((_, file) in dated) {
             if (deleteFileLocked(ctx, file)) deleted = true
@@ -802,9 +973,9 @@ class CompanionStore internal constructor(
     }
 
     /**
-     * Writes a config while invalidating the metadata session binding only when harness/model
-     * actually changes. Binding invalidation is committed before the config replacement; if the
-     * config write fails, the binding metadata is restored best-effort.
+     * Writes a config while invalidating the metadata session binding and advancing the observable
+     * revision only when the config actually changes. Invalidation is committed before the config
+     * replacement; if the config write fails, the binding metadata and revision are restored.
      */
     private fun writeConfigWithBindingInvalidationLocked(
         ctx: CoroutineContext,
@@ -814,32 +985,19 @@ class CompanionStore internal constructor(
     ) {
         val file = configFile(id)
         val text = encodeConfig(file, newConfig)
-        val brainChanged = oldConfig == null ||
-            oldConfig.harness != newConfig.harness ||
-            oldConfig.model != newConfig.model
-        if (!brainChanged) {
+        val changed = oldConfig == null || oldConfig != newConfig
+        if (!changed) {
             writeTextLocked(ctx, file, text, MAX_CONFIG_BYTES)
             return
         }
-        val bindingFile = sessionBindingFile(id)
-        val bindingBackup = readTextLocked(ctx, bindingFile, MAX_SESSION_BINDING_BYTES)
-        if (bindingBackup != null) {
-            deleteFileLocked(ctx, bindingFile)
-        }
+        val invalidation = invalidateSessionBindingLocked(ctx, id)
         try {
             writeTextLocked(ctx, file, text, MAX_CONFIG_BYTES)
         } catch (e: Throwable) {
-            if (bindingBackup != null) {
-                try {
-                    writeTextLocked(
-                        EmptyCoroutineContext,
-                        bindingFile,
-                        bindingBackup,
-                        MAX_SESSION_BINDING_BYTES
-                    )
-                } catch (restoreError: Throwable) {
-                    e.addSuppressed(restoreError)
-                }
+            try {
+                restoreSessionBindingLocked(EmptyCoroutineContext, id, invalidation)
+            } catch (restoreError: Throwable) {
+                e.addSuppressed(restoreError)
             }
             throw e
         }
@@ -885,25 +1043,16 @@ class CompanionStore internal constructor(
         val backupPersona = File(txnDir, PROFILE_TRANSACTION_PERSONA_BACKUP)
         val backupConfig = File(txnDir, PROFILE_TRANSACTION_CONFIG_BACKUP)
         val journal = File(txnDir, PROFILE_TRANSACTION_JOURNAL)
-        val brainChanged = currentConfig.harness != desired.config.harness ||
-            currentConfig.model != desired.config.model
-        var bindingBackup: String? = null
-        var bindingInvalidated = false
+        var bindingInvalidation: BindingInvalidation? = null
         try {
             ctx.ensureActive()
             writeTextLocked(ctx, stagePersona, desired.persona, MAX_PERSONA_BYTES)
             writeTextLocked(ctx, stageConfig, configText, MAX_CONFIG_BYTES)
             writeTextLocked(ctx, backupPersona, currentPersona, MAX_PERSONA_BYTES)
             writeTextLocked(ctx, backupConfig, currentConfigText, MAX_CONFIG_BYTES)
-            if (brainChanged) {
-                val bindingFile = sessionBindingFile(id)
-                val existingBinding = readTextLocked(ctx, bindingFile, MAX_SESSION_BINDING_BYTES)
-                if (existingBinding != null) {
-                    bindingBackup = existingBinding
-                    bindingInvalidated = true
-                    deleteFileLocked(ctx, bindingFile)
-                }
-            }
+            // Any profile edit (persona, harness/model, pack or privacy) changes rendered context;
+            // invalidate before the changed profile is committed.
+            bindingInvalidation = invalidateSessionBindingLocked(ctx, id)
             ctx.ensureActive()
             writeTextLocked(ctx, journal, "prepared\n", 64)
             ctx.ensureActive()
@@ -932,18 +1081,74 @@ class CompanionStore internal constructor(
             } catch (recoveryError: Throwable) {
                 e.addSuppressed(recoveryError)
             }
-            val backup = bindingBackup
-            if (profileRecovered && bindingInvalidated && backup != null) {
+            val invalidation = bindingInvalidation
+            if (profileRecovered && invalidation != null) {
                 try {
-                    writeTextLocked(
-                        EmptyCoroutineContext,
-                        sessionBindingFile(id),
-                        backup,
-                        MAX_SESSION_BINDING_BYTES
-                    )
+                    restoreSessionBindingLocked(EmptyCoroutineContext, id, invalidation)
                 } catch (restoreError: Throwable) {
                     e.addSuppressed(restoreError)
                 }
+            }
+            throw e
+        }
+    }
+
+    /**
+     * Invalidates the session binding metadata and advances the persisted revision before
+     * context-changing content commits. Returns the previous metadata for rollback when the
+     * context write fails before anything changed.
+     */
+    private fun invalidateSessionBindingLocked(
+        ctx: CoroutineContext,
+        id: String
+    ): BindingInvalidation {
+        val bindingFile = sessionBindingFile(id)
+        val bindingBackup = readTextLocked(ctx, bindingFile, MAX_SESSION_BINDING_BYTES)
+        val previousRevision = readRevisionLocked(ctx, id)
+        val nextRevision = if (previousRevision == Long.MAX_VALUE) {
+            throw CompanionStorageException(
+                "Companion session revision overflow: ${sessionRevisionFile(id).path}"
+            )
+        } else {
+            previousRevision + 1L
+        }
+        deleteFileLocked(ctx, bindingFile)
+        writeRevisionLocked(ctx, id, nextRevision)
+        publishRevision(id, nextRevision)
+        return BindingInvalidation(bindingBackup, previousRevision)
+    }
+
+    private fun restoreSessionBindingLocked(
+        ctx: CoroutineContext,
+        id: String,
+        invalidation: BindingInvalidation
+    ) {
+        if (invalidation.bindingText != null) {
+            writeTextLocked(
+                ctx,
+                sessionBindingFile(id),
+                invalidation.bindingText,
+                MAX_SESSION_BINDING_BYTES
+            )
+        }
+        writeRevisionLocked(ctx, id, invalidation.previousRevision)
+        publishRevision(id, invalidation.previousRevision)
+    }
+
+    /** Invalidates before [block] and restores metadata only when the single-file write fails. */
+    private fun <T> withBindingInvalidationLocked(
+        ctx: CoroutineContext,
+        id: String,
+        block: () -> T
+    ): T {
+        val invalidation = invalidateSessionBindingLocked(ctx, id)
+        try {
+            return block()
+        } catch (e: Throwable) {
+            try {
+                restoreSessionBindingLocked(EmptyCoroutineContext, id, invalidation)
+            } catch (restoreError: Throwable) {
+                e.addSuppressed(restoreError)
             }
             throw e
         }
@@ -1263,19 +1468,6 @@ class CompanionStore internal constructor(
         }
     }
 
-    /** Serialized read-modify-write of one text file; cancellation before the move leaves it unchanged. */
-    private fun mutateTextLocked(
-        ctx: CoroutineContext,
-        file: File,
-        maxBytes: Int,
-        transform: (String?) -> String
-    ) {
-        ctx.ensureActive()
-        val existing = readTextLocked(ctx, file, maxBytes)
-        val next = transform(existing)
-        writeTextLocked(ctx, file, next, maxBytes)
-    }
-
     private fun deleteFileLocked(ctx: CoroutineContext, file: File): Boolean {
         ctx.ensureActive()
         val guarded = guardPath(file)
@@ -1294,6 +1486,27 @@ class CompanionStore internal constructor(
         }
     }
 
+    private fun validateContextTargetLocked(file: File, text: String, maxBytes: Int) {
+        validateTextSizeForWrite(file, text, maxBytes)
+        guardPath(file)
+        if (Files.isSymbolicLink(file.toPath())) {
+            throw CompanionStorageException("Refusing symbolic link in companion storage: ${file.path}")
+        }
+    }
+
+    private fun isExistingRegularFileLocked(file: File): Boolean {
+        guardPath(file)
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) {
+            throw CompanionStorageException("Refusing symbolic link in companion storage: ${file.path}")
+        }
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw CompanionStorageException("Expected a regular file: ${file.path}")
+        }
+        return true
+    }
+
     // ---- Paths ----
 
     private fun companionDirectory(id: String): File = File(companionsRoot, id)
@@ -1309,6 +1522,8 @@ class CompanionStore internal constructor(
         File(companionDirectory(id), COMPANION_SESSIONS_DIR)
     private fun sessionBindingFile(id: String): File =
         File(sessionsDirectory(id), COMPANION_SESSION_BINDING_FILE)
+    private fun sessionRevisionFile(id: String): File =
+        File(sessionsDirectory(id), COMPANION_SESSION_REVISION_FILE)
 
     // ---- Validation and locking helpers ----
 
@@ -1328,8 +1543,24 @@ class CompanionStore internal constructor(
         return PROFILE_LOCKS[Math.floorMod(key.hashCode(), PROFILE_LOCKS.size)]
     }
 
+    private fun revisionKey(id: String): String = "${homeRoot.path}:$id"
+
+    private fun revisionFlow(id: String): MutableStateFlow<Long> =
+        REVISION_FLOWS.computeIfAbsent(revisionKey(id)) { MutableStateFlow(0L) }
+
+    private fun publishRevision(id: String, revision: Long) {
+        revisionFlow(id).value = revision
+    }
+
+    private fun publishCurrentRevisionLocked(ctx: CoroutineContext, id: String): Long {
+        val revision = readRevisionLocked(ctx, id)
+        publishRevision(id, revision)
+        return revision
+    }
+
     private companion object {
         private val PROFILE_LOCKS = Array(PROFILE_LOCK_STRIPES) { Any() }
+        private val REVISION_FLOWS = ConcurrentHashMap<String, MutableStateFlow<Long>>()
     }
 
     private fun validateCompanionId(id: String) {
@@ -1347,18 +1578,21 @@ class CompanionStore internal constructor(
     private fun readStoredSessionBindingLocked(
         ctx: CoroutineContext,
         id: String
-    ): CompanionSessionBinding? {
+    ): StoredSessionBinding? {
         val file = sessionBindingFile(id)
         val text = readTextLocked(ctx, file, MAX_SESSION_BINDING_BYTES) ?: return null
         val binding = try {
-            sessionJson.decodeFromString(CompanionSessionBinding.serializer(), text)
+            sessionJson.decodeFromString(StoredSessionBinding.serializer(), text)
         } catch (e: SerializationException) {
             throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
         } catch (e: IllegalArgumentException) {
             throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
         }
+        if (binding.revision < 0L) {
+            throw CompanionStorageException("Invalid companion session binding: ${file.path}")
+        }
         try {
-            validateSessionBindingFields(binding)
+            validateSessionBindingFields(binding.toBinding())
         } catch (e: IllegalArgumentException) {
             throw CompanionStorageException("Invalid companion session binding: ${file.path}", e)
         }
@@ -1380,9 +1614,39 @@ class CompanionStore internal constructor(
     }
 
     private fun isCurrentSessionBinding(
-        binding: CompanionSessionBinding,
-        config: CompanionConfig
-    ): Boolean = binding.harness == config.harness && binding.model == config.model
+        binding: StoredSessionBinding,
+        config: CompanionConfig,
+        revision: Long
+    ): Boolean = binding.revision == revision &&
+        binding.harness == config.harness &&
+        binding.model == config.model
+
+    private fun readRevisionLocked(ctx: CoroutineContext, id: String): Long {
+        val file = sessionRevisionFile(id)
+        val text = readTextLocked(ctx, file, MAX_SESSION_REVISION_BYTES) ?: return 0L
+        val normalized = if (text.endsWith("\n")) text.dropLast(1) else text
+        if (normalized.isEmpty() || normalized.length > 19 || normalized.any { it !in '0'..'9' }) {
+            throw CompanionStorageException("Invalid companion session revision: ${file.path}")
+        }
+        val revision = normalized.toLongOrNull()
+            ?: throw CompanionStorageException("Invalid companion session revision: ${file.path}")
+        if (revision < 0L) {
+            throw CompanionStorageException("Invalid companion session revision: ${file.path}")
+        }
+        return revision
+    }
+
+    private fun writeRevisionLocked(ctx: CoroutineContext, id: String, revision: Long) {
+        if (revision < 0L) {
+            throw CompanionStorageException("Invalid companion session revision: $revision")
+        }
+        writeTextLocked(
+            ctx,
+            sessionRevisionFile(id),
+            "$revision\n",
+            MAX_SESSION_REVISION_BYTES
+        )
+    }
 
     private fun validateSessionBindingFields(binding: CompanionSessionBinding) {
         validateSessionBindingField("harness", binding.harness)

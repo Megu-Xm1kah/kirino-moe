@@ -10,6 +10,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDate
 
 class CompanionSessionBindingTest {
     private lateinit var home: File
@@ -28,6 +29,9 @@ class CompanionSessionBindingTest {
 
     private fun bindingFile(id: String): File =
         path(".antigem/companions/$id/$COMPANION_SESSIONS_DIR/$COMPANION_SESSION_BINDING_FILE")
+
+    private fun revisionFile(id: String): File =
+        path(".antigem/companions/$id/$COMPANION_SESSIONS_DIR/$COMPANION_SESSION_REVISION_FILE")
 
     private suspend fun expectFailure(block: suspend () -> Unit): Throwable {
         try {
@@ -327,42 +331,32 @@ class CompanionSessionBindingTest {
         assertEquals(freshBinding, restarted.readSessionBinding("gemini-chan"))
     }
 
-    @Test fun unrelatedConfigEditsPreserveBinding() = runBlocking {
+    @Test fun identicalConfigAndBrainWritesPreserveBinding() = runBlocking {
         createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
         val binding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
-        assertTrue(store.compareAndSetSessionBinding("gemini-chan", null, binding))
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", 0L, null, binding))
+        val revision = store.readCompanionRevision("gemini-chan")
 
         val currentConfig = store.readConfig("gemini-chan")!!
-        store.writeConfig(
-            "gemini-chan",
-            currentConfig.copy(
-                pack = "pack-B",
-                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
-            )
-        )
+        store.writeConfig("gemini-chan", currentConfig)
         assertEquals(binding, store.readSessionBinding("gemini-chan"))
+        assertEquals(revision, store.readCompanionRevision("gemini-chan"))
 
-        store.setMemoryCategoryDisabled(
-            "gemini-chan",
-            CompanionMemoryCategory.RELATIONSHIPS,
-            true
-        )
-        assertEquals(binding, store.readSessionBinding("gemini-chan"))
-
-        val current = store.readProfile("gemini-chan")!!
-        val desired = current.copy(
-            persona = "Updated persona",
-            config = current.config.copy(
-                pack = "pack-C",
-                disabledMemoryCategories = setOf(CompanionMemoryCategory.ONGOING)
-            )
-        )
-        assertTrue(store.saveProfileSettings(current, desired))
-        assertEquals(binding, store.readSessionBinding("gemini-chan"))
-
-        // Same harness/model via updateBrain is not a brain change.
+        // Same harness/model via updateBrain is not a context change.
         store.updateBrain("gemini-chan", "harness-A", "model-A")
         assertEquals(binding, store.readSessionBinding("gemini-chan"))
+        assertEquals(revision, store.readCompanionRevision("gemini-chan"))
+
+        val current = store.readProfile("gemini-chan")!!
+        assertTrue(store.saveProfileSettings(current, current))
+        assertEquals(binding, store.readSessionBinding("gemini-chan"))
+        assertEquals(revision, store.readCompanionRevision("gemini-chan"))
+
+        // Any real config change, including pack-only, invalidates the binding.
+        store.writeConfig("gemini-chan", currentConfig.copy(pack = "pack-B"))
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+        assertEquals(revision + 1, store.readCompanionRevision("gemini-chan"))
     }
 
     @Test fun writeConfigAndSaveProfileSettingsInvalidateOnBrainChange() = runBlocking {
@@ -431,6 +425,156 @@ class CompanionSessionBindingTest {
         assertEquals(current, store.readProfile("gemini-chan"))
         assertEquals(bindingA, store.readSessionBinding("gemini-chan"))
         assertTrue(bindingFile("gemini-chan").isFile)
+        assertEquals(0L, store.readCompanionRevision("gemini-chan"))
         assertFalse(path(".antigem/companions/gemini-chan/$PROFILE_TRANSACTION_DIR").exists())
+    }
+
+    @Test fun personaPrivacyForgetAndMemoryEditsInvalidateBindingAndAdvanceRevision() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val binding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", 0L, null, binding))
+        var revision = store.readCompanionRevision("gemini-chan")
+        assertEquals(0L, revision)
+
+        suspend fun assertInvalidatedAndRebind(label: String) {
+            assertNull(store.readSessionBinding("gemini-chan"))
+            assertFalse(bindingFile("gemini-chan").exists())
+            val current = store.readCompanionRevision("gemini-chan")
+            assertTrue(current > revision)
+            val next = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-$label")
+            assertTrue(store.compareAndSetSessionBinding("gemini-chan", current, null, next))
+            assertEquals(next, store.readSessionBinding("gemini-chan"))
+            revision = current
+        }
+
+        store.writePersona("gemini-chan", "Updated persona")
+        assertInvalidatedAndRebind("persona")
+
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "Prefs")
+        assertInvalidatedAndRebind("memory-write")
+
+        store.appendMemory("gemini-chan", CompanionMemoryCategory.RELATIONSHIPS, "Rel")
+        assertInvalidatedAndRebind("memory-append")
+
+        store.writeEpisode("gemini-chan", LocalDate.of(2026, 12, 24), "Episode")
+        assertInvalidatedAndRebind("episode-write")
+
+        store.appendEpisode("gemini-chan", LocalDate.of(2026, 12, 24), "More")
+        assertInvalidatedAndRebind("episode-append")
+
+        store.setMemoryCategoryDisabled("gemini-chan", CompanionMemoryCategory.ONGOING, true)
+        assertInvalidatedAndRebind("privacy")
+
+        store.forgetMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES)
+        assertInvalidatedAndRebind("forget-memory")
+
+        store.forgetEpisode("gemini-chan", LocalDate.of(2026, 12, 24))
+        assertInvalidatedAndRebind("forget-episode")
+    }
+
+    @Test fun staleInFlightBindingWritesAreRejectedByRevision() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val rev0 = store.readCompanionRevision("gemini-chan")
+        assertEquals(0L, rev0)
+        val staleBinding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-stale")
+
+        // Context edits whenever the caller had not written a binding yet.
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "NEW_PRIVATE")
+        val rev1 = store.readCompanionRevision("gemini-chan")
+        assertEquals(1L, rev1)
+        assertFalse(store.compareAndSetSessionBinding("gemini-chan", rev0, null, staleBinding))
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+
+        val fresh = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-fresh")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", rev1, null, fresh))
+        assertEquals(fresh, store.readSessionBinding("gemini-chan"))
+
+        // Existing binding: an edit between read and CAS also rejects the stale revision.
+        val revBeforePersona = store.readCompanionRevision("gemini-chan")
+        val staleReplacement =
+            CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-replacement")
+        store.writePersona("gemini-chan", "Changed persona")
+        val revAfterPersona = store.readCompanionRevision("gemini-chan")
+        assertTrue(revAfterPersona > revBeforePersona)
+        assertFalse(
+            store.compareAndSetSessionBinding(
+                "gemini-chan",
+                revBeforePersona,
+                fresh,
+                staleReplacement
+            )
+        )
+        assertFalse(
+            store.compareAndSetSessionBinding(
+                "gemini-chan",
+                revBeforePersona,
+                null,
+                staleReplacement
+            )
+        )
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
+    }
+
+    @Test fun revisionIsObservableAcrossStoreInstancesAndRestart() = runBlocking {
+        assertEquals(0L, store.readCompanionRevision("missing"))
+        assertFalse(path(".antigem").exists())
+
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        val other = CompanionStore(home)
+        val observed = store.observeCompanionRevision("gemini-chan")
+        assertEquals(0L, observed.value)
+
+        other.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "remembered")
+        assertEquals(1L, observed.value)
+        assertEquals(1L, store.readCompanionRevision("gemini-chan"))
+        assertEquals(1L, CompanionStore(home).readCompanionRevision("gemini-chan"))
+
+        val binding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv")
+        assertTrue(other.compareAndSetSessionBinding("gemini-chan", 1L, null, binding))
+        assertEquals(binding, CompanionStore(home).readSessionBinding("gemini-chan"))
+        assertEquals("1\n", revisionFile("gemini-chan").readText())
+    }
+
+    @Test fun bindingMetadataStoresOnlyRevisionAndRejectsMalformedRevision() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A", pack = "pack-A")
+        store.writePersona("gemini-chan", "PRIVATE_PERSONA_TEXT")
+        store.writeMemory("gemini-chan", CompanionMemoryCategory.PREFERENCES, "PRIVATE_MEMORY_TEXT")
+        val binding = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-A")
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", 2L, null, binding))
+
+        val metadata = bindingFile("gemini-chan").readText()
+        assertTrue(metadata.contains("\"revision\": 2"))
+        assertFalse(metadata.contains("PRIVATE_PERSONA_TEXT"))
+        assertFalse(metadata.contains("PRIVATE_MEMORY_TEXT"))
+        assertEquals("2\n", revisionFile("gemini-chan").readText())
+
+        val reopened = CompanionStore(home)
+        revisionFile("gemini-chan").writeText("not-a-number\n")
+        assertTrue(
+            expectFailure { reopened.readCompanionRevision("gemini-chan") } is
+                CompanionStorageException
+        )
+        assertTrue(
+            expectFailure { reopened.readSessionBinding("gemini-chan") } is
+                CompanionStorageException
+        )
+    }
+
+    @Test fun legacyBindingWithoutRevisionIsAcceptedOnlyAtRevisionZero() = runBlocking {
+        createProfile("gemini-chan", harness = "harness-A", model = "model-A")
+        val file = bindingFile("gemini-chan").apply { parentFile.mkdirs() }
+        file.writeText(
+            "{\"harness\":\"harness-A\",\"model\":\"model-A\"," +
+                "\"hostKey\":\"host-A\",\"conversationId\":\"conv-legacy\"}\n"
+        )
+        val legacy = CompanionSessionBinding("harness-A", "model-A", "host-A", "conv-legacy")
+        assertEquals(legacy, store.readSessionBinding("gemini-chan"))
+        assertTrue(store.compareAndSetSessionBinding("gemini-chan", 0L, legacy, legacy))
+
+        store.writePersona("gemini-chan", "new persona")
+        assertNull(store.readSessionBinding("gemini-chan"))
+        assertFalse(bindingFile("gemini-chan").exists())
     }
 }
