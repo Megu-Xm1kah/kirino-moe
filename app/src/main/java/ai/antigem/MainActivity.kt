@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.lifecycleScope
@@ -446,30 +447,6 @@ class MainActivity : ComponentActivity() {
 
             val context = androidx.compose.ui.platform.LocalContext.current
             val view = androidx.compose.ui.platform.LocalView.current
-            // the terminal's bar icons: white on a dark terminal, dark on a light one (the light themes with a wallpaper)
-            val terminalIsLight = ai.antigem.theme.AppColors.terminalIsLight
-            DisposableEffect(currentViewMode, useDarkTheme, terminalIsLight) {
-                val window = (context as? android.app.Activity)?.window
-                if (window != null && !view.isInEditMode) {
-                    val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                    if (currentViewMode == AppViewMode.TERMINAL) {
-                        window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                        insetsController.isAppearanceLightStatusBars = terminalIsLight
-                        insetsController.isAppearanceLightNavigationBars = terminalIsLight
-                    } else {
-                        val bgArgb =
-                            if (useDarkTheme) ai.antigem.theme.ClaudeDarkBg.toArgb() else ai.antigem.theme.ClaudeCream.toArgb()
-                        // Transparent like Theme.kt: screens draw their own background behind it, and the
-                        // sidebar + scrim can extend over it.
-                        window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = bgArgb
-                        insetsController.isAppearanceLightStatusBars = !useDarkTheme
-                        insetsController.isAppearanceLightNavigationBars = !useDarkTheme
-                    }
-                }
-                onDispose {}
-            }
 
             var showPermissionsDialog by remember {
                 mutableStateOf(!ai.antigem.ui.components.PermissionUtils.hasNotificationPermission(context))
@@ -494,6 +471,7 @@ class MainActivity : ComponentActivity() {
 
             // TalkBack on: small buttons get a 48dp touch target (LocalTalkBackOn; nothing changes while it's off)
             val talkBackOnRoot = ai.antigem.ui.components.rememberTalkBackOn()
+            val windowThemeScope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
             // chat messages divide the app text size out again (Settings → Appearance; see AppFontScale)
             androidx.compose.runtime.CompositionLocalProvider(
                 ai.antigem.theme.LocalAppFontScale provides appFontScale,
@@ -501,8 +479,31 @@ class MainActivity : ComponentActivity() {
             ) {
             GeminiTheme(
                 darkTheme = useDarkTheme,
-                scope = ai.antigem.theme.rememberWindowThemeScope(chatViewModel)
+                scope = windowThemeScope
             ) {
+                val windowColors = ai.antigem.theme.LocalWindowColors.current
+                val terminalIsLight = windowColors.terminalBg.luminance() > 0.5f
+                val barBackground = windowColors.background
+                DisposableEffect(currentViewMode, useDarkTheme, terminalIsLight, barBackground) {
+                    val window = (context as? android.app.Activity)?.window
+                    if (window != null && !view.isInEditMode) {
+                        val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                        if (currentViewMode == AppViewMode.TERMINAL) {
+                            window.statusBarColor = android.graphics.Color.TRANSPARENT
+                            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                            insetsController.isAppearanceLightStatusBars = terminalIsLight
+                            insetsController.isAppearanceLightNavigationBars = terminalIsLight
+                        } else {
+                            // Transparent like Theme.kt: screens draw their own background behind it, and the
+                            // sidebar + scrim can extend over it.
+                            window.statusBarColor = android.graphics.Color.TRANSPARENT
+                            window.navigationBarColor = barBackground.toArgb()
+                            insetsController.isAppearanceLightStatusBars = !useDarkTheme
+                            insetsController.isAppearanceLightNavigationBars = !useDarkTheme
+                        }
+                    }
+                    onDispose {}
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
