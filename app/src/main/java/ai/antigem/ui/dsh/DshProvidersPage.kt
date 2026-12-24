@@ -1432,6 +1432,7 @@ private fun ProvFetchedDialog(
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var query by remember { mutableStateOf("") }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+    val windowColors = LocalWindowColors.current
     val shown = models.filter { query.isBlank() || it.id.contains(query, true) || it.name.contains(query, true) }.distinctBy { it.id }
     val count = models.size
     AlertDialog(

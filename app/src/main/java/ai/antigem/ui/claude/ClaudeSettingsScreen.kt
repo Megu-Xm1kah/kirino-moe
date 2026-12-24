@@ -883,6 +883,7 @@ private fun AddMcpDialog(
     onDismiss: () -> Unit,
     onAdd: (ClaudeMcpAddRequest) -> Unit
 ) {
+    val windowColors = LocalWindowColors.current
     var name by remember { mutableStateOf(initial.name) }
     var transport by remember { mutableStateOf(initial.transport) }
     var scope by remember { mutableStateOf(initial.scope) }

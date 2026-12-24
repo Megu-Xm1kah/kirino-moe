@@ -536,6 +536,7 @@ private fun RemoteDshCard(backend: DshChatBackend) {
 /** The remote process (start/stop/restart), its log, and what the bridge host reports. */
 @Composable
 private fun DshServerPage(backend: DshChatBackend) {
+    val windowColors = LocalWindowColors.current
     val scope = rememberCoroutineScope()
     val state by backend.state.collectAsState()
     val status by backend.status.collectAsState()
