@@ -83,7 +83,7 @@ object AmbientEffects {
     fun hasAmbient(surface: SurfaceKind): Boolean = effectOf(ThemeManager.current, surface) != null
 
     /** The fixed particle layout for [effect] (the same every time for a given effect). */
-    internal fun sceneFor(effect: String): AmbientScene {
+    private fun sceneFor(effect: String): AmbientScene {
         val seed = when (effect) {
             STARS -> 7919
             DUST -> 104729
@@ -149,6 +149,27 @@ fun Modifier.surfaceAmbient(
         val phase = phaseState?.value ?: 0f
         drawAmbientScene(scene, phase, base, primary, secondary, tertiary)
     }
+}
+
+/**
+ * Draws [effect] once, statically (phase 0), for bounded previews: no animation clock and no ThemeManager state.
+ */
+internal fun DrawScope.drawAmbientStatic(
+    effect: String?,
+    base: Color,
+    primary: Color,
+    secondary: Color,
+    tertiary: Color
+) {
+    val normalized = AmbientEffects.normalize(effect) ?: return
+    drawAmbientScene(
+        AmbientEffects.sceneFor(normalized),
+        0f,
+        base,
+        primary,
+        secondary,
+        tertiary
+    )
 }
 
 /** Draws one ambient scene at [phase] (0..1 over one loop). */

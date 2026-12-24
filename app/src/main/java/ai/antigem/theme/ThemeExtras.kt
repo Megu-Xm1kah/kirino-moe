@@ -70,7 +70,7 @@ object ThemeExtras {
 }
 
 /** The drawn wallpaper of the theme [id], or null when it has none. */
-private fun artOf(id: String): (DrawScope.() -> Unit)? = when (id) {
+internal fun artOf(id: String): (DrawScope.() -> Unit)? = when (id) {
     // dark worlds
     "starry_night" -> DrawScope::starryNight
     "nebula" -> DrawScope::nebula
@@ -98,7 +98,7 @@ private fun artOf(id: String): (DrawScope.() -> Unit)? = when (id) {
 fun themeHasArt(id: String): Boolean = artOf(id) != null
 
 /** The drawn wallpaper of [t]: the one it names ("art:<id>", a custom theme) or its own (a built-in theme). */
-private fun artFor(t: AppTheme): (DrawScope.() -> Unit)? =
+internal fun artFor(t: AppTheme): (DrawScope.() -> Unit)? =
     t.wallpaper?.takeIf { it.startsWith(AppTheme.WALLPAPER_ART) }?.let { artOf(it.removePrefix(AppTheme.WALLPAPER_ART)) }
         ?: if (t.builtIn) artOf(t.id) else null
 
