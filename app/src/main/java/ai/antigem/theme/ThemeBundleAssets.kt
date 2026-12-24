@@ -232,6 +232,20 @@ internal object ThemeBundleAssets {
         decoded.recycle()
     }
 
+    /**
+     * Validates a theme wallpaper and removes EXIF/GPS and all other metadata before it is written into a bundle or
+     * stored as a private theme picture. A clean JPEG is returned unchanged (no lossy recompression); a picture that
+     * needs sanitization is decoded upright and re-encoded through [WallpaperDecoder]. Fails closed with
+     * [ThemeBundleException] when sanitization cannot complete, and keeps the same size/format bounds.
+     */
+    fun sanitizeWallpaperBytes(bytes: ByteArray, label: String): ByteArray {
+        validateWallpaperBytes(bytes, label)
+        val clean = WallpaperDecoder.sanitizeForBundle(bytes)
+            ?: throw ThemeBundleException("$label could not be sanitized")
+        if (clean !== bytes) validateWallpaperBytes(clean, label)
+        return clean
+    }
+
     /** Writes [bytes] into an already exclusively created private file, cancellation-checked per chunk. */
     suspend fun writeBytes(file: File, bytes: ByteArray) {
         FileOutputStream(file).use { out ->

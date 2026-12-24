@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -138,6 +139,108 @@ object WallpaperDecoder {
     /** Whether the EXIF orientation tag is a known non-normal transform. */
     internal fun isKnownOrientation(orientation: Int): Boolean = orientation in 1..8
 
+    // ------------------------------------------------------------------------------------------ JPEG metadata scan
+
+    /**
+     * Whether [bytes] carry JPEG metadata that must not leave the app: APP1-APP15 (EXIF/GPS, XMP, ICC, IPTC…),
+     * COM comments, a non-JFIF APP0, or trailing bytes after EOI. Malformed input counts as needing sanitization
+     * (callers fail closed when sanitization cannot complete).
+     */
+    internal fun containsJpegMetadata(bytes: ByteArray): Boolean {
+        val scan = scanJpeg(bytes) ?: return true
+        return scan.metadataRanges.isNotEmpty() || scan.eoiEnd < bytes.size
+    }
+
+    /**
+     * Removes metadata segments and trailing bytes without touching the compressed pixel data. Returns [bytes]
+     * itself when it is already clean, or null when the JPEG structure is malformed.
+     */
+    internal fun stripJpegMetadata(bytes: ByteArray): ByteArray? {
+        val scan = scanJpeg(bytes) ?: return null
+        if (scan.metadataRanges.isEmpty() && scan.eoiEnd == bytes.size) return bytes
+        return try {
+            val out = ByteArrayOutputStream(max(16, scan.eoiEnd))
+            var cursor = 0
+            for (range in scan.metadataRanges) {
+                if (range.first > cursor) out.write(bytes, cursor, range.first - cursor)
+                if (range.last + 1 > cursor) cursor = range.last + 1
+            }
+            if (cursor < scan.eoiEnd) out.write(bytes, cursor, scan.eoiEnd - cursor)
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private class JpegScan(val metadataRanges: List<IntRange>, val eoiEnd: Int)
+
+    private fun scanJpeg(bytes: ByteArray): JpegScan? {
+        if (bytes.size < 4 || u8(bytes[0]) != 0xFF || u8(bytes[1]) != 0xD8) return null
+        val metadata = ArrayList<IntRange>()
+        var i = 2
+        while (i < bytes.size) {
+            val start = i
+            if (u8(bytes[i]) != 0xFF) return null
+            while (i < bytes.size && u8(bytes[i]) == 0xFF) i++
+            if (i >= bytes.size) return null
+            val marker = u8(bytes[i])
+            i++
+            if (marker == 0x00 || marker == 0xD8) return null
+            if (marker == 0xD9) return JpegScan(metadata, i)
+            if (marker == 0x01 || marker in 0xD0..0xD7) continue
+            if (i + 2 > bytes.size) return null
+            val length = (u8(bytes[i]) shl 8) or u8(bytes[i + 1])
+            if (length < 2) return null
+            val payloadStart = i + 2
+            val segmentEnd = i + length
+            if (segmentEnd > bytes.size) return null
+            if (isMetadataSegment(marker, bytes, payloadStart, segmentEnd)) {
+                metadata.add(start until segmentEnd)
+            }
+            i = segmentEnd
+            if (marker == 0xDA) {
+                // SOI...SOS headers are done: skip entropy-coded bytes up to the next real marker.
+                while (i < bytes.size) {
+                    if (u8(bytes[i]) != 0xFF) {
+                        i++
+                        continue
+                    }
+                    var j = i + 1
+                    while (j < bytes.size && u8(bytes[j]) == 0xFF) j++
+                    if (j >= bytes.size) return null
+                    val next = u8(bytes[j])
+                    if (next == 0x00 || next in 0xD0..0xD7) {
+                        i = j + 1
+                        continue
+                    }
+                    break
+                }
+                if (i >= bytes.size) return null
+            }
+        }
+        return null
+    }
+
+    private fun isMetadataSegment(marker: Int, bytes: ByteArray, payloadStart: Int, segmentEnd: Int): Boolean =
+        when (marker) {
+            0xE0 -> !isJfifApp0(bytes, payloadStart, segmentEnd)
+            in 0xE1..0xEF -> true
+            0xFE -> true
+            else -> false
+        }
+
+    /** A plain JFIF APP0 header is the only APP0 accepted as metadata-free. */
+    private fun isJfifApp0(bytes: ByteArray, start: Int, end: Int): Boolean {
+        if (end - start < 5) return false
+        return u8(bytes[start]) == 'J'.code &&
+            u8(bytes[start + 1]) == 'F'.code &&
+            u8(bytes[start + 2]) == 'I'.code &&
+            u8(bytes[start + 3]) == 'F'.code &&
+            u8(bytes[start + 4]) == 0
+    }
+
+    private fun u8(value: Byte): Int = value.toInt() and 0xFF
+
     // --------------------------------------------------------------------------------------------- decoding
 
     /**
@@ -170,6 +273,32 @@ object WallpaperDecoder {
             transform(decoded, orientation, target)
         } catch (_: Throwable) {
             // unreadable picture or out of memory (including the media store refusing the URI)
+            null
+        }
+    }
+
+    /**
+     * Returns [bytes] unchanged when the JPEG has no metadata (so clean pictures are never recompressed again).
+     * Otherwise removes metadata; when EXIF asks for a non-normal orientation the picture is decoded upright with
+     * the safe bounded path and re-encoded as a metadata-free JPEG. Returns null when sanitization cannot be
+     * completed safely (callers fail closed and must not share the original bytes).
+     */
+    fun sanitizeForBundle(bytes: ByteArray): ByteArray? {
+        return try {
+            if (!containsJpegMetadata(bytes)) return bytes
+            val orientation = readOrientationOrNull(bytes) ?: return null
+            if (orientation == ExifInterface.ORIENTATION_UNDEFINED || orientation == ExifInterface.ORIENTATION_NORMAL) {
+                return stripJpegMetadata(bytes)
+            }
+            if (!isKnownOrientation(orientation)) return null
+            val decoded = decodeBytesForSource(bytes, orientation) ?: return null
+            try {
+                val encoded = encodeBoundedJpeg(decoded) ?: return null
+                if (containsJpegMetadata(encoded)) null else encoded
+            } finally {
+                decoded.recycle()
+            }
+        } catch (_: Throwable) {
             null
         }
     }
@@ -252,6 +381,33 @@ object WallpaperDecoder {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeFile(file.absolutePath, options)
+    }
+
+    private fun readOrientationOrNull(bytes: ByteArray): Int? = try {
+        ByteArrayInputStream(bytes).use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun decodeBytesForSource(bytes: ByteArray, orientation: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+        val sample = sampleSizeFor(width, height, MAX_SOURCE_SIDE)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        val swapped = swapsDimensionsForOrientation(orientation)
+        val orientedWidth = if (swapped) height else width
+        val orientedHeight = if (swapped) width else height
+        val target = fitWithin(orientedWidth, orientedHeight, MAX_SOURCE_SIDE)
+        return transform(decoded, orientation, target)
     }
 
     private fun readOrientation(resolver: android.content.ContentResolver, uri: Uri): Int = try {
@@ -369,9 +525,11 @@ object WallpaperDecoder {
         for (quality in JPEG_QUALITIES) {
             val out = ByteArrayOutputStream()
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) continue
-            val bytes = out.toByteArray()
-            if (bytes.size < 4 || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) continue
-            if (bytes.size.toLong() <= MAX_SOURCE_BYTES) return bytes
+            val raw = out.toByteArray()
+            if (raw.size < 4 || raw[0] != 0xFF.toByte() || raw[1] != 0xD8.toByte()) continue
+            val clean = stripJpegMetadata(raw) ?: continue
+            if (clean.size < 4 || clean[0] != 0xFF.toByte() || clean[1] != 0xD8.toByte()) continue
+            if (clean.size.toLong() <= MAX_SOURCE_BYTES) return clean
         }
         return null
     }

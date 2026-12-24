@@ -80,8 +80,7 @@ object ThemeBundle {
                     val picture = themeWallpaperFile(appContext, theme.id, createParent = false)
                     if (!picture.isFile) throw ThemeBundleException("The theme's own wallpaper picture is missing or unreadable")
                     val bytes = ThemeBundleAssets.readBoundedBytes(picture, ThemeBundleAssets.MAX_WALLPAPER_BYTES, "The theme's wallpaper")
-                    ThemeBundleAssets.validateWallpaperBytes(bytes, "The theme's wallpaper")
-                    bytes
+                    ThemeBundleAssets.sanitizeWallpaperBytes(bytes, "The theme's wallpaper")
                 } else null
 
                 val manifest = JSONObject().apply {
@@ -396,8 +395,7 @@ object ThemeBundle {
         }
         val wallpaperBytes = wallpaperEntry?.let { entry ->
             val bytes = ThemeBundleAssets.readBoundedBytes(entries.getValue(entry), ThemeBundleAssets.MAX_WALLPAPER_BYTES, "The bundled wallpaper")
-            ThemeBundleAssets.validateWallpaperBytes(bytes, "The bundled wallpaper")
-            bytes
+            ThemeBundleAssets.sanitizeWallpaperBytes(bytes, "The bundled wallpaper")
         }
 
         val fonts = LinkedHashMap<String, ParsedFont>()
