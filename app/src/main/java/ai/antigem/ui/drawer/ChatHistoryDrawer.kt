@@ -10,6 +10,7 @@ import ai.antigem.theme.appearanceTintBehind
 import ai.antigem.theme.componentMaterial
 import ai.antigem.theme.SurfaceKind
 import ai.antigem.theme.hasSurfaceWallpaper
+import ai.antigem.theme.rememberMaterialBlurDisabled
 import ai.antigem.theme.rememberSurfaceMaterial
 import ai.antigem.theme.sidebarWallpaper
 import ai.antigem.theme.surfaceAmbient
@@ -1071,12 +1072,17 @@ fun ChatHistoryDrawer(
     val sidebarStyle = LocalWindowTheme.current.appearance?.sidebar
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val sidebarTint = DrawerBackdrop.tintColorOf(sidebarStyle)
+    val materialBlurDisabled = rememberMaterialBlurDisabled()
     val sidebarCorner = DrawerBackdrop.cornerRadius(sidebarMaterial)
     val sidebarShape = DrawerBackdrop.sheetShape(sidebarCorner)
     val sidebarBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val sidebarBlur = (sidebarMaterial.blurDp ?: 0.dp) > 0.dp
     val contentBlur = DrawerBackdrop.usesContentBlur(showSidebarWallpaper, sidebarMaterial)
-    val sheetFillAlpha = DrawerBackdrop.sheetFillAlpha(showSidebarWallpaper, sidebarMaterial)
+    val sheetFillAlpha = DrawerBackdrop.sheetFillAlpha(
+        hasSidebarWallpaper = showSidebarWallpaper,
+        material = sidebarMaterial,
+        supportsBlur = DrawerBackdrop.contentBlurAllowed(materialBlurDisabled)
+    )
     val sidebarBaseFill = if (!showSidebarWallpaper || sidebarBlur || sidebarMaterial.opacity != null) {
         MaterialTheme.colorScheme.surface
     } else Color.Transparent

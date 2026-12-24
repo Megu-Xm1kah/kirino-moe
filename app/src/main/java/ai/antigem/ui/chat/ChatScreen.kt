@@ -6514,6 +6514,7 @@ private fun ChatDrawerHost(
 ) {
     val sidebarMaterial = rememberSurfaceMaterial(SurfaceKind.SIDEBAR)
     val hasSidebarWallpaper = hasSurfaceWallpaper(SurfaceKind.SIDEBAR)
+    val materialBlurDisabled = rememberMaterialBlurDisabled()
     val drawerVisible = drawerState.currentValue == DrawerValue.Open || drawerState.targetValue == DrawerValue.Open
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -6593,7 +6594,8 @@ private fun ChatDrawerHost(
                 .drawerContentBackdrop(
                     material = sidebarMaterial,
                     hasSidebarWallpaper = hasSidebarWallpaper,
-                    drawerVisible = drawerVisible
+                    drawerVisible = drawerVisible,
+                    materialBlurDisabled = materialBlurDisabled
                 )
         ) {
             content()

@@ -84,6 +84,10 @@ object DrawerBackdrop {
     fun supportsContentBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= Build.VERSION_CODES.S
 
+    /** Whether the material content blur may run: enabled by the user and supported by this Android version. */
+    fun contentBlurAllowed(materialBlurDisabled: Boolean, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        !materialBlurDisabled && supportsContentBlur(sdkInt)
+
     /**
      * Content blur is only useful when the drawer has no wallpaper of its own to blur (never double-blur a
      * wallpaper) and its material is not fully opaque.
@@ -134,9 +138,11 @@ internal fun Modifier.drawerContentBackdrop(
     material: SurfaceMaterialSpec,
     hasSidebarWallpaper: Boolean,
     drawerVisible: Boolean,
+    materialBlurDisabled: Boolean = false,
     sdkInt: Int = Build.VERSION.SDK_INT
 ): Modifier {
-    if (!drawerVisible || !DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) || !DrawerBackdrop.supportsContentBlur(sdkInt)) {
+    if (!drawerVisible || !DrawerBackdrop.usesContentBlur(hasSidebarWallpaper, material) ||
+        !DrawerBackdrop.contentBlurAllowed(materialBlurDisabled, sdkInt)) {
         return this
     }
     val radius = DrawerBackdrop.contentBlurDp(material)

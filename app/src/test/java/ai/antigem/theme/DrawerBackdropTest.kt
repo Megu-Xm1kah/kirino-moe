@@ -114,4 +114,32 @@ class DrawerBackdropTest {
         assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintColor = "#AABBCC", tintOpacity = 0f)))
         assertEquals(null, DrawerBackdrop.tintColorOf(SurfaceStyle(tintOpacity = 0.5f)))
     }
+
+    @Test
+    fun disabledMaterialBlurBypassesContentBlurAndUsesFallbackScrim() {
+        assertTrue(DrawerBackdrop.contentBlurAllowed(materialBlurDisabled = false, sdkInt = 34))
+        assertFalse(DrawerBackdrop.contentBlurAllowed(materialBlurDisabled = true, sdkInt = 34))
+        assertFalse(DrawerBackdrop.contentBlurAllowed(materialBlurDisabled = false, sdkInt = 30))
+
+        val blur = SurfaceMaterialSpec(blurDp = 16.dp)
+        assertEquals(
+            DrawerBackdrop.FALLBACK_SCRIM_ALPHA,
+            DrawerBackdrop.sheetFillAlpha(
+                hasSidebarWallpaper = false,
+                material = blur,
+                supportsBlur = DrawerBackdrop.contentBlurAllowed(materialBlurDisabled = true, sdkInt = 34)
+            ),
+            0f
+        )
+        // Without a requested blur, explicit opacity stays untouched even when material blur is disabled.
+        assertEquals(
+            0.25f,
+            DrawerBackdrop.sheetFillAlpha(
+                hasSidebarWallpaper = false,
+                material = SurfaceMaterialSpec(opacity = 0.25f),
+                supportsBlur = DrawerBackdrop.contentBlurAllowed(materialBlurDisabled = true, sdkInt = 34)
+            ),
+            0f
+        )
+    }
 }
