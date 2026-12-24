@@ -19,8 +19,8 @@ import java.io.FileOutputStream
  *
  * The file is streamed in bounded chunks (at most [ThemeFonts.MAX_FONT_BYTES]), validated with the same header and
  * typeface checks as [ThemeFonts], and written to a private temporary file in the target directory. Only after every
- * check passes is it atomically renamed to `<unique-safe-id>.ttf` or `.otf`. On any failure or cancellation the
- * temporary file is deleted and existing fonts are never overwritten.
+ * check passes is it atomically renamed to `<unique-safe-id>.ttf`, `.otf` or `.ttc`. On any failure or cancellation
+ * the temporary file is deleted and existing fonts are never overwritten.
  */
 object ThemeFontImport {
     private const val TIMEOUT_MS = 10_000L
@@ -98,7 +98,7 @@ object ThemeFontImport {
             temp.setWritable(false, false)
             temp.setWritable(true, true)
 
-            val extension = if (ThemeFonts.fontTag(temp) == 0x4F54544F) "otf" else "ttf"
+            val extension = ThemeFontFiles.extensionForTag(ThemeFonts.fontTag(temp))
             synchronized(ThemeFonts.fontStorageLock) {
                 val id = uniqueId(dir, baseId)
                 val target = runCatching { File(dir, "$id.$extension").canonicalFile }.getOrNull()
@@ -120,19 +120,13 @@ object ThemeFontImport {
         while (n < 10_000) {
             val suffix = if (n == 1) "" else "_$n"
             val id = base.take((MAX_ID_LENGTH - suffix.length).coerceAtLeast(1)) + suffix
-            if (ThemeFonts.isSafeId(id) &&
-                !File(dir, "$id.ttf").exists() &&
-                !File(dir, "$id.otf").exists()
-            ) return id
+            if (ThemeFonts.isSafeId(id) && !ThemeFontFiles.isIdTaken(dir, id)) return id
             n++
         }
         var fallback = base.take(MAX_SLUG_LENGTH)
         while (true) {
             val id = (fallback.take(MAX_ID_LENGTH - 9) + "_" + java.util.UUID.randomUUID().toString().replace("-", "").take(8))
-            if (ThemeFonts.isSafeId(id) &&
-                !File(dir, "$id.ttf").exists() &&
-                !File(dir, "$id.otf").exists()
-            ) return id
+            if (ThemeFonts.isSafeId(id) && !ThemeFontFiles.isIdTaken(dir, id)) return id
         }
     }
 
