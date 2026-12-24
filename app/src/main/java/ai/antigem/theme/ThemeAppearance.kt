@@ -3,11 +3,12 @@ package ai.antigem.theme
 import org.json.JSONObject
 
 /**
- * How one surface (chat, sidebar or terminal) looks on top of a theme.
+ * How one surface (chat, sidebar or terminal) looks on top of a theme: its wallpaper, materials and ambient effect.
  *
  * Every field is optional and null by default: null inherits what the app does today (the theme's shared wallpaper,
- * flat fade, no zoom or offsets, no extra vignette), so a theme with no appearance looks exactly as before.
- * Values are bounded: fade 0..1, zoom 1..4, offsetX/offsetY -1..1, vignette 0..1.
+ * flat fade, no zoom or offsets, no extra vignette, no material changes, no ambient effect), so a theme with no
+ * appearance looks exactly as before. Values are bounded: fade/opacity/vignette 0..1, zoom 1..4, offsetX/offsetY
+ * -1..1, blurDp 0..32, borderDp 0..4, cornerDp 0..48; ambient is one of [SurfaceStyle.AMBIENTS].
  */
 data class SurfaceStyle(
     /**
@@ -31,19 +32,38 @@ data class SurfaceStyle(
      */
     val offsetY: Float? = null,
     /** Extra darkening toward the edges, 0..1. */
-    val vignette: Float? = null
+    val vignette: Float? = null,
+    /** Opacity of this surface's material, 0..1. Null keeps the theme's default. */
+    val opacity: Float? = null,
+    /** Backdrop blur of this surface's material in dp, 0..32. Null keeps the theme's default. */
+    val blurDp: Float? = null,
+    /** Border width of this surface's material in dp, 0..4. Null keeps the theme's default. */
+    val borderDp: Float? = null,
+    /** Corner radius of this surface's material in dp, 0..48. Null keeps the theme's default. */
+    val cornerDp: Float? = null,
+    /**
+     * Ambient background effect: one of [AMBIENTS] ("none" explicitly turns it off; the renderer handles it). Null
+     * clears the override and inherits the theme's default.
+     */
+    val ambient: String? = null
 ) {
     /** Whether every field is null (inherits the theme's normal look). */
     fun isEmpty(): Boolean =
-        wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null
+        wallpaper == null && fade == null && zoom == null && offsetX == null && offsetY == null && vignette == null &&
+            opacity == null && blurDp == null && borderDp == null && cornerDp == null && ambient == null
 
-    /** This style with every numeric field inside its allowed range (and non-finite numbers dropped). */
+    /** This style with every numeric field inside its allowed range (non-finite numbers dropped) and a valid ambient. */
     fun bounded(): SurfaceStyle = copy(
         fade = fade?.takeIf { it.isFinite() }?.coerceIn(FADE_MIN, FADE_MAX),
         zoom = zoom?.takeIf { it.isFinite() }?.coerceIn(ZOOM_MIN, ZOOM_MAX),
         offsetX = offsetX?.takeIf { it.isFinite() }?.coerceIn(OFFSET_MIN, OFFSET_MAX),
         offsetY = offsetY?.takeIf { it.isFinite() }?.coerceIn(OFFSET_MIN, OFFSET_MAX),
-        vignette = vignette?.takeIf { it.isFinite() }?.coerceIn(VIGNETTE_MIN, VIGNETTE_MAX)
+        vignette = vignette?.takeIf { it.isFinite() }?.coerceIn(VIGNETTE_MIN, VIGNETTE_MAX),
+        opacity = opacity?.takeIf { it.isFinite() }?.coerceIn(OPACITY_MIN, OPACITY_MAX),
+        blurDp = blurDp?.takeIf { it.isFinite() }?.coerceIn(BLUR_DP_MIN, BLUR_DP_MAX),
+        borderDp = borderDp?.takeIf { it.isFinite() }?.coerceIn(BORDER_DP_MIN, BORDER_DP_MAX),
+        cornerDp = cornerDp?.takeIf { it.isFinite() }?.coerceIn(CORNER_DP_MIN, CORNER_DP_MAX),
+        ambient = ambient?.let { normalizeAmbient(it) }
     )
 
     /** Only the fields that are set, under the same keys as this class's properties. */
@@ -54,6 +74,11 @@ data class SurfaceStyle(
         offsetX?.let { put(KEY_OFFSET_X, it.toDouble()) }
         offsetY?.let { put(KEY_OFFSET_Y, it.toDouble()) }
         vignette?.let { put(KEY_VIGNETTE, it.toDouble()) }
+        opacity?.let { put(KEY_OPACITY, it.toDouble()) }
+        blurDp?.let { put(KEY_BLUR_DP, it.toDouble()) }
+        borderDp?.let { put(KEY_BORDER_DP, it.toDouble()) }
+        cornerDp?.let { put(KEY_CORNER_DP, it.toDouble()) }
+        ambient?.let { put(KEY_AMBIENT, it) }
     }
 
     companion object {
@@ -63,9 +88,18 @@ data class SurfaceStyle(
         const val KEY_OFFSET_X = "offsetX"
         const val KEY_OFFSET_Y = "offsetY"
         const val KEY_VIGNETTE = "vignette"
+        const val KEY_OPACITY = "opacity"
+        const val KEY_BLUR_DP = "blurDp"
+        const val KEY_BORDER_DP = "borderDp"
+        const val KEY_CORNER_DP = "cornerDp"
+        const val KEY_AMBIENT = "ambient"
 
         /** Explicitly no wallpaper on this surface; null instead clears the override and inherits the theme's. */
         const val WALLPAPER_NONE = "none"
+
+        /** Every ambient effect a surface can choose; "none" explicitly turns it off. */
+        const val AMBIENT_NONE = "none"
+        val AMBIENTS = listOf(AMBIENT_NONE, "stars", "dust", "sparkles", "aurora")
 
         const val FADE_MIN = 0f
         const val FADE_MAX = 1f
@@ -75,6 +109,14 @@ data class SurfaceStyle(
         const val OFFSET_MAX = 1f
         const val VIGNETTE_MIN = 0f
         const val VIGNETTE_MAX = 1f
+        const val OPACITY_MIN = 0f
+        const val OPACITY_MAX = 1f
+        const val BLUR_DP_MIN = 0f
+        const val BLUR_DP_MAX = 32f
+        const val BORDER_DP_MIN = 0f
+        const val BORDER_DP_MAX = 4f
+        const val CORNER_DP_MIN = 0f
+        const val CORNER_DP_MAX = 48f
 
         /** Older / alternative snake_case JSON key accepted when reading offsets. */
         private const val KEY_OFFSET_X_ALT = "offset_x"
@@ -93,6 +135,15 @@ data class SurfaceStyle(
             return artId.takeIf { themeHasArt(it) }?.let { AppTheme.WALLPAPER_ART + it }
         }
 
+        /**
+         * An ambient value in its stored form: one of [AMBIENTS] (lowercase, "none" included), or null when it is
+         * not one of those.
+         */
+        fun normalizeAmbient(value: String?): String? {
+            val v = value?.trim()?.lowercase().orEmpty()
+            return v.takeIf { it in AMBIENTS }
+        }
+
         /** Reads a style from JSON, clamped to bounds; null when it has no field set. */
         fun fromJson(o: JSONObject?): SurfaceStyle? {
             if (o == null) return null
@@ -102,7 +153,12 @@ data class SurfaceStyle(
                 zoom = number(o, KEY_ZOOM),
                 offsetX = number(o, KEY_OFFSET_X) ?: number(o, KEY_OFFSET_X_ALT),
                 offsetY = number(o, KEY_OFFSET_Y) ?: number(o, KEY_OFFSET_Y_ALT),
-                vignette = number(o, KEY_VIGNETTE)
+                vignette = number(o, KEY_VIGNETTE),
+                opacity = number(o, KEY_OPACITY),
+                blurDp = number(o, KEY_BLUR_DP),
+                borderDp = number(o, KEY_BORDER_DP),
+                cornerDp = number(o, KEY_CORNER_DP),
+                ambient = if (o.has(KEY_AMBIENT) && !o.isNull(KEY_AMBIENT)) normalizeAmbient(o.optString(KEY_AMBIENT)) else null
             ).bounded()
             return style.takeUnless { it.isEmpty() }
         }
@@ -117,7 +173,8 @@ data class SurfaceStyle(
 
 /**
  * Per-surface appearance of a theme: the chat, the sidebar and the terminal can each override their wallpaper,
- * fade, zoom, offset and vignette. A null surface (and a null field inside it) inherits the theme's normal look.
+ * fade, zoom, offset, vignette, material (opacity, blur, border, corner radius) and ambient effect. A null surface
+ * (and a null field inside it) inherits the theme's normal look.
  */
 data class ThemeAppearance(
     val chat: SurfaceStyle? = null,

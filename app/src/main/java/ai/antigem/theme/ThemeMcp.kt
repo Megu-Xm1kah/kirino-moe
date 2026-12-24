@@ -19,10 +19,11 @@ object ThemeMcp {
         "picture (wallpaper_image: an absolute path on this phone, an https link or a data: URI). The app always fades a picture enough for the " +
         "theme's text to stay readable; calm pictures with their busy part at the top or bottom work best, and match the theme's colors to the picture. " +
         "A theme can also style the chat, the sidebar and the terminal separately with appearance: each surface takes wallpaper (a drawn id from " +
-        "theme_wallpapers, art:<id> or image), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers) " +
-        "and vignette 0 to 1. Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
-        "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off, while null clears the override and makes it inherit again " +
-        "(pass null for a field, a surface or the whole appearance in theme_update to clear it)."
+        "theme_wallpapers, art:<id>, image or none), fade 0 to 1, zoom 1 to 4, offsetX/offsetY -1 to 1 (normalized across the available crop, 0 centers), " +
+        "vignette 0 to 1, material controls opacity 0 to 1, blurDp 0 to 32, borderDp 0 to 4, cornerDp 0 to 48, and ambient " +
+        "(none, stars, dust, sparkles or aurora). Omitted fields inherit the theme's normal look on create and keep their previous value on update; " +
+        "the literal wallpaper \"none\" explicitly turns a surface's wallpaper off and ambient \"none\" explicitly turns ambient off, while null clears the override " +
+        "and makes it inherit again (pass null for a field, a surface or the whole appearance in theme_update to clear it)."
 
     private fun prop(type: String, description: String, enum: List<String>? = null) = JSONObject().apply {
         put("type", type); put("description", description)
@@ -47,7 +48,7 @@ object ThemeMcp {
     private val wallpaperFadeProp = "wallpaper_fade" to prop("number", "How much the theme's background covers its picture, 0 to 0.95 (default 0.5); the app raises it when the text needs more")
 
     private fun surfaceStyleSchema(about: String): JSONObject = prop("object",
-        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette}; null clears the whole surface"
+        "$about: {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}; null clears the whole surface"
     ).apply {
         put("properties", JSONObject().apply {
             put("wallpaper", prop("string", "Drawn wallpaper id (see theme_wallpapers), \"art:<id>\", \"image\" for the theme's own picture, or \"none\" to turn this surface's wallpaper off explicitly (persisted as \"none\"); null clears the override and inherits the theme's wallpaper; omitted on update keeps the previous choice"))
@@ -56,13 +57,18 @@ object ThemeMcp {
             put("offsetX", prop("number", "-1 to 1: horizontal focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
             put("offsetY", prop("number", "-1 to 1: vertical focus across the crop left by zoom, normalized across the available crop (0 centers); null clears it"))
             put("vignette", prop("number", "0 to 1: extra darkening toward the edges; null clears it"))
+            put("opacity", prop("number", "0 to 1: opacity of this surface's material; null keeps the theme's default"))
+            put("blurDp", prop("number", "0 to 32: backdrop blur of this surface's material in dp; null keeps the theme's default"))
+            put("borderDp", prop("number", "0 to 4: border width of this surface's material in dp; null keeps the theme's default"))
+            put("cornerDp", prop("number", "0 to 48: corner radius of this surface's material in dp; null keeps the theme's default"))
+            put("ambient", prop("string", "Ambient background effect: \"none\" explicitly turns it off (persisted as \"none\"); null clears the override and inherits the theme's default; omitted on update keeps the previous choice", SurfaceStyle.AMBIENTS))
         })
     }
 
     private val appearanceProp = "appearance" to prop("object",
-        "Per-surface look overrides under appearance: {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette}. " +
+        "Per-surface look overrides under appearance: {chat, sidebar, terminal}, each {wallpaper, fade, zoom, offsetX, offsetY, vignette, opacity, blurDp, borderDp, cornerDp, ambient}. " +
             "Omitted fields keep their value on update (or inherit the theme's normal look on create); null clears a field, null for a surface clears that surface, " +
-            "null for appearance clears all of it. A wallpaper of \"none\" is kept as \"none\" (explicitly off), not cleared."
+            "null for appearance clears all of it. A wallpaper or ambient of \"none\" is kept as \"none\" (explicitly off), not cleared."
     ).apply {
         put("properties", JSONObject().apply {
             put("chat", surfaceStyleSchema("Chat surface"))
@@ -202,6 +208,21 @@ object ThemeMcp {
                 "offsetx", "offset_x" -> style = style.copy(offsetX = boundedNumber(o, raw, "$label.offsetX", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetX, problems))
                 "offsety", "offset_y" -> style = style.copy(offsetY = boundedNumber(o, raw, "$label.offsetY", SurfaceStyle.OFFSET_MIN, SurfaceStyle.OFFSET_MAX, style.offsetY, problems))
                 "vignette" -> style = style.copy(vignette = boundedNumber(o, raw, "$label.vignette", SurfaceStyle.VIGNETTE_MIN, SurfaceStyle.VIGNETTE_MAX, style.vignette, problems))
+                "opacity" -> style = style.copy(opacity = boundedNumber(o, raw, "$label.opacity", SurfaceStyle.OPACITY_MIN, SurfaceStyle.OPACITY_MAX, style.opacity, problems))
+                "blurdp", "blur_dp" -> style = style.copy(blurDp = boundedNumber(o, raw, "$label.blurDp", SurfaceStyle.BLUR_DP_MIN, SurfaceStyle.BLUR_DP_MAX, style.blurDp, problems))
+                "borderdp", "border_dp" -> style = style.copy(borderDp = boundedNumber(o, raw, "$label.borderDp", SurfaceStyle.BORDER_DP_MIN, SurfaceStyle.BORDER_DP_MAX, style.borderDp, problems))
+                "cornerdp", "corner_dp" -> style = style.copy(cornerDp = boundedNumber(o, raw, "$label.cornerDp", SurfaceStyle.CORNER_DP_MIN, SurfaceStyle.CORNER_DP_MAX, style.cornerDp, problems))
+                "ambient" -> {
+                    if (o.isNull(raw)) {
+                        // JSON null clears the override so the surface inherits the theme's ambient default again
+                        style = style.copy(ambient = null)
+                    } else {
+                        val given = o.optString(raw).trim()
+                        val normalized = SurfaceStyle.normalizeAmbient(given)
+                        if (normalized != null) style = style.copy(ambient = normalized)
+                        else problems += "$label.ambient \"$given\" is not one of ${SurfaceStyle.AMBIENTS.joinToString(", ")}"
+                    }
+                }
                 else -> problems += "unknown appearance field \"$raw\" for $surfaceKey"
             }
         }
